@@ -7,7 +7,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.5.1"
+version = "0.6.0"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/shavac/dambo"
 
@@ -17,6 +17,8 @@ chrono = "0.4.45"
 clap = { version = "4.6.7", features = ["derive"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 log = "0.4.35"
+pekv = "0.1"
+pekv-web = "0.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = "1.54.1"
@@ -26,3 +28,5 @@ tokio-util = "0.7.20"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[patch.crates-io]

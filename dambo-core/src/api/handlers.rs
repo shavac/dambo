@@ -1,0 +1,538 @@
+use super::auth::{
+    ApiError, DamboRouterState, OptionalPeerIp, dambo_web_config, extract_admin_cookie,
+    optional_caller_plugin,
+};
+use crate::auth::SendDanmakuError;
+use crate::plugin::{PluginApiError, PluginInfo, PluginRegistry, plugin_not_found_error};
+use crate::server::AppState;
+#[cfg(test)]
+use axum::extract::FromRef;
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
+use axum::response::IntoResponse;
+#[cfg(test)]
+use axum::response::Response;
+use axum::routing::{delete, get, post, put};
+use axum::{Json, Router, middleware};
+use http::{HeaderMap, StatusCode};
+#[cfg(test)]
+pub(super) use pekv_web::AuthManageBody;
+use pekv_web::{AdminGuard, ConfigEntryView, TopicMeta, TypedEntry, platform_routes, security};
+#[cfg(test)]
+use pekv_web::{WebRouterState, router::handle_auth_manage};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// Global maximum JSON body size for `/api/v1/*` requests (2 MiB).
+pub const API_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+fn resolve_target_plugin(
+    plugins: &PluginRegistry,
+    caller: Option<&PluginInfo>,
+    target: &str,
+) -> Result<PluginInfo, ApiError> {
+    plugins
+        .resolve_target(caller.map(|c| c.name.as_str()), target)
+        .ok_or_else(|| {
+            ApiError(plugin_not_found_error(format!(
+                "Target plugin '{}' not found",
+                target
+            )))
+        })
+}
+
+#[derive(Serialize)]
+struct ObsDimensions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    height: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct PluginSummaryDto {
+    plugin_name: String,
+    plugin_id: String,
+    version: String,
+    major_version: u64,
+    namedomain: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    route: String,
+    manage_route: String,
+    has_custom_manage: bool,
+    is_builtin: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    obs: Option<ObsDimensions>,
+    defaults: BTreeMap<String, TypedEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    config: Option<BTreeMap<String, ConfigEntryView>>,
+    topics: Vec<TopicMeta>,
+}
+
+fn build_plugin_dto(
+    info: &PluginInfo,
+    topics: Vec<TopicMeta>,
+    config: Option<BTreeMap<String, ConfigEntryView>>,
+) -> PluginSummaryDto {
+    let obs = if info.obs_width.is_some() || info.obs_height.is_some() {
+        Some(ObsDimensions {
+            width: info.obs_width,
+            height: info.obs_height,
+        })
+    } else {
+        None
+    };
+    PluginSummaryDto {
+        plugin_name: info.name.clone(),
+        plugin_id: info.plugin_id.clone(),
+        version: info.version.clone(),
+        major_version: info.major_version,
+        namedomain: info.namedomain.clone(),
+        name: info.display_title().to_string(),
+        description: info.description.clone(),
+        route: info.route.clone(),
+        manage_route: info.manage_route.clone(),
+        has_custom_manage: info.has_custom_manage,
+        is_builtin: info.is_builtin,
+        obs,
+        defaults: (*info.parsed_defaults).clone(),
+        config,
+        topics,
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct LanUrlsQuery {
+    #[serde(default)]
+    pub(super) path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SystemDanmakuBody {
+    msg: String,
+}
+
+#[derive(Deserialize)]
+struct RoomConnectBody {
+    target: String,
+}
+
+#[derive(Deserialize)]
+struct RecordRawBody {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct QrPollBody {
+    qrcode_key: String,
+}
+
+// =============================================================================
+// Dambo System & Plugin Discovery Handlers (KV/ACL/Topics/SSE delegated to pekv-web)
+// =============================================================================
+
+pub(super) async fn get_system_lan_urls(
+    Query(query): Query<LanUrlsQuery>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    let valid_cookie =
+        extract_admin_cookie(&headers).is_some_and(|tok| state.admin_sessions.is_valid(&tok));
+    let include_token = state.config.server.security_mode.is_strict()
+        && (security::is_peer_loopback(peer_ip) || valid_cookie);
+    Json(crate::net::build_lan_urls(
+        &state.config.server,
+        query.path.as_deref(),
+        include_token,
+    ))
+}
+
+async fn get_system_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let room_state = state.hub.room_state();
+    let room_info = state.hub.room_info();
+    let plugin_count = state.plugins.list().len();
+
+    let (rec_enabled, rec_raw, rec_active, rec_file) = match state.recorder.as_ref() {
+        Some(rec) => {
+            let current_path = rec.current_path();
+            let file_name = current_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|s| s.to_string_lossy().to_string());
+            (
+                rec.is_enabled(),
+                rec.is_record_raw_enabled(),
+                file_name.is_some(),
+                file_name,
+            )
+        }
+        None => (
+            state.config.record.enabled,
+            state.config.record.record_raw,
+            false,
+            None,
+        ),
+    };
+
+    let auth_dto = state.auth.as_ref().map(|a| {
+        let s = a.current_state();
+        serde_json::json!({
+            "is_login": s.is_login,
+            "mid": s.mid,
+            "uname": s.uname,
+        })
+    });
+
+    Json(serde_json::json!({
+        "room_state": room_state,
+        "room_info": room_info,
+        "history_rooms": state
+            .state_store
+            .as_ref()
+            .map_or_default(|s| s.room_history()),
+        "recording": {
+            "enabled": rec_enabled,
+            "record_raw": rec_raw,
+            "active": rec_active,
+            "current_file": rec_file,
+        },
+        "security_mode": state.config.server.security_mode,
+        "plugin_count": plugin_count,
+        "auth": auth_dto.unwrap_or_else(|| serde_json::json!({
+            "is_login": false,
+            "mid": 0,
+            "uname": "",
+        })),
+    }))
+}
+
+async fn post_system_danmaku(
+    _: AdminGuard,
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SystemDanmakuBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    let Some(auth) = state.auth.as_ref() else {
+        return Err(ApiError(PluginApiError::internal(
+            "Danmaku sender is unavailable in this runtime context",
+        )));
+    };
+    crate::send_danmaku_with(&state.hub, auth, &state.last_danmaku_sent_at, &body.msg)
+        .await
+        .map_err(|err| {
+            let api_err = match err {
+                SendDanmakuError::NotLoggedIn => PluginApiError::new(
+                    StatusCode::PRECONDITION_FAILED,
+                    "BILIBILI_NOT_LOGGED_IN",
+                    "Not signed in to Bilibili",
+                ),
+                SendDanmakuError::AuthExpired(_) => PluginApiError::new(
+                    StatusCode::PRECONDITION_FAILED,
+                    "BILIBILI_AUTH_EXPIRED",
+                    "Bilibili session expired",
+                ),
+                SendDanmakuError::NotConnected => PluginApiError::new(
+                    StatusCode::CONFLICT,
+                    "NOT_CONNECTED",
+                    "Not connected to a live room",
+                ),
+                SendDanmakuError::EmptyMessage => {
+                    PluginApiError::invalid_argument("Danmaku message cannot be empty")
+                }
+                SendDanmakuError::MessageTooLong { max } => PluginApiError::invalid_argument(
+                    format!("Danmaku exceeds maximum {} characters", max),
+                ),
+                SendDanmakuError::RateLimited(_) => {
+                    PluginApiError::too_many_requests("Sending too fast; retry in 1s")
+                }
+                SendDanmakuError::Rejected(reason) => {
+                    PluginApiError::invalid_argument(format!("Danmaku rejected: {}", reason))
+                }
+                SendDanmakuError::Network(reason) => PluginApiError::new(
+                    StatusCode::BAD_GATEWAY,
+                    "UPSTREAM_ERROR",
+                    format!("Failed to send danmaku: {}", reason),
+                ),
+            };
+            ApiError(api_err)
+        })?;
+
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn get_system_room_options(
+    _: AdminGuard,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let Some(state_store) = state.state_store.as_deref() else {
+        return Err(ApiError(PluginApiError::internal(
+            "Room state store is unavailable in this runtime context",
+        )));
+    };
+    let options = crate::fetch_room_options_with(state.auth.as_deref(), state_store).await;
+    Ok(Json(options))
+}
+
+async fn post_system_room_connect(
+    _: AdminGuard,
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<RoomConnectBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    let room_id = crate::collector::parse_room_input(&body.target).ok_or_else(|| {
+        ApiError(PluginApiError::invalid_argument(format!(
+            "Cannot parse room ID or URL: '{}'",
+            body.target.trim()
+        )))
+    })?;
+    let (Some(collector), Some(auth), Some(recorder), Some(event_engine), Some(state_store)) = (
+        state.collector.as_ref(),
+        state.auth.as_ref(),
+        state.recorder.as_ref(),
+        state.event_engine.as_ref(),
+        state.state_store.as_ref(),
+    ) else {
+        return Err(ApiError(PluginApiError::internal(
+            "Room controller is unavailable in this runtime context",
+        )));
+    };
+    let ctx = crate::collector::CollectorContext {
+        auth: auth.clone(),
+        hub: state.hub.clone(),
+        recorder: recorder.clone(),
+        event_engine: event_engine.clone(),
+        avatar_cache_size: state.config.bilibili.avatar_cache_size,
+    };
+    crate::connect_room_with(collector, state_store, ctx, room_id, true)
+        .await
+        .map_err(|e| ApiError(PluginApiError::internal(e.to_string())))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "room_id": room_id
+    })))
+}
+
+async fn post_system_room_disconnect(
+    _: AdminGuard,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let (Some(collector), Some(recorder), Some(event_engine), Some(state_store)) = (
+        state.collector.as_ref(),
+        state.recorder.as_ref(),
+        state.event_engine.as_ref(),
+        state.state_store.as_ref(),
+    ) else {
+        return Err(ApiError(PluginApiError::internal(
+            "Room controller is unavailable in this runtime context",
+        )));
+    };
+    crate::disconnect_room_with(collector, &state.hub, recorder, event_engine, state_store)
+        .await
+        .map_err(|e| ApiError(PluginApiError::internal(e.to_string())))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn delete_system_room_history(
+    _: AdminGuard,
+    AxumPath(room_id): AxumPath<u64>,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let Some(state_store) = state.state_store.as_ref() else {
+        return Err(ApiError(PluginApiError::internal(
+            "Room state store is unavailable in this runtime context",
+        )));
+    };
+    let history_rooms = state_store
+        .remove_history_room(room_id)
+        .map_err(|e| ApiError(PluginApiError::internal(e.to_string())))?;
+    Ok(Json(serde_json::json!({ "history_rooms": history_rooms })))
+}
+
+async fn put_system_record_raw(
+    _: AdminGuard,
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<RecordRawBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    let (Some(recorder), Some(state_store)) = (state.recorder.as_ref(), state.state_store.as_ref())
+    else {
+        return Err(ApiError(PluginApiError::internal(
+            "Recorder controller is unavailable in this runtime context",
+        )));
+    };
+    crate::set_record_raw_with(recorder, state_store, body.enabled)
+        .map_err(|e| ApiError(PluginApiError::internal(e.to_string())))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "record_raw": body.enabled
+    })))
+}
+
+async fn post_system_auth_qr(
+    _: AdminGuard,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let Some(auth) = state.auth.as_ref() else {
+        return Err(ApiError(PluginApiError::internal(
+            "Auth manager is unavailable in this runtime context",
+        )));
+    };
+    let qr = auth.generate_qr().await.map_err(|e| {
+        ApiError(PluginApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "UPSTREAM_ERROR",
+            format!("Failed to generate Bilibili QR code: {}", e),
+        ))
+    })?;
+    Ok(Json(serde_json::json!({
+        "qrcode_key": qr.qrcode_key,
+        "svg": qr.svg,
+        "url": qr.url,
+    })))
+}
+
+async fn post_system_auth_qr_poll(
+    _: AdminGuard,
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<QrPollBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    let key = body.qrcode_key.trim();
+    if key.is_empty() {
+        return Err(ApiError(PluginApiError::invalid_argument(
+            "Missing required 'qrcode_key'",
+        )));
+    }
+    let Some(auth) = state.auth.as_ref() else {
+        return Err(ApiError(PluginApiError::internal(
+            "Auth manager is unavailable in this runtime context",
+        )));
+    };
+    let status = auth.poll_qr(key).await.map_err(|e| {
+        ApiError(PluginApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "UPSTREAM_ERROR",
+            format!("Failed to poll Bilibili QR login status: {}", e),
+        ))
+    })?;
+    let payload = match status {
+        crate::auth::QrPollStatus::Waiting => serde_json::json!({ "status": "waiting" }),
+        crate::auth::QrPollStatus::Scanned => serde_json::json!({ "status": "scanned" }),
+        crate::auth::QrPollStatus::Expired => serde_json::json!({ "status": "expired" }),
+        crate::auth::QrPollStatus::Success(_) => {
+            let s = auth.current_state();
+            serde_json::json!({
+                "status": "success",
+                "auth": {
+                    "is_login": s.is_login,
+                    "mid": s.mid,
+                    "uname": s.uname,
+                }
+            })
+        }
+        crate::auth::QrPollStatus::Error(message) => {
+            serde_json::json!({ "status": "error", "message": message })
+        }
+    };
+    Ok(Json(payload))
+}
+
+async fn post_system_auth_logout(
+    _: AdminGuard,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let Some(auth) = state.auth.as_ref() else {
+        return Err(ApiError(PluginApiError::internal(
+            "Auth manager is unavailable in this runtime context",
+        )));
+    };
+    auth.logout()
+        .map_err(|e| ApiError(PluginApiError::internal(e.to_string())))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn list_plugins(State(state): State<Arc<AppState>>) -> Result<impl IntoResponse, ApiError> {
+    let list = state.plugins.list();
+    let mut topics_by_owner = state.plugin_store.list_all_topics_grouped()?;
+    let mut out = Vec::with_capacity(list.len());
+    for info in &list {
+        let topics = topics_by_owner.remove(&info.namedomain).unwrap_or_default();
+        out.push(build_plugin_dto(info, topics, None));
+    }
+    Ok(Json(serde_json::json!({ "plugins": out })))
+}
+
+async fn get_plugin(
+    AxumPath(target): AxumPath<String>,
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let caller = optional_caller_plugin(&headers, &state.plugins)?;
+    let target_info = resolve_target_plugin(&state.plugins, caller.as_ref(), &target)?;
+    let topics = state.plugin_store.list_topics(&target_info.namedomain)?;
+
+    let mut config = None;
+    if let Some(ref c) = caller {
+        let can_read_config = if c.namedomain == target_info.namedomain {
+            true
+        } else {
+            state
+                .plugin_store
+                .check_effective_acl(&c.namedomain, &target_info.namedomain, "persist:config")
+                .is_ok_and(|chk| matches!(chk.effective_level.as_str(), "read" | "write" | "self"))
+        };
+        if can_read_config {
+            config = Some(
+                state
+                    .plugin_store
+                    .get_merged_config_cached(
+                        &c.namedomain,
+                        &target_info.namedomain,
+                        &target_info.parsed_defaults,
+                    )
+                    .await?,
+            );
+        }
+    }
+
+    Ok(Json(build_plugin_dto(&target_info, topics, config)))
+}
+
+#[cfg(test)]
+pub(super) async fn auth_manage(
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<AuthManageBody>,
+) -> Result<Response, ApiError> {
+    let web = Arc::<WebRouterState>::from_ref(&DamboRouterState(state));
+    handle_auth_manage(peer_ip, &headers, &web, &body)
+}
+
+/// Build the Layer 1 `/api/v1/*` Axum router (mounted via `.nest_service("/api/v1", api_router(state))`).
+pub fn api_router(state: Arc<AppState>) -> Router {
+    let web_cfg = Arc::new(dambo_web_config(&state.config.server));
+    Router::new()
+        .route("/system/status", get(get_system_status))
+        .route("/system/danmaku", post(post_system_danmaku))
+        .route("/system/lan-urls", get(get_system_lan_urls))
+        .route("/system/room/options", get(get_system_room_options))
+        .route("/system/room/connect", post(post_system_room_connect))
+        .route("/system/room/disconnect", post(post_system_room_disconnect))
+        .route(
+            "/system/room/history/{room_id}",
+            delete(delete_system_room_history),
+        )
+        .route("/system/record-raw", put(put_system_record_raw))
+        .route("/system/auth/qr", post(post_system_auth_qr))
+        .route("/system/auth/qr/poll", post(post_system_auth_qr_poll))
+        .route("/system/auth/logout", post(post_system_auth_logout))
+        .route("/plugins", get(list_plugins))
+        .route("/plugins/{target}", get(get_plugin))
+        .merge(platform_routes::<DamboRouterState>())
+        .layer(DefaultBodyLimit::max(API_MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(
+            web_cfg,
+            security::api_security_middleware,
+        ))
+        .with_state(DamboRouterState(state))
+}

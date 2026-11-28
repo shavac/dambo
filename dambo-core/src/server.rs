@@ -1,10 +1,8 @@
+use crate::api::{self, AdminSessionStore};
 use crate::config::Config;
 use crate::hub::StateHub;
 use crate::model::{ChannelAMessage, ChannelBMessage};
 use crate::plugin::{PluginRegistry, is_valid_plugin_name};
-use crate::plugin_api::{self, AdminSessionStore};
-use crate::plugin_hub::PluginEventHub;
-use crate::plugin_store::PluginStore;
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::body::Body;
@@ -14,6 +12,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use http::{HeaderMap, HeaderValue, Request, StatusCode, Uri, header};
+use pekv_web::{WebEventHub, WebStateStore};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -67,8 +66,8 @@ pub fn connect_host(host: &str) -> &str {
 pub struct AppState {
     pub config: Arc<Config>,
     pub plugins: Arc<PluginRegistry>,
-    pub plugin_store: Arc<PluginStore>,
-    pub plugin_hub: Arc<PluginEventHub>,
+    pub plugin_store: Arc<WebStateStore>,
+    pub plugin_hub: Arc<WebEventHub>,
     pub admin_sessions: Arc<AdminSessionStore>,
     pub hub: Arc<StateHub>,
     pub event_tx: broadcast::Sender<ChannelBMessage>,
@@ -82,8 +81,16 @@ pub struct AppState {
     pub cancel: CancellationToken,
 }
 
-/// Embedded official pure-Web Plugin SDK served at `GET /sdk/dambo.js`.
+/// Embedded official pure-Web Plugin SDK served at `GET /sdk/dambo.js` (appended after [`pekv_web::PEKV_WEB_JS`]).
 pub const DAMBO_SDK_JS: &str = include_str!("../assets/dambo.js");
+
+/// Combined browser SDK bundle (`pekv-web.js` + `dambo.js`) served at `GET /sdk/dambo.js`.
+pub fn dambo_sdk_bundle_js() -> &'static str {
+    static BUNDLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BUNDLE
+        .get_or_init(|| format!("{}\n{}", pekv_web::PEKV_WEB_JS, DAMBO_SDK_JS))
+        .as_str()
+}
 
 /// Embedded unified control panel & admin console HTML served at `GET /`.
 pub const ADMIN_CONSOLE_HTML: &str = include_str!("../assets/admin.html");
@@ -97,7 +104,7 @@ async fn serve_sdk_js() -> Response {
             header::CONTENT_TYPE,
             "application/javascript; charset=utf-8",
         )],
-        DAMBO_SDK_JS,
+        dambo_sdk_bundle_js(),
     )
         .into_response()
 }
@@ -246,18 +253,18 @@ fn missing_plugin_response(state: &AppState, plugin: &str) -> Option<Response> {
 }
 
 async fn serve_root(
-    plugin_api::OptionalPeerIp(peer_ip): plugin_api::OptionalPeerIp,
+    api::OptionalPeerIp(peer_ip): api::OptionalPeerIp,
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
 ) -> Response {
-    let set_cookie = match plugin_api::authorize_and_maybe_mint_manage_cookie(
+    let set_cookie = match api::authorize_and_maybe_mint_manage_cookie(
         &headers,
         peer_ip,
         &state.config.server,
         &state.admin_sessions,
     ) {
         Ok(cookie) => cookie,
-        Err(err) => return plugin_api::ApiError(err).into_response(),
+        Err(err) => return api::ApiError(err).into_response(),
     };
     let mut res = (
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
@@ -306,21 +313,21 @@ async fn serve_plugin_view(
 
 async fn serve_plugin_manage(
     AxumPath(plugin): AxumPath<String>,
-    plugin_api::OptionalPeerIp(peer_ip): plugin_api::OptionalPeerIp,
+    api::OptionalPeerIp(peer_ip): api::OptionalPeerIp,
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
 ) -> Response {
     if let Some(err_res) = missing_plugin_response(&state, &plugin) {
         return err_res;
     }
-    let set_cookie = match plugin_api::authorize_and_maybe_mint_manage_cookie(
+    let set_cookie = match api::authorize_and_maybe_mint_manage_cookie(
         &headers,
         peer_ip,
         &state.config.server,
         &state.admin_sessions,
     ) {
         Ok(cookie) => cookie,
-        Err(err) => return plugin_api::ApiError(err).into_response(),
+        Err(err) => return api::ApiError(err).into_response(),
     };
     let manage_path = state.html_dir.join(&plugin).join("manage.html");
     let mut res = if tokio::fs::metadata(&manage_path)
@@ -479,7 +486,7 @@ async fn handle_ws_b(mut socket: WebSocket, state: Arc<AppState>) {
 /// Build the unified Axum router serving `/`, `/admin` (301 -> `/`), `/sdk/dambo.js`, `/ws`, `/ws/event`, `/api/v1/*`,
 /// `/{plugin}` (301), `/{plugin}/`, `/{plugin}/m`, `/{plugin}/m/` (301), and `/{plugin}/{*path}`.
 pub fn build_router(state: Arc<AppState>) -> Router {
-    let api = plugin_api::api_router(state.clone());
+    let api = api::api_router(state.clone());
     Router::new()
         .route("/", get(serve_root))
         .route("/admin", get(redirect_admin_to_root))
@@ -487,7 +494,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/sdk/dambo.js", get(serve_sdk_js))
         .route("/ws", get(ws_channel_a))
         .route("/ws/event", get(ws_channel_b))
-        .nest("/api/v1", api)
+        .nest_service("/api/v1", api)
         .route("/{plugin}", get(redirect_plugin_root))
         .route("/{plugin}/", get(serve_plugin_view))
         .route("/{plugin}/m", get(serve_plugin_manage))
@@ -684,7 +691,7 @@ mod tests {
     use crate::model::{EventBatchData, EventItem, RawBiliEvent, RoomInfoSnapshot};
     use futures_util::StreamExt;
     use std::fs;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::AtomicU64;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
@@ -753,11 +760,12 @@ mod tests {
         cfg.server.security_mode = crate::config::SecurityMode::Strict;
         cfg.server.html_dir = temp_dir.to_string_lossy().to_string();
         let plugins = Arc::new(PluginRegistry::new(temp_dir.clone()));
-        let plugin_store = Arc::new(
-            PluginStore::open_with_mode(temp_dir.join("plugins.redb"), cfg.server.security_mode)
-                .unwrap(),
-        );
-        let plugin_hub = Arc::new(PluginEventHub::new());
+        let plugin_store = crate::db::open_plugin_store_at(
+            &temp_dir.join("plugins.redb"),
+            cfg.server.security_mode,
+        )
+        .unwrap();
+        let plugin_hub = Arc::new(WebEventHub::new());
         let admin_sessions = Arc::new(AdminSessionStore::new());
 
         let hub = Arc::new(StateHub::new(&FeedConfig::default()));

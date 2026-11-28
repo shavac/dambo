@@ -3,14 +3,20 @@ use super::handlers::*;
 use crate::config::{Config, FeedConfig, SecurityMode, ServerConfig};
 use crate::hub::StateHub;
 use crate::plugin::PluginRegistry;
-use crate::plugin_hub::PluginEventHub;
-use crate::plugin_store::{AclLevel, AclStatus, PluginStore, StoreKind};
-use crate::plugin_types::WriteEntryInput;
+use crate::plugin_hub::{PluginTenantResolver, publish_plugins_changed, spawn_registry_watcher};
 use crate::server::{AppState, build_router};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
+use pekv_web::{
+    AclLevel, AclStatus, EntryWithAcl, NamespaceRef, StoreKind, WebConfig, WebEventHub,
+    WriteEntryInput,
+    security::{
+        AUTH_MAX_FAILURES, check_remote_manage_allowed, require_manage_session,
+        validate_host_header,
+    },
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -50,17 +56,22 @@ impl TestServer {
         setup(&html_dir, &mut cfg);
 
         let plugins = Arc::new(PluginRegistry::new(html_dir.clone()));
-        let plugin_store = Arc::new(
-            PluginStore::open_with_mode(temp_dir.join("plugins.redb"), cfg.server.security_mode)
-                .unwrap(),
-        );
-        let plugin_hub = Arc::new(PluginEventHub::new());
+        let plugin_store = crate::db::open_plugin_store_at(
+            &temp_dir.join("plugins.redb"),
+            cfg.server.security_mode,
+        )
+        .unwrap();
+        let plugin_hub = Arc::new(WebEventHub::new());
         let admin_sessions = Arc::new(AdminSessionStore::new());
         let hub = Arc::new(StateHub::new(&FeedConfig::default()));
         let (event_tx, _) = broadcast::channel(32);
         let cancel = CancellationToken::new();
 
-        plugin_hub.spawn_registry_watcher(plugins.clone(), cancel.child_token());
+        spawn_registry_watcher(
+            Arc::clone(&plugin_hub),
+            plugins.clone(),
+            cancel.child_token(),
+        );
 
         let state = Arc::new(AppState {
             config: Arc::new(cfg),
@@ -873,13 +884,14 @@ async fn test_security_host_origin_and_remote_admin_token() {
         ..Default::default()
     };
 
+    let remote_sec = dambo_security_config(&remote_cfg);
     let mut lan_headers = HeaderMap::new();
     lan_headers.insert(header::HOST, HeaderValue::from_static("192.168.1.55:3838"));
-    assert!(validate_host_header(&lan_headers, &remote_cfg).is_ok());
+    assert!(validate_host_header(&lan_headers, &remote_sec).is_ok());
     lan_headers.insert(header::HOST, HeaderValue::from_static("dambo.local:3838"));
-    assert!(validate_host_header(&lan_headers, &remote_cfg).is_ok());
+    assert!(validate_host_header(&lan_headers, &remote_sec).is_ok());
     lan_headers.insert(header::HOST, HeaderValue::from_static("evil.com:3838"));
-    assert!(validate_host_header(&lan_headers, &remote_cfg).is_err());
+    assert!(validate_host_header(&lan_headers, &remote_sec).is_err());
 
     // Remote peer blocked in Strict mode when allow_remote_manage=false & admin_token=None
     let locked_cfg = ServerConfig {
@@ -889,7 +901,7 @@ async fn test_security_host_origin_and_remote_admin_token() {
     };
     let remote_ip: IpAddr = "192.168.1.99".parse().unwrap();
     assert_eq!(
-        check_remote_manage_allowed(&locked_cfg, Some(remote_ip))
+        check_remote_manage_allowed(&dambo_security_config(&locked_cfg), Some(remote_ip))
             .unwrap_err()
             .code,
         "FORBIDDEN_ORIGIN"
@@ -933,7 +945,7 @@ async fn test_security_host_origin_and_remote_admin_token() {
     )
     .await
     .unwrap_err();
-    assert_eq!(bad_auth.0.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(bad_auth.0.status, StatusCode::UNAUTHORIZED.as_u16());
 
     let ok_auth = auth_manage(
         OptionalPeerIp(Some(remote_ip)),
@@ -1373,9 +1385,9 @@ async fn test_auth_manage_rate_limit_mset_cap_and_topic_payload_cap() {
     )
     .await;
 
-    // mset exceeding MAX_MSET_ENTRIES (256) fails with 400 INVALID_ARGUMENT
+    // mset exceeding WebConfig::default().max_mset_entries (256) fails with 400 INVALID_ARGUMENT
     let mut big_map = serde_json::Map::new();
-    for i in 0..=MAX_MSET_ENTRIES {
+    for i in 0..=WebConfig::default().max_mset_entries {
         big_map.insert(format!("k{}", i), json!({ "value": i }));
     }
     let mset_res = srv
@@ -1392,7 +1404,7 @@ async fn test_auth_manage_rate_limit_mset_cap_and_topic_payload_cap() {
     assert_eq!(mset_res.status(), StatusCode::BAD_REQUEST);
 
     // Topic payload exceeding MAX_VALUE_BYTES fails with 413 QUOTA_EXCEEDED
-    let giant_str = "x".repeat(crate::plugin_types::MAX_VALUE_BYTES + 128);
+    let giant_str = "x".repeat(pekv_web::schema::MAX_VALUE_BYTES + 128);
     let topic_res = srv
         .client
         .post(format!("{}/api/v1/topics/huge", srv.base_url))
@@ -1421,7 +1433,7 @@ async fn test_auth_manage_rate_limit_mset_cap_and_topic_payload_cap() {
     // 5 failed attempts return 401
     for _ in 0..AUTH_MAX_FAILURES {
         let err = call_auth([192, 168, 1, 50], "wrong").await.unwrap_err();
-        assert_eq!(err.0.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(err.0.status, StatusCode::UNAUTHORIZED.as_u16());
     }
 
     // 6th attempt from same IP is throttled with 429 + Retry-After
@@ -1572,9 +1584,22 @@ async fn test_open_mode_cors_iframe_private_manage_and_acl_auto_grant() {
     .unwrap();
     assert_eq!(private_auth.status(), StatusCode::OK);
 
+    let resolver = PluginTenantResolver::new(Arc::clone(&srv.state.plugins));
+    let sec_cfg = dambo_security_config(&srv.state.config.server);
     let mut caller_hdr = HeaderMap::new();
     caller_hdr.insert("x-dambo-plugin", HeaderValue::from_static("owner"));
-    assert!(require_manage_session(&caller_hdr, Some(private_ip), &srv.state, "owner").is_ok());
+    assert!(
+        require_manage_session(
+            &caller_hdr,
+            Some(private_ip),
+            &sec_cfg,
+            &srv.state.admin_sessions,
+            ADMIN_COOKIE_NAME,
+            &resolver,
+            "owner",
+        )
+        .is_ok()
+    );
 
     // Public IP still enforces admin_token / remote-manage gate even in Open mode (no cookie auto-minted, manage action rejected)
     let public_ip = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10));
@@ -1586,7 +1611,18 @@ async fn test_open_mode_cors_iframe_private_manage_and_acl_auto_grant() {
     )
     .unwrap();
     assert!(public_cookie.is_none());
-    assert!(require_manage_session(&caller_hdr, Some(public_ip), &srv.state, "owner").is_err());
+    assert!(
+        require_manage_session(
+            &caller_hdr,
+            Some(public_ip),
+            &sec_cfg,
+            &srv.state.admin_sessions,
+            ADMIN_COOKIE_NAME,
+            &resolver,
+            "owner",
+        )
+        .is_err()
+    );
 
     // Open owner SSE in manage mode to observe acl.changed auto_granted notification
     let owner_sse = srv
@@ -1702,13 +1738,12 @@ async fn test_strict_mode_rejects_auto_granted_records() {
     let empty_defaults = Arc::new(BTreeMap::new());
 
     {
-        let open_store = PluginStore::open_with_mode(db_path.clone(), SecurityMode::Open).unwrap();
+        let open_store = crate::db::open_plugin_store_at(&db_path, SecurityMode::Open).unwrap();
+        let target = NamespaceRef::new(StoreKind::Persist, "owner@1", "state");
         open_store
             .put_entry_cached(
                 "owner@1",
-                "owner@1",
-                StoreKind::Persist,
-                "state",
+                target,
                 "k1",
                 WriteEntryInput {
                     value: json!("v1"),
@@ -1720,37 +1755,27 @@ async fn test_strict_mode_rejects_auto_granted_records() {
             .await
             .unwrap();
 
-        let (entry, auto_rec) = open_store
-            .get_entry_cached_with_acl(
-                "caller@1",
-                "owner@1",
-                StoreKind::Persist,
-                "state",
-                "k1",
-                &empty_defaults,
-            )
+        let EntryWithAcl {
+            entry,
+            auto_granted: auto_rec,
+            ..
+        } = open_store
+            .get_entry_cached_with_acl("caller@1", target, "k1", &empty_defaults)
             .await
             .unwrap();
         assert_eq!(entry.value, json!("v1"));
         assert_eq!(auto_rec.unwrap().status, AclStatus::AutoGranted);
     }
 
-    let strict_store = PluginStore::open_with_mode(db_path.clone(), SecurityMode::Strict).unwrap();
+    let strict_store = crate::db::open_plugin_store_at(&db_path, SecurityMode::Strict).unwrap();
+    let target = NamespaceRef::new(StoreKind::Persist, "owner@1", "state");
     let chk = strict_store
         .check_effective_acl("caller@1", "owner@1", "persist:state")
-        .await
         .unwrap();
     assert_eq!(chk.effective_level, "none");
 
     let denied = strict_store
-        .get_entry_cached(
-            "caller@1",
-            "owner@1",
-            StoreKind::Persist,
-            "state",
-            "k1",
-            &empty_defaults,
-        )
+        .get_entry_cached("caller@1", target, "k1", &empty_defaults)
         .await
         .unwrap_err();
     assert_eq!(denied.code, "ACL_DENIED");
@@ -1762,14 +1787,7 @@ async fn test_strict_mode_rejects_auto_granted_records() {
         .unwrap();
     assert_eq!(promoted.status, AclStatus::Granted);
     let ok = strict_store
-        .get_entry_cached(
-            "caller@1",
-            "owner@1",
-            StoreKind::Persist,
-            "state",
-            "k1",
-            &empty_defaults,
-        )
+        .get_entry_cached("caller@1", target, "k1", &empty_defaults)
         .await
         .unwrap();
     assert_eq!(ok.value, json!("v1"));
@@ -2306,7 +2324,7 @@ async fn test_system_status_global_acl_admin_guard_and_admin_sse() {
     assert_ne!(danmaku_res.status(), StatusCode::UNAUTHORIZED);
 
     // 9. Admin SSE receives plugins.changed
-    srv.state.plugin_hub.publish_plugins_changed();
+    publish_plugins_changed(&srv.state.plugin_hub);
     let (ev_name, _) = admin_sse.next_event().await.unwrap();
     assert_eq!(ev_name, "plugins.changed");
 
@@ -2360,9 +2378,8 @@ async fn test_system_controls_require_admin_and_update_runtime_state() {
     .unwrap();
 
     let plugins = Arc::new(PluginRegistry::new(html_dir.clone()));
-    let plugin_store =
-        Arc::new(PluginStore::from_database_with_mode(db, cfg.server.security_mode).unwrap());
-    let plugin_hub = Arc::new(PluginEventHub::new());
+    let plugin_store = crate::db::open_plugin_store_from_db(db, cfg.server.security_mode).unwrap();
+    let plugin_hub = Arc::new(WebEventHub::new());
     let admin_sessions = Arc::new(AdminSessionStore::new());
     let hub = Arc::new(StateHub::new(&FeedConfig::default()));
     let (event_tx, _) = broadcast::channel(32);

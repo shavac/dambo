@@ -1,3 +1,4 @@
+pub mod api;
 pub mod auth;
 pub mod collector;
 pub mod config;
@@ -7,14 +8,12 @@ pub mod hub;
 pub mod model;
 pub mod net;
 pub mod plugin;
-pub mod plugin_api;
 pub mod plugin_hub;
-pub mod plugin_store;
-pub mod plugin_types;
 pub mod recorder;
 pub mod server;
 pub mod state;
 
+use crate::api::AdminSessionStore;
 use crate::auth::{AuthManager, DANMAKU_MAX_CHARS, SendDanmakuError};
 use crate::collector::{CollectorContext, CollectorManager, parse_room_input};
 use crate::config::{Config, ConfigManager};
@@ -24,13 +23,11 @@ use crate::model::{
     AuthState, ChannelBMessage, InitialUiState, RoomOptionsPayload, RoomStateSnapshot,
 };
 use crate::plugin::{PluginInfo, PluginRegistry};
-use crate::plugin_api::AdminSessionStore;
-use crate::plugin_hub::PluginEventHub;
-use crate::plugin_store::PluginStore;
 use crate::recorder::Recorder;
 use crate::server::AppState;
 use crate::state::{AppPersistedState, RoomHistoryEntry, StateStore};
 use anyhow::{Context, Result, anyhow};
+use pekv_web::{WebEventHub, WebStateStore};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -82,9 +79,9 @@ pub struct DamboRuntime {
     pub db_path: PathBuf,
     pub config: Arc<Config>,
     pub state_store: Arc<StateStore>,
-    pub plugin_store: Arc<PluginStore>,
+    pub plugin_store: Arc<WebStateStore>,
     pub plugins: Arc<PluginRegistry>,
-    pub plugin_hub: Arc<PluginEventHub>,
+    pub plugin_hub: Arc<WebEventHub>,
     pub admin_sessions: Arc<AdminSessionStore>,
     pub auth: Arc<AuthManager>,
     pub collector: Arc<CollectorManager>,
@@ -134,12 +131,16 @@ impl DamboRuntime {
             state_store.current_room_id().is_some_and(|id| id > 0) || cfg.bilibili.room_id > 0,
         ));
         let effective_record_raw = state_store.record_raw().unwrap_or(cfg.record.record_raw);
-        let plugin_store = Arc::new(PluginStore::from_database_with_mode(
-            db.clone(),
-            cfg.server.security_mode,
-        )?);
+        let plugin_store = db::open_plugin_store_from_db(db.clone(), cfg.server.security_mode)?;
+        if let Ok(scope) = pekv::NameScope::parse("sys:persist:app_state")
+            && let Ok(val) = serde_json::to_value(state_store.snapshot())
+        {
+            let _ = plugin_store
+                .engine()
+                .put(&pekv::CallerId::system(), scope, val);
+        }
         let plugins = Arc::new(PluginRegistry::new(html_dir.clone()));
-        let plugin_hub = Arc::new(PluginEventHub::new());
+        let plugin_hub = Arc::new(WebEventHub::new());
         let admin_sessions = Arc::new(AdminSessionStore::new());
 
         let cancel = CancellationToken::new();
@@ -182,6 +183,11 @@ impl DamboRuntime {
             service_tasks: Mutex::new(Vec::new()),
             cancel,
         })
+    }
+
+    /// Expose the underlying [`pekv::PekvEngine`] state, ACL, lease, and watch kernel.
+    pub fn pekv(&self) -> &Arc<pekv::PekvEngine> {
+        self.plugin_store.engine()
     }
 
     /// Returns whether local loopback access (`localhost` / `127.0.0.1` / `[::1]`) is bound for HTTP/WS services.
@@ -284,6 +290,7 @@ impl DamboRuntime {
         let hub = self.hub.clone();
         let event_engine = self.event_engine.clone();
         let state_store = self.state_store.clone();
+        let pekv_engine = self.plugin_store.engine().clone();
         let tap_cancel = self.cancel.child_token();
 
         tokio::spawn(async move {
@@ -316,6 +323,11 @@ impl DamboRuntime {
                                     log::warn!("Failed to persist room_info into StateStore: {}", e);
                                 }
                                 hub.set_room_info(snap, connected);
+                                if let Ok(scope) = pekv::NameScope::parse("sys:room:status")
+                                    && let Ok(val) = serde_json::to_value(hub.room_state())
+                                {
+                                    let _ = pekv_engine.put(&pekv::CallerId::system(), scope, val);
+                                }
                                 event_engine.emit_room_info(standard_ev);
                                 continue;
                             }
@@ -376,8 +388,11 @@ impl DamboRuntime {
         if let Err(e) = self.plugins.start_watching(self.cancel.child_token()) {
             log::warn!("Plugin directory watcher disabled: {}", e);
         }
-        self.plugin_hub
-            .spawn_registry_watcher(self.plugins.clone(), self.cancel.child_token());
+        crate::plugin_hub::spawn_registry_watcher(
+            Arc::clone(&self.plugin_hub),
+            self.plugins.clone(),
+            self.cancel.child_token(),
+        );
 
         let app_state = Arc::new(AppState {
             config: self.config.clone(),
@@ -403,10 +418,16 @@ impl DamboRuntime {
             }
         });
 
+        let lease_handle = self
+            .plugin_store
+            .engine()
+            .spawn_lease_reaper(Duration::from_millis(250), self.cancel.child_token());
+
         if let Ok(mut tasks) = self.service_tasks.lock() {
             tasks.push(dispatch_handle);
             tasks.push(engine_handle);
             tasks.push(server_handle);
+            tasks.push(lease_handle);
         }
 
         // 4. Auto-connect: CLI override > persisted current_room_id > static config.bilibili.room_id
@@ -636,10 +657,6 @@ impl DamboRuntime {
         self.event_engine.subscribe()
     }
 
-    pub fn config_snapshot(&self) -> Config {
-        (*self.config).clone()
-    }
-
     pub fn shutdown(&self) {
         self.cancel.cancel();
         self.collector.shutdown();
@@ -668,8 +685,7 @@ mod tests {
     use super::*;
     use crate::model::RawBiliEvent;
     use std::fs;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
+    use std::sync::atomic::AtomicU64;
 
     static RT_TEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -1032,8 +1048,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_runtime_migrates_legacy_json_and_plugins_redb() {
-        use crate::plugin_store::StoreKind;
-        use crate::plugin_types::WriteEntryInput;
+        use pekv_web::{NamespaceRef, StoreKind, WriteEntryInput};
         use std::collections::BTreeMap;
 
         let id = RT_TEST_ID.fetch_add(1, Ordering::Relaxed);
@@ -1047,13 +1062,13 @@ mod tests {
         // Seed legacy var/plugins.redb with one persisted KV entry
         let legacy_plugin_db = temp_dir.join("var/plugins.redb");
         {
-            let store = PluginStore::open(legacy_plugin_db.clone()).unwrap();
+            let store =
+                db::open_plugin_store_at(&legacy_plugin_db, crate::config::SecurityMode::Strict)
+                    .unwrap();
             store
                 .put_entry(
                     "game24@1",
-                    "game24@1",
-                    StoreKind::Persist,
-                    "scores",
+                    NamespaceRef::new(StoreKind::Persist, "game24@1", "scores"),
                     "player1",
                     WriteEntryInput {
                         data_type: None,
@@ -1117,9 +1132,7 @@ mod tests {
             .plugin_store
             .get_entry(
                 "game24@1",
-                "game24@1",
-                StoreKind::Persist,
-                "scores",
+                NamespaceRef::new(StoreKind::Persist, "game24@1", "scores"),
                 "player1",
                 &BTreeMap::new(),
             )
@@ -1140,9 +1153,7 @@ mod tests {
             .plugin_store
             .get_entry(
                 "game24@1",
-                "game24@1",
-                StoreKind::Persist,
-                "scores",
+                NamespaceRef::new(StoreKind::Persist, "game24@1", "scores"),
                 "player1",
                 &BTreeMap::new(),
             )

@@ -29,8 +29,10 @@ html,
 body {
   margin: 0;
   padding: 0;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
+  max-width: 100vw;
+  max-height: 100vh;
   overflow: hidden;
   background: transparent !important;
   color: var(--text-main);
@@ -72,12 +74,15 @@ body {
    Background Modes (Solid / Glass / Transparent OBS Overlay)
    ========================================================================= */
 .hud-root {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
+  max-width: 100vw;
+  max-height: 100vh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 6px;
+  padding: 6px 8px;
   background: var(--shell-alpha-bg);
   overflow: hidden;
 }
@@ -120,12 +125,15 @@ body.bg-transparent .cmd-bar {
 .topbar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 68px;
-  padding: 6px 12px;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 60px;
+  padding: 5px 10px;
   border-radius: 10px;
   background: var(--panel-alpha-bg);
   border: 1px solid var(--border-subtle);
+  overflow: hidden;
 }
 
 .topbar-left {
@@ -133,12 +141,14 @@ body.bg-transparent .cmd-bar {
   flex-direction: column;
   gap: 4px;
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .brand-cluster {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: nowrap;
 }
 
 .brand-badge {
@@ -233,32 +243,6 @@ body.bg-transparent .cmd-bar {
   font-weight: 700;
 }
 
-.meta-pill {
-  font-size: 14px;
-  font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-sub);
-  white-space: nowrap;
-}
-
-.meta-pill.ok {
-  color: var(--color-up);
-  border-color: rgba(0, 230, 118, 0.35);
-}
-
-.meta-pill.warn {
-  color: var(--color-gold);
-  border-color: rgba(245, 158, 11, 0.35);
-}
-
-.meta-pill.error {
-  color: var(--color-down);
-  border-color: rgba(255, 59, 48, 0.4);
-}
-
 .topbar-marquee {
   flex: 1 1 auto;
   min-width: 0;
@@ -348,35 +332,37 @@ body.bg-transparent .cmd-bar {
   font-weight: 700;
 }
 
-.topbar-safe-corner {
-  width: 104px;
-  height: 44px;
-  flex-shrink: 0;
-}
-
 /* =========================================================================
    2. Arena Grid (62% Left / 38% Right)
    ========================================================================= */
 .arena-grid {
   display: grid;
   grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   overflow: hidden;
 }
 
 .left-arena {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   overflow: hidden;
 }
 
 .right-arena {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1.08fr) minmax(0, 0.92fr);
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   overflow: hidden;
 }
@@ -388,7 +374,9 @@ body.bg-transparent .cmd-bar {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
-  gap: 7px;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .watchlist-card {
@@ -396,8 +384,9 @@ body.bg-transparent .cmd-bar {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 3px;
-  padding: 7px 10px;
+  gap: 2px;
+  min-width: 0;
+  padding: 5px 8px;
   border-radius: 8px;
   background: var(--card-alpha-bg);
   border: 1px solid var(--border-subtle);
@@ -421,6 +410,35 @@ body.bg-transparent .cmd-bar {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+.wl-sym-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wl-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.wl-dot.is-held {
+  background: var(--color-up);
+  box-shadow: 0 0 6px var(--color-up);
+}
+
+.wl-dot.is-quote {
+  background: var(--color-gold);
+  box-shadow: 0 0 6px var(--color-gold);
+}
+
+.wl-dot.is-both {
+  background: var(--color-cyan);
+  box-shadow: 0 0 6px var(--color-cyan);
 }
 
 .wl-sym {
@@ -449,8 +467,8 @@ body.bg-transparent .cmd-bar {
 }
 
 .wl-spark {
-  width: 78px;
-  height: 24px;
+  width: clamp(44px, 4.5vw, 76px);
+  height: 22px;
   flex-shrink: 0;
 }
 
@@ -479,11 +497,13 @@ body.bg-transparent .cmd-bar {
 .chart-panel {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   border-radius: 10px;
   background: var(--panel-alpha-bg);
   border: 1px solid var(--border-subtle);
-  padding: 10px 12px 8px;
+  padding: 8px 12px 6px;
   overflow: hidden;
 }
 
@@ -511,7 +531,7 @@ body.bg-transparent .cmd-bar {
 }
 
 .focus-symbol {
-  font-size: 32px;
+  font-size: clamp(24px, 2vw, 32px);
   font-weight: 900;
   letter-spacing: 0.03em;
   line-height: 1;
@@ -555,7 +575,7 @@ body.bg-transparent .cmd-bar {
 }
 
 .focus-price {
-  font-size: 40px;
+  font-size: clamp(28px, 2.5vw, 40px);
   font-weight: 900;
   line-height: 1;
   letter-spacing: -0.02em;
@@ -563,18 +583,22 @@ body.bg-transparent .cmd-bar {
 }
 
 .focus-change {
-  font-size: 20px;
+  font-size: clamp(15px, 1.2vw, 20px);
   font-weight: 800;
 }
 
 .chart-stage {
   position: relative;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  min-width: 0;
   min-height: 0;
-  margin-top: 6px;
+  margin-top: 4px;
+  overflow: hidden;
 }
 
 .focus-chart-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
@@ -662,9 +686,11 @@ body.bg-transparent .cmd-bar {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: min(560px, 90%);
+  width: min(520px, 92%);
+  max-height: 92%;
+  overflow: hidden;
   z-index: 10;
-  padding: 16px 20px 14px;
+  padding: 12px 16px;
   border-radius: 12px;
   background: rgba(11, 17, 30, 0.94);
   border: 1.5px solid var(--color-cyan);
@@ -877,11 +903,14 @@ body.bg-transparent .cmd-bar {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
-  padding: 8px 14px;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 12px;
   border-radius: 10px;
   background: var(--panel-alpha-bg);
   border: 1px solid var(--border-subtle);
+  overflow: hidden;
 }
 
 .battle-side {
@@ -955,11 +984,13 @@ body.bg-transparent .cmd-bar {
   position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   border-radius: 10px;
   background: var(--panel-alpha-bg);
   border: 1px solid var(--border-subtle);
-  padding: 9px 12px;
+  padding: 7px 10px;
   overflow: hidden;
 }
 
@@ -1040,11 +1071,13 @@ body.bg-transparent .cmd-bar {
 /* Personal Position Floating Card Overlay */
 .pos-card-overlay {
   position: absolute;
-  top: 44px;
+  top: 40px;
   left: 10px;
   right: 10px;
+  max-height: calc(100% - 48px);
+  overflow: hidden;
   z-index: 10;
-  padding: 12px 14px 10px;
+  padding: 10px 12px 9px;
   border-radius: 10px;
   background: rgba(12, 19, 34, 0.96);
   border: 1.5px solid var(--color-gold);
@@ -1172,8 +1205,8 @@ body.bg-transparent .cmd-bar {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 7px;
+  padding: 4px 8px;
   border-radius: 8px;
   background: var(--card-alpha-bg);
   border: 1px solid var(--border-subtle);
@@ -1199,8 +1232,8 @@ body.bg-transparent .cmd-bar {
 }
 
 .lb-avatar {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   object-fit: cover;
   border: 1px solid var(--border-strong);
@@ -1253,14 +1286,14 @@ body.bg-transparent .cmd-bar {
 }
 
 .lb-equity {
-  font-size: 22px;
+  font-size: clamp(18px, 1.3vw, 22px);
   font-weight: 900;
   line-height: 1.05;
   color: var(--text-main);
 }
 
 .lb-row.rank-1 .lb-equity {
-  font-size: 28px;
+  font-size: clamp(28px, 1.7vw, 30px);
   color: var(--color-gold);
 }
 
@@ -1313,7 +1346,12 @@ body.bg-transparent .cmd-bar {
   border-left-color: var(--color-cyan);
 }
 
-.ts-row.type-pos {
+.ts-row.type-open {
+  border-left-color: var(--color-cyan);
+}
+
+.ts-row.type-pos,
+.ts-row.type-bal {
   border-left-color: var(--color-gold);
 }
 
@@ -1360,7 +1398,13 @@ body.bg-transparent .cmd-bar {
   color: var(--color-cyan);
 }
 
-.ts-tag.is-pos {
+.ts-tag.is-open {
+  background: rgba(56, 189, 248, 0.18);
+  color: var(--color-cyan);
+}
+
+.ts-tag.is-pos,
+.ts-tag.is-bal {
   background: rgba(245, 158, 11, 0.18);
   color: var(--color-gold);
 }
@@ -1413,11 +1457,14 @@ body.bg-transparent .cmd-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 7px 14px;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 10px;
   border-radius: 10px;
   background: var(--panel-alpha-bg);
   border: 1px solid var(--border-subtle);
+  overflow: hidden;
 }
 
 .medal-gate-notice {
@@ -1443,7 +1490,7 @@ body.bg-transparent .cmd-bar {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 7px 10px;
+  gap: 5px 8px;
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -1464,4 +1511,81 @@ body.bg-transparent .cmd-bar {
 
 .cmd-verb {
   font-weight: 800;
+}
+
+/* =========================================================================
+   Compact Viewport Tuning (1280x720 - 1440x900) keeping all fonts >= 14px
+   ========================================================================= */
+@media (max-width: 1440px), (max-height: 820px) {
+  .hud-root {
+    gap: 5px;
+    padding: 5px 6px;
+  }
+
+  .topbar {
+    min-height: 54px;
+    padding: 4px 8px;
+    gap: 8px;
+  }
+
+  .marquee-row {
+    height: 24px;
+  }
+
+  .arena-grid {
+    gap: 6px;
+  }
+
+  .left-arena,
+  .right-arena {
+    gap: 5px;
+  }
+
+  .watchlist-grid {
+    gap: 5px;
+  }
+
+  .watchlist-card {
+    padding: 4px 7px;
+  }
+
+  .chart-panel {
+    padding: 6px 10px;
+  }
+
+  .focus-header {
+    padding-bottom: 4px;
+  }
+
+  .battle-panel {
+    padding: 5px 10px;
+    gap: 8px;
+  }
+
+  .leaderboard-panel,
+  .timesales-panel {
+    padding: 6px 9px;
+  }
+
+  .panel-head {
+    padding-bottom: 4px;
+    margin-bottom: 4px;
+  }
+
+  .leaderboard-list,
+  .time-sales-list {
+    gap: 4px;
+  }
+
+  .ts-row {
+    padding: 3px 7px;
+  }
+
+  .cmd-bar {
+    padding: 4px 8px;
+  }
+
+  .cmd-chip {
+    padding: 2px 8px;
+  }
 }

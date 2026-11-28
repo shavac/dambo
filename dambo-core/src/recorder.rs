@@ -799,7 +799,7 @@ impl RecorderInner {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::AtomicU64;
 
     static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 

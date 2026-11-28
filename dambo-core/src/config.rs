@@ -126,31 +126,7 @@ impl Default for EventConfig {
     }
 }
 
-/// Security mode governing CORS, Host/Origin validation, management auth, and Read/Subscribe ACL auto-granting.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum SecurityMode {
-    #[default]
-    Open,
-    Strict,
-}
-
-impl SecurityMode {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Strict => "strict",
-        }
-    }
-
-    pub fn is_open(self) -> bool {
-        matches!(self, Self::Open)
-    }
-
-    pub fn is_strict(self) -> bool {
-        matches!(self, Self::Strict)
-    }
-}
+pub use pekv::acl::SecurityMode;
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct ServerConfig {

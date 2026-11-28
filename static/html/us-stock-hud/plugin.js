@@ -13,9 +13,6 @@
     const sessionPillEl = document.getElementById('market-session-pill');
     const sessionTextEl = document.getElementById('market-session-text');
     const etClockEl = document.getElementById('et-clock');
-    const dataModePillEl = document.getElementById('data-mode-pill');
-    const wsLinkPillEl = document.getElementById('ws-link-pill');
-    const topbarSafeCornerEl = document.getElementById('topbar-safe-corner');
     const marqueeMajorTrackEl = document.getElementById('marquee-major-track');
     const marqueeHotTrackEl = document.getElementById('marquee-hot-track');
 
@@ -74,6 +71,7 @@
     // 2. Runtime State
     // -------------------------------------------------------------------------
     const MAX_FEED_ITEMS = 40;
+    const MAX_RECENT_QUOTES = 24;
     let cfg = Object.assign({}, Engine.DEFAULT_CONFIG);
     let currentRoomId = 0;
 
@@ -82,6 +80,7 @@
     const guardOverrideMap = new Map();
     const cooldownMap = new Map();
     const busySet = new Set();
+    let recentQuotedTickers = [];
     let timeSales = [];
     let holdingRotateTick = 0;
     let activeBanner = null;
@@ -101,7 +100,6 @@
     let renderRafPending = false;
     let runtimeSyncTimer = null;
     let quotesSyncTimer = null;
-    let wsStateLabel = 'connecting';
 
     const market = MarketLib.createMarketEngine({
         onQuoteUpdate: function (sym, quote) {
@@ -114,7 +112,6 @@
             scheduleRuntimeSync();
         },
         onStatusChange: function () {
-            renderDataModeBadge();
             scheduleRuntimeSync();
         },
     });
@@ -135,9 +132,6 @@
         if (qpOpacity !== null && Number.isFinite(Number(qpOpacity))) {
             merged.bg_opacity = Engine.clampNum(qpOpacity, 0, 1, merged.bg_opacity);
         }
-        if (Dambo.utils.getQueryParam('reserve_overlay_corner') !== null) {
-            merged.reserve_overlay_corner = Dambo.utils.getQueryBool('reserve_overlay_corner', true);
-        }
         return merged;
     }
 
@@ -154,7 +148,6 @@
         rootStyle.setProperty('--marquee-sec', String(Engine.clampNum(cfg.marquee_speed_sec, 12, 90, 38)) + 's');
 
         hudTitleEl.textContent = cfg.hud_title || Engine.DEFAULT_CONFIG.hud_title;
-        topbarSafeCornerEl.classList.toggle('hidden', cfg.reserve_overlay_corner === false);
         lbSortPillEl.textContent = cfg.leaderboard_sort === 'return_pct' ? '收益率' : '总资产';
 
         if (!cfg.require_fan_medal) {
@@ -180,13 +173,50 @@
         );
     }
 
-    function getWatchlist() {
+    function normalizeRecentQuotesList(rawList) {
+        if (!Array.isArray(rawList)) return [];
+        const out = [];
+        const seen = new Set();
+        for (let i = 0; i < rawList.length && out.length < MAX_RECENT_QUOTES; i++) {
+            const sym = Engine.normalizeTicker(rawList[i]);
+            if (sym && !seen.has(sym)) {
+                seen.add(sym);
+                out.push(sym);
+            }
+        }
+        return out;
+    }
+
+    function recordQuotedTicker(symbol) {
+        const sym = Engine.normalizeTicker(symbol);
+        if (!sym) return;
+        recentQuotedTickers = normalizeRecentQuotesList([sym].concat(recentQuotedTickers));
+        Dambo.storage.set('state', 'recent_quotes', recentQuotedTickers).catch(function () {});
+    }
+
+    function getFallbackWatchlist() {
         const list = Engine.parseTickerList(
             cfg.watchlist_tickers,
             Engine.DEFAULT_CONFIG.watchlist_tickers,
             8
         );
         return list.length > 0 ? list : ['NVDA', 'TSLA', 'AAPL', 'MSFT', 'SPY', 'QQQ', 'META', 'AMZN'];
+    }
+
+    function getDynamicWatchlistEntries() {
+        return Engine.computeDynamicWatchlist(
+            accountsMap,
+            market.quotesMap,
+            recentQuotedTickers,
+            getFallbackWatchlist(),
+            8
+        );
+    }
+
+    function getWatchlist() {
+        return getDynamicWatchlistEntries().map(function (entry) {
+            return entry.symbol;
+        });
     }
 
     function refreshWatchUniverse() {
@@ -262,37 +292,6 @@
         etClockEl.textContent = sess.etTimeStr + ' ' + sess.tzName;
     }
 
-    function renderDataModeBadge() {
-        const tel = market.getTelemetry();
-        if (tel.mode === 'demo') {
-            dataModePillEl.className = 'meta-pill warn';
-            dataModePillEl.textContent = '演练行情';
-        } else if (tel.apiState === 'invalid_key') {
-            dataModePillEl.className = 'meta-pill error';
-            dataModePillEl.textContent = 'Key 无效';
-        } else if (tel.apiState === 'rate_limited') {
-            dataModePillEl.className = 'meta-pill warn';
-            dataModePillEl.textContent = 'REST 限流冷却';
-        } else if (tel.wsState === 'open') {
-            dataModePillEl.className = 'meta-pill ok';
-            dataModePillEl.textContent = 'Finnhub WS+REST';
-        } else {
-            dataModePillEl.className = 'meta-pill ok';
-            dataModePillEl.textContent = 'Finnhub REST';
-        }
-
-        if (wsStateLabel === 'open') {
-            wsLinkPillEl.className = 'meta-pill ok';
-            wsLinkPillEl.textContent = '弹幕已连接';
-        } else if (wsStateLabel === 'reconnecting') {
-            wsLinkPillEl.className = 'meta-pill warn';
-            wsLinkPillEl.textContent = '弹幕重连中';
-        } else {
-            wsLinkPillEl.className = 'meta-pill';
-            wsLinkPillEl.textContent = '弹幕连接中';
-        }
-    }
-
     function buildMarqueeTrack(trackEl, poolMap, symbols) {
         trackEl.replaceChildren();
         poolMap.clear();
@@ -362,14 +361,15 @@
     }
 
     function renderWatchlistGrid() {
-        const list = getWatchlist();
+        const entries = getDynamicWatchlistEntries();
         const now = Date.now();
         const fState = focusScheduler.getState(now);
         const rotMs = Engine.clampNum(cfg.focus_auto_rotate_sec, 3, 120, 10) * 1000;
         const frag = document.createDocumentFragment();
 
-        for (let i = 0; i < 8; i++) {
-            const sym = list[i];
+        for (let i = 0; i < Math.min(8, entries.length); i++) {
+            const entry = entries[i];
+            const sym = entry && entry.symbol;
             if (!sym) break;
             const q = market.getQuote(sym);
             const hasPrice = q && Number(q.c) > 0;
@@ -386,13 +386,22 @@
 
             const top = document.createElement('div');
             top.className = 'wl-top';
+            const symWrap = document.createElement('span');
+            symWrap.className = 'wl-sym-wrap';
+            if (entry.source && entry.source !== 'fallback') {
+                const dot = document.createElement('span');
+                dot.className = 'wl-dot is-' + entry.source;
+                dot.title = entry.source === 'both' ? '持仓 + 查股' : (entry.source === 'held' ? '玩家持仓' : '弹幕查股');
+                symWrap.appendChild(dot);
+            }
             const symEl = document.createElement('span');
             symEl.className = 'wl-sym';
             symEl.textContent = sym;
+            symWrap.appendChild(symEl);
             const pctEl = document.createElement('span');
             pctEl.className = 'wl-pct tabular ' + dirClass;
             pctEl.textContent = hasPrice ? ((dp > 0 ? '+' : '') + dp.toFixed(2) + '%') : '--';
-            top.append(symEl, pctEl);
+            top.append(symWrap, pctEl);
 
             const bottom = document.createElement('div');
             bottom.className = 'wl-bottom';
@@ -456,8 +465,11 @@
             focusLockPillEl.textContent = gLabel + lock.ownerName + ' 锁定 ' + secLeft + 's' + qTail;
         } else {
             const rotSec = Engine.clampNum(cfg.focus_auto_rotate_sec, 3, 120, 10);
+            const hasDynamic = getDynamicWatchlistEntries().some(function (e) {
+                return e.source !== 'fallback';
+            });
             focusLockPillEl.className = 'focus-lock-pill';
-            focusLockPillEl.textContent = '自选自动轮换 ' + rotSec + 's';
+            focusLockPillEl.textContent = (hasDynamic ? '持仓/查股轮换 ' : '自选自动轮换 ') + rotSec + 's';
         }
 
         if (q && q.c > 0) {
@@ -586,16 +598,16 @@
             shortUsd = symStats.shortNotional;
             longPct = symStats.longPct;
             shortPct = symStats.shortPct;
-            if (battleLongLabelEl) battleLongLabelEl.textContent = sym + ' 看涨做多';
-            if (battleShortLabelEl) battleShortLabelEl.textContent = sym + ' 看跌做空';
+            if (battleLongLabelEl) battleLongLabelEl.textContent = sym + ' 做多';
+            if (battleShortLabelEl) battleShortLabelEl.textContent = sym + ' 做空';
         } else {
             const globalStats = Engine.computeGlobalBattleStats(accountsMap, market.quotesMap);
             longUsd = globalStats.totalLongUsd;
             shortUsd = globalStats.totalShortUsd;
             longPct = globalStats.longPct;
             shortPct = globalStats.shortPct;
-            if (battleLongLabelEl) battleLongLabelEl.textContent = '全服看涨做多';
-            if (battleShortLabelEl) battleShortLabelEl.textContent = '全服看跌做空';
+            if (battleLongLabelEl) battleLongLabelEl.textContent = '全服做多';
+            if (battleShortLabelEl) battleShortLabelEl.textContent = '全服做空';
         }
 
         battleLongValEl.textContent = Engine.formatUsd(longUsd, true) + ' (' + longPct.toFixed(1) + '%)';
@@ -715,7 +727,7 @@
         if (ranked.length === 0) {
             const empty = document.createElement('li');
             empty.className = 'empty-state';
-            empty.textContent = '佩戴粉丝牌发送“买入(buy) NVDA 10000”立即自动开户入榜';
+            empty.textContent = '佩戴粉丝牌发送“开户(open)”领取 ' + Engine.formatUsd(cfg.initial_balance) + ' 虚拟美元入榜';
             leaderboardListEl.replaceChildren(empty);
             return;
         }
@@ -780,6 +792,8 @@
 
     function tagMetaForFeed(ev) {
         if (ev.type === 'liq') return { text: '爆仓', cls: 'is-liq' };
+        if (ev.type === 'open') return { text: '开户', cls: 'is-open' };
+        if (ev.type === 'bal') return { text: '资产', cls: 'is-bal' };
         if (ev.type === 'buy') return { text: ev.isAllIn ? '梭哈' : '买入', cls: 'is-buy' };
         if (ev.type === 'sell') return { text: '卖出', cls: 'is-sell' };
         if (ev.type === 'short') return { text: '做空', cls: 'is-short' };
@@ -844,7 +858,6 @@
 
     function renderAll() {
         renderClockAndSession();
-        renderDataModeBadge();
         renderMarquees();
         renderWatchlistGrid();
         renderFocusChartAndOverlays();
@@ -1016,9 +1029,45 @@
             }
 
             // -------------------------------------------------------------
-            // Command 1: 持仓(pos)
+            // Command 0: 开户(open)
             // -------------------------------------------------------------
-            if (cmd.kind === 'pos') {
+            if (cmd.kind === 'open') {
+                if (needPersistAcct) {
+                    accountsMap.set(acctKey, acct);
+                    await Dambo.storage.set('accounts', acctKey, acct);
+                    pushFeedEvent({
+                        id: 'open_' + acctKey + '_' + Date.now(),
+                        type: 'open',
+                        ok: true,
+                        uid: acct.uid,
+                        name: acct.name,
+                        priority: priority,
+                        summary: '开户成功！获赠虚拟美元 ' + Engine.formatUsd(acct.initial_balance),
+                        snapshotText: '现金 ' + Engine.formatUsd(acct.cash),
+                        ts: Date.now(),
+                    });
+                } else {
+                    const metrics = Engine.computeAccountMetrics(acct, market.quotesMap, cfg);
+                    pushFeedEvent({
+                        id: 'open_exists_' + acctKey + '_' + Date.now(),
+                        type: 'open',
+                        ok: true,
+                        uid: acct.uid,
+                        name: acct.name,
+                        priority: priority,
+                        summary: '已有账户 · 总资产 ' + Engine.formatUsd(metrics.totalEquity) + ' (' + Engine.formatPct(metrics.pnlPct) + ')',
+                        snapshotText: '现金 ' + Engine.formatUsd(metrics.cash),
+                        ts: Date.now(),
+                    });
+                }
+                scheduleRender();
+                return;
+            }
+
+            // -------------------------------------------------------------
+            // Command 1: 持仓(pos) / 资产(bal)
+            // -------------------------------------------------------------
+            if (cmd.kind === 'pos' || cmd.kind === 'bal') {
                 if (needPersistAcct) {
                     accountsMap.set(acctKey, acct);
                     await Dambo.storage.set('accounts', acctKey, acct);
@@ -1038,21 +1087,28 @@
                     metrics: metrics,
                 }, Date.now(), cfg);
 
-                const topHold = metrics.holdings.length > 0
-                    ? metrics.holdings.slice(0, 2).map(function (h) {
-                        return (h.side === 'short' ? '空' : '多') + h.ticker + '×' + Engine.formatShares(h.shares);
-                    }).join(' ')
-                    : '空仓';
+                let snapshotText;
+                if (cmd.kind === 'bal') {
+                    const holdingsNetVal = metrics.longMarketVal + metrics.shortEquityVal;
+                    snapshotText = '现金 ' + Engine.formatUsd(metrics.cash) + ' · 持仓净值 ' + Engine.formatUsd(holdingsNetVal);
+                } else {
+                    const topHold = metrics.holdings.length > 0
+                        ? metrics.holdings.slice(0, 2).map(function (h) {
+                            return (h.side === 'short' ? '空' : '多') + h.ticker + '×' + Engine.formatShares(h.shares);
+                        }).join(' ')
+                        : '空仓';
+                    snapshotText = topHold + ' · 现金 ' + Engine.formatUsd(metrics.cash);
+                }
 
                 pushFeedEvent({
-                    id: 'pos_' + acctKey + '_' + Date.now(),
-                    type: 'pos',
+                    id: cmd.kind + '_' + acctKey + '_' + Date.now(),
+                    type: cmd.kind,
                     ok: true,
                     uid: acct.uid,
                     name: acct.name,
                     priority: priority,
                     summary: '第#' + rank + ' · 总资产 ' + Engine.formatUsd(metrics.totalEquity) + ' (' + Engine.formatPct(metrics.pnlPct) + ')',
-                    snapshotText: topHold + ' · 现金 ' + Engine.formatUsd(metrics.cash),
+                    snapshotText: snapshotText,
                     ts: Date.now(),
                 });
                 scheduleRender();
@@ -1077,6 +1133,8 @@
                     });
                     return;
                 }
+
+                recordQuotedTicker(cmd.ticker);
 
                 const focusRes = focusScheduler.requestFocus({
                     symbol: cmd.ticker,
@@ -1237,6 +1295,7 @@
             Dambo.storage.list('guard_overrides').catch(function () { return {}; }),
             Dambo.memory.list('quotes').catch(function () { return {}; }),
             Dambo.memory.get('runtime', 'recent_feed').catch(function () { return null; }),
+            Dambo.storage.get('state', 'recent_quotes').catch(function () { return null; }),
         ]);
 
         const accts = results[0] || {};
@@ -1264,6 +1323,13 @@
         market.hydrateQuotes(results[3] || {});
         if (Array.isArray(results[4])) {
             timeSales = results[4].slice(0, MAX_FEED_ITEMS);
+        }
+        recentQuotedTickers = normalizeRecentQuotesList(results[5]);
+
+        const watch = getWatchlist();
+        const fState = focusScheduler.getState(Date.now());
+        if (!fState.activeLock && watch.length > 0 && watch.indexOf(fState.currentFocus) === -1) {
+            focusScheduler.reset(watch[0]);
         }
 
         refreshWatchUniverse();
@@ -1305,6 +1371,8 @@
         if (ev.op === 'clear') {
             accountsMap.clear();
             posCardQueue.clear();
+            recentQuotedTickers = [];
+            Dambo.storage.set('state', 'recent_quotes', []).catch(function () {});
             refreshWatchUniverse();
             scheduleRender();
             scheduleRuntimeSync();
@@ -1333,6 +1401,26 @@
             scheduleRender();
             scheduleRuntimeSync();
         }).catch(function () {});
+    });
+
+    Dambo.storage.watch('state', function (ev) {
+        if (!ev) return;
+        let updated = false;
+        if (ev.op === 'clear') {
+            recentQuotedTickers = [];
+            updated = true;
+        } else if (ev.op === 'delete' && Array.isArray(ev.keys) && ev.keys.indexOf('recent_quotes') !== -1) {
+            recentQuotedTickers = [];
+            updated = true;
+        } else if (ev.values && Object.prototype.hasOwnProperty.call(ev.values, 'recent_quotes')) {
+            recentQuotedTickers = normalizeRecentQuotesList(ev.values.recent_quotes);
+            updated = true;
+        }
+        if (updated) {
+            refreshWatchUniverse();
+            scheduleRender();
+            scheduleRuntimeSync();
+        }
     });
 
     Dambo.storage.watch('guard_overrides', function (ev) {
@@ -1364,11 +1452,6 @@
         url: Dambo.utils.getQueryParam('ws') || undefined,
         replaySnapshot: false,
         showLike: false,
-    });
-
-    client.on('state', function (st) {
-        wsStateLabel = st || 'connecting';
-        renderDataModeBadge();
     });
 
     client.on('room_state', function (rs) {
@@ -1423,6 +1506,13 @@
             renderLeaderboard();
         }
     }, 500);
+
+    if (typeof ResizeObserver === 'function' && focusChartCanvasEl && focusChartCanvasEl.parentElement) {
+        const ro = new ResizeObserver(function () {
+            scheduleRender();
+        });
+        ro.observe(focusChartCanvasEl.parentElement);
+    }
 
     window.addEventListener('resize', function () {
         scheduleRender();

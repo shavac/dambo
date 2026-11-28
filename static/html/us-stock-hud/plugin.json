@@ -4,8 +4,8 @@
   "name": "美股实时弹幕实盘 HUD",
   "description": "16:9 金融终端风实时美股弹幕模拟交易游戏：粉丝牌硬性准入、大航海焦点抢占、Finnhub REST+WS 实时行情、多空双向开平仓与爆仓强平、2×4 自选矩阵与全服成本均价线、超级查股卡及全参数可配控制面板。",
   "obs": {
-    "width": 1920,
-    "height": 1080
+    "width": 1280,
+    "height": 720
   },
   "defaults": {
     "finnhub_api_key": {
@@ -90,8 +90,8 @@
       "meta": {
         "max_length": 200,
         "placeholder": "NVDA,TSLA,AAPL,MSFT,SPY,QQQ,META,AMZN",
-        "label": "2×4 自选报价矩阵标的 (最多 8 个)",
-        "description": "左侧顶部 2×4 自选矩阵展示与默认自动轮换关注标的"
+        "label": "默认补位自选股 (2×4 矩阵不足 8 支时补位)",
+        "description": "左侧 2×4 矩阵优先实时展示玩家持仓与 查股(quote) 标的，不足 8 支时由此列表按序补位（逗号分隔）"
       }
     },
     "require_fan_medal": {
@@ -205,7 +205,7 @@
         "max": 100000000,
         "step": 1000,
         "format": "integer",
-        "label": "初始模拟资金 (USD)"
+        "label": "开户初始虚拟美元 (USD)"
       }
     },
     "min_trade_usd": {
@@ -391,14 +391,6 @@
         "step": 2,
         "format": "integer",
         "label": "顶部双层跑马灯滚动周期 (秒)"
-      }
-    },
-    "reserve_overlay_corner": {
-      "type": "bool",
-      "value": true,
-      "meta": {
-        "label": "避开右上角桌面控制条安全区 (104×44px)",
-        "description": "在 Dambo 桌面悬浮窗中保持开启以防控制条遮挡顶部右侧"
       }
     }
   }

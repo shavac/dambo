@@ -25,7 +25,7 @@
 
       <div class="obs-bar">
         <div class="obs-url-box">
-          <span class="muted">OBS 浏览器源 (1920×1080)</span>
+          <span class="muted">OBS 浏览器源 (16:9，默认 1280×720 / 可拉至 1920×1080)</span>
           <code class="obs-code" id="obs-url-code">-</code>
         </div>
         <div class="row">
@@ -123,7 +123,7 @@
             <label class="span-2">顶部大盘与巨头跑马灯 (marquee_major_tickers)
               <input type="text" id="cfg-marquee-major" maxlength="200" />
             </label>
-            <label class="span-2">2×4 自选报价矩阵标的 (watchlist_tickers)
+            <label class="span-2">默认补位自选股 (持仓+查股不足8支时补位) (watchlist_tickers)
               <input type="text" id="cfg-watchlist" maxlength="200" />
             </label>
           </div>
@@ -170,7 +170,7 @@
         <fieldset class="cfg-group">
           <legend>三、模拟撮合引擎与做空风控</legend>
           <div class="field-grid">
-            <label>初始模拟资金 USD (initial_balance)
+            <label>开户初始虚拟美元 USD (initial_balance)
               <input type="number" id="cfg-init-bal" min="1000" max="100000000" step="1000" />
             </label>
             <label>最小下单金额 USD (min_trade_usd)
@@ -241,10 +241,6 @@
             <label>跑马灯滚动周期秒 (marquee_speed_sec)
               <input type="number" id="cfg-mq-speed" min="12" max="90" step="2" />
             </label>
-            <label class="checkbox-label">
-              <input type="checkbox" id="cfg-safe-corner" />
-              <span>避开右上角 104×44px 控制区 (reserve_overlay_corner)</span>
-            </label>
           </div>
         </fieldset>
       </div>
@@ -287,6 +283,8 @@
         </div>
         <div class="row" style="margin-top: 10px;">
           <button type="submit" class="primary">发送测试弹幕</button>
+          <button type="button" class="small" data-preset="open-acct">开户(open) 领10万</button>
+          <button type="button" class="small" data-preset="bal-query">资产(bal) 查询测试</button>
           <button type="button" class="small" data-preset="no-medal">无灯牌测试(应静默忽略)</button>
           <button type="button" class="small" data-preset="lv0-quote">普通灯牌 查股 AAPL</button>
           <button type="button" class="small" data-preset="lv2-preempt">提督抢占 查股 TSLA</button>

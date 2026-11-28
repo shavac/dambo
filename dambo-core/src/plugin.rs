@@ -22,6 +22,15 @@ pub const RESERVED_PLUGIN_NAMES: &[&str] = &["ws", "api", "sdk", "admin"];
 /// Maximum allowed byte length for `plugin_name` and `plugin_id`.
 pub const MAX_PLUGIN_IDENT_LEN: usize = 64;
 
+/// Unified HTTP/storage/ACL/schema error returned by Dambo's platform APIs.
+pub type PluginApiError = pekv_web::WebApiError;
+
+/// Construct a `404 PLUGIN_NOT_FOUND` error preserving Dambo's historical error code.
+#[must_use]
+pub fn plugin_not_found_error(message: impl Into<String>) -> PluginApiError {
+    PluginApiError::new(404u16, "PLUGIN_NOT_FOUND", message)
+}
+
 /// Metadata describing an auto-discovered web/OBS plugin under `static/html/<plugin_name>/`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PluginInfo {
@@ -54,7 +63,7 @@ pub struct PluginInfo {
     pub defaults: BTreeMap<String, serde_json::Value>,
     /// Pre-parsed and schema-validated `defaults` cached at scan time to avoid repeated parsing on hot paths.
     #[serde(skip)]
-    pub parsed_defaults: Arc<BTreeMap<String, crate::plugin_types::TypedEntry>>,
+    pub parsed_defaults: Arc<BTreeMap<String, pekv_web::TypedEntry>>,
 }
 
 impl PluginInfo {
@@ -309,10 +318,7 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
         let is_builtin = matches!(name, "default" | "list");
         let obs = manifest.obs.unwrap_or_default();
         let defaults = parse_defaults_map(manifest.defaults, name);
-        let parsed_defaults = Arc::new(crate::plugin_store::parse_defaults_map(
-            &defaults,
-            &namedomain,
-        ));
+        let parsed_defaults = Arc::new(pekv_web::parse_defaults_map(&defaults, &namedomain));
 
         plugins.push(PluginInfo {
             name: name.to_string(),
@@ -537,6 +543,9 @@ impl PluginRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pekv_web::{is_valid_key, parse_default_entry};
+    use serde_json::json;
+    use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
     static PLUGIN_TEST_ID: AtomicU64 = AtomicU64::new(1);
@@ -820,5 +829,270 @@ mod tests {
 
         cancel.cancel();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_builtin_plugin_manifests_and_defaults_are_valid() {
+        let html_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
+        let plugins = scan_plugins(&html_dir);
+        let names: BTreeSet<&str> = plugins.iter().map(|p| p.name.as_str()).collect();
+        for required in [
+            "default",
+            "list",
+            "sc-ticker",
+            "game24",
+            "scoreboard",
+            "us-stock-hud",
+        ] {
+            assert!(
+                names.contains(required),
+                "Expected built-in plugin '{}' in {:?}, got {:?}",
+                required,
+                html_dir,
+                names
+            );
+        }
+
+        for p in &plugins {
+            assert!(matches!(
+                p.name.as_str(),
+                "default" | "list" | "sc-ticker" | "game24" | "scoreboard" | "us-stock-hud"
+            ));
+            assert!(
+                !p.plugin_id.is_empty(),
+                "Plugin '{}' should declare plugin_id",
+                p.name
+            );
+            assert_ne!(
+                p.version, "0",
+                "Built-in plugin '{}' should declare non-zero version",
+                p.name
+            );
+            assert!(
+                p.title.is_some(),
+                "Built-in plugin '{}' should declare name/title",
+                p.name
+            );
+            assert!(
+                !p.defaults.is_empty(),
+                "Built-in plugin '{}' should expose v2 defaults",
+                p.name
+            );
+            for (k, raw_v) in &p.defaults {
+                let parsed = parse_default_entry(raw_v).unwrap_or_else(|e| {
+                    panic!(
+                        "Built-in plugin '{}' default '{}' failed validation: {}",
+                        p.name, k, e
+                    )
+                });
+                assert!(is_valid_key(k), "Invalid key '{}' in '{}'", k, p.name);
+                assert_ne!(parsed.value, serde_json::Value::Null);
+            }
+        }
+    }
+
+    #[test]
+    fn test_scoreboard_plugin_assets_and_security_contract() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/scoreboard");
+        for file in [
+            "plugin.json",
+            "plugin.html",
+            "plugin.css",
+            "plugin.js",
+            "manage.html",
+            "manage.css",
+            "manage.js",
+        ] {
+            assert!(
+                dir.join(file).is_file(),
+                "Missing scoreboard asset file '{}'",
+                file
+            );
+        }
+
+        let html_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
+        let plugins = scan_plugins(&html_dir);
+        let sb = plugins
+            .iter()
+            .find(|p| p.name == "scoreboard")
+            .expect("scoreboard plugin should be discovered by scan_plugins");
+        assert_eq!(sb.plugin_id, "scoreboard");
+        assert_eq!(sb.namedomain, "scoreboard@1");
+        assert!(sb.has_custom_manage);
+        assert!(sb.defaults.contains_key("theme"));
+        assert!(sb.defaults.contains_key("layout"));
+        assert!(sb.defaults.contains_key("sources"));
+        assert!(sb.defaults.contains_key("storage_mode"));
+
+        let plugin_html = fs::read_to_string(dir.join("plugin.html")).unwrap();
+        let plugin_js = fs::read_to_string(dir.join("plugin.js")).unwrap();
+        let manage_html = fs::read_to_string(dir.join("manage.html")).unwrap();
+        let manage_js = fs::read_to_string(dir.join("manage.js")).unwrap();
+
+        assert!(plugin_html.contains("no-referrer"));
+        assert!(plugin_html.contains("<base href=\"/scoreboard/\""));
+        assert!(plugin_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
+        assert!(plugin_html.contains("./plugin.js"));
+
+        assert!(!manage_html.contains("no-referrer"));
+        assert!(!manage_html.contains("<a "));
+        assert!(manage_html.contains("<base href=\"/scoreboard/\""));
+        assert!(manage_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
+        assert!(manage_html.contains("./manage.js"));
+
+        assert!(manage_js.contains("Dambo.plugin.unlockManage"));
+        assert!(manage_js.contains("Dambo.acl.set"));
+
+        for (name, content) in [
+            ("plugin.html", &plugin_html),
+            ("plugin.js", &plugin_js),
+            ("manage.html", &manage_html),
+            ("manage.js", &manage_js),
+        ] {
+            assert!(
+                !content.contains("innerHTML"),
+                "{} must never use innerHTML",
+                name
+            );
+            assert!(
+                !content.contains("fetch("),
+                "{} must use Dambo SDK rather than raw fetch()",
+                name
+            );
+            assert!(
+                !content.contains("localhost") && !content.contains("127.0.0.1"),
+                "{} must not hardcode hostnames",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn test_us_stock_hud_plugin_assets_and_security_contract() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/us-stock-hud");
+        for file in [
+            "plugin.json",
+            "plugin.html",
+            "plugin.css",
+            "plugin.js",
+            "engine.js",
+            "market.js",
+            "chart.js",
+            "manage.html",
+            "manage.css",
+            "manage.js",
+        ] {
+            assert!(
+                dir.join(file).is_file(),
+                "Missing us-stock-hud asset file '{}'",
+                file
+            );
+        }
+
+        let html_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
+        let plugins = scan_plugins(&html_dir);
+        let hud = plugins
+            .iter()
+            .find(|p| p.name == "us-stock-hud")
+            .expect("us-stock-hud plugin should be discovered by scan_plugins");
+        assert_eq!(hud.plugin_id, "us-stock-hud");
+        assert_eq!(hud.version, "1");
+        assert_eq!(hud.namedomain, "us-stock-hud@1");
+        assert!(hud.has_custom_manage);
+        assert_eq!(hud.obs_width, Some(1280));
+        assert_eq!(hud.obs_height, Some(720));
+        assert_eq!(
+            hud.parsed_defaults
+                .get("require_fan_medal")
+                .map(|e| &e.value),
+            Some(&json!(true))
+        );
+        assert_eq!(
+            hud.parsed_defaults.get("initial_balance").map(|e| &e.value),
+            Some(&json!(100000))
+        );
+        assert_eq!(
+            hud.parsed_defaults.get("short_leverage").map(|e| &e.value),
+            Some(&json!(2))
+        );
+        assert_eq!(
+            hud.parsed_defaults
+                .get("focus_lock_lv2_sec")
+                .map(|e| &e.value),
+            Some(&json!(20))
+        );
+        assert_eq!(
+            hud.parsed_defaults
+                .get("pos_card_duration_sec")
+                .map(|e| &e.value),
+            Some(&json!(6))
+        );
+
+        let plugin_html = fs::read_to_string(dir.join("plugin.html")).unwrap();
+        let plugin_js = fs::read_to_string(dir.join("plugin.js")).unwrap();
+        let engine_js = fs::read_to_string(dir.join("engine.js")).unwrap();
+        let market_js = fs::read_to_string(dir.join("market.js")).unwrap();
+        let chart_js = fs::read_to_string(dir.join("chart.js")).unwrap();
+        let manage_html = fs::read_to_string(dir.join("manage.html")).unwrap();
+        let manage_js = fs::read_to_string(dir.join("manage.js")).unwrap();
+
+        assert!(plugin_html.contains("no-referrer"));
+        assert!(plugin_html.contains("<base href=\"/us-stock-hud/\""));
+        assert!(plugin_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
+        assert!(plugin_html.contains("./plugin.js"));
+        for cmd in [
+            "开户(open)",
+            "买入(buy)",
+            "卖出(sell)",
+            "做空(short)",
+            "平空(cover)",
+            "查股(quote)",
+            "持仓(pos)",
+            "资产(bal)",
+        ] {
+            assert!(plugin_html.contains(cmd), "Missing command chip: {}", cmd);
+        }
+        assert!(!plugin_html.contains("data-mode-pill"));
+        assert!(!plugin_html.contains("ws-link-pill"));
+        assert!(!plugin_html.contains("topbar-safe-corner"));
+
+        assert!(!manage_html.contains("no-referrer"));
+        assert!(!manage_html.contains("<a "));
+        assert!(manage_html.contains("<base href=\"/us-stock-hud/\""));
+        assert!(manage_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
+        assert!(manage_html.contains("./manage.js"));
+
+        for (name, content) in [
+            ("plugin.html", &plugin_html),
+            ("plugin.js", &plugin_js),
+            ("engine.js", &engine_js),
+            ("market.js", &market_js),
+            ("chart.js", &chart_js),
+            ("manage.html", &manage_html),
+            ("manage.js", &manage_js),
+        ] {
+            assert!(
+                !content.contains("innerHTML"),
+                "{} must never use innerHTML",
+                name
+            );
+            assert!(
+                !content.contains("require("),
+                "{} must never use require()",
+                name
+            );
+            assert!(
+                !content.contains("fetch('/api/") && !content.contains("fetch(\"/api/"),
+                "{} must use Dambo SDK for platform APIs",
+                name
+            );
+            assert!(
+                !content.contains("localhost") && !content.contains("127.0.0.1"),
+                "{} must not hardcode hostnames",
+                name
+            );
+        }
     }
 }

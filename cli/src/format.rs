@@ -936,7 +936,9 @@ enum LanDisplayLine {
 fn build_lan_display_lines(payload: &LanUrlsPayload, selected_idx: usize) -> Vec<LanDisplayLine> {
     let mode_label = match payload.security_mode {
         SecurityMode::Open => "open (局域网便利模式)",
+        SecurityMode::Scoped => "scoped (前缀隔离模式)",
         SecurityMode::Strict => "strict (零信任模式)",
+        _ => payload.security_mode.as_str(),
     };
     let mut lines = vec![
         LanDisplayLine::Header(format!(

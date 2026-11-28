@@ -19,10 +19,10 @@ use crate::tray::{
     build_tray_menu_excluding, handle_tray_menu_event, refresh_tray_ui, toggle_main_window,
 };
 use dambo_core::DamboRuntime;
+use dambo_core::api::AclStatus;
 use dambo_core::auth::SendDanmakuError;
 use dambo_core::config::parse_log_level;
 use dambo_core::model::{AuthState, InitialUiState, RoomOptionsPayload, RoomStateSnapshot};
-use dambo_core::plugin_store::AclStatus;
 #[cfg(test)]
 use dambo_core::server::format_url_host;
 use dambo_core::state::{AppPersistedState, RoomHistoryEntry, normalize_locale};
@@ -146,7 +146,6 @@ async fn get_pending_acl_count(ctx: State<'_, AppContext>) -> Result<usize, Stri
         .runtime
         .plugin_store
         .list_all_acl()
-        .await
         .map_err(|e| e.to_string())?;
     Ok(records
         .into_iter()

@@ -48,7 +48,6 @@
         leaderboard_sort: 'equity',
         holding_rotate_sec: 3.5,
         marquee_speed_sec: 38,
-        reserve_overlay_corner: true,
     };
 
     const STOCK_DIRECTORY = {
@@ -551,8 +550,18 @@
             .trim();
         if (!cleaned || cleaned.length > 80) return null;
 
+        // 0. 开户(open)
+        if (/^(?:开户|注册|领钱|open)$/i.test(cleaned)) {
+            return { kind: 'open' };
+        }
+
+        // 0.5 资产(bal)
+        if (/^(?:资产|余额|现金|净值|bal|balance)$/i.test(cleaned)) {
+            return { kind: 'bal' };
+        }
+
         // 1. 持仓(pos)
-        if (/^(?:持仓|我的持仓|查询持仓|账户|查账|开户|pos|position|positions|balance|account|open)$/i.test(cleaned)) {
+        if (/^(?:持仓|我的持仓|查询持仓|账户|查账|pos|position|positions|account)$/i.test(cleaned)) {
             return { kind: 'pos' };
         }
 
@@ -1234,9 +1243,9 @@
         };
     }
 
-    function computeTopHotTickers(accountsMap, quotesMap, watchlist, limit) {
-        const cap = clampNum(limit, 1, 20, 12);
+    function aggregateHeldTickers(accountsMap, quotesMap) {
         const map = new Map();
+        if (!accountsMap || typeof accountsMap.forEach !== 'function') return [];
 
         accountsMap.forEach(function (acct) {
             const positions = acct && acct.positions;
@@ -1244,19 +1253,27 @@
             Object.keys(positions).forEach(function (sym) {
                 const p = positions[sym];
                 if (!p || Number(p.shares) <= 1e-6) return;
-                const mark = getMarkPrice(sym, quotesMap, p.avgCost || p.entryPrice || 0);
+                const norm = normalizeTicker(sym);
+                if (!norm) return;
+                const mark = getMarkPrice(norm, quotesMap, p.avgCost || p.entryPrice || 0);
                 const notional = Number(p.shares) * mark;
-                const cur = map.get(sym) || { symbol: sym, capital: 0, holders: 0, isHeld: true };
+                const cur = map.get(norm) || { symbol: norm, capital: 0, holders: 0, isHeld: true };
                 cur.capital += notional;
                 cur.holders += 1;
-                map.set(sym, cur);
+                map.set(norm, cur);
             });
         });
 
-        const ranked = Array.from(map.values()).sort(function (a, b) {
+        return Array.from(map.values()).sort(function (a, b) {
             if (b.capital !== a.capital) return b.capital - a.capital;
-            return b.holders - a.holders;
+            if (b.holders !== a.holders) return b.holders - a.holders;
+            return a.symbol.localeCompare(b.symbol);
         });
+    }
+
+    function computeTopHotTickers(accountsMap, quotesMap, watchlist, limit) {
+        const cap = clampNum(limit, 1, 20, 12);
+        const ranked = aggregateHeldTickers(accountsMap, quotesMap);
 
         const seen = new Set(ranked.map(function (r) { return r.symbol; }));
         const padPool = (Array.isArray(watchlist) ? watchlist : []).concat(POPULAR_FALLBACK_POOL);
@@ -1268,6 +1285,95 @@
             }
         }
         return ranked.slice(0, cap);
+    }
+
+    function computeDynamicWatchlist(accountsMap, quotesMap, recentQuotes, fallbackWatchlist, limit) {
+        const cap = clampNum(limit, 1, 20, 8);
+        const held = aggregateHeldTickers(accountsMap, quotesMap);
+        const heldBySymbol = new Map();
+        for (let i = 0; i < held.length; i++) {
+            heldBySymbol.set(held[i].symbol, held[i]);
+        }
+
+        const uniqueQuotes = [];
+        const recentSet = new Set();
+        if (Array.isArray(recentQuotes)) {
+            for (let i = 0; i < recentQuotes.length; i++) {
+                const sym = normalizeTicker(recentQuotes[i]);
+                if (sym && !recentSet.has(sym)) {
+                    recentSet.add(sym);
+                    uniqueQuotes.push(sym);
+                }
+            }
+        }
+
+        let heldTop = held.slice(0, cap);
+        const heldTopSet = new Set(heldTop.map(function (h) { return h.symbol; }));
+        const extraQuotes = uniqueQuotes.filter(function (sym) {
+            return !heldTopSet.has(sym);
+        });
+
+        let selectedQuotes;
+        if (heldTop.length + extraQuotes.length > cap) {
+            const keepQuotes = Math.min(
+                extraQuotes.length,
+                Math.max(cap - heldTop.length, Math.min(3, cap))
+            );
+            heldTop = heldTop.slice(0, Math.max(0, cap - keepQuotes));
+            const trimmedSet = new Set(heldTop.map(function (h) { return h.symbol; }));
+            const slotsLeft = Math.max(0, cap - heldTop.length);
+            selectedQuotes = uniqueQuotes.filter(function (sym) {
+                return !trimmedSet.has(sym);
+            }).slice(0, slotsLeft);
+        } else {
+            selectedQuotes = extraQuotes;
+        }
+
+        const result = [];
+        const usedSet = new Set();
+
+        for (let i = 0; i < heldTop.length && result.length < cap; i++) {
+            const h = heldTop[i];
+            if (usedSet.has(h.symbol)) continue;
+            usedSet.add(h.symbol);
+            result.push({
+                symbol: h.symbol,
+                source: recentSet.has(h.symbol) ? 'both' : 'held',
+                capital: h.capital,
+                holders: h.holders,
+            });
+        }
+
+        for (let i = 0; i < selectedQuotes.length && result.length < cap; i++) {
+            const sym = selectedQuotes[i];
+            if (usedSet.has(sym)) continue;
+            usedSet.add(sym);
+            const hInfo = heldBySymbol.get(sym);
+            result.push({
+                symbol: sym,
+                source: hInfo ? 'both' : 'quote',
+                capital: hInfo ? hInfo.capital : 0,
+                holders: hInfo ? hInfo.holders : 0,
+            });
+        }
+
+        if (result.length < cap) {
+            const padPool = (Array.isArray(fallbackWatchlist) ? fallbackWatchlist : []).concat(POPULAR_FALLBACK_POOL);
+            for (let i = 0; i < padPool.length && result.length < cap; i++) {
+                const sym = normalizeTicker(padPool[i]);
+                if (sym && !usedSet.has(sym)) {
+                    usedSet.add(sym);
+                    result.push({
+                        symbol: sym,
+                        source: 'fallback',
+                        capital: 0,
+                        holders: 0,
+                    });
+                }
+            }
+        }
+
+        return result.slice(0, cap);
     }
 
     function executeTrade(acct, cmd, markPrice, cfg, nowMs) {
@@ -1689,6 +1795,7 @@
         computeRoomSymbolStats: computeRoomSymbolStats,
         computeGlobalBattleStats: computeGlobalBattleStats,
         computeTopHotTickers: computeTopHotTickers,
+        computeDynamicWatchlist: computeDynamicWatchlist,
         executeTrade: executeTrade,
         checkLiquidationsForSymbol: checkLiquidationsForSymbol,
     };

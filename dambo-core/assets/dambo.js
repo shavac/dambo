@@ -1747,582 +1747,161 @@
     let metaCache = null;
     let metaInflight = null;
 
-    function apiFetch(method, path, body, opts) {
-        if (typeof fetch !== 'function') {
-            return Promise.reject(new DamboError('Fetch API unavailable in this environment', {
-                code: 'UNSUPPORTED_ENVIRONMENT',
-                status: 0,
-            }));
-        }
-        const ctx = parsePluginContext();
-        const headers = {};
-        if (!(opts && opts.skipPluginHeader) && ctx.pluginName) {
-            headers['X-Dambo-Plugin'] = ctx.pluginName;
-        }
-        const init = {
-            method: method,
-            credentials: 'same-origin',
-            headers: headers,
-        };
-        if (body !== undefined) {
-            headers['Content-Type'] = 'application/json';
-            init.body = JSON.stringify(body);
-        }
+    const globalScope =
+        typeof globalThis !== 'undefined'
+            ? globalThis
+            : typeof window !== 'undefined'
+              ? window
+              : null;
 
-        return fetch(path, init).then(function (res) {
-            return res.text().then(function (rawText) {
-                let parsed = null;
-                if (rawText) {
-                    try {
-                        parsed = JSON.parse(rawText);
-                    } catch (_) {
-                        parsed = null;
-                    }
-                }
-                if (!res.ok) {
-                    const errObj = (parsed && parsed.error) || {};
-                    throw new DamboError(
-                        errObj.message || ('HTTP ' + res.status + ' calling ' + path),
-                        {
-                            code: errObj.code || 'HTTP_ERROR',
-                            status: res.status,
-                            details: errObj.details,
-                        }
-                    );
-                }
-                return parsed;
-            });
+    const pekvWebLib =
+        (globalScope && globalScope.PekvWeb) ||
+        (typeof module === 'object' && typeof require === 'function' ? require('pekv-web') : null);
+
+    const platform = pekvWebLib
+        ? pekvWebLib.createPlatformClient({
+              baseUrl: '/api/v1',
+              caller: function () {
+                  return parsePluginContext().pluginName;
+              },
+              callerHeader: 'X-Dambo-Plugin',
+              sseCallerParam: 'plugin',
+              sseMode: function () {
+                  return parsePluginContext().mode;
+              },
+              baseReconnectDelayMs: 1000,
+              maxReconnectDelayMs: 15000,
+              withCredentials: false,
+              errorFactory: function (status, code, message, details) {
+                  return new DamboError(message || ('HTTP ' + status), {
+                      code: code || 'HTTP_ERROR',
+                      status: status,
+                      details: details,
+                  });
+              },
+          })
+        : null;
+
+    if (platform) {
+        platform.onEvent('data.changed', function (data) {
+            const selfDom = platform.resolveOwnerDomain('@self');
+            if (
+                data &&
+                selfDom &&
+                data.owner === selfDom &&
+                data.store === 'persist' &&
+                data.namespace === 'config'
+            ) {
+                metaCache = null;
+            }
         });
     }
 
-    const sseManager = (function () {
-        let nextListenerId = 1;
-        const watchListeners = [];
-        const topicListeners = [];
-        const aclListeners = [];
-        const ownerMap = new Map();
-
-        let selfNamedomain = null;
-        let es = null;
-        let clientId = null;
-        let connectTimer = null;
-        let syncTimer = null;
-        let openSignature = '';
-        let connectedSignature = '';
-
-        function totalListeners() {
-            return watchListeners.length + topicListeners.length + aclListeners.length;
-        }
-
-        function clearTimers() {
-            if (connectTimer !== null) {
-                clearTimeout(connectTimer);
-                connectTimer = null;
-            }
-            if (syncTimer !== null) {
-                clearTimeout(syncTimer);
-                syncTimer = null;
-            }
-        }
-
-        function closeEventSource() {
-            clearTimers();
-            if (es !== null) {
-                try {
-                    es.close();
-                } catch (_) {}
-                es = null;
-            }
-            clientId = null;
-            selfNamedomain = null;
-            openSignature = '';
-            connectedSignature = '';
-            ownerMap.clear();
-        }
-
-        function buildDesiredSubscriptions() {
-            const watches = [];
-            const watchSeen = Object.create(null);
-            for (let i = 0; i < watchListeners.length; i++) {
-                const w = watchListeners[i];
-                const key = w.store + '\0' + w.owner + '\0' + w.namespace + '\0' + (w.prefix || '');
-                if (!watchSeen[key]) {
-                    watchSeen[key] = true;
-                    const item = {
-                        store: w.store,
-                        owner: w.owner,
-                        namespace: w.namespace,
-                    };
-                    if (w.prefix) {
-                        item.prefix = w.prefix;
-                    }
-                    watches.push(item);
-                }
-            }
-
-            const topics = [];
-            const topicSeen = Object.create(null);
-            for (let j = 0; j < topicListeners.length; j++) {
-                const t = topicListeners[j];
-                const key = t.owner + '\0' + t.topic;
-                if (!topicSeen[key]) {
-                    topicSeen[key] = true;
-                    topics.push({
-                        owner: t.owner,
-                        topic: t.topic,
-                    });
-                }
-            }
-
-            return { watches: watches, topics: topics };
-        }
-
-        function signatureOf(subs) {
-            return JSON.stringify(subs);
-        }
-
-        function buildEventsUrl(subs) {
-            const ctx = parsePluginContext();
-            const params = [
-                'plugin=' + encodeURIComponent(ctx.pluginName),
-                'mode=' + encodeURIComponent(ctx.mode),
-            ];
-            if (subs.watches.length > 0) {
-                params.push('watches=' + encodeURIComponent(JSON.stringify(subs.watches)));
-            }
-            if (subs.topics.length > 0) {
-                params.push('topics=' + encodeURIComponent(JSON.stringify(subs.topics)));
-            }
-            return '/api/v1/events?' + params.join('&');
-        }
-
-        function updateOwnerMapFromAccepted(accepted) {
-            if (!accepted) return;
-            if (Array.isArray(accepted.watches)) {
-                for (let i = 0; i < accepted.watches.length; i++) {
-                    const w = accepted.watches[i];
-                    if (w && w.requested_owner && w.owner) {
-                        ownerMap.set(w.requested_owner, w.owner);
-                        ownerMap.set(w.owner, w.owner);
-                    }
-                }
-            }
-            if (Array.isArray(accepted.topics)) {
-                for (let j = 0; j < accepted.topics.length; j++) {
-                    const t = accepted.topics[j];
-                    if (t && t.requested_owner && t.owner) {
-                        ownerMap.set(t.requested_owner, t.owner);
-                        ownerMap.set(t.owner, t.owner);
-                    }
-                }
-            }
-        }
-
-        function ownerMatches(requestedOwner, eventOwner) {
-            if (requestedOwner === '@self') {
-                return Boolean(selfNamedomain && eventOwner === selfNamedomain);
-            }
-            if (requestedOwner === eventOwner) {
-                return true;
-            }
-            const mapped = ownerMap.get(requestedOwner);
-            return Boolean(mapped && mapped === eventOwner);
-        }
-
-        function flushSync() {
-            syncTimer = null;
-            if (!es || !clientId || totalListeners() === 0) return;
-            const subs = buildDesiredSubscriptions();
-            const sig = signatureOf(subs);
-            if (sig === connectedSignature) return;
-            const targetClient = clientId;
-            apiFetch('PUT', '/api/v1/events/' + encodeURIComponent(targetClient) + '/subscriptions', subs)
-                .then(function (res) {
-                    if (clientId !== targetClient) return;
-                    connectedSignature = sig;
-                    if (res && res.accepted) {
-                        updateOwnerMapFromAccepted(res.accepted);
-                    }
+    function requirePlatform() {
+        if (!platform) {
+            return Promise.reject(
+                new DamboError('PekvWeb SDK unavailable in this environment', {
+                    code: 'UNSUPPORTED_ENVIRONMENT',
+                    status: 0,
                 })
-                .catch(function (err) {
-                    console.warn('[dambo-sdk] failed to sync SSE subscriptions:', err);
-                });
+            );
         }
+        return null;
+    }
 
-        function scheduleSync() {
-            if (syncTimer !== null) return;
-            syncTimer = setTimeout(flushSync, 10);
-        }
-
-        function openConnectionNow() {
-            connectTimer = null;
-            if (totalListeners() === 0 || es !== null) return;
-            if (typeof EventSource !== 'function') {
-                console.error('[dambo-sdk] EventSource is not supported in this browser');
-                return;
-            }
-            const subs = buildDesiredSubscriptions();
-            openSignature = signatureOf(subs);
-            connectedSignature = '';
-            const url = buildEventsUrl(subs);
-            const source = new EventSource(url);
-            es = source;
-
-            source.addEventListener('connected', function (ev) {
-                if (es !== source) return;
-                try {
-                    const data = JSON.parse(ev.data);
-                    clientId = data.client_id || null;
-                    selfNamedomain = data.namedomain || null;
-                    if (selfNamedomain) {
-                        ownerMap.set('@self', selfNamedomain);
-                        if (data.plugin_name) ownerMap.set(data.plugin_name, selfNamedomain);
-                    }
-                    updateOwnerMapFromAccepted(data.accepted);
-                    connectedSignature = openSignature;
-                    const desiredNow = signatureOf(buildDesiredSubscriptions());
-                    if (desiredNow !== connectedSignature) {
-                        scheduleSync();
-                    }
-                } catch (err) {
-                    console.error('[dambo-sdk] invalid connected payload:', err);
-                }
-            });
-
-            source.addEventListener('data.changed', function (ev) {
-                if (es !== source) return;
-                let data;
-                try {
-                    data = JSON.parse(ev.data);
-                } catch (err) {
-                    console.error('[dambo-sdk] invalid data.changed payload:', err);
-                    return;
-                }
-                if (
-                    selfNamedomain &&
-                    data.owner === selfNamedomain &&
-                    data.store === 'persist' &&
-                    data.namespace === 'config'
-                ) {
-                    metaCache = null;
-                }
-                const listeners = watchListeners.slice();
-                for (let i = 0; i < listeners.length; i++) {
-                    const sub = listeners[i];
-                    if (
-                        sub.store !== data.store ||
-                        sub.namespace !== data.namespace ||
-                        !ownerMatches(sub.owner, data.owner)
-                    ) {
-                        continue;
-                    }
-                    let scoped = data;
-                    if (sub.prefix && data.op !== 'clear') {
-                        const rawKeys = Array.isArray(data.keys) ? data.keys : [];
-                        const matchedKeys = [];
-                        for (let kIdx = 0; kIdx < rawKeys.length; kIdx++) {
-                            if (rawKeys[kIdx].indexOf(sub.prefix) === 0) {
-                                matchedKeys.push(rawKeys[kIdx]);
-                            }
-                        }
-                        if (matchedKeys.length === 0) {
-                            continue;
-                        }
-                        if (matchedKeys.length !== rawKeys.length) {
-                            let matchedValues;
-                            if (data.values && typeof data.values === 'object') {
-                                matchedValues = {};
-                                for (let mIdx = 0; mIdx < matchedKeys.length; mIdx++) {
-                                    const mk = matchedKeys[mIdx];
-                                    if (Object.prototype.hasOwnProperty.call(data.values, mk)) {
-                                        matchedValues[mk] = data.values[mk];
-                                    }
-                                }
-                            }
-                            scoped = {
-                                store: data.store,
-                                owner: data.owner,
-                                namespace: data.namespace,
-                                op: data.op,
-                                keys: matchedKeys,
-                                by: data.by,
-                                ts: data.ts,
-                            };
-                            if (matchedValues !== undefined) {
-                                scoped.values = matchedValues;
-                            }
-                        }
-                    }
-                    try {
-                        sub.cb(scoped);
-                    } catch (cbErr) {
-                        console.error('[dambo-sdk] watch listener error:', cbErr);
-                    }
-                }
-            });
-
-            source.addEventListener('topic.message', function (ev) {
-                if (es !== source) return;
-                let msg;
-                try {
-                    msg = JSON.parse(ev.data);
-                } catch (err) {
-                    console.error('[dambo-sdk] invalid topic.message payload:', err);
-                    return;
-                }
-                const listeners = topicListeners.slice();
-                for (let i = 0; i < listeners.length; i++) {
-                    const sub = listeners[i];
-                    if (sub.topic === msg.topic && ownerMatches(sub.owner, msg.owner)) {
-                        try {
-                            sub.cb(msg);
-                        } catch (cbErr) {
-                            console.error('[dambo-sdk] topic listener error:', cbErr);
-                        }
-                    }
-                }
-            });
-
-            source.addEventListener('acl.changed', function (ev) {
-                if (es !== source) return;
-                let payload;
-                try {
-                    payload = JSON.parse(ev.data);
-                } catch (err) {
-                    console.error('[dambo-sdk] invalid acl.changed payload:', err);
-                    return;
-                }
-                const listeners = aclListeners.slice();
-                for (let i = 0; i < listeners.length; i++) {
-                    try {
-                        listeners[i].cb(payload);
-                    } catch (cbErr) {
-                        console.error('[dambo-sdk] acl listener error:', cbErr);
-                    }
-                }
-            });
-
-            source.onerror = function () {
-                if (es !== source) return;
-                const desiredNow = signatureOf(buildDesiredSubscriptions());
-                if (source.readyState === 2 /* CLOSED */ || desiredNow !== openSignature) {
-                    try {
-                        source.close();
-                    } catch (_) {}
-                    es = null;
-                    clientId = null;
-                    if (totalListeners() > 0) {
-                        scheduleConnect(source.readyState === 2 ? 1000 : 200);
-                    }
-                }
-            };
-        }
-
-        function scheduleConnect(delayMs) {
-            if (connectTimer !== null || es !== null || totalListeners() === 0) return;
-            connectTimer = setTimeout(openConnectionNow, typeof delayMs === 'number' ? delayMs : 10);
-        }
-
-        function ensureConnectedAfterAdd(needsServerSync) {
-            if (es === null) {
-                scheduleConnect(10);
-            } else if (clientId !== null && needsServerSync) {
-                scheduleSync();
-            }
-        }
-
-        function cleanupOrSyncAfterRemove(needsServerSync) {
-            if (totalListeners() === 0) {
-                closeEventSource();
-            } else if (es !== null && clientId !== null && needsServerSync) {
-                scheduleSync();
-            }
-        }
-
-        function registerListener(list, entry, needsServerSync) {
-            list.push(entry);
-            ensureConnectedAfterAdd(needsServerSync);
-            let removed = false;
-            return function off() {
-                if (removed) return;
-                removed = true;
-                for (let i = 0; i < list.length; i++) {
-                    if (list[i].id === entry.id) {
-                        list.splice(i, 1);
-                        break;
-                    }
-                }
-                cleanupOrSyncAfterRemove(needsServerSync);
-            };
-        }
-
-        return {
-            addWatch: function (store, owner, namespace, prefix, cb) {
-                if (typeof cb !== 'function') {
-                    throw new TypeError('Dambo watch callback must be a function');
-                }
-                return registerListener(
-                    watchListeners,
-                    {
-                        id: nextListenerId++,
-                        store: store,
-                        owner: owner,
-                        namespace: namespace,
-                        prefix: prefix || '',
-                        cb: cb,
-                    },
-                    true
-                );
-            },
-            addTopic: function (owner, topic, cb) {
-                if (typeof cb !== 'function') {
-                    throw new TypeError('Dambo topic subscribe callback must be a function');
-                }
-                return registerListener(
-                    topicListeners,
-                    {
-                        id: nextListenerId++,
-                        owner: owner,
-                        topic: topic,
-                        cb: cb,
-                    },
-                    true
-                );
-            },
-            addAcl: function (cb) {
-                if (typeof cb !== 'function') {
-                    throw new TypeError('Dambo acl.onChange callback must be a function');
-                }
-                return registerListener(
-                    aclListeners,
-                    {
-                        id: nextListenerId++,
-                        cb: cb,
-                    },
-                    false
-                );
-            },
-        };
-    })();
+    function apiFetch(method, path, body, opts) {
+        const missing = requirePlatform();
+        if (missing) return missing;
+        const rel = String(path).replace(/^\/api\/v1/, '');
+        const extra = opts && opts.skipPluginHeader ? { __skipCaller: true } : undefined;
+        return platform.request(method, rel, body, extra);
+    }
 
     function createStoreHandle(storeName, ownerTarget) {
         const target = String(ownerTarget || '@self');
-        const base =
-            '/api/v1/data/' + encodeURIComponent(storeName) + '/' + encodeURIComponent(target);
+        const storeKey = storeName === 'memory' ? 'memory' : 'persist';
+
+        function getProxy() {
+            if (!platform) return null;
+            return target === '@self' ? platform[storeKey] : platform.store(target)[storeKey];
+        }
 
         return {
             namespaces: function () {
-                return apiFetch('GET', base + '/namespaces').then(function (d) {
-                    return d && Array.isArray(d.namespaces) ? d.namespaces : [];
-                });
+                const p = getProxy();
+                return p ? p.namespaces() : requirePlatform();
             },
             get: function (ns, key) {
-                const url =
-                    base + '/ns/' + encodeURIComponent(ns) + '/keys/' + encodeURIComponent(key);
-                return apiFetch('GET', url).then(
-                    function (d) {
-                        return d ? d.value : undefined;
-                    },
-                    function (err) {
-                        if (err instanceof DamboError && err.code === 'KEY_NOT_FOUND') {
-                            return undefined;
-                        }
-                        throw err;
-                    }
-                );
-            },
-            getEntry: function (ns, key) {
-                const url =
-                    base + '/ns/' + encodeURIComponent(ns) + '/keys/' + encodeURIComponent(key);
-                return apiFetch('GET', url).catch(function (err) {
-                    if (err instanceof DamboError && err.code === 'KEY_NOT_FOUND') {
-                        return null;
-                    }
-                    throw err;
+                const p = getProxy();
+                if (!p) return requirePlatform();
+                return p.getEntry(ns, key).then(function (entry) {
+                    return entry ? entry.value : undefined;
                 });
             },
+            getEntry: function (ns, key) {
+                const p = getProxy();
+                return p ? p.getEntry(ns, key) : requirePlatform();
+            },
             set: function (ns, key, value, schema) {
-                const body = { value: value };
-                if (schema && typeof schema === 'object') {
-                    if (schema.type !== undefined) body.type = schema.type;
-                    if (schema.meta !== undefined) body.meta = schema.meta;
-                }
-                const url =
-                    base + '/ns/' + encodeURIComponent(ns) + '/keys/' + encodeURIComponent(key);
-                return apiFetch('PUT', url, body).then(function (res) {
-                    if (storeName === 'persist' && ns === 'config' && target === '@self') {
+                const p = getProxy();
+                if (!p) return requirePlatform();
+                return p.set(ns, key, value, schema).then(function (res) {
+                    if (storeKey === 'persist' && ns === 'config' && target === '@self') {
                         metaCache = null;
                     }
                     return res;
                 });
             },
             delete: function (ns, key) {
-                const url =
-                    base + '/ns/' + encodeURIComponent(ns) + '/keys/' + encodeURIComponent(key);
-                return apiFetch('DELETE', url).then(function (d) {
-                    if (storeName === 'persist' && ns === 'config' && target === '@self') {
+                const p = getProxy();
+                if (!p) return requirePlatform();
+                return p.delete(ns, key).then(function (deleted) {
+                    if (storeKey === 'persist' && ns === 'config' && target === '@self') {
                         metaCache = null;
                     }
-                    return Boolean(d && d.deleted);
+                    return deleted;
                 });
             },
             list: function (ns, opts) {
-                const o = opts || {};
-                const params = [];
-                if (typeof o.prefix === 'string' && o.prefix.length > 0) {
-                    params.push('prefix=' + encodeURIComponent(o.prefix));
-                }
-                if (Array.isArray(o.keys) && o.keys.length > 0) {
-                    params.push('keys=' + encodeURIComponent(o.keys.join(',')));
-                }
-                if (typeof o.limit === 'number' && o.limit >= 0) {
-                    params.push('limit=' + encodeURIComponent(String(Math.floor(o.limit))));
-                }
-                const qs = params.length > 0 ? '?' + params.join('&') : '';
-                const url = base + '/ns/' + encodeURIComponent(ns) + qs;
-                return apiFetch('GET', url).then(function (d) {
-                    const entries = d && d.entries && typeof d.entries === 'object' ? d.entries : {};
-                    if (o.withSchema) {
-                        return entries;
-                    }
-                    const unwrapped = {};
-                    const ks = Object.keys(entries);
-                    for (let i = 0; i < ks.length; i++) {
-                        unwrapped[ks[i]] = entries[ks[i]].value;
-                    }
-                    return unwrapped;
-                });
+                const p = getProxy();
+                return p ? p.list(ns, opts) : requirePlatform();
             },
             mset: function (ns, map) {
-                const rawMap = map && typeof map === 'object' ? map : {};
-                const entries = {};
-                const ks = Object.keys(rawMap);
-                for (let i = 0; i < ks.length; i++) {
-                    entries[ks[i]] = { value: rawMap[ks[i]] };
-                }
-                const url = base + '/ns/' + encodeURIComponent(ns) + '/mset';
-                return apiFetch('POST', url, { entries: entries }).then(function (d) {
-                    if (storeName === 'persist' && ns === 'config' && target === '@self') {
+                const p = getProxy();
+                if (!p) return requirePlatform();
+                return p.mset(ns, map).then(function (committed) {
+                    if (storeKey === 'persist' && ns === 'config' && target === '@self') {
                         metaCache = null;
                     }
-                    return d && d.entries ? d.entries : {};
+                    return committed;
                 });
             },
             clearNamespace: function (ns) {
-                const url = base + '/ns/' + encodeURIComponent(ns);
-                return apiFetch('DELETE', url).then(function (d) {
-                    if (storeName === 'persist' && ns === 'config' && target === '@self') {
+                const p = getProxy();
+                if (!p) return requirePlatform();
+                return p.clear(ns).then(function (deleted) {
+                    if (storeKey === 'persist' && ns === 'config' && target === '@self') {
                         metaCache = null;
                     }
-                    return d && typeof d.deleted === 'number' ? d.deleted : 0;
+                    return deleted;
                 });
             },
             watch: function (ns, cb, opts) {
+                if (typeof cb !== 'function') {
+                    throw new TypeError('Dambo watch callback must be a function');
+                }
+                const p = getProxy();
+                if (!p) {
+                    throw new DamboError('PekvWeb SDK unavailable in this environment', {
+                        code: 'UNSUPPORTED_ENVIRONMENT',
+                        status: 0,
+                    });
+                }
                 const prefix =
                     opts && typeof opts.prefix === 'string' && opts.prefix.length > 0
                         ? opts.prefix
                         : undefined;
-                return sseManager.addWatch(storeName, target, ns, prefix, cb);
+                return p.watch(ns, cb, prefix ? { prefix: prefix } : undefined);
             },
         };
     }
@@ -2440,35 +2019,28 @@
 
     const topicsApi = {
         publish: function (name, payload, opts) {
-            const o = opts || {};
-            const body = { payload: payload };
-            if (o.public !== undefined) body.public = Boolean(o.public);
-            if (o.description !== undefined) body.description = o.description;
-            return apiFetch('POST', '/api/v1/topics/' + encodeURIComponent(String(name)), body).then(
-                function (res) {
-                    metaCache = null;
-                    return res;
-                }
-            );
+            const missing = requirePlatform();
+            if (missing) return missing;
+            return platform.publishTopic(String(name), payload, opts).then(function (res) {
+                metaCache = null;
+                return res;
+            });
         },
         configure: function (name, opts) {
-            const o = opts || {};
-            const body = { public: Boolean(o.public) };
-            if (o.description !== undefined) body.description = o.description;
-            return apiFetch('PUT', '/api/v1/topics/' + encodeURIComponent(String(name)), body).then(
-                function (res) {
-                    metaCache = null;
-                    return res;
-                }
-            );
+            const missing = requirePlatform();
+            if (missing) return missing;
+            return platform.configureTopic(String(name), opts).then(function (res) {
+                metaCache = null;
+                return res;
+            });
         },
         remove: function (name) {
-            return apiFetch('DELETE', '/api/v1/topics/' + encodeURIComponent(String(name))).then(
-                function (d) {
-                    metaCache = null;
-                    return Boolean(d && d.deleted);
-                }
-            );
+            const missing = requirePlatform();
+            if (missing) return missing;
+            return platform.deleteTopic(String(name)).then(function (deleted) {
+                metaCache = null;
+                return deleted;
+            });
         },
         list: function (target) {
             const p =
@@ -2478,52 +2050,55 @@
             });
         },
         subscribe: function (target, name, cb) {
-            return sseManager.addTopic(String(target), String(name), cb);
+            if (typeof cb !== 'function') {
+                throw new TypeError('Dambo topic subscribe callback must be a function');
+            }
+            if (!platform) {
+                throw new DamboError('PekvWeb SDK unavailable in this environment', {
+                    code: 'UNSUPPORTED_ENVIRONMENT',
+                    status: 0,
+                });
+            }
+            return platform.subscribeTopic(String(target), String(name), cb);
         },
     };
 
     const aclApi = {
         check: function (target, resource) {
-            const qs =
-                '?target=' +
-                encodeURIComponent(String(target)) +
-                '&resource=' +
-                encodeURIComponent(String(resource));
-            return apiFetch('GET', '/api/v1/acl' + qs);
+            const missing = requirePlatform();
+            return missing || platform.checkAcl(String(target), String(resource));
         },
         request: function (target, opts) {
+            const missing = requirePlatform();
+            if (missing) return missing;
             const o = opts || {};
-            const body = {
-                target: String(target),
-                resource: o.resource,
-                level: o.level,
-            };
-            if (o.reason !== undefined) body.reason = o.reason;
-            return apiFetch('POST', '/api/v1/acl/requests', body);
+            return platform.requestAcl(String(target), o.resource, o.level, o.reason);
         },
         list: function () {
-            return apiFetch('GET', '/api/v1/acl');
+            const missing = requirePlatform();
+            return missing || platform.listAcl();
         },
         set: function (requester, opts) {
+            const missing = requirePlatform();
+            if (missing) return missing;
             const o = opts || {};
-            const body = {
-                resource: o.resource,
-                level: o.level,
-            };
-            if (o.note !== undefined) body.note = o.note;
-            return apiFetch('PUT', '/api/v1/acl/grants/' + encodeURIComponent(String(requester)), body);
+            return platform.grantAcl(String(requester), o.resource, o.level, o.note);
         },
         remove: function (requester, resource) {
-            const qs = '?resource=' + encodeURIComponent(String(resource));
-            return apiFetch(
-                'DELETE',
-                '/api/v1/acl/grants/' + encodeURIComponent(String(requester)) + qs
-            ).then(function (d) {
-                return Boolean(d && d.deleted);
-            });
+            const missing = requirePlatform();
+            return missing || platform.revokeAcl(String(requester), String(resource));
         },
         onChange: function (cb) {
-            return sseManager.addAcl(cb);
+            if (typeof cb !== 'function') {
+                throw new TypeError('Dambo acl.onChange callback must be a function');
+            }
+            if (!platform) {
+                throw new DamboError('PekvWeb SDK unavailable in this environment', {
+                    code: 'UNSUPPORTED_ENVIRONMENT',
+                    status: 0,
+                });
+            }
+            return platform.onAclChanged(cb);
         },
     };
 

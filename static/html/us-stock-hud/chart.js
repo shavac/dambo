@@ -70,9 +70,10 @@
      */
     function drawIntradayChart(canvas, opts) {
         if (!canvas || typeof canvas.getContext !== 'function') return;
-        const rect = canvas.getBoundingClientRect();
-        const cssW = Math.max(300, Math.floor(rect.width || canvas.clientWidth || 720));
-        const cssH = Math.max(180, Math.floor(rect.height || canvas.clientHeight || 360));
+        const host = canvas.parentElement || canvas;
+        const rect = host.getBoundingClientRect();
+        const cssW = Math.max(120, Math.floor(rect.width || host.clientWidth || 480));
+        const cssH = Math.max(90, Math.floor(rect.height || host.clientHeight || 220));
         const dpr = Math.min(2, window.devicePixelRatio || 1);
 
         if (canvas.width !== Math.floor(cssW * dpr) || canvas.height !== Math.floor(cssH * dpr)) {

@@ -84,7 +84,6 @@
         leaderboard_sort: document.getElementById('cfg-lb-sort'),
         holding_rotate_sec: document.getElementById('cfg-hold-rot'),
         marquee_speed_sec: document.getElementById('cfg-mq-speed'),
-        reserve_overlay_corner: document.getElementById('cfg-safe-corner'),
     };
 
     // Simulator & Remote Control
@@ -265,7 +264,6 @@
             leaderboard_sort: cfgEls.leaderboard_sort.value,
             holding_rotate_sec: Engine.clampNum(cfgEls.holding_rotate_sec.value, 1.5, 15, 3.5),
             marquee_speed_sec: Math.round(Engine.clampNum(cfgEls.marquee_speed_sec.value, 12, 90, 38)),
-            reserve_overlay_corner: Boolean(cfgEls.reserve_overlay_corner.checked),
         };
         return out;
     }
@@ -281,7 +279,7 @@
         const hasKey = Boolean(String(currentCfg.finnhub_api_key || '').trim());
         pluginBadgesEl.replaceChildren(
             makeBadge('v' + currentMeta.version, 'accent'),
-            makeBadge('1920×1080 HUD', 'accent'),
+            makeBadge('16:9 HUD', 'accent'),
             makeBadge(hasKey ? 'Finnhub Key 已配置' : '当前无 Key (自动演练)', hasKey ? 'ok' : 'warn')
         );
     }
@@ -550,6 +548,8 @@
 
     // Simulator Presets
     const PRESETS = {
+        'open-acct': { uid: 9000, uname: '新手股民', medal: '小鲸鱼', lv: 5, guard: '0', content: '开户' },
+        'bal-query': { uid: 9004, uname: '氪金总督', medal: '小鲸鱼', lv: 30, guard: '1', content: '资产' },
         'no-medal': { uid: 9001, uname: '路人甲(无牌)', medal: '', lv: 0, guard: '0', content: '买入 NVDA 5000' },
         'lv0-quote': { uid: 9002, uname: '普通粉丝', medal: '小鲸鱼', lv: 8, guard: '0', content: '查股 AAPL' },
         'lv2-preempt': { uid: 9003, uname: '华尔街提督', medal: '小鲸鱼', lv: 22, guard: '2', content: '查股 TSLA' },
@@ -719,6 +719,7 @@
 
         try {
             await Dambo.storage.clearNamespace('accounts');
+            await Dambo.storage.clearNamespace('state').catch(function () {});
             accountsMap.clear();
             renderAccounts();
             showToast('新赛季已开启，全部玩家账本已清空');

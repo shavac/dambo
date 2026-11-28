@@ -187,3 +187,212 @@ pub(crate) fn migrate_legacy_json<T: serde::Serialize>(
     }
     Some(val)
 }
+
+/// Namespace prefix isolating plugin KV entries inside `pekv`.
+pub const PLUGIN_SCOPE_PREFIX: &str = "plugin";
+
+/// Topic prefix isolating plugin pub/sub channels inside `pekv`.
+pub const PLUGIN_TOPIC_PREFIX: &str = "shared";
+
+/// Reserved namespace under `persist` merged with `plugin.json` `defaults` at read time.
+pub const PLUGIN_CONFIG_NAMESPACE: &str = "config";
+
+/// Cooldown window (ms) before a denied ACL request can be re-submitted.
+pub const PLUGIN_ACL_DENY_COOLDOWN_MS: i64 = 5_000;
+
+/// Build [`pekv_web::WebStoreConfig`] configured for Dambo's plugin scope/topic layout.
+#[must_use]
+pub fn dambo_store_config() -> pekv_web::WebStoreConfig {
+    pekv_web::WebStoreConfig::default()
+        .with_scope_prefix(PLUGIN_SCOPE_PREFIX)
+        .with_topic_prefix(PLUGIN_TOPIC_PREFIX)
+        .with_protected_config_namespace(PLUGIN_CONFIG_NAMESPACE)
+        .with_acl_deny_cooldown_ms(PLUGIN_ACL_DENY_COOLDOWN_MS)
+}
+
+/// Wrap an existing shared `redb::Database` into a Dambo-configured [`pekv_web::WebStateStore`].
+pub fn open_plugin_store_from_db(
+    db: Arc<Database>,
+    security_mode: crate::config::SecurityMode,
+) -> Result<Arc<pekv_web::WebStateStore>, pekv::PekvError> {
+    let engine = Arc::new(pekv::PekvEngine::from_redb(db, security_mode)?);
+    let store = pekv_web::WebStateStore::new(engine, dambo_store_config())
+        .map_err(|e| pekv::PekvError::Backend(e.message))?;
+    Ok(Arc::new(store))
+}
+
+/// Open or create a `redb` database at `db_path` wrapped in a Dambo-configured [`pekv_web::WebStateStore`].
+pub fn open_plugin_store_at(
+    db_path: &Path,
+    security_mode: crate::config::SecurityMode,
+) -> Result<Arc<pekv_web::WebStateStore>, pekv::PekvError> {
+    let engine = Arc::new(pekv::PekvEngine::open_redb(db_path, security_mode)?);
+    let store = pekv_web::WebStateStore::new(engine, dambo_store_config())
+        .map_err(|e| pekv::PekvError::Backend(e.message))?;
+    Ok(Arc::new(store))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::SecurityMode;
+    use pekv_web::{
+        AclLevel, NamespaceRef, StoreKind, TopicVisibility, WriteEntryInput, kv_scope_with_prefix,
+    };
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static DB_TEST_ID: AtomicU64 = AtomicU64::new(1);
+
+    fn temp_db_path(tag: &str) -> PathBuf {
+        let id = DB_TEST_ID.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "dambo_store_test_{}_{}_{}/plugins.redb",
+            tag,
+            std::process::id(),
+            id
+        ))
+    }
+
+    fn cleanup_db(path: &Path) {
+        if let Some(dir) = path.parent() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_pekv_adapter_syncs_kv_acl_topics_and_watch_stream() {
+        let db_path = temp_db_path("pekv_adapter");
+        cleanup_db(&db_path);
+        let empty_defs = BTreeMap::new();
+
+        {
+            let store = open_plugin_store_at(&db_path, SecurityMode::Strict).unwrap();
+            let engine = store.engine();
+            let alice = pekv::CallerId::client("alice@1");
+            let bob = pekv::CallerId::client("bob@1");
+
+            // Persist + memory writes mirror into pekv NameScopes
+            store
+                .put_entry(
+                    "alice@1",
+                    NamespaceRef::new(StoreKind::Persist, "alice@1", "scores"),
+                    "u1",
+                    WriteEntryInput {
+                        data_type: None,
+                        value: json!(77),
+                        meta: None,
+                    },
+                    &empty_defs,
+                )
+                .await
+                .unwrap();
+            store
+                .put_entry(
+                    "alice@1",
+                    NamespaceRef::new(StoreKind::Memory, "alice@1", "cmd"),
+                    "play",
+                    WriteEntryInput {
+                        data_type: None,
+                        value: json!("sfx"),
+                        meta: None,
+                    },
+                    &empty_defs,
+                )
+                .await
+                .unwrap();
+
+            let db_scope = kv_scope_with_prefix(
+                PLUGIN_SCOPE_PREFIX,
+                StoreKind::Persist,
+                "alice@1",
+                "scores",
+                "u1",
+            )
+            .unwrap();
+            let mem_scope = kv_scope_with_prefix(
+                PLUGIN_SCOPE_PREFIX,
+                StoreKind::Memory,
+                "alice@1",
+                "cmd",
+                "play",
+            )
+            .unwrap();
+            assert_eq!(db_scope.as_str(), "plugin:alice@1:db:scores:u1");
+            assert_eq!(mem_scope.as_str(), "plugin:alice@1:mem:cmd:play");
+
+            assert!(engine.get(&bob, &db_scope).is_err());
+            assert_eq!(
+                engine.get(&alice, &db_scope).unwrap().unwrap().value["value"],
+                json!(77)
+            );
+            assert_eq!(
+                engine.get(&alice, &mem_scope).unwrap().unwrap().value["value"],
+                json!("sfx")
+            );
+
+            // Grant read ACL -> synchronized into PekvEngine
+            store
+                .set_acl_grant("alice@1", "bob@1", "persist:scores", AclLevel::Read, None)
+                .await
+                .unwrap();
+            assert_eq!(
+                engine.get(&bob, &db_scope).unwrap().unwrap().value["value"],
+                json!(77)
+            );
+
+            // Public topic syncs allow rule + publish advances WatchHub; wildcard remains blocked in Strict mode
+            store
+                .configure_topic("alice@1", "round", TopicVisibility::Public, None)
+                .await
+                .unwrap();
+            assert!(
+                engine
+                    .watch(
+                        &bob,
+                        pekv::ScopePattern::parse("shared:alice@1:*").unwrap(),
+                        None,
+                    )
+                    .is_err()
+            );
+            let mut sub = engine
+                .watch(
+                    &bob,
+                    pekv::ScopePattern::parse("shared:alice@1:round").unwrap(),
+                    None,
+                )
+                .unwrap();
+            store
+                .publish_topic("alice@1", "round", &json!({"step": 1}))
+                .unwrap();
+            let ev = sub.try_next().unwrap().unwrap();
+            assert_eq!(ev.kind, pekv::WatchEventKind::Publish);
+            assert_eq!(ev.value, Some(json!({"step": 1})));
+        }
+
+        // Reopening from redb restores ACLs into PekvEngine automatically
+        let reopened = open_plugin_store_at(&db_path, SecurityMode::Strict).unwrap();
+        let bob = pekv::CallerId::client("bob@1");
+        let db_scope = kv_scope_with_prefix(
+            PLUGIN_SCOPE_PREFIX,
+            StoreKind::Persist,
+            "alice@1",
+            "scores",
+            "u1",
+        )
+        .unwrap();
+        assert_eq!(
+            reopened
+                .engine()
+                .get(&bob, &db_scope)
+                .unwrap()
+                .unwrap()
+                .value["value"],
+            json!(77)
+        );
+
+        cleanup_db(&db_path);
+    }
+}

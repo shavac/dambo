@@ -23,8 +23,6 @@
             <span id="market-session-text" class="session-text">已闭市 Market Closed</span>
             <span id="et-clock" class="et-clock tabular">00:00:00 ET</span>
           </div>
-          <span id="data-mode-pill" class="meta-pill">演练行情</span>
-          <span id="ws-link-pill" class="meta-pill">弹幕连接中</span>
         </div>
       </div>
 
@@ -42,8 +40,6 @@
           </div>
         </div>
       </div>
-
-      <div id="topbar-safe-corner" class="topbar-safe-corner" aria-hidden="true"></div>
     </header>
 
     <!-- 2. 主体双栏竞技舞台：左 62% 行情主战区 + 右 38% 社交竞技区 -->
@@ -154,7 +150,7 @@
         <!-- 多空资金博弈对抗条 -->
         <section id="battle-bar" class="battle-panel" aria-label="多空资金博弈">
           <div class="battle-side battle-long">
-            <span class="battle-label">看涨做多</span>
+            <span class="battle-label">做多</span>
             <span id="battle-long-val" class="battle-val tabular">$0 (50.0%)</span>
           </div>
           <div class="battle-track">
@@ -164,7 +160,7 @@
           </div>
           <div class="battle-side battle-short">
             <span id="battle-short-val" class="battle-val tabular">(50.0%) $0</span>
-            <span class="battle-label">看跌做空</span>
+            <span class="battle-label">做空</span>
           </div>
         </section>
       </section>
@@ -205,12 +201,14 @@
     <footer id="cmd-bar" class="cmd-bar" aria-label="弹幕交易指令栏">
       <div id="medal-gate-notice" class="medal-gate-notice">需佩戴粉丝牌参与</div>
       <div class="cmd-chips-wrap">
+        <span class="cmd-chip"><strong class="cmd-verb is-cyan">开户(open)</strong></span>
         <span class="cmd-chip"><strong class="cmd-verb is-up">买入(buy)</strong> 代码 金额/all</span>
         <span class="cmd-chip"><strong class="cmd-verb is-down">卖出(sell)</strong> 代码 数量/all</span>
         <span class="cmd-chip"><strong class="cmd-verb is-down">做空(short)</strong> 代码 金额</span>
         <span class="cmd-chip"><strong class="cmd-verb is-up">平空(cover)</strong> 代码</span>
         <span class="cmd-chip"><strong class="cmd-verb is-gold">查股(quote)</strong> 代码</span>
         <span class="cmd-chip"><strong class="cmd-verb is-cyan">持仓(pos)</strong></span>
+        <span class="cmd-chip"><strong class="cmd-verb is-gold">资产(bal)</strong></span>
       </div>
     </footer>
   </div>
