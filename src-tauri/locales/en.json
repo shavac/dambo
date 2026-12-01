@@ -35,7 +35,6 @@
   "panel.connect": "Enter",
   "panel.connecting": "Entering",
   "panel.switch": "Switch",
-  "panel.disconnect": "Leave",
   "panel.my_room": "🏠 My Room",
   "panel.my_room_empty": "No room found",
   "panel.following_live": "🔴 Following Live",

@@ -35,7 +35,6 @@
   "panel.connect": "进入",
   "panel.connecting": "进房中",
   "panel.switch": "切换",
-  "panel.disconnect": "离开",
   "panel.my_room": "🏠 我的直播间",
   "panel.my_room_empty": "未开通或未获取到直播间",
   "panel.following_live": "🔴 关注开播中",

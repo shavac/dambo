@@ -265,6 +265,9 @@ body {
 .action-btn {
     height: 28px;
     flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
@@ -273,16 +276,47 @@ body {
     font-size: 11px;
     cursor: pointer;
     white-space: nowrap;
+    touch-action: manipulation;
     transition: all 0.15s ease;
+}
+.action-btn svg {
+    pointer-events: none;
+}
+.action-btn.chat-mode {
+    width: 28px;
+    padding: 0;
+    color: var(--text-sub);
 }
 .action-btn:hover:not(:disabled) {
     background: var(--bg-hover);
     border-color: var(--border-hover);
+    color: var(--text-main);
 }
-.action-btn:disabled,
+.action-btn.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent-blue);
+    color: var(--accent-blue);
+}
+.action-btn.active:hover:not(:disabled) {
+    background: rgba(56, 189, 248, 0.3);
+    border-color: var(--accent-blue);
+    color: #7dd3fc;
+}
 .action-btn.connecting {
     opacity: 0.72;
     cursor: default;
+}
+.action-btn:disabled:not(.connecting) {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+.action-btn:disabled:not(.connecting):hover {
+    background: var(--bg-card);
+    border-color: var(--border-color);
+    color: var(--text-sub);
+}
+.action-btn .hidden {
+    display: none;
 }
 
 .pill-btn {
@@ -1112,28 +1146,7 @@ body {
     color: var(--accent-red);
 }
 
-/* Danmaku toggle button & full-width bottom input bar */
-.danmaku-toggle-btn {
-    touch-action: manipulation;
-}
-.danmaku-toggle-btn svg {
-    pointer-events: none;
-}
-.danmaku-toggle-btn:disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
-}
-.danmaku-toggle-btn:disabled:hover {
-    background: var(--bg-card);
-    border-color: var(--border-color);
-    color: var(--text-sub);
-}
-.danmaku-toggle-btn.active {
-    background: rgba(56, 189, 248, 0.22);
-    border-color: var(--accent-blue);
-    color: var(--accent-blue);
-}
-
+/* Full-width bottom danmaku input bar */
 .danmaku-bar {
     position: relative;
     z-index: 5;

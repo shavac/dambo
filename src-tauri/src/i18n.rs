@@ -224,10 +224,6 @@ mod tests {
         assert_eq!(t(LOCALE_JA, "panel.connect"), "入室");
         assert_eq!(t(LOCALE_EN, "panel.connect"), "Enter");
 
-        assert_eq!(t(LOCALE_ZH_CN, "panel.disconnect"), "离开");
-        assert_eq!(t(LOCALE_JA, "panel.disconnect"), "退室");
-        assert_eq!(t(LOCALE_EN, "panel.disconnect"), "Leave");
-
         assert_eq!(t(LOCALE_ZH_CN, "panel.connecting"), "进房中");
         assert_eq!(t(LOCALE_JA, "panel.connecting"), "入室中");
         assert_eq!(t(LOCALE_EN, "panel.connecting"), "Entering");

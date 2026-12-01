@@ -59,14 +59,13 @@
                         </div>
                     </div>
                 </div>
-                <button id="room-switch-btn" class="action-btn" data-i18n="panel.connect">Enter</button>
+                <button id="room-switch-btn" class="action-btn" type="button" aria-controls="danmaku-bar" aria-expanded="false">
+                    <span id="room-switch-label" data-i18n="panel.connect">Enter</span>
+                    <svg id="room-switch-chat-icon" class="action-chat-icon hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                    </svg>
+                </button>
             </div>
-
-            <button id="danmaku-toggle-btn" class="more-btn danmaku-toggle-btn" type="button" disabled aria-expanded="false" aria-controls="danmaku-bar" title="Send danmaku">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                </svg>
-            </button>
 
             <span class="divider"></span>
 

@@ -104,7 +104,6 @@ function computeRequiredMinPanelWidth() {
     const dragHandle = document.getElementById('drag-handle');
     const accountBadge = document.getElementById('account-badge');
     const roomSwitchBtn = document.getElementById('room-switch-btn');
-    const danmakuToggleBtn = document.getElementById('danmaku-toggle-btn');
     const sceneGroup = document.querySelector('.scene-menu-group');
     const pluginGroup = document.querySelector('.plugin-menu-group');
     const moreGroup = document.querySelector('.more-menu-group');
@@ -119,7 +118,6 @@ function computeRequiredMinPanelWidth() {
         accountBadge,
         ...dividers,
         roomSwitchBtn,
-        danmakuToggleBtn,
         sceneGroup,
         pluginGroup,
         moreGroup,
@@ -232,30 +230,66 @@ function setConnectingState(connecting) {
     syncRoomActionButton();
 }
 
-function syncRoomActionButton() {
+function hasPendingRoomSwitchDraft() {
     const roomInput = document.getElementById('room-input');
+    const draft = (roomInput?.value || '').trim();
+    return Boolean(
+        currentRoomState.connected &&
+        currentRoomState.room_id > 0 &&
+        draft &&
+        draft !== activeRoomLabel &&
+        draft !== String(currentRoomState.room_id)
+    );
+}
+
+function syncRoomActionButton() {
     const roomSwitchBtn = document.getElementById('room-switch-btn');
-    if (!roomSwitchBtn) return;
+    const labelEl = document.getElementById('room-switch-label');
+    const chatIconEl = document.getElementById('room-switch-chat-icon');
+    if (!roomSwitchBtn || !labelEl || !chatIconEl) return;
+
+    const setTextMode = (text, { connecting = false, disabled = false, title = '' } = {}) => {
+        labelEl.textContent = text;
+        labelEl.classList.remove('hidden');
+        chatIconEl.classList.add('hidden');
+        roomSwitchBtn.classList.remove('chat-mode', 'active');
+        roomSwitchBtn.classList.toggle('connecting', connecting);
+        roomSwitchBtn.disabled = disabled;
+        roomSwitchBtn.title = title;
+        roomSwitchBtn.setAttribute('aria-label', title || text);
+        roomSwitchBtn.setAttribute('aria-expanded', 'false');
+    };
 
     if (isConnecting) {
-        roomSwitchBtn.innerText = t('panel.connecting');
-        roomSwitchBtn.disabled = true;
-        roomSwitchBtn.classList.add('connecting');
+        setTextMode(t('panel.connecting'), { connecting: true, disabled: true });
         scheduleSyncPanelMinWidth();
         return;
     }
 
-    roomSwitchBtn.disabled = false;
-    roomSwitchBtn.classList.remove('connecting');
-
-    const draft = (roomInput?.value || '').trim();
-    if (!currentRoomState.connected) {
-        roomSwitchBtn.innerText = t('panel.connect');
-    } else if (draft && draft !== activeRoomLabel && draft !== String(currentRoomState.room_id)) {
-        roomSwitchBtn.innerText = t('panel.switch');
-    } else {
-        roomSwitchBtn.innerText = t('panel.disconnect');
+    if (!currentRoomState.connected || currentRoomState.room_id <= 0) {
+        setTextMode(t('panel.connect'));
+        scheduleSyncPanelMinWidth();
+        return;
     }
+
+    if (hasPendingRoomSwitchDraft()) {
+        setTextMode(t('panel.switch'));
+        scheduleSyncPanelMinWidth();
+        return;
+    }
+
+    const eligible = canSendDanmaku();
+    const expanded = eligible && isDanmakuBarOpen;
+    const title = eligible ? t('danmaku.toggle_title') : t('danmaku.disabled_not_logged_in');
+    labelEl.classList.add('hidden');
+    chatIconEl.classList.remove('hidden');
+    roomSwitchBtn.classList.add('chat-mode');
+    roomSwitchBtn.classList.remove('connecting');
+    roomSwitchBtn.classList.toggle('active', expanded);
+    roomSwitchBtn.disabled = !eligible;
+    roomSwitchBtn.title = title;
+    roomSwitchBtn.setAttribute('aria-label', title);
+    roomSwitchBtn.setAttribute('aria-expanded', String(expanded));
     scheduleSyncPanelMinWidth();
 }
 
@@ -974,30 +1008,14 @@ function syncDanmakuSendButton() {
 }
 
 function syncDanmakuUiState() {
-    const toggleBtn = document.getElementById('danmaku-toggle-btn');
     const eligible = canSendDanmaku();
-
-    if (toggleBtn) {
-        toggleBtn.disabled = !eligible;
-        toggleBtn.classList.toggle('active', eligible && isDanmakuBarOpen);
-        toggleBtn.setAttribute('aria-expanded', String(eligible && isDanmakuBarOpen));
-
-        if (eligible) {
-            toggleBtn.title = t('danmaku.toggle_title');
-        } else if (!currentAuthState.is_login && (!currentRoomState.connected || currentRoomState.room_id <= 0)) {
-            toggleBtn.title = t('danmaku.disabled_both');
-        } else if (!currentAuthState.is_login) {
-            toggleBtn.title = t('danmaku.disabled_not_logged_in');
-        } else {
-            toggleBtn.title = t('danmaku.disabled_not_connected');
-        }
-    }
 
     if (!eligible && isDanmakuBarOpen) {
         setDanmakuBarOpen(false);
         return;
     }
 
+    syncRoomActionButton();
     syncDanmakuSendButton();
 }
 
@@ -1794,19 +1812,28 @@ roomSwitchBtnEl?.addEventListener('mousedown', (e) => {
 roomSwitchBtnEl?.addEventListener('click', async () => {
     if (!invoke || isConnecting) return;
     const input = (roomInputEl?.value || '').trim();
-    setDropdownOpen(false);
-    if (
-        currentRoomState.connected &&
-        (!input || input === activeRoomLabel || input === String(currentRoomState.room_id))
-    ) {
-        pendingRoomDraft = null;
-        setConnectingState(false);
-        roomInputEl?.blur();
-        await invoke('disconnect_room').catch(console.error);
-    } else if (input) {
+    const isConnectedRoom = Boolean(currentRoomState.connected && currentRoomState.room_id > 0);
+    if (!isConnectedRoom) {
+        setDropdownOpen(false);
+        if (input) {
+            blurRoomInputWithoutRevert();
+            await connectTarget(input);
+        } else {
+            roomInputEl?.focus();
+        }
+        return;
+    }
+    if (hasPendingRoomSwitchDraft()) {
+        setDropdownOpen(false);
         blurRoomInputWithoutRevert();
         await connectTarget(input);
+        return;
     }
+    if (!canSendDanmaku()) {
+        syncDanmakuUiState();
+        return;
+    }
+    setDanmakuBarOpen(!isDanmakuBarOpen);
 });
 
 document.getElementById('console-open-btn')?.addEventListener('click', async () => {
@@ -2046,7 +2073,7 @@ document.addEventListener('pointerdown', (e) => {
     const target = e.target instanceof Element ? e.target : null;
     if (!target) return;
     if (target.closest('#danmaku-bar')) return;
-    if (target.closest('#danmaku-toggle-btn')) return;
+    if (target.closest('#room-switch-btn')) return;
     if (target.closest('#drag-handle, #resize-handle-right')) return;
     if (target.closest('button, input, textarea, select, a, .room-pill, .menu-item, .scene-row, .plugin-row')) {
         setDanmakuBarOpen(false);
@@ -2089,14 +2116,6 @@ async function submitDanmaku() {
         }
     }
 }
-
-document.getElementById('danmaku-toggle-btn')?.addEventListener('click', () => {
-    if (!canSendDanmaku()) {
-        syncDanmakuUiState();
-        return;
-    }
-    setDanmakuBarOpen(!isDanmakuBarOpen);
-});
 
 const danmakuInputEl = document.getElementById('danmaku-input');
 danmakuInputEl?.addEventListener('input', syncDanmakuSendButton);
