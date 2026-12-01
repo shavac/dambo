@@ -354,18 +354,11 @@ body {
     align-items: center;
     gap: 5px;
     flex: 0 0 auto;
-    max-width: 146px;
 }
 
 .hub-trigger-icon {
     flex-shrink: 0;
     pointer-events: none;
-}
-
-.scene-trigger-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .console-pending-badge {

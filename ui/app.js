@@ -408,11 +408,7 @@ function renderScenes(payload) {
         }
     }
     const activeScene = sceneList.find((s) => Number(s.id) === Number(activeSceneId)) || sceneList[0] || { id: 0, name: 'general' };
-    const triggerLabel = document.getElementById('scene-trigger-label');
     const triggerBtn = document.getElementById('plugin-dropdown-btn');
-    if (triggerLabel) {
-        triggerLabel.textContent = formatSceneDisplayName(activeScene);
-    }
     if (triggerBtn) {
         triggerBtn.title = `${t('plugin.trigger_title')} · ${formatSceneDisplayName(activeScene)} (#${activeScene.id})`;
     }
@@ -478,6 +474,10 @@ function createLinkSvgIcon() {
 
 function renderPlugins(plugins) {
     pluginList = Array.isArray(plugins) ? plugins : [];
+    const triggerLabel = document.getElementById('plugin-trigger-label');
+    if (triggerLabel) {
+        triggerLabel.textContent = t('plugin.trigger_label', { count: pluginList.length });
+    }
 
     const listEl = document.getElementById('plugin-cards-list');
     if (!listEl) return;
