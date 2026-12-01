@@ -42,8 +42,10 @@
   "panel.recent_rooms": "🕒 Recent Rooms",
   "panel.history_empty": "No history",
   "panel.history_remove": "Remove",
-  "panel.pin_title": "Pin on top",
-  "panel.unpin_title": "Unpin window",
+  "panel.pin_title": "Pin on top as mini status pill",
+  "mini.disconnected": "Disconnected",
+  "mini.standby": "Standby",
+  "mini.expand_title": "Click to expand panel, drag to move",
 
   "plugin.trigger_label": "Plugins ({count})",
   "scene.general_name": "General",

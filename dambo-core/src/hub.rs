@@ -102,12 +102,20 @@ impl StateHub {
             let mut guard = self.inner.write().expect("StateHub RwLock poisoned");
             guard.room_info = info.clone();
             let is_live = info.is_live();
+            let live_start_time = if is_live {
+                info.start_time
+                    .filter(|&t| t > 0)
+                    .or(guard.room_state.live_start_time)
+            } else {
+                None
+            };
             let next = RoomStateSnapshot {
                 room_id: info.room_id,
                 room_uname: info.uname,
                 room_title: info.title,
                 is_live,
                 connected,
+                live_start_time,
             };
             if next != guard.room_state {
                 guard.room_state = next.clone();
@@ -137,6 +145,7 @@ impl StateHub {
             room_title: room_title.clone(),
             is_live,
             connected,
+            live_start_time: None,
         };
         let snapshot = SnapshotData {
             room_id,
@@ -180,10 +189,21 @@ impl StateHub {
             if !is_live {
                 guard.room_info.start_time = None;
             }
-            let mut changed =
-                guard.room_state.is_live != is_live || guard.room_state.connected != connected;
+            let next_start_time = if is_live {
+                guard
+                    .room_info
+                    .start_time
+                    .filter(|&t| t > 0)
+                    .or(guard.room_state.live_start_time)
+            } else {
+                None
+            };
+            let mut changed = guard.room_state.is_live != is_live
+                || guard.room_state.connected != connected
+                || guard.room_state.live_start_time != next_start_time;
             guard.room_state.is_live = is_live;
             guard.room_state.connected = connected;
+            guard.room_state.live_start_time = next_start_time;
             if let Some(uname) = room_uname.filter(|u| !u.is_empty()) {
                 if guard.room_state.room_uname != uname {
                     guard.room_state.room_uname = uname.clone();
@@ -281,19 +301,27 @@ impl StateHub {
             match event.kind.as_str() {
                 "live" => {
                     guard.room_info.live_status = 1;
-                    if event.start_time.is_some() {
+                    if event.start_time.is_some_and(|t| t > 0) {
                         guard.room_info.start_time = event.start_time;
                     }
-                    if !guard.room_state.is_live {
+                    let next_start = guard
+                        .room_info
+                        .start_time
+                        .filter(|&t| t > 0)
+                        .or(guard.room_state.live_start_time)
+                        .or_else(|| Some(now_unix_ms() / 1000));
+                    if !guard.room_state.is_live || guard.room_state.live_start_time != next_start {
                         guard.room_state.is_live = true;
+                        guard.room_state.live_start_time = next_start;
                         state_changed = true;
                     }
                 }
                 "preparing" => {
                     guard.room_info.live_status = 0;
                     guard.room_info.start_time = None;
-                    if guard.room_state.is_live {
+                    if guard.room_state.is_live || guard.room_state.live_start_time.is_some() {
                         guard.room_state.is_live = false;
+                        guard.room_state.live_start_time = None;
                         state_changed = true;
                     }
                 }

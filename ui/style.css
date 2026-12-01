@@ -1028,22 +1028,11 @@ body {
 }
 .win-pin .pin-icon {
     pointer-events: none;
-    transition: transform 0.16s ease, opacity 0.16s ease;
+    opacity: 0.78;
+    transition: opacity 0.16s ease;
 }
-.win-pin:not(.active) .pin-icon {
-    transform: rotate(45deg);
-    opacity: 0.72;
-}
-.win-pin:not(.active):hover .pin-icon {
+.win-pin:hover .pin-icon {
     opacity: 1;
-}
-.win-pin.active {
-    color: var(--accent-blue);
-    background: rgba(56, 189, 248, 0.18);
-}
-.win-pin.active:hover {
-    color: #7dd3fc;
-    background: rgba(56, 189, 248, 0.28);
 }
 .win-close:hover {
     background: rgba(239, 68, 68, 0.25);
@@ -1144,6 +1133,62 @@ body {
 .history-remove-btn:hover {
     background: rgba(239, 68, 68, 0.2);
     color: var(--accent-red);
+}
+
+.pod-container.hidden,
+.mini-capsule.hidden,
+.mini-live-duration.hidden {
+    display: none;
+}
+
+.mini-capsule {
+    width: 100%;
+    height: 48px;
+    flex: 0 0 48px;
+    flex-shrink: 0;
+    background: var(--bg-glass-sheen), var(--bg-glass);
+    backdrop-filter: blur(28px) saturate(165%);
+    -webkit-backdrop-filter: blur(28px) saturate(165%);
+    border: 1px solid var(--border-color);
+    border-radius: 13px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 9px;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.14),
+        0 4px 14px rgba(0, 0, 0, 0.38);
+    cursor: pointer;
+    touch-action: none;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+.mini-capsule:hover {
+    border-color: rgba(56, 189, 248, 0.55);
+}
+.mini-streamer-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--text-main);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}
+.mini-live-duration {
+    flex: 0 0 auto;
+    color: var(--text-sub);
+    font-size: 11px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    pointer-events: none;
+}
+.mini-live-duration.is-live {
+    color: #86efac;
 }
 
 /* Full-width bottom danmaku input bar */

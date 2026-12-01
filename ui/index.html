@@ -194,12 +194,12 @@
                 </div>
             </div>
 
-            <!-- Window controls (pin / minimize / quit) -->
+            <!-- Window controls (mini-capsule / minimize / quit) -->
             <div class="win-controls">
-                <button id="pin-btn" class="win-btn win-pin" type="button" aria-pressed="false" data-i18n-title="panel.pin_title" title="Pin window on top">
-                    <svg class="pin-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M12 17v5" />
-                        <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+                <button id="pin-btn" class="win-btn win-pin" type="button" data-i18n-title="panel.pin_title" title="Pin on top as mini status pill">
+                    <svg class="pin-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4" />
+                        <rect width="10" height="7" x="12" y="13" rx="2" />
                     </svg>
                 </button>
                 <button id="min-btn" class="win-btn" data-i18n-title="more.minimize_title" title="Minimize to tray">
@@ -216,6 +216,13 @@
             <span class="resize-indicator"></span>
         </div>
     </main>
+
+    <!-- Collapsed Always-on-Top pure status capsule (no buttons, no drag rail) -->
+    <div id="mini-capsule" class="mini-capsule hidden" role="button" tabindex="0" data-i18n-title="mini.expand_title" title="Click to expand panel, drag to move">
+        <span id="mini-room-dot" class="status-dot dot-off"></span>
+        <span id="mini-streamer-name" class="mini-streamer-name">Disconnected</span>
+        <span id="mini-live-duration" class="mini-live-duration hidden"></span>
+    </div>
 
     <section id="danmaku-bar" class="danmaku-bar hidden" aria-label="Send danmaku">
         <input id="danmaku-input" class="danmaku-input" type="text" maxlength="40" data-i18n-placeholder="danmaku.placeholder" placeholder="Send a danmaku (Enter to send, max 40 chars)..." spellcheck="false" autocomplete="off" />

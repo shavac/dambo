@@ -42,8 +42,10 @@
   "panel.recent_rooms": "🕒 历史房间",
   "panel.history_empty": "暂无历史记录",
   "panel.history_remove": "移除",
-  "panel.pin_title": "置顶窗口",
-  "panel.unpin_title": "取消置顶",
+  "panel.pin_title": "置顶并收起为迷你状态胶囊",
+  "mini.disconnected": "未连接",
+  "mini.standby": "未开播",
+  "mini.expand_title": "单击展开主控面板，按住拖动位置",
 
   "plugin.trigger_label": "插件 ({count})",
   "scene.general_name": "通用默认",

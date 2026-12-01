@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use tauri::{LogicalSize, Size};
+use tauri::{LogicalSize, PhysicalPosition, Position, Size};
 
 pub(crate) const PANEL_DEFAULT_WIDTH: f64 = 580.0;
 pub(crate) const PANEL_BASE_MIN_WIDTH: f64 = 520.0;
@@ -7,11 +7,19 @@ pub(crate) const PANEL_MAX_WIDTH: f64 = 860.0;
 pub(crate) const PANEL_COLLAPSED_HEIGHT: f64 = 56.0;
 pub(crate) const PANEL_EXPANDED_HEIGHT: f64 = 420.0;
 
+pub(crate) const PANEL_MINI_MIN_WIDTH: f64 = 150.0;
+pub(crate) const PANEL_MINI_MAX_WIDTH: f64 = 300.0;
+pub(crate) const PANEL_MINI_DEFAULT_WIDTH: f64 = 220.0;
+pub(crate) const PANEL_MINI_HEIGHT: f64 = PANEL_COLLAPSED_HEIGHT;
+
 pub(crate) struct PanelGeometry {
     pub(crate) min_width: f64,
     pub(crate) base_height: f64,
     pub(crate) target_height: f64,
-    pub(crate) drag_origin: Option<tauri::PhysicalPosition<i32>>,
+    pub(crate) drag_origin: Option<PhysicalPosition<i32>>,
+    pub(crate) mini_mode: bool,
+    pub(crate) mini_width: f64,
+    pub(crate) expanded_width: f64,
 }
 
 impl Default for PanelGeometry {
@@ -21,6 +29,9 @@ impl Default for PanelGeometry {
             base_height: PANEL_COLLAPSED_HEIGHT,
             target_height: PANEL_COLLAPSED_HEIGHT,
             drag_origin: None,
+            mini_mode: false,
+            mini_width: PANEL_MINI_DEFAULT_WIDTH,
+            expanded_width: PANEL_DEFAULT_WIDTH,
         }
     }
 }
@@ -42,6 +53,29 @@ pub(crate) fn clamp_panel_width(requested_width: f64, requested_min_width: f64) 
     } else {
         min_w
     }
+}
+
+pub(crate) fn clamp_mini_width(requested_width: f64) -> f64 {
+    if requested_width.is_finite() {
+        requested_width
+            .ceil()
+            .clamp(PANEL_MINI_MIN_WIDTH, PANEL_MINI_MAX_WIDTH)
+    } else {
+        PANEL_MINI_DEFAULT_WIDTH
+    }
+}
+
+pub(crate) fn clamp_expanded_x_to_monitor(
+    win_x: i32,
+    target_phys_width: i32,
+    mon_x: i32,
+    mon_width: i32,
+) -> i32 {
+    if mon_width <= 0 || target_phys_width <= 0 {
+        return win_x;
+    }
+    let max_x = mon_x.saturating_add(mon_width.saturating_sub(target_phys_width));
+    win_x.min(max_x).max(mon_x)
 }
 
 fn current_logical_width(window: &tauri::WebviewWindow) -> f64 {
@@ -100,22 +134,23 @@ fn apply_panel_window_bounds_sync(
 
     #[cfg(target_os = "macos")]
     if let Some(pos) = top_left {
-        let _ = window.set_position(tauri::Position::Physical(pos));
+        let _ = window.set_position(Position::Physical(pos));
     }
 
     Ok(())
 }
 
-async fn run_on_main_result<F>(
+async fn run_on_main_result<F, T>(
     window: &tauri::WebviewWindow,
     drop_err: &'static str,
     f: F,
-) -> Result<(), String>
+) -> Result<T, String>
 where
-    F: FnOnce(&tauri::WebviewWindow) -> Result<(), String> + Send + 'static,
+    F: FnOnce(&tauri::WebviewWindow) -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
 {
     let win = window.clone();
-    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<T, String>>();
     window
         .run_on_main_thread(move || {
             let _ = tx.send(f(&win));
@@ -134,15 +169,166 @@ pub(crate) async fn apply_panel_window_bounds_on_main(
         &window,
         "Panel resize task dropped before completing on main thread",
         move |win| {
-            let (min_w, base_h, target_h) = panel.lock().map_or(
+            let (mini_mode, min_w, base_h, target_h) = panel.lock().map_or(
                 (
+                    false,
                     PANEL_BASE_MIN_WIDTH,
                     PANEL_COLLAPSED_HEIGHT,
                     PANEL_COLLAPSED_HEIGHT,
                 ),
-                |g| (g.min_width, g.base_height, g.target_height),
+                |g| (g.mini_mode, g.min_width, g.base_height, g.target_height),
             );
-            apply_panel_window_bounds_sync(win, min_w, base_h, target_h, explicit_width)
+            if mini_mode {
+                return Ok(());
+            }
+            apply_panel_window_bounds_sync(win, min_w, base_h, target_h, explicit_width)?;
+            if let Some(w) = explicit_width
+                && let Ok(mut guard) = panel.lock()
+            {
+                guard.expanded_width = clamp_panel_width(w, guard.min_width);
+            }
+            Ok(())
+        },
+    )
+    .await
+}
+
+pub(crate) async fn set_panel_mini_mode_impl(
+    window: tauri::WebviewWindow,
+    enabled: bool,
+    mini_width: Option<f64>,
+    panel: &Arc<Mutex<PanelGeometry>>,
+) -> Result<bool, String> {
+    let panel = panel.clone();
+    run_on_main_result(
+        &window,
+        "Panel mini-mode task dropped before completing on main thread",
+        move |win| {
+            let top_left = win.outer_position().ok();
+
+            if enabled {
+                let target_mini_w = {
+                    let mut guard = panel.lock().map_err(|_| "PanelGeometry lock poisoned")?;
+                    if !guard.mini_mode {
+                        let cur_w = current_logical_width(win);
+                        guard.expanded_width = clamp_panel_width(cur_w, guard.min_width);
+                    }
+                    guard.mini_mode = true;
+                    guard.target_height = guard.base_height;
+                    if let Some(w) = mini_width {
+                        guard.mini_width = clamp_mini_width(w);
+                    }
+                    guard.mini_width
+                };
+
+                let mini_h = panel
+                    .lock()
+                    .map_or(PANEL_MINI_HEIGHT, |g| g.base_height.max(PANEL_MINI_HEIGHT));
+
+                win.set_always_on_top(true).map_err(|e| e.to_string())?;
+                win.set_min_size(Some(Size::Logical(LogicalSize::new(
+                    PANEL_MINI_MIN_WIDTH,
+                    mini_h,
+                ))))
+                .map_err(|e| e.to_string())?;
+                win.set_max_size(Some(Size::Logical(LogicalSize::new(
+                    PANEL_MINI_MAX_WIDTH,
+                    mini_h,
+                ))))
+                .map_err(|e| e.to_string())?;
+                win.set_size(Size::Logical(LogicalSize::new(target_mini_w, mini_h)))
+                    .map_err(|e| e.to_string())?;
+                let _ = win.set_resizable(false);
+
+                #[cfg(target_os = "macos")]
+                if let Some(pos) = top_left {
+                    let _ = win.set_position(Position::Physical(pos));
+                }
+
+                Ok(true)
+            } else {
+                let (min_w, max_w, min_h, max_h, target_w, target_h) = {
+                    let mut guard = panel.lock().map_err(|_| "PanelGeometry lock poisoned")?;
+                    guard.mini_mode = false;
+                    let (min_w, max_w) = compute_panel_width_bounds(guard.min_width);
+                    let (min_h, max_h) = compute_panel_height_bounds_for_base(guard.base_height);
+                    let target_w = clamp_panel_width(guard.expanded_width, guard.min_width);
+                    let target_h = clamp_panel_height(guard.base_height, guard.base_height);
+                    guard.target_height = target_h;
+                    (min_w, max_w, min_h, max_h, target_w, target_h)
+                };
+
+                win.set_always_on_top(false).map_err(|e| e.to_string())?;
+                let _ = win.set_resizable(true);
+                win.set_min_size(Some(Size::Logical(LogicalSize::new(min_w, min_h))))
+                    .map_err(|e| e.to_string())?;
+                win.set_max_size(Some(Size::Logical(LogicalSize::new(max_w, max_h))))
+                    .map_err(|e| e.to_string())?;
+                win.set_size(Size::Logical(LogicalSize::new(target_w, target_h)))
+                    .map_err(|e| e.to_string())?;
+
+                if let Some(pos) = top_left {
+                    let mut final_x = pos.x;
+                    if let Ok(Some(mon)) = win.current_monitor() {
+                        let scale = win.scale_factor().unwrap_or(1.0);
+                        let target_phys_w = (target_w * scale).round() as i32;
+                        final_x = clamp_expanded_x_to_monitor(
+                            pos.x,
+                            target_phys_w,
+                            mon.position().x,
+                            mon.size().width as i32,
+                        );
+                    }
+                    if final_x != pos.x || cfg!(target_os = "macos") {
+                        let _ = win.set_position(Position::Physical(PhysicalPosition::new(
+                            final_x, pos.y,
+                        )));
+                    }
+                }
+
+                Ok(false)
+            }
+        },
+    )
+    .await
+}
+
+pub(crate) async fn set_panel_mini_width_impl(
+    window: tauri::WebviewWindow,
+    width: f64,
+    panel: &Arc<Mutex<PanelGeometry>>,
+) -> Result<(), String> {
+    let panel = panel.clone();
+    run_on_main_result(
+        &window,
+        "Panel mini-width task dropped before completing on main thread",
+        move |win| {
+            let (is_mini, target_w, mini_h) = {
+                let mut guard = panel.lock().map_err(|_| "PanelGeometry lock poisoned")?;
+                if !guard.mini_mode {
+                    return Ok(());
+                }
+                guard.mini_width = clamp_mini_width(width);
+                (
+                    true,
+                    guard.mini_width,
+                    guard.base_height.max(PANEL_MINI_HEIGHT),
+                )
+            };
+            if !is_mini {
+                return Ok(());
+            }
+            #[cfg(target_os = "macos")]
+            let top_left = win.outer_position().ok();
+
+            win.set_size(Size::Logical(LogicalSize::new(target_w, mini_h)))
+                .map_err(|e| e.to_string())?;
+
+            #[cfg(target_os = "macos")]
+            if let Some(pos) = top_left {
+                let _ = win.set_position(Position::Physical(pos));
+            }
+            Ok(())
         },
     )
     .await
@@ -230,11 +416,11 @@ pub(crate) async fn move_panel_by_impl(
                 return Ok(());
             };
             let scale = win.scale_factor().unwrap_or(1.0);
-            let target = tauri::PhysicalPosition::new(
+            let target = PhysicalPosition::new(
                 origin.x.saturating_add((dx * scale).round() as i32),
                 origin.y.saturating_add((dy * scale).round() as i32),
             );
-            win.set_position(tauri::Position::Physical(target))
+            win.set_position(Position::Physical(target))
                 .map_err(|e| e.to_string())
         },
     )
@@ -270,6 +456,22 @@ mod tests {
         assert_eq!(clamp_panel_width(999.0, 520.0), 860.0);
         assert_eq!(clamp_panel_width(600.0, 620.0), 620.0);
         assert_eq!(clamp_panel_width(f64::NAN, 540.0), 540.0);
+    }
+
+    #[test]
+    fn test_clamp_mini_width_and_monitor_x() {
+        assert_eq!(clamp_mini_width(90.0), PANEL_MINI_MIN_WIDTH);
+        assert_eq!(clamp_mini_width(214.2), 215.0);
+        assert_eq!(clamp_mini_width(500.0), PANEL_MINI_MAX_WIDTH);
+        assert_eq!(clamp_mini_width(f64::NAN), PANEL_MINI_DEFAULT_WIDTH);
+
+        // Inside monitor -> stays anchored at top-left
+        assert_eq!(clamp_expanded_x_to_monitor(200, 580, 0, 1920), 200);
+        // Near right edge -> clamps left so right edge aligns with monitor right edge
+        assert_eq!(clamp_expanded_x_to_monitor(1650, 580, 0, 1920), 1340);
+        // Secondary monitor on left (-1920..0)
+        assert_eq!(clamp_expanded_x_to_monitor(-200, 580, -1920, 1920), -580);
+        assert_eq!(clamp_expanded_x_to_monitor(-2000, 580, -1920, 1920), -1920);
     }
 
     #[test]

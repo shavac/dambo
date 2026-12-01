@@ -13,7 +13,8 @@ use crate::overlay::{
 };
 use crate::panel::{
     PanelGeometry, begin_panel_move_impl, end_panel_move_impl, move_panel_by_impl,
-    set_panel_height_impl, set_panel_width_impl, sync_panel_min_width_impl,
+    set_panel_height_impl, set_panel_mini_mode_impl, set_panel_mini_width_impl,
+    set_panel_width_impl, sync_panel_min_width_impl,
 };
 use crate::qr::{QrPollSlot, cancel_qr_poll, ensure_qr_window, start_qr_poll_flow};
 use crate::tray::{
@@ -356,6 +357,25 @@ async fn open_folder(kind: String, ctx: State<'_, AppContext>) -> Result<(), Str
 }
 
 #[tauri::command]
+async fn set_panel_mini_mode(
+    window: tauri::WebviewWindow,
+    enabled: bool,
+    width: Option<f64>,
+    ctx: State<'_, AppContext>,
+) -> Result<bool, String> {
+    set_panel_mini_mode_impl(window, enabled, width, &ctx.panel).await
+}
+
+#[tauri::command]
+async fn set_panel_mini_width(
+    window: tauri::WebviewWindow,
+    width: f64,
+    ctx: State<'_, AppContext>,
+) -> Result<(), String> {
+    set_panel_mini_width_impl(window, width, &ctx.panel).await
+}
+
+#[tauri::command]
 async fn set_always_on_top(
     window: tauri::WebviewWindow,
     always_on_top: bool,
@@ -522,6 +542,8 @@ pub fn run(config_path: &str) {
             set_panel_height,
             sync_panel_min_width,
             set_panel_width,
+            set_panel_mini_mode,
+            set_panel_mini_width,
             begin_panel_move,
             move_panel_by,
             end_panel_move,

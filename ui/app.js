@@ -7,6 +7,7 @@ let currentRoomState = {
     room_title: "",
     is_live: false,
     connected: false,
+    live_start_time: null,
 };
 
 let currentAuthState = {
@@ -29,7 +30,14 @@ let skipNextRoomInputMouseUp = false;
 let suppressRoomBlurRevert = false;
 let isConnecting = false;
 let connectingTimeoutId = null;
-let isAlwaysOnTop = false;
+let isMiniMode = false;
+let miniModeTransitioning = false;
+let miniDurationTimer = null;
+let lastSyncedMiniWidth = null;
+let miniMeasureCtx = null;
+const MINI_CAPSULE_MIN_WIDTH = 150;
+const MINI_CAPSULE_MAX_WIDTH = 300;
+const MINI_DRAG_THRESHOLD_PX = 4;
 let toastTimer = null;
 let pluginViewMode = "list";
 let qrTarget = "__admin__";
@@ -146,12 +154,13 @@ function computeRequiredMinPanelWidth() {
 }
 
 function scheduleSyncPanelMinWidth() {
-    if (!invoke) return;
+    if (!invoke || isMiniMode) return;
     if (minWidthSyncRaf !== null) {
         cancelAnimationFrame(minWidthSyncRaf);
     }
     minWidthSyncRaf = requestAnimationFrame(() => {
         minWidthSyncRaf = null;
+        if (isMiniMode) return;
         const required = computeRequiredMinPanelWidth();
         if (required !== lastSyncedPanelMinWidth) {
             lastSyncedPanelMinWidth = required;
@@ -323,6 +332,7 @@ function updateRoomDisplay(state, { fromBackendEvent = true } = {}) {
     }
     syncRoomActionButton();
     syncDanmakuUiState();
+    updateMiniCapsuleDisplay();
 }
 
 function updateAccountDisplay(auth) {
@@ -801,12 +811,176 @@ async function fetchPendingAclCount() {
     }
 }
 
+function formatLiveDuration(startSec) {
+    if (typeof startSec !== 'number' || !Number.isFinite(startSec) || startSec <= 0) {
+        return '00:00:00';
+    }
+    const elapsed = Math.max(0, Math.floor(Date.now() / 1000) - Math.floor(startSec));
+    const hours = Math.floor(elapsed / 3600);
+    const mins = Math.floor((elapsed % 3600) / 60);
+    const secs = elapsed % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(hours)}:${pad(mins)}:${pad(secs)}`;
+}
+
+function measureMiniTextWidth(text, fontSpec) {
+    if (!text) return 0;
+    if (!miniMeasureCtx) {
+        const canvas = document.createElement('canvas');
+        miniMeasureCtx = canvas.getContext('2d');
+    }
+    if (!miniMeasureCtx) return text.length * 8;
+    miniMeasureCtx.font = fontSpec;
+    return Math.ceil(miniMeasureCtx.measureText(text).width);
+}
+
+function computeMiniCapsuleTargetWidth(nameText, durationText, hasDuration) {
+    const family = window.getComputedStyle(document.body).fontFamily || 'sans-serif';
+    const nameWidth = measureMiniTextWidth(nameText, `500 12px ${family}`);
+    const durWidth = hasDuration ? measureMiniTextWidth(durationText, `500 11px ${family}`) : 0;
+    // body padding (8) + capsule padding (28) + border (2) + dot (7) + gaps (9 or 18) + safety buffer (10)
+    const gaps = hasDuration ? 18 : 9;
+    const raw = Math.ceil(8 + 28 + 2 + 7 + gaps + nameWidth + durWidth + 10);
+    return Math.max(MINI_CAPSULE_MIN_WIDTH, Math.min(MINI_CAPSULE_MAX_WIDTH, raw));
+}
+
+function syncMiniDurationTimer() {
+    const shouldTick = Boolean(
+        isMiniMode && currentRoomState.connected && currentRoomState.room_id > 0 && currentRoomState.is_live
+    );
+    if (shouldTick && miniDurationTimer === null) {
+        miniDurationTimer = setInterval(() => {
+            updateMiniCapsuleDisplay();
+        }, 1000);
+    } else if (!shouldTick && miniDurationTimer !== null) {
+        clearInterval(miniDurationTimer);
+        miniDurationTimer = null;
+    }
+}
+
+function updateMiniCapsuleDisplay() {
+    const dotEl = document.getElementById('mini-room-dot');
+    const nameEl = document.getElementById('mini-streamer-name');
+    const durEl = document.getElementById('mini-live-duration');
+    if (!dotEl || !nameEl || !durEl) return;
+
+    const isConnected = Boolean(currentRoomState.connected && currentRoomState.room_id > 0);
+    const isLive = Boolean(isConnected && currentRoomState.is_live);
+
+    dotEl.className = 'status-dot';
+    if (!isConnected) {
+        dotEl.classList.add('dot-off');
+    } else if (!isLive) {
+        dotEl.classList.add('dot-yellow');
+    } else {
+        dotEl.classList.add('dot-green');
+    }
+
+    const nameText = !isConnected
+        ? t('mini.disconnected')
+        : (currentRoomState.room_uname || String(currentRoomState.room_id));
+    nameEl.textContent = nameText;
+
+    let durText = '';
+    if (!isConnected) {
+        durEl.classList.add('hidden');
+        durEl.classList.remove('is-live');
+        durEl.textContent = '';
+    } else if (isLive) {
+        durText = formatLiveDuration(currentRoomState.live_start_time);
+        durEl.textContent = durText;
+        durEl.classList.remove('hidden');
+        durEl.classList.add('is-live');
+    } else {
+        durText = t('mini.standby');
+        durEl.textContent = durText;
+        durEl.classList.remove('hidden');
+        durEl.classList.remove('is-live');
+    }
+
+    syncMiniDurationTimer();
+
+    const targetWidth = computeMiniCapsuleTargetWidth(nameText, durText, isConnected);
+    if (isMiniMode && invoke && targetWidth !== lastSyncedMiniWidth) {
+        lastSyncedMiniWidth = targetWidth;
+        invoke('set_panel_mini_width', { width: targetWidth }).catch(console.error);
+    }
+    return targetWidth;
+}
+
 function syncPinUiState() {
     const pinBtn = document.getElementById('pin-btn');
-    if (!pinBtn) return;
-    pinBtn.classList.toggle('active', isAlwaysOnTop);
-    pinBtn.setAttribute('aria-pressed', String(isAlwaysOnTop));
-    pinBtn.title = t(isAlwaysOnTop ? 'panel.unpin_title' : 'panel.pin_title');
+    if (pinBtn) {
+        pinBtn.title = t('panel.pin_title');
+        pinBtn.setAttribute('aria-label', t('panel.pin_title'));
+    }
+    const miniCapsule = document.getElementById('mini-capsule');
+    if (miniCapsule) {
+        miniCapsule.title = t('mini.expand_title');
+        miniCapsule.setAttribute('aria-label', t('mini.expand_title'));
+    }
+    updateMiniCapsuleDisplay();
+}
+
+async function setMiniMode(enabled) {
+    if (!invoke || miniModeTransitioning) return;
+    const next = Boolean(enabled);
+    if (next === isMiniMode) return;
+
+    const podEl = document.querySelector('.pod-container');
+    const miniEl = document.getElementById('mini-capsule');
+    if (!podEl || !miniEl) return;
+
+    miniModeTransitioning = true;
+    try {
+        if (next) {
+            hideAllDropdownMenusOnly();
+            danmakuBarOpSeq++;
+            if (isDanmakuBarOpen) {
+                document.getElementById('danmaku-bar')?.classList.add('hidden');
+                document.getElementById('danmaku-input')?.blur();
+                isDanmakuBarOpen = false;
+                syncDanmakuUiState();
+            }
+            if (document.activeElement === roomInputEl) {
+                roomInputEl.blur();
+            }
+
+            const targetWidth = updateMiniCapsuleDisplay() ?? 220;
+            isMiniMode = true;
+            lastSyncedMiniWidth = targetWidth;
+            podEl.classList.add('hidden');
+            miniEl.classList.remove('hidden');
+            syncMiniDurationTimer();
+
+            await invoke('set_panel_mini_mode', { enabled: true, width: targetWidth });
+        } else {
+            clearMiniGesture();
+            isMiniMode = false;
+            lastSyncedMiniWidth = null;
+            syncMiniDurationTimer();
+
+            await invoke('set_panel_mini_mode', { enabled: false, width: null });
+
+            miniEl.classList.add('hidden');
+            podEl.classList.remove('hidden');
+            lastSyncedPanelHeight = null;
+            lastSyncedPanelMinWidth = null;
+            scheduleSyncPanelMinWidth();
+        }
+    } catch (e) {
+        console.error('Failed to toggle mini capsule mode:', e);
+        if (next) {
+            isMiniMode = false;
+            lastSyncedMiniWidth = null;
+            syncMiniDurationTimer();
+            miniEl.classList.add('hidden');
+            podEl.classList.remove('hidden');
+        }
+        showToast(t('toast.error_prefix', { error: String(e) }));
+    } finally {
+        miniModeTransitioning = false;
+    }
 }
 
 function setLangSubmenuOpen(open) {
@@ -969,10 +1143,11 @@ function computeTargetPanelHeight() {
 }
 
 async function syncWindowHeight() {
+    if (isMiniMode) return;
     const opId = ++heightSyncSeq;
     const baseH = await ensureBaseLogicalHeight();
     const currentLogicalWidth = await readCurrentLogicalWidth();
-    if (opId !== heightSyncSeq) return;
+    if (opId !== heightSyncSeq || isMiniMode) return;
 
     const targetHeight = computeTargetPanelHeight();
     if (targetHeight === lastSyncedPanelHeight) return;
@@ -1938,15 +2113,74 @@ document.getElementById('plugin-open-dir-btn')?.addEventListener('click', () => 
     }
 });
 
-document.getElementById('pin-btn')?.addEventListener('click', async () => {
-    if (!invoke) return;
-    try {
-        const nextState = await invoke('set_always_on_top', { alwaysOnTop: !isAlwaysOnTop });
-        isAlwaysOnTop = Boolean(nextState);
-        syncPinUiState();
-    } catch (e) {
-        console.error('Failed to toggle always on top:', e);
-        showToast(t('toast.error_prefix', { error: String(e) }));
+let miniGesture = null;
+
+function clearMiniGesture() {
+    if (!miniGesture) return;
+    window.removeEventListener('pointermove', miniGesture.onMove);
+    window.removeEventListener('pointerup', miniGesture.onUp);
+    window.removeEventListener('pointercancel', miniGesture.onCancel);
+    miniGesture = null;
+}
+
+document.getElementById('pin-btn')?.addEventListener('click', () => {
+    setMiniMode(true);
+});
+
+const miniCapsuleEl = document.getElementById('mini-capsule');
+miniCapsuleEl?.addEventListener('pointerdown', (e) => {
+    if (!isMiniMode || miniModeTransitioning) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    clearMiniGesture();
+
+    const pointerId = e.pointerId;
+    const startX = e.screenX;
+    const startY = e.screenY;
+    const isMouse = e.pointerType === 'mouse' || !e.pointerType;
+    let dragged = false;
+
+    const onMove = (ev) => {
+        if (ev.pointerId !== pointerId || dragged) return;
+        const dist = Math.hypot(ev.screenX - startX, ev.screenY - startY);
+        if (dist >= MINI_DRAG_THRESHOLD_PX) {
+            dragged = true;
+            clearMiniGesture();
+            if (isMouse) {
+                Promise.resolve(startPanelDragging()).catch((err) => {
+                    console.error('Failed to start mini capsule drag:', err);
+                });
+            } else {
+                startPointerPanelMove(e, miniCapsuleEl);
+            }
+        }
+    };
+
+    const onUp = (ev) => {
+        if (ev.pointerId !== pointerId) return;
+        const shouldExpand = !dragged;
+        clearMiniGesture();
+        if (shouldExpand && isMiniMode) {
+            setMiniMode(false);
+        }
+    };
+
+    const onCancel = (ev) => {
+        if (ev && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+        clearMiniGesture();
+    };
+
+    miniGesture = { onMove, onUp, onCancel };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+});
+
+miniCapsuleEl?.addEventListener('keydown', (e) => {
+    if (!isMiniMode) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        setMiniMode(false);
     }
 });
 
@@ -2144,6 +2378,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('blur', () => {
+    clearMiniGesture();
     stopPointerEastResize();
     stopPointerPanelMove();
     closeAllMenus();

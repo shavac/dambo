@@ -1176,6 +1176,7 @@ mod tests {
             room_title: "歌回".to_string(),
             is_live: true,
             connected: true,
+            live_start_time: Some(1763280000),
         };
         let room_lines = format_room_info_lines(&info, &state, "0.0.0.0", 3838, true, false);
         let room_joined: String = room_lines

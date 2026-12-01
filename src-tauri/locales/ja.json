@@ -42,8 +42,10 @@
   "panel.recent_rooms": "🕒 最近のルーム",
   "panel.history_empty": "履歴がありません",
   "panel.history_remove": "削除",
-  "panel.pin_title": "最前面に固定",
-  "panel.unpin_title": "最前面固定を解除",
+  "panel.pin_title": "最前面に固定してミニステータスに縮小",
+  "mini.disconnected": "未接続",
+  "mini.standby": "待機中",
+  "mini.expand_title": "クリックでパネルを展開・ドラッグで移動",
 
   "plugin.trigger_label": "プラグイン ({count})",
   "scene.general_name": "全般",

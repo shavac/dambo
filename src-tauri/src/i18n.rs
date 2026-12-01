@@ -236,13 +236,26 @@ mod tests {
         assert_eq!(t(LOCALE_JA, "tray.open_admin"), "コントロールパネルを開く");
         assert_eq!(t(LOCALE_EN, "tray.open_admin"), "Open Control Panel");
 
-        assert_eq!(t(LOCALE_ZH_CN, "panel.pin_title"), "置顶窗口");
-        assert_eq!(t(LOCALE_JA, "panel.pin_title"), "最前面に固定");
-        assert_eq!(t(LOCALE_EN, "panel.pin_title"), "Pin on top");
+        assert_eq!(
+            t(LOCALE_ZH_CN, "panel.pin_title"),
+            "置顶并收起为迷你状态胶囊"
+        );
+        assert_eq!(
+            t(LOCALE_JA, "panel.pin_title"),
+            "最前面に固定してミニステータスに縮小"
+        );
+        assert_eq!(
+            t(LOCALE_EN, "panel.pin_title"),
+            "Pin on top as mini status pill"
+        );
 
-        assert_eq!(t(LOCALE_ZH_CN, "panel.unpin_title"), "取消置顶");
-        assert_eq!(t(LOCALE_JA, "panel.unpin_title"), "最前面固定を解除");
-        assert_eq!(t(LOCALE_EN, "panel.unpin_title"), "Unpin window");
+        assert_eq!(t(LOCALE_ZH_CN, "mini.disconnected"), "未连接");
+        assert_eq!(t(LOCALE_JA, "mini.disconnected"), "未接続");
+        assert_eq!(t(LOCALE_EN, "mini.disconnected"), "Disconnected");
+
+        assert_eq!(t(LOCALE_ZH_CN, "mini.standby"), "未开播");
+        assert_eq!(t(LOCALE_JA, "mini.standby"), "待機中");
+        assert_eq!(t(LOCALE_EN, "mini.standby"), "Standby");
 
         assert_eq!(t(LOCALE_ZH_CN, "more.language"), "🌐 语言");
         assert_eq!(t(LOCALE_JA, "more.language"), "🌐 言語");

@@ -491,6 +491,7 @@ mod tests {
             room_title: title.to_string(),
             is_live,
             connected,
+            live_start_time: None,
         }
     }
 

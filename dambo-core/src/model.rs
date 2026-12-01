@@ -121,6 +121,9 @@ pub struct RoomStateSnapshot {
     pub room_title: String,
     pub is_live: bool,
     pub connected: bool,
+    /// Unix timestamp in seconds when the current live stream started (`Some` only while `is_live`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_start_time: Option<u64>,
 }
 
 /// Payload for room quick switcher options fetched via Tauri IPC

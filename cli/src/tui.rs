@@ -470,14 +470,19 @@ impl TuiApp {
                 self.announced_room_id = None;
             }
         }
+        self.room_info = self.runtime.hub.room_info();
         self.room_state = RoomStateSnapshot {
             room_id: snap.room_id,
             room_uname: snap.room_uname,
             room_title: snap.room_title,
             is_live: snap.is_live,
             connected: snap.connected,
+            live_start_time: snap
+                .is_live
+                .then_some(self.room_info.start_time)
+                .flatten()
+                .filter(|&t| t > 0),
         };
-        self.room_info = self.runtime.hub.room_info();
         self.announce_room_info_if_ready(false);
 
         for item in &snap.items {
