@@ -135,7 +135,7 @@ Dambo 默认自带 4 款即开即用的网页插件：
 ### 配置与数据目录说明
 
 - **`etc/config.toml`**（只读配置，从源码运行若不存在可从 [etc/config.sample.toml](etc/config.sample.toml) 复制）：
-  - `[server]`：默认监听 `0.0.0.0:3838`，并默认启用 `security_mode = "open"`（局域网私网 IP 免密查看与自动放行跨插件读/订阅；切换为 `"strict"` 可开启零信任令牌防护）。
+  - `[server]`：默认监听 `0.0.0.0:3838`，默认 `security_mode = "open"`。**`open` / `strict` 完全是基于 IP 的网络访问防护边界，用于防止公网 IP 随意进入管理界面**：`open` 允许本机与局域网私网 IP 免密访问管理页（仍会拦截公网 IP，除非配置 `admin_token` / `allow_remote_manage`）；`strict` 仅放行本机回环并强制令牌与严格响应头。**无论处于何种模式，跨插件变量读写与受控 Topic（`public: false`）订阅均严格要求用户在管理页明确 `approve` 授权，不会自动放行**。
   - `[feed]`：控制快照保留条数、是否展示进房提醒（`show_enter`）及粉丝牌（`show_medal`）。
   - `[record]`：控制是否自动录制以及文件名模板（默认保存在 `var/records/dambo_{主播名}_YYYYMMDD_HHMMSS.jsonl`）。
 - **`var/`**（运行期自动生成）：集中存放统一嵌入式数据库 `dambo.redb`（登录态、最近房间、语言偏好、录制开关及插件持久化/ACL/订阅源）、运行日志 `logs/` 与直播录制 `records/`。

@@ -31,6 +31,97 @@ pub fn plugin_not_found_error(message: impl Into<String>) -> PluginApiError {
     PluginApiError::new(404u16, "PLUGIN_NOT_FOUND", message)
 }
 
+/// Store tier referenced by an exported plugin variable declaration.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportStoreKind {
+    Persist,
+    Memory,
+}
+
+impl ExportStoreKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Persist => "persist",
+            Self::Memory => "memory",
+        }
+    }
+}
+
+/// Access level declared for an exported cross-plugin state variable.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportVariableAccess {
+    #[default]
+    Write,
+    Read,
+}
+
+impl ExportVariableAccess {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Write => "write",
+            Self::Read => "read",
+        }
+    }
+}
+
+/// Static manifest declaration of a cross-plugin writable (or readable) state variable.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ExportedVariableSpec {
+    pub store: ExportStoreKind,
+    pub namespace: String,
+    pub key: String,
+    #[serde(default)]
+    pub key_pattern: bool,
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub data_type: Option<pekv_web::DataType>,
+    #[serde(default)]
+    pub access: ExportVariableAccess,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<serde_json::Value>,
+}
+
+impl ExportedVariableSpec {
+    /// Canonical ACL resource string (`persist:<namespace>` or `memory:<namespace>`).
+    #[must_use]
+    pub fn acl_resource(&self) -> String {
+        format!("{}:{}", self.store.as_str(), self.namespace)
+    }
+}
+
+/// Static manifest declaration of a subscribable plugin Topic.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ExportedTopicSpec {
+    pub name: String,
+    #[serde(default)]
+    pub public: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_example: Option<serde_json::Value>,
+}
+
+/// Cross-plugin integration contract declared in `plugin.json`'s `exports` block.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct PluginExports {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<ExportedVariableSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<ExportedTopicSpec>,
+}
+
+impl PluginExports {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.variables.is_empty() && self.topics.is_empty()
+    }
+}
+
 /// Metadata describing an auto-discovered web/OBS plugin under `static/html/<plugin_name>/`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PluginInfo {
@@ -61,6 +152,9 @@ pub struct PluginInfo {
     pub obs_height: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub defaults: BTreeMap<String, serde_json::Value>,
+    /// Declared cross-plugin integration exports (externally writable variables & subscribable topics).
+    #[serde(default, skip_serializing_if = "PluginExports::is_empty")]
+    pub exports: PluginExports,
     /// Pre-parsed and schema-validated `defaults` cached at scan time to avoid repeated parsing on hot paths.
     #[serde(skip)]
     pub parsed_defaults: Arc<BTreeMap<String, pekv_web::TypedEntry>>,
@@ -100,6 +194,8 @@ struct PluginManifest {
     obs: Option<PluginManifestObs>,
     #[serde(default)]
     defaults: Option<serde_json::Value>,
+    #[serde(default)]
+    exports: Option<serde_json::Value>,
 }
 
 /// Validates a logical `plugin_id` (`[A-Za-z0-9_-]`, 1..=64 bytes, excluding reserved routes).
@@ -240,6 +336,199 @@ fn parse_defaults_map(
     }
 }
 
+fn is_valid_export_ident(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 128
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn parse_exports_block(raw: Option<serde_json::Value>, plugin_name: &str) -> PluginExports {
+    let Some(val) = raw else {
+        return PluginExports::default();
+    };
+    if val.is_null() {
+        return PluginExports::default();
+    }
+    let Some(obj) = val.as_object() else {
+        log::warn!(
+            "Invalid 'exports' in plugin.json for plugin '{}' (expected JSON object); ignoring",
+            plugin_name
+        );
+        return PluginExports::default();
+    };
+
+    let mut exports = PluginExports::default();
+    let mut seen_vars: std::collections::HashSet<(ExportStoreKind, String, String)> =
+        std::collections::HashSet::new();
+    let mut seen_topics: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    if let Some(raw_vars) = obj.get("variables") {
+        if let Some(arr) = raw_vars.as_array() {
+            for item in arr {
+                let mut spec: ExportedVariableSpec = match serde_json::from_value(item.clone()) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        log::warn!(
+                            "Skipping invalid exports.variables entry in plugin '{}': {}",
+                            plugin_name,
+                            e
+                        );
+                        continue;
+                    }
+                };
+                spec.namespace = spec.namespace.trim().to_string();
+                spec.key = spec.key.trim().to_string();
+                spec.description = non_empty_trimmed(spec.description);
+
+                if !is_valid_export_ident(&spec.namespace) {
+                    log::warn!(
+                        "Skipping exports.variables entry with invalid namespace '{}' in plugin '{}'",
+                        spec.namespace,
+                        plugin_name
+                    );
+                    continue;
+                }
+                if spec.store == ExportStoreKind::Persist
+                    && spec.namespace == crate::db::PLUGIN_CONFIG_NAMESPACE
+                {
+                    log::warn!(
+                        "Skipping exports.variables entry targeting protected 'persist:config' in plugin '{}'",
+                        plugin_name
+                    );
+                    continue;
+                }
+                if spec.key.is_empty()
+                    || spec.key.len() > 128
+                    || spec.key.contains('/')
+                    || spec.key.chars().any(|c| c.is_control())
+                {
+                    log::warn!(
+                        "Skipping exports.variables entry with invalid key '{}' in plugin '{}'",
+                        spec.key,
+                        plugin_name
+                    );
+                    continue;
+                }
+                if spec.key.contains('<') || spec.key.contains('>') || spec.key.contains('*') {
+                    spec.key_pattern = true;
+                } else if !spec.key_pattern && !pekv_web::is_valid_key(&spec.key) {
+                    log::warn!(
+                        "Skipping exports.variables entry with invalid key '{}' in plugin '{}'",
+                        spec.key,
+                        plugin_name
+                    );
+                    continue;
+                }
+                let dedup_key = (spec.store, spec.namespace.clone(), spec.key.clone());
+                if seen_vars.insert(dedup_key) {
+                    exports.variables.push(spec);
+                }
+            }
+        } else if !raw_vars.is_null() {
+            log::warn!(
+                "Invalid 'exports.variables' in plugin.json for plugin '{}' (expected JSON array); ignoring",
+                plugin_name
+            );
+        }
+    }
+
+    if let Some(raw_topics) = obj.get("topics") {
+        if let Some(arr) = raw_topics.as_array() {
+            for item in arr {
+                let mut spec: ExportedTopicSpec = match serde_json::from_value(item.clone()) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        log::warn!(
+                            "Skipping invalid exports.topics entry in plugin '{}': {}",
+                            plugin_name,
+                            e
+                        );
+                        continue;
+                    }
+                };
+                spec.name = spec.name.trim().to_string();
+                spec.description = non_empty_trimmed(spec.description);
+
+                if !is_valid_export_ident(&spec.name)
+                    || spec.name == crate::scene::SCENE_CONFIG_WATCH_TOPIC
+                {
+                    log::warn!(
+                        "Skipping exports.topics entry with invalid/reserved name '{}' in plugin '{}'",
+                        spec.name,
+                        plugin_name
+                    );
+                    continue;
+                }
+                if seen_topics.insert(spec.name.clone()) {
+                    exports.topics.push(spec);
+                }
+            }
+        } else if !raw_topics.is_null() {
+            log::warn!(
+                "Invalid 'exports.topics' in plugin.json for plugin '{}' (expected JSON array); ignoring",
+                plugin_name
+            );
+        }
+    }
+
+    exports
+}
+
+/// Pre-register statically declared `exports.topics` from `plugin.json` into `WebStateStore`
+/// if not already present, while preserving any runtime visibility toggles persisted in `redb`.
+pub async fn sync_declared_topics_for_plugins(
+    store: &pekv_web::WebStateStore,
+    plugins: &[PluginInfo],
+) {
+    for info in plugins {
+        if info.exports.topics.is_empty() {
+            continue;
+        }
+        let existing_names: std::collections::HashSet<String> = match store
+            .list_topics(&info.namedomain)
+        {
+            Ok(list) => list.into_iter().map(|t| t.name).collect(),
+            Err(e) => {
+                log::warn!(
+                    "Failed to list existing topics for '{}' while syncing manifest exports: {}",
+                    info.namedomain,
+                    e.message
+                );
+                continue;
+            }
+        };
+
+        for topic in &info.exports.topics {
+            if existing_names.contains(&topic.name) {
+                continue;
+            }
+            let vis = if topic.public {
+                pekv_web::TopicVisibility::Public
+            } else {
+                pekv_web::TopicVisibility::Private
+            };
+            if let Err(e) = store
+                .configure_topic(
+                    &info.namedomain,
+                    &topic.name,
+                    vis,
+                    topic.description.clone(),
+                )
+                .await
+            {
+                log::warn!(
+                    "Failed to pre-register declared topic '{}:{}': {}",
+                    info.namedomain,
+                    topic.name,
+                    e.message
+                );
+            }
+        }
+    }
+}
+
 fn parse_plugin_manifest(plugin_dir: &Path, name: &str) -> PluginManifest {
     let manifest_path = plugin_dir.join("plugin.json");
     if !manifest_path.is_file() {
@@ -318,6 +607,7 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
         let is_builtin = matches!(name, "default" | "list");
         let obs = manifest.obs.unwrap_or_default();
         let defaults = parse_defaults_map(manifest.defaults, name);
+        let exports = parse_exports_block(manifest.exports, name);
         let parsed_defaults = Arc::new(pekv_web::parse_defaults_map(&defaults, &namedomain));
 
         plugins.push(PluginInfo {
@@ -335,6 +625,7 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
             obs_width: obs.width.filter(|&w| w > 0),
             obs_height: obs.height.filter(|&h| h > 0),
             defaults,
+            exports,
             parsed_defaults,
         });
     }
@@ -1094,5 +1385,116 @@ mod tests {
                 name
             );
         }
+    }
+
+    #[test]
+    fn test_exports_manifest_parsing_validation_and_builtin_showcase() {
+        let dir = std::env::temp_dir().join(format!(
+            "dambo_plugin_exports_validation_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("demo")).unwrap();
+        fs::write(dir.join("demo/plugin.html"), "<html>demo</html>").unwrap();
+        fs::write(
+            dir.join("demo/plugin.json"),
+            r#"{
+                "plugin_id": "demo",
+                "version": "1.0.0",
+                "name": "Demo Provider",
+                "exports": {
+                    "variables": [
+                        {
+                            "store": "persist",
+                            "namespace": "scores",
+                            "key": "src:<plugin>:uid:<uid>",
+                            "type": "struct",
+                            "description": "Write player score",
+                            "example": { "score": 10 }
+                        },
+                        {
+                            "store": "persist",
+                            "namespace": "config",
+                            "key": "theme",
+                            "description": "Must be rejected (protected config)"
+                        },
+                        {
+                            "store": "memory",
+                            "namespace": "bad/ns",
+                            "key": "ok"
+                        },
+                        {
+                            "store": "persist",
+                            "namespace": "scores",
+                            "key": "src:<plugin>:uid:<uid>"
+                        }
+                    ],
+                    "topics": [
+                        {
+                            "name": "events",
+                            "public": true,
+                            "description": "Public events"
+                        },
+                        {
+                            "name": "alerts",
+                            "public": false,
+                            "description": "Controlled alerts"
+                        },
+                        {
+                            "name": "dambo-scene-cfg",
+                            "public": true
+                        },
+                        {
+                            "name": "events",
+                            "public": false
+                        }
+                    ]
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let scanned = scan_plugins(&dir);
+        let demo = scanned.iter().find(|p| p.name == "demo").unwrap();
+        assert_eq!(demo.exports.variables.len(), 1);
+        assert_eq!(demo.exports.variables[0].store, ExportStoreKind::Persist);
+        assert_eq!(demo.exports.variables[0].namespace, "scores");
+        assert!(demo.exports.variables[0].key_pattern);
+        assert_eq!(
+            demo.exports.variables[0].access,
+            ExportVariableAccess::Write
+        );
+
+        assert_eq!(demo.exports.topics.len(), 2);
+        assert_eq!(demo.exports.topics[0].name, "events");
+        assert!(demo.exports.topics[0].public);
+        assert_eq!(demo.exports.topics[1].name, "alerts");
+        assert!(!demo.exports.topics[1].public);
+
+        let _ = fs::remove_dir_all(&dir);
+
+        // Built-in game24 & scoreboard showcase exports are parsed cleanly
+        let repo_html = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
+        let builtin = scan_plugins(&repo_html);
+        let game24 = builtin.iter().find(|p| p.name == "game24").unwrap();
+        assert_eq!(game24.exports.variables.len(), 1);
+        assert_eq!(game24.exports.variables[0].acl_resource(), "memory:scores");
+        assert_eq!(game24.exports.topics.len(), 1);
+        assert_eq!(game24.exports.topics[0].name, "round");
+        assert!(game24.exports.topics[0].public);
+
+        let scoreboard = builtin.iter().find(|p| p.name == "scoreboard").unwrap();
+        assert_eq!(scoreboard.exports.variables.len(), 2);
+        assert_eq!(
+            scoreboard.exports.variables[0].acl_resource(),
+            "persist:scores"
+        );
+        assert_eq!(
+            scoreboard.exports.variables[0].access,
+            ExportVariableAccess::Write
+        );
+        assert_eq!(scoreboard.exports.topics.len(), 1);
+        assert_eq!(scoreboard.exports.topics[0].name, "leaderboard");
+        assert!(scoreboard.exports.topics[0].public);
     }
 }

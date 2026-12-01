@@ -65,11 +65,13 @@ pub fn publish_scene_config_changed(
     );
 }
 
-/// Background task watching a [`PluginRegistry`] and disconnecting SSE clients whenever
-/// a plugin is removed or its `namedomain` changes across a hot reload.
+/// Background task watching a [`PluginRegistry`], syncing newly declared manifest topics,
+/// and disconnecting SSE clients whenever a plugin is removed or its `namedomain` changes
+/// across a hot reload.
 pub fn spawn_registry_watcher(
     hub: Arc<WebEventHub>,
     plugins: Arc<PluginRegistry>,
+    plugin_store: Arc<pekv_web::WebStateStore>,
     cancel: CancellationToken,
 ) {
     let mut rx = plugins.subscribe();
@@ -83,7 +85,9 @@ pub fn spawn_registry_watcher(
                     if changed.is_err() {
                         break;
                     }
-                    let next_domains = extract_domains(&rx.borrow());
+                    let snapshot = rx.borrow().clone();
+                    crate::plugin::sync_declared_topics_for_plugins(&plugin_store, &snapshot).await;
+                    let next_domains = extract_domains(&snapshot);
                     for (name, prev_domain) in &known_domains {
                         match next_domains.get(name) {
                             Some(next_domain) if next_domain == prev_domain => {}

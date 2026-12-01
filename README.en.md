@@ -134,7 +134,7 @@ No coding required—turn an idea into a working plugin in two simple steps with
 ### Configuration & Runtime Data
 
 - **`etc/config.toml`** (read-only; when running from source, copy [etc/config.sample.toml](etc/config.sample.toml) to `etc/config.toml` to customize):
-  - `[server]`: defaults to `0.0.0.0:3838` with `security_mode = "open"` (LAN private IPs can access management views and auto-grant cross-plugin Read/Subscribe; set `"strict"` for zero-trust token enforcement).
+  - `[server]`: defaults to `0.0.0.0:3838` with `security_mode = "open"`. **`open` / `strict` is strictly an IP-based network access boundary that prevents untrusted public IPs from entering management interfaces**: `open` allows loopback & private LAN IPs to access management pages directly while still blocking public IPs unless `admin_token` / `allow_remote_manage` is set; `strict` restricts management access to loopback with strict headers and token enforcement. **Cross-plugin data read/write and private (`public: false`) topic subscriptions ALWAYS require explicit user `approve` regardless of `security_mode`.**
   - `[feed]`: controls snapshot history depth (`max_history`), room-enter alerts (`show_enter`), and fan medals (`show_medal`).
   - `[record]`: controls lossless JSONL recording and filename patterns (saved under `var/records/`).
 - **`var/`** (runtime data): stores the unified embedded database `dambo.redb` (login session, room history, language preference, recording toggle, and plugin storage/ACL/topics), logs (`logs/`), and recordings (`records/`).

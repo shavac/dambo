@@ -365,6 +365,18 @@
       padding: 1px 5px;
       border-radius: 4px;
     }
+    pre.code-preview {
+      margin: 4px 0 0;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(51, 65, 85, 0.8);
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #cbd5e1;
+      overflow-x: auto;
+      white-space: pre;
+    }
   </style>
 </head>
 <body>
@@ -377,6 +389,7 @@
           <div class="row" id="plugin-badges"></div>
         </div>
         <div class="row">
+          <button type="button" class="small" id="copy-contract-btn" title="复制本插件的 AI 友好跨插件联动契约（Markdown）">复制 AI 联动契约</button>
           <button type="button" class="small" id="reload-all-btn">刷新</button>
         </div>
       </div>
@@ -413,6 +426,10 @@
         <span>参数配置</span>
         <span class="tab-badge" id="tab-count-config">0</span>
       </button>
+      <button type="button" class="main-tab-btn" role="tab" data-main-tab="interfaces">
+        <span>联动接口</span>
+        <span class="tab-badge" id="tab-count-interfaces">0</span>
+      </button>
       <button type="button" class="main-tab-btn" role="tab" data-main-tab="acl">
         <span>跨插件权限</span>
         <span class="tab-badge warn hidden" id="tab-count-acl">0</span>
@@ -438,6 +455,26 @@
         </div>
       </div>
       <div class="config-list" id="config-list"></div>
+    </section>
+
+    <!-- 2.5 Cross-Plugin Exported Interfaces & Approval Overview -->
+    <section class="card hidden" id="sec-interfaces">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">对外联动接口与权限边界（<code>plugin.json</code> <code>exports</code>）</h2>
+          <div class="muted">展示本插件对外开放的状态变量与可订阅 Topic；除公开 Topic 外，其余跨插件写入、读取与受控订阅在任何网络模式下均需明确 <code>approve</code> 授权</div>
+        </div>
+        <div class="row">
+          <button type="button" class="primary small" id="copy-contract-inline-btn">复制 AI 联动契约</button>
+          <button type="button" class="small" id="jump-acl-from-interfaces-btn">前往权限审批</button>
+        </div>
+      </div>
+
+      <h3 class="muted" style="margin: 4px 0 8px;">可接受外部修改 / 读取的状态变量（必须经用户 approve）</h3>
+      <div class="acl-list" id="interfaces-vars-list"></div>
+
+      <h3 class="muted" style="margin: 16px 0 8px;">可被订阅的 Topic（区分公开免审批与受控需 approve）</h3>
+      <div class="topic-list" id="interfaces-topics-list"></div>
     </section>
 
     <!-- 3. Unified ACL Management -->
@@ -560,18 +597,25 @@
       const obsUrlCodeEl = document.getElementById('obs-url-code');
       const pluginTechMetaEl = document.getElementById('plugin-tech-meta');
       const copyViewBtnEl = document.getElementById('copy-view-btn');
+      const copyContractBtnEl = document.getElementById('copy-contract-btn');
+      const copyContractInlineBtnEl = document.getElementById('copy-contract-inline-btn');
+      const jumpAclFromInterfacesBtnEl = document.getElementById('jump-acl-from-interfaces-btn');
       const reloadAllBtnEl = document.getElementById('reload-all-btn');
 
       const mainTabBtns = Array.from(document.querySelectorAll('[data-main-tab]'));
       const tabCountConfigEl = document.getElementById('tab-count-config');
+      const tabCountInterfacesEl = document.getElementById('tab-count-interfaces');
       const tabCountAclEl = document.getElementById('tab-count-acl');
       const tabCountTopicsEl = document.getElementById('tab-count-topics');
 
       const secConfigEl = document.getElementById('sec-config');
+      const secInterfacesEl = document.getElementById('sec-interfaces');
       const secAclEl = document.getElementById('sec-acl');
       const secTopicsEl = document.getElementById('sec-topics');
       const secDataEl = document.getElementById('sec-data');
       const configListEl = document.getElementById('config-list');
+      const interfacesVarsEl = document.getElementById('interfaces-vars-list');
+      const interfacesTopicsEl = document.getElementById('interfaces-topics-list');
       const resetAllCfgBtnEl = document.getElementById('reset-all-cfg-btn');
 
       const aclPendingEl = document.getElementById('acl-pending-list');
@@ -602,6 +646,9 @@
       const toastEl = document.getElementById('toast');
 
       let currentMeta = null;
+      let latestIncomingAcl = [];
+      let latestTopicsList = [];
+      let installedPluginsCache = [];
       let activeMainTab = 'config';
       let activeStore = 'persist';
       let activeNs = '';
@@ -611,12 +658,13 @@
       let offAclWatch = null;
 
       function switchMainTab(tabName) {
-        const validTabs = ['config', 'acl', 'topics', 'data'];
+        const validTabs = ['config', 'interfaces', 'acl', 'topics', 'data'];
         activeMainTab = validTabs.includes(tabName) ? tabName : 'config';
         for (const btn of mainTabBtns) {
           btn.classList.toggle('active', btn.getAttribute('data-main-tab') === activeMainTab);
         }
         secConfigEl.classList.toggle('hidden', activeMainTab !== 'config');
+        secInterfacesEl.classList.toggle('hidden', activeMainTab !== 'interfaces');
         secAclEl.classList.toggle('hidden', activeMainTab !== 'acl');
         secTopicsEl.classList.toggle('hidden', activeMainTab !== 'topics');
         secDataEl.classList.toggle('hidden', activeMainTab !== 'data');
@@ -998,11 +1046,269 @@
         return ['read', 'write'];
       }
 
+      async function copyAiContract() {
+        try {
+          const payload = await Dambo.plugin.contract();
+          const md = (payload && payload.contract_markdown) ? String(payload.contract_markdown) : '';
+          if (!md) {
+            showToast('契约内容为空', true);
+            return;
+          }
+          await navigator.clipboard.writeText(md);
+          showToast('已复制 AI 联动契约（可直接粘贴给 AI 辅助开发联动插件）');
+        } catch (err) {
+          handleApiError(err, '复制 AI 联动契约失败');
+        }
+      }
+
+      function buildQuickGrantBar(resource, grantLevel, labelText) {
+        const selfDomain = currentMeta ? currentMeta.namedomain : '';
+        const candidates = (installedPluginsCache || []).filter((p) => p && p.namedomain && p.namedomain !== selfDomain);
+        const row = document.createElement('div');
+        row.className = 'row';
+        if (candidates.length === 0) {
+          const hint = document.createElement('span');
+          hint.className = 'muted';
+          hint.textContent = '暂无其他已安装插件可预授权';
+          row.appendChild(hint);
+          return row;
+        }
+        const sel = document.createElement('select');
+        sel.setAttribute('aria-label', labelText || '选择目标插件');
+        for (const p of candidates) {
+          const opt = document.createElement('option');
+          opt.value = p.namedomain;
+          opt.textContent = `${p.name || p.plugin_name} (${p.namedomain})`;
+          sel.appendChild(opt);
+        }
+        const grantBtn = makeBtn(labelText || `预授权 (${grantLevel})`, 'ok small', async () => {
+          const reqDomain = sel.value;
+          if (!reqDomain) return;
+          try {
+            await Dambo.acl.set(reqDomain, {
+              resource: resource,
+              level: grantLevel,
+              note: '在联动接口页直接授权',
+            });
+            showToast(`已授权 ${reqDomain} -> ${resource} (${grantLevel})`);
+            await loadAclPanel();
+          } catch (err) {
+            handleApiError(err, '授权失败');
+          }
+        });
+        row.appendChild(sel);
+        row.appendChild(grantBtn);
+        return row;
+      }
+
+      function renderResourceAclSummary(resource, requiredLevel) {
+        const matched = (latestIncomingAcl || []).filter((r) => r && r.resource === resource);
+        const granted = matched.filter((r) => r.status === 'granted' && (r.level === requiredLevel || (requiredLevel === 'read' && r.level === 'write')));
+        const pending = matched.filter((r) => r.status === 'pending');
+
+        const wrap = document.createElement('div');
+        wrap.className = 'row';
+        if (granted.length === 0 && pending.length === 0) {
+          const empty = document.createElement('span');
+          empty.className = 'muted';
+          empty.textContent = '当前尚无外部插件获得该资源授权';
+          wrap.appendChild(empty);
+          return wrap;
+        }
+        for (const rec of granted) {
+          wrap.appendChild(makeBadge(`已授权: ${formatRequesterText(rec)} (${rec.level})`, 'ok'));
+        }
+        for (const rec of pending) {
+          wrap.appendChild(makeBadge(`待审批: ${formatRequesterText(rec)}`, 'warn'));
+        }
+        return wrap;
+      }
+
+      function renderInterfacesPanel() {
+        const exportsObj = (currentMeta && currentMeta.exports) ? currentMeta.exports : {};
+        const vars = Array.isArray(exportsObj.variables) ? exportsObj.variables : [];
+        const declaredTopics = Array.isArray(exportsObj.topics) ? exportsObj.topics : [];
+
+        // Merge declared topics with live runtime topics (runtime visibility is authoritative)
+        const runtimeByName = new Map();
+        for (const rt of (latestTopicsList || [])) {
+          if (rt && rt.name) runtimeByName.set(rt.name, rt);
+        }
+        const mergedTopics = [];
+        const seenNames = new Set();
+        for (const decl of declaredTopics) {
+          if (!decl || !decl.name) continue;
+          seenNames.add(decl.name);
+          const rt = runtimeByName.get(decl.name);
+          mergedTopics.push({
+            name: decl.name,
+            public: rt ? Boolean(rt.public) : Boolean(decl.public),
+            declared: true,
+            description: (rt && rt.description) || decl.description || '',
+            payload_example: decl.payload_example !== undefined ? decl.payload_example : null,
+          });
+        }
+        for (const rt of (latestTopicsList || [])) {
+          if (!rt || !rt.name || seenNames.has(rt.name)) continue;
+          mergedTopics.push({
+            name: rt.name,
+            public: Boolean(rt.public),
+            declared: false,
+            description: rt.description || '',
+            payload_example: null,
+          });
+        }
+
+        tabCountInterfacesEl.textContent = String(vars.length + mergedTopics.length);
+
+        // 1. Exported variables
+        if (vars.length === 0) {
+          renderEmpty(
+            interfacesVarsEl,
+            '当前插件未在 plugin.json 的 exports.variables 中声明对外开放的状态变量。'
+          );
+        } else {
+          clearChildren(interfacesVarsEl);
+          for (const v of vars) {
+            const store = v.store || 'persist';
+            const ns = v.namespace || '';
+            const aclRes = `${store}:${ns}`;
+            const access = v.access === 'read' ? 'read' : 'write';
+
+            const box = document.createElement('div');
+            box.className = 'item-box';
+
+            const top = document.createElement('div');
+            top.className = 'item-top';
+            const left = document.createElement('div');
+            left.className = 'row';
+            const keyCode = document.createElement('code');
+            keyCode.textContent = `${aclRes}/${v.key}`;
+            left.appendChild(keyCode);
+            if (v.key_pattern) {
+              left.appendChild(makeBadge('键名模板'));
+            }
+            if (v.type) {
+              left.appendChild(makeBadge(String(v.type)));
+            }
+            left.appendChild(
+              makeBadge(
+                access === 'write' ? '可外部修改 · 需 approve (write)' : '外部只读 · 需 approve (read)',
+                access === 'write' ? 'warn' : 'accent'
+              )
+            );
+            top.appendChild(left);
+
+            const right = document.createElement('div');
+            right.className = 'row';
+            right.appendChild(makeBtn('前往审批', 'small', () => switchMainTab('acl')));
+            top.appendChild(right);
+            box.appendChild(top);
+
+            if (v.description) {
+              const desc = document.createElement('div');
+              desc.className = 'muted';
+              desc.textContent = v.description;
+              box.appendChild(desc);
+            }
+            if (v.example !== undefined && v.example !== null) {
+              const pre = document.createElement('pre');
+              pre.className = 'code-preview';
+              pre.textContent = JSON.stringify(v.example, null, 2);
+              box.appendChild(pre);
+            }
+            box.appendChild(renderResourceAclSummary(aclRes, access));
+            box.appendChild(
+              buildQuickGrantBar(
+                aclRes,
+                access,
+                access === 'write' ? '授予写入 (approve)' : '授予读取 (approve)'
+              )
+            );
+            interfacesVarsEl.appendChild(box);
+          }
+        }
+
+        // 2. Exported / Runtime topics
+        if (mergedTopics.length === 0) {
+          renderEmpty(
+            interfacesTopicsEl,
+            '当前插件未声明或发布任何可被订阅的 Topic。'
+          );
+        } else {
+          clearChildren(interfacesTopicsEl);
+          for (const t of mergedTopics) {
+            const aclRes = `topic:${t.name}`;
+            const box = document.createElement('div');
+            box.className = 'item-box';
+
+            const top = document.createElement('div');
+            top.className = 'item-top';
+            const left = document.createElement('div');
+            left.className = 'row';
+            const title = document.createElement('strong');
+            title.textContent = t.name;
+            left.appendChild(title);
+            left.appendChild(
+              makeBadge(
+                t.public ? '公开订阅 · 免审批' : '受控订阅 · 需 approve',
+                t.public ? 'ok' : 'warn'
+              )
+            );
+            if (t.declared) {
+              left.appendChild(makeBadge('清单声明', 'accent'));
+            }
+            top.appendChild(left);
+
+            const controls = document.createElement('div');
+            controls.className = 'row';
+            controls.appendChild(
+              makeBtn(t.public ? '切换为受控 (需 approve)' : '切换为公开 (免审批)', 'small', async () => {
+                try {
+                  await Dambo.topics.configure(t.name, {
+                    public: !t.public,
+                    description: t.description || undefined,
+                  });
+                  showToast(`Topic ${t.name} 已设为${!t.public ? '公开订阅' : '受控订阅（需 approve）'}`);
+                  await loadTopicsPanel();
+                } catch (err) {
+                  handleApiError(err, '切换 Topic 公开性失败');
+                }
+              })
+            );
+            if (!t.public) {
+              controls.appendChild(makeBtn('管理审批', 'small', () => switchMainTab('acl')));
+            }
+            top.appendChild(controls);
+            box.appendChild(top);
+
+            if (t.description) {
+              const desc = document.createElement('div');
+              desc.className = 'muted';
+              desc.textContent = t.description;
+              box.appendChild(desc);
+            }
+            if (t.payload_example !== undefined && t.payload_example !== null) {
+              const pre = document.createElement('pre');
+              pre.className = 'code-preview';
+              pre.textContent = JSON.stringify(t.payload_example, null, 2);
+              box.appendChild(pre);
+            }
+            if (!t.public) {
+              box.appendChild(renderResourceAclSummary(aclRes, 'subscribe'));
+              box.appendChild(buildQuickGrantBar(aclRes, 'subscribe', '授予订阅 (approve)'));
+            }
+            interfacesTopicsEl.appendChild(box);
+          }
+        }
+      }
+
       async function loadAclPanel() {
         try {
           const data = await Dambo.acl.list();
           const incoming = Array.isArray(data.incoming) ? data.incoming : [];
           const outgoing = Array.isArray(data.outgoing) ? data.outgoing : [];
+          latestIncomingAcl = incoming;
 
           const pending = incoming.filter((r) => r.status === 'pending');
           const resolved = incoming.filter((r) => r.status !== 'pending');
@@ -1167,7 +1473,7 @@
               if (isAuto) {
                 const hint = document.createElement('div');
                 hint.className = 'muted';
-                hint.textContent = 'Open 模式下自动放行，可随时撤销并拦截；切换为 Strict 模式后自动放行将失效，如需长期保留请转为明确授权。';
+                hint.textContent = '历史遗留的自动放行记录（当前版本跨插件权限一律需显式 approve，此记录已不生效；如需放行请点击「转为明确授权」）。';
                 box.appendChild(hint);
               }
               aclGrantedEl.appendChild(box);
@@ -1188,7 +1494,7 @@
               top.appendChild(ownerEl);
               top.appendChild(makeBadge(rec.resource, 'accent'));
               const outStatusLabel = rec.status === 'auto_granted'
-                ? '自动放行'
+                ? '历史自动放行(失效)'
                 : (rec.status === 'granted' ? '已明确授权' : (rec.status === 'pending' ? '待审批' : '已拒绝'));
               const outBadgeCls = rec.status === 'granted'
                 ? 'ok'
@@ -1204,6 +1510,7 @@
               aclOutgoingEl.appendChild(box);
             }
           }
+          renderInterfacesPanel();
         } catch (err) {
           handleApiError(err, '加载 ACL 列表失败');
         }
@@ -1212,13 +1519,15 @@
       async function loadTopicsPanel() {
         try {
           const list = await Dambo.topics.list('@self');
-          tabCountTopicsEl.textContent = String(Array.isArray(list) ? list.length : 0);
-          if (!list || list.length === 0) {
-            renderEmpty(topicListEl, '当前插件尚未声明任何订阅源（首次 publish 或 configure 后自动列出）');
+          latestTopicsList = Array.isArray(list) ? list : [];
+          tabCountTopicsEl.textContent = String(latestTopicsList.length);
+          renderInterfacesPanel();
+          if (latestTopicsList.length === 0) {
+            renderEmpty(topicListEl, '当前插件尚未声明任何订阅源（可在 plugin.json exports.topics 静态声明，或首次 publish/configure 后自动列出）');
             return;
           }
           clearChildren(topicListEl);
-          for (const topic of list) {
+          for (const topic of latestTopicsList) {
             const box = document.createElement('div');
             box.className = 'item-box';
             const top = document.createElement('div');
@@ -1456,6 +1765,16 @@
         }
       });
 
+      if (copyContractBtnEl) {
+        copyContractBtnEl.addEventListener('click', copyAiContract);
+      }
+      if (copyContractInlineBtnEl) {
+        copyContractInlineBtnEl.addEventListener('click', copyAiContract);
+      }
+      if (jumpAclFromInterfacesBtnEl) {
+        jumpAclFromInterfacesBtnEl.addEventListener('click', () => switchMainTab('acl'));
+      }
+
       if (reloadAllBtnEl) {
         reloadAllBtnEl.addEventListener('click', () => {
           initManagePage();
@@ -1610,11 +1929,17 @@
         }
         await loadScenesSelector();
         await loadConfigPanel(true);
+        try {
+          installedPluginsCache = await Dambo.plugins.list();
+        } catch (_) {
+          installedPluginsCache = [];
+        }
         await Promise.all([
           loadAclPanel(),
           loadTopicsPanel(),
           loadNamespacesAndEntries(),
         ]);
+        renderInterfacesPanel();
       }
 
       (async function bootManagePage() {

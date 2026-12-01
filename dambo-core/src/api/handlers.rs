@@ -3,8 +3,11 @@ use super::auth::{
     optional_caller_plugin,
 };
 use crate::auth::SendDanmakuError;
+use crate::contract::{merge_exported_topics, render_plugin_ai_contract};
 use crate::db::PLUGIN_CONFIG_NAMESPACE;
-use crate::plugin::{PluginApiError, PluginInfo, PluginRegistry, plugin_not_found_error};
+use crate::plugin::{
+    PluginApiError, PluginExports, PluginInfo, PluginRegistry, plugin_not_found_error,
+};
 use crate::plugin_hub::{
     publish_active_scene_changed, publish_scene_config_changed, publish_scenes_changed,
 };
@@ -77,6 +80,8 @@ struct PluginSummaryDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     obs: Option<ObsDimensions>,
     defaults: BTreeMap<String, TypedEntry>,
+    #[serde(default, skip_serializing_if = "PluginExports::is_empty")]
+    exports: PluginExports,
     #[serde(skip_serializing_if = "Option::is_none")]
     config: Option<BTreeMap<String, SceneConfigEntryView>>,
     scene: u32,
@@ -111,10 +116,17 @@ fn build_plugin_dto(
         is_builtin: info.is_builtin,
         obs,
         defaults: (*info.parsed_defaults).clone(),
+        exports: info.exports.clone(),
         config,
         scene: scene_id,
         topics,
     }
+}
+
+#[derive(Deserialize, Default)]
+struct ContractQuery {
+    #[serde(default)]
+    format: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -733,6 +745,44 @@ async fn get_plugin(
     )))
 }
 
+async fn get_plugin_contract(
+    AxumPath(target): AxumPath<String>,
+    Query(query): Query<ContractQuery>,
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> Result<axum::response::Response, ApiError> {
+    let caller = optional_caller_plugin(&headers, &state.plugins)?;
+    let target_info = resolve_target_plugin(&state.plugins, caller.as_ref(), &target)?;
+    let runtime_topics = state.plugin_store.list_topics(&target_info.namedomain)?;
+    let merged_topics = merge_exported_topics(&target_info.exports.topics, &runtime_topics);
+    let markdown = render_plugin_ai_contract(&target_info, &runtime_topics);
+
+    let wants_text = query
+        .format
+        .as_deref()
+        .is_some_and(|f| f.eq_ignore_ascii_case("text") || f.eq_ignore_ascii_case("markdown"));
+
+    if wants_text {
+        return Ok((
+            [(http::header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+            markdown,
+        )
+            .into_response());
+    }
+
+    Ok(Json(serde_json::json!({
+        "plugin_name": target_info.name,
+        "plugin_id": target_info.plugin_id,
+        "version": target_info.version,
+        "namedomain": target_info.namedomain,
+        "name": target_info.display_title(),
+        "exports": target_info.exports,
+        "topics": merged_topics,
+        "contract_markdown": markdown,
+    }))
+    .into_response())
+}
+
 async fn put_plugin_config_key(
     _: AdminGuard,
     AxumPath((target, key)): AxumPath<(String, String)>,
@@ -987,6 +1037,7 @@ pub fn api_router(state: Arc<AppState>) -> Router {
         .route("/scenes/{scene_id}", put(put_scene).delete(delete_scene))
         .route("/plugins", get(list_plugins))
         .route("/plugins/{target}", get(get_plugin))
+        .route("/plugins/{target}/contract", get(get_plugin_contract))
         .route(
             "/plugins/{target}/config",
             put(put_plugin_config_batch).delete(clear_plugin_config),

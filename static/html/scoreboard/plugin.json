@@ -432,5 +432,58 @@
         "description": "开启后向公开 Topic `leaderboard` 广播当前排名快照供其他插件消费"
       }
     }
+  },
+  "exports": {
+    "variables": [
+      {
+        "store": "persist",
+        "namespace": "scores",
+        "key": "src:<plugin>:uid:<uid>",
+        "key_pattern": true,
+        "type": "struct",
+        "access": "write",
+        "description": "直接写入持久化积分榜的玩家分值记录（覆盖更新对应来源下该玩家的绝对分数），必须经用户 approve write 授权",
+        "example": {
+          "source_id": "myplugin",
+          "uid": 42,
+          "uname": "观众甲",
+          "score": 120,
+          "tag": "互动",
+          "updated_at": 1763280000000
+        }
+      },
+      {
+        "store": "memory",
+        "namespace": "scores",
+        "key": "src:<plugin>:uid:<uid>",
+        "key_pattern": true,
+        "type": "struct",
+        "access": "write",
+        "description": "当积分榜切换为内存态模式（storage_mode = memory）时写入临时榜单记录，必须经用户 approve write 授权",
+        "example": {
+          "source_id": "myplugin",
+          "uid": 42,
+          "uname": "观众甲",
+          "score": 50,
+          "tag": "本场",
+          "updated_at": 1763280000000
+        }
+      }
+    ],
+    "topics": [
+      {
+        "name": "leaderboard",
+        "public": true,
+        "description": "实时汇总排行榜快照广播（需在积分榜设置中开启 publish_leaderboard_topic；公开订阅无需审批）",
+        "payload_example": {
+          "event": "snapshot",
+          "total_players": 2,
+          "entries": [
+            { "rank": 1, "uid": 42, "uname": "观众甲", "score": 120 },
+            { "rank": 2, "uid": 108, "uname": "观众乙", "score": 90 }
+          ]
+        }
+      }
+    ]
   }
 }

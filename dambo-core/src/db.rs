@@ -220,22 +220,33 @@ pub fn dambo_store_config() -> pekv_web::WebStoreConfig {
 }
 
 /// Wrap an existing shared `redb::Database` into a Dambo-configured [`pekv_web::WebStateStore`].
+///
+/// Cross-plugin ACL enforcement is always initialized in [`pekv::acl::SecurityMode::Strict`]:
+/// `[server].security_mode` (`open` vs `strict`) governs only IP-based HTTP/management-UI access
+/// (preventing untrusted public IPs from entering management pages), whereas cross-plugin reads,
+/// writes, and private (`public: false`) topic subscriptions always require explicit user approval.
 pub fn open_plugin_store_from_db(
     db: Arc<Database>,
-    security_mode: crate::config::SecurityMode,
 ) -> Result<Arc<pekv_web::WebStateStore>, pekv::PekvError> {
-    let engine = Arc::new(pekv::PekvEngine::from_redb(db, security_mode)?);
+    let engine = Arc::new(pekv::PekvEngine::from_redb(
+        db,
+        crate::config::SecurityMode::Strict,
+    )?);
     let store = pekv_web::WebStateStore::new(engine, dambo_store_config())
         .map_err(|e| pekv::PekvError::Backend(e.message))?;
     Ok(Arc::new(store))
 }
 
 /// Open or create a `redb` database at `db_path` wrapped in a Dambo-configured [`pekv_web::WebStateStore`].
+///
+/// Always enforces [`pekv::acl::SecurityMode::Strict`] for cross-plugin ACLs.
 pub fn open_plugin_store_at(
     db_path: &Path,
-    security_mode: crate::config::SecurityMode,
 ) -> Result<Arc<pekv_web::WebStateStore>, pekv::PekvError> {
-    let engine = Arc::new(pekv::PekvEngine::open_redb(db_path, security_mode)?);
+    let engine = Arc::new(pekv::PekvEngine::open_redb(
+        db_path,
+        crate::config::SecurityMode::Strict,
+    )?);
     let store = pekv_web::WebStateStore::new(engine, dambo_store_config())
         .map_err(|e| pekv::PekvError::Backend(e.message))?;
     Ok(Arc::new(store))
@@ -244,7 +255,6 @@ pub fn open_plugin_store_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::SecurityMode;
     use pekv_web::{
         AclLevel, NamespaceRef, StoreKind, TopicVisibility, WriteEntryInput, kv_scope_with_prefix,
     };
@@ -278,7 +288,7 @@ mod tests {
         let empty_defs = BTreeMap::new();
 
         {
-            let store = open_plugin_store_at(&db_path, SecurityMode::Strict).unwrap();
+            let store = open_plugin_store_at(&db_path).unwrap();
             let engine = store.engine();
             let alice = pekv::CallerId::client("alice@1");
             let bob = pekv::CallerId::client("bob@1");
@@ -382,7 +392,7 @@ mod tests {
         }
 
         // Reopening from redb restores ACLs into PekvEngine automatically
-        let reopened = open_plugin_store_at(&db_path, SecurityMode::Strict).unwrap();
+        let reopened = open_plugin_store_at(&db_path).unwrap();
         let bob = pekv::CallerId::client("bob@1");
         let db_scope = kv_scope_with_prefix(
             PLUGIN_SCOPE_PREFIX,

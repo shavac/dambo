@@ -767,11 +767,7 @@ mod tests {
         cfg.server.security_mode = crate::config::SecurityMode::Strict;
         cfg.server.html_dir = temp_dir.to_string_lossy().to_string();
         let plugins = Arc::new(PluginRegistry::new(temp_dir.clone()));
-        let plugin_store = crate::db::open_plugin_store_at(
-            &temp_dir.join("plugins.redb"),
-            cfg.server.security_mode,
-        )
-        .unwrap();
+        let plugin_store = crate::db::open_plugin_store_at(&temp_dir.join("plugins.redb")).unwrap();
         let plugin_hub = Arc::new(WebEventHub::new());
         let admin_sessions = Arc::new(AdminSessionStore::new());
 
@@ -1062,6 +1058,7 @@ mod tests {
         assert!(DAMBO_SDK_JS.contains("plugin: pluginApi"));
         assert!(DAMBO_SDK_JS.contains("plugins: pluginsApi"));
         assert!(DAMBO_SDK_JS.contains("scene: sceneApi"));
+        assert!(DAMBO_SDK_JS.contains("contract: function"));
         assert!(DAMBO_SDK_JS.contains("config: configApi"));
         assert!(DAMBO_SDK_JS.contains("storage: storageApi"));
         assert!(DAMBO_SDK_JS.contains("memory: memoryApi"));
@@ -1090,6 +1087,9 @@ mod tests {
         assert!(MANAGE_FALLBACK_HTML.contains("Dambo.storage"));
         assert!(MANAGE_FALLBACK_HTML.contains("Dambo.memory"));
         assert!(MANAGE_FALLBACK_HTML.contains("Dambo.plugin.unlockManage"));
+        assert!(MANAGE_FALLBACK_HTML.contains("Dambo.plugin.contract"));
+        assert!(MANAGE_FALLBACK_HTML.contains("id=\"sec-interfaces\""));
+        assert!(MANAGE_FALLBACK_HTML.contains("id=\"copy-contract-btn\""));
         assert!(MANAGE_FALLBACK_HTML.contains("is-embedded"));
         assert!(MANAGE_FALLBACK_HTML.contains("data-main-tab"));
         // Strict XSS, Referer, and pure single-plugin surface safety guarantees
@@ -1120,6 +1120,8 @@ mod tests {
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/scenes"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/active-scene"));
         assert!(ADMIN_CONSOLE_HTML.contains("/admin/scenes"));
+        assert!(ADMIN_CONSOLE_HTML.contains("drawer-copy-contract"));
+        assert!(ADMIN_CONSOLE_HTML.contains("/contract"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/lan-urls?path=%2F"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/room/connect"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/record-raw"));

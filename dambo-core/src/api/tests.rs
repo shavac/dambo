@@ -59,8 +59,8 @@ impl TestServer {
         let db = crate::db::open_database(&temp_dir.join("plugins.redb")).unwrap();
         let state_store = Arc::new(crate::state::StateStore::from_db(db.clone(), None));
         let scene_store = Arc::new(crate::scene::SceneStore::from_db(db.clone()));
-        let plugin_store =
-            crate::db::open_plugin_store_from_db(db, cfg.server.security_mode).unwrap();
+        let plugin_store = crate::db::open_plugin_store_from_db(db).unwrap();
+        crate::plugin::sync_declared_topics_for_plugins(&plugin_store, &plugins.list()).await;
         let plugin_hub = Arc::new(WebEventHub::new());
         let admin_sessions = Arc::new(AdminSessionStore::new());
         let hub = Arc::new(StateHub::new(&FeedConfig::default()));
@@ -70,6 +70,7 @@ impl TestServer {
         spawn_registry_watcher(
             Arc::clone(&plugin_hub),
             plugins.clone(),
+            Arc::clone(&plugin_store),
             cancel.child_token(),
         );
 
@@ -1638,7 +1639,8 @@ async fn test_open_mode_cors_iframe_private_manage_and_acl_auto_grant() {
     let mut owner_reader = SseReader::new(owner_sse);
     assert_eq!(owner_reader.next_event().await.unwrap().0, "connected");
 
-    // Cross-plugin Read via HTTP auto-grants `read` (AutoGranted) and emits acl.changed
+    // Open mode is strictly an IP-based HTTP/management-UI boundary:
+    // Cross-plugin Read, Write, SSE Watch, and private Topic Subscribe are NEVER auto-granted!
     let cross_read = srv
         .client
         .get(format!(
@@ -1649,18 +1651,11 @@ async fn test_open_mode_cors_iframe_private_manage_and_acl_auto_grant() {
         .send()
         .await
         .unwrap();
-    assert_eq!(cross_read.status(), StatusCode::OK);
-    let read_body: Value = cross_read.json().await.unwrap();
-    assert_eq!(read_body["value"], "hello");
+    assert_eq!(cross_read.status(), StatusCode::FORBIDDEN);
+    let read_err: Value = cross_read.json().await.unwrap();
+    assert_eq!(read_err["error"]["code"], "ACL_DENIED");
 
-    let (ev_name, ev_data) = owner_reader.next_event().await.unwrap();
-    assert_eq!(ev_name, "acl.changed");
-    assert_eq!(ev_data["action"], "auto_granted");
-    assert_eq!(ev_data["status"], "auto_granted");
-    assert_eq!(ev_data["level"], "read");
-    assert_eq!(ev_data["resource"], "memory:profile");
-
-    // Cross-plugin SSE watch & topic subscribe also auto-grant in Open mode
+    // Cross-plugin SSE watch & private topic subscribe are rejected until explicitly approved
     let watches = json!([{ "store": "memory", "owner": "owner", "namespace": "state" }]);
     let topics = json!([{ "owner": "owner", "topic": "updates" }]);
     let caller_sse = srv
@@ -1679,9 +1674,9 @@ async fn test_open_mode_cors_iframe_private_manage_and_acl_auto_grant() {
     let mut caller_reader = SseReader::new(caller_sse);
     let (c_ev, c_data) = caller_reader.next_event().await.unwrap();
     assert_eq!(c_ev, "connected");
-    assert_eq!(c_data["accepted"]["watches"].as_array().unwrap().len(), 1);
-    assert_eq!(c_data["accepted"]["topics"].as_array().unwrap().len(), 1);
-    assert!(c_data["rejected"].as_array().unwrap().is_empty());
+    assert!(c_data["accepted"]["watches"].as_array().unwrap().is_empty());
+    assert!(c_data["accepted"]["topics"].as_array().unwrap().is_empty());
+    assert_eq!(c_data["rejected"].as_array().unwrap().len(), 2);
 
     // Cross-plugin Write is NEVER auto-granted
     let cross_write = srv
@@ -1699,7 +1694,35 @@ async fn test_open_mode_cors_iframe_private_manage_and_acl_auto_grant() {
     let err_json: Value = cross_write.json().await.unwrap();
     assert_eq!(err_json["error"]["code"], "ACL_DENIED");
 
-    // Manually denying `memory:profile` revokes and keeps subsequent reads blocked
+    // Explicitly approving `memory:profile` read + `topic:updates` subscribe unlocks access
+    let grant_read = srv
+        .client
+        .put(format!("{}/api/v1/acl/grants/caller", srv.base_url))
+        .header("X-Dambo-Plugin", "owner")
+        .header("Cookie", set_cookie.split(';').next().unwrap())
+        .json(&json!({ "resource": "memory:profile", "level": "read" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(grant_read.status(), StatusCode::OK);
+    let granted_record: Value = grant_read.json().await.unwrap();
+    assert_eq!(granted_record["status"], "granted");
+
+    let allowed_read = srv
+        .client
+        .get(format!(
+            "{}/api/v1/data/memory/owner/ns/profile/keys/bio",
+            srv.base_url
+        ))
+        .header("X-Dambo-Plugin", "caller")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(allowed_read.status(), StatusCode::OK);
+    let read_body: Value = allowed_read.json().await.unwrap();
+    assert_eq!(read_body["value"], "hello");
+
+    // Revoking `memory:profile` blocks subsequent reads immediately
     let deny_res = srv
         .client
         .put(format!("{}/api/v1/acl/grants/caller", srv.base_url))
@@ -1738,10 +1761,14 @@ async fn test_strict_mode_rejects_auto_granted_records() {
     let db_path = temp_dir.join("plugins.redb");
     let empty_defaults = Arc::new(BTreeMap::new());
 
+    // Simulate a legacy redb database containing an AutoGranted record created by older Dambo versions
     {
-        let open_store = crate::db::open_plugin_store_at(&db_path, SecurityMode::Open).unwrap();
+        let legacy_engine =
+            Arc::new(pekv::PekvEngine::open_redb(&db_path, SecurityMode::Open).unwrap());
+        let legacy_store =
+            pekv_web::WebStateStore::new(legacy_engine, crate::db::dambo_store_config()).unwrap();
         let target = NamespaceRef::new(StoreKind::Persist, "owner@1", "state");
-        open_store
+        legacy_store
             .put_entry_cached(
                 "owner@1",
                 target,
@@ -1760,7 +1787,7 @@ async fn test_strict_mode_rejects_auto_granted_records() {
             entry,
             auto_granted: auto_rec,
             ..
-        } = open_store
+        } = legacy_store
             .get_entry_cached_with_acl("caller@1", target, "k1", &empty_defaults)
             .await
             .unwrap();
@@ -1768,7 +1795,7 @@ async fn test_strict_mode_rejects_auto_granted_records() {
         assert_eq!(auto_rec.unwrap().status, AclStatus::AutoGranted);
     }
 
-    let strict_store = crate::db::open_plugin_store_at(&db_path, SecurityMode::Strict).unwrap();
+    let strict_store = crate::db::open_plugin_store_at(&db_path).unwrap();
     let target = NamespaceRef::new(StoreKind::Persist, "owner@1", "state");
     let chk = strict_store
         .check_effective_acl("caller@1", "owner@1", "persist:state")
@@ -2379,7 +2406,7 @@ async fn test_system_controls_require_admin_and_update_runtime_state() {
     .unwrap();
 
     let plugins = Arc::new(PluginRegistry::new(html_dir.clone()));
-    let plugin_store = crate::db::open_plugin_store_from_db(db, cfg.server.security_mode).unwrap();
+    let plugin_store = crate::db::open_plugin_store_from_db(db).unwrap();
     let plugin_hub = Arc::new(WebEventHub::new());
     let admin_sessions = Arc::new(AdminSessionStore::new());
     let hub = Arc::new(StateHub::new(&FeedConfig::default()));
@@ -2991,6 +3018,191 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     assert_eq!(meta_reused["config"]["theme"]["is_overridden"], false);
     assert_eq!(meta_reused["config"]["font_size"]["value"], 16);
     assert_eq!(meta_reused["config"]["font_size"]["is_overridden"], false);
+
+    srv.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_plugin_exports_preregister_override_and_ai_contract_api() {
+    let srv = TestServer::start_with_config(
+        |html_dir, cfg| {
+            cfg.server.host = "0.0.0.0".to_string();
+            // Even in Open mode, cross-plugin ACL (write & private topic subscribe) requires explicit approve!
+            cfg.server.security_mode = SecurityMode::Open;
+            fs::create_dir_all(html_dir.join("provider")).unwrap();
+            fs::write(
+                html_dir.join("provider/plugin.html"),
+                "<html>provider</html>",
+            )
+            .unwrap();
+            fs::write(
+                html_dir.join("provider/plugin.json"),
+                r#"{
+                    "plugin_id": "provider",
+                    "version": "1.0.0",
+                    "name": "联动提供方",
+                    "description": "演示变量写入与公开/受控 Topic",
+                    "exports": {
+                        "variables": [
+                            {
+                                "store": "memory",
+                                "namespace": "cmd",
+                                "key": "trigger",
+                                "type": "struct",
+                                "access": "write",
+                                "description": "触发一次自定义动画",
+                                "example": { "action": "firework", "duration_ms": 2000 }
+                            }
+                        ],
+                        "topics": [
+                            {
+                                "name": "public_feed",
+                                "public": true,
+                                "description": "公开事件流",
+                                "payload_example": { "kind": "ping" }
+                            },
+                            {
+                                "name": "private_ctrl",
+                                "public": false,
+                                "description": "受控私密事件流",
+                                "payload_example": { "secret": true }
+                            }
+                        ]
+                    }
+                }"#,
+            )
+            .unwrap();
+
+            fs::create_dir_all(html_dir.join("consumer")).unwrap();
+            fs::write(
+                html_dir.join("consumer/plugin.html"),
+                "<html>consumer</html>",
+            )
+            .unwrap();
+            fs::write(
+                html_dir.join("consumer/plugin.json"),
+                r#"{"plugin_id":"consumer","version":"1.0.0","name":"联动消费方"}"#,
+            )
+            .unwrap();
+        },
+        "127.0.0.1:0",
+    )
+    .await;
+
+    // 1. Before provider ever runs, GET /api/v1/plugins/provider exposes exports AND pre-registered topics
+    let meta: Value = srv
+        .client
+        .get(format!("{}/api/v1/plugins/provider", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(meta["exports"]["variables"].as_array().unwrap().len(), 1);
+    assert_eq!(meta["exports"]["topics"].as_array().unwrap().len(), 2);
+    let topics = meta["topics"].as_array().unwrap();
+    assert_eq!(topics.len(), 2);
+    let pub_topic = topics.iter().find(|t| t["name"] == "public_feed").unwrap();
+    let priv_topic = topics.iter().find(|t| t["name"] == "private_ctrl").unwrap();
+    assert_eq!(pub_topic["public"], true);
+    assert_eq!(priv_topic["public"], false);
+
+    // 2. Consumer can subscribe to public_feed immediately, while private_ctrl is rejected even in Open mode!
+    let req_topics = json!([
+        { "owner": "provider", "topic": "public_feed" },
+        { "owner": "provider", "topic": "private_ctrl" }
+    ]);
+    let sse = srv
+        .client
+        .get(format!("{}/api/v1/events", srv.base_url))
+        .query(&[
+            ("plugin", "consumer"),
+            ("mode", "view"),
+            ("topics", &req_topics.to_string()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse.status(), StatusCode::OK);
+    let mut reader = SseReader::new(sse);
+    let (ev, data) = reader.next_event().await.unwrap();
+    assert_eq!(ev, "connected");
+    assert_eq!(data["accepted"]["topics"].as_array().unwrap().len(), 1);
+    assert_eq!(data["accepted"]["topics"][0]["topic"], "public_feed");
+    assert_eq!(data["rejected"].as_array().unwrap().len(), 1);
+
+    // 3. Consumer cannot write memory:cmd until explicitly approved
+    let blocked_write = srv
+        .client
+        .put(format!(
+            "{}/api/v1/data/memory/provider/ns/cmd/keys/trigger",
+            srv.base_url
+        ))
+        .header("X-Dambo-Plugin", "consumer")
+        .json(&json!({ "value": { "action": "firework" } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked_write.status(), StatusCode::FORBIDDEN);
+
+    // 4. Runtime toggle of public_feed -> private persists across rescan + sync_declared_topics_for_plugins (4A)
+    let toggle = srv
+        .client
+        .put(format!("{}/api/v1/topics/public_feed", srv.base_url))
+        .header("X-Dambo-Plugin", "provider")
+        .json(&json!({ "public": false, "description": "已切换为受控" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(toggle.status(), StatusCode::OK);
+
+    // Trigger manifest rescan + topic sync -> persisted runtime `public: false` MUST NOT be overwritten
+    crate::plugin::sync_declared_topics_for_plugins(
+        &srv.state.plugin_store,
+        &srv.state.plugins.list(),
+    )
+    .await;
+
+    // 5. GET /api/v1/plugins/provider/contract returns live AI-friendly Markdown (JSON + ?format=text)
+    let contract_res = srv
+        .client
+        .get(format!("{}/api/v1/plugins/provider/contract", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(contract_res.status(), StatusCode::OK);
+    let contract_json: Value = contract_res.json().await.unwrap();
+    assert_eq!(contract_json["plugin_name"], "provider");
+    let md = contract_json["contract_markdown"].as_str().unwrap();
+    assert!(md.contains("联动提供方"));
+    assert!(md.contains("`memory:cmd`"));
+    assert!(md.contains("Dambo.memory.of(TARGET).set('cmd', 'trigger'"));
+    // Reflects runtime toggle of public_feed -> private!
+    assert!(md.contains("topic:public_feed"));
+    assert!(md.contains("topic:private_ctrl"));
+    assert!(md.contains("受控订阅 (`public: false`"));
+
+    let text_res = srv
+        .client
+        .get(format!(
+            "{}/api/v1/plugins/provider/contract?format=text",
+            srv.base_url
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(text_res.status(), StatusCode::OK);
+    assert!(
+        text_res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .contains("text/markdown")
+    );
+    let text_body = text_res.text().await.unwrap();
+    assert_eq!(text_body, md);
 
     srv.shutdown().await;
 }

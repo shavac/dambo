@@ -142,6 +142,17 @@ pub struct ServerConfig {
     /// Unified embedded redb database file (session, runtime state, plugin storage, ACLs, and topics).
     #[serde(default = "default_db_file", alias = "plugin_db_file")]
     pub db_file: String,
+    /// IP-based HTTP/management-UI access boundary (`open` vs `strict`).
+    ///
+    /// Strictly governs network access to management interfaces (preventing untrusted public IPs
+    /// from entering management pages):
+    /// - `open`: allows loopback & private LAN IPs to access management UIs directly while still
+    ///   blocking public IPs unless `admin_token` / `allow_remote_manage` is configured.
+    /// - `strict`: restricts management access to loopback unless `admin_token` /
+    ///   `allow_remote_manage` is configured, and enforces strict Host/Origin/CSP headers.
+    ///
+    /// Note: Cross-plugin ACLs are always strictly enforced (explicit user `approve` required)
+    /// regardless of `security_mode`.
     #[serde(default)]
     pub security_mode: SecurityMode,
     #[serde(default)]

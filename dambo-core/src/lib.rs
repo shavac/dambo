@@ -2,6 +2,7 @@ pub mod api;
 pub mod auth;
 pub mod collector;
 pub mod config;
+pub mod contract;
 pub mod db;
 pub mod event_engine;
 pub mod hub;
@@ -139,7 +140,7 @@ impl DamboRuntime {
             state_store.current_room_id().is_some_and(|id| id > 0) || cfg.bilibili.room_id > 0,
         ));
         let effective_record_raw = state_store.record_raw().unwrap_or(cfg.record.record_raw);
-        let plugin_store = db::open_plugin_store_from_db(db.clone(), cfg.server.security_mode)?;
+        let plugin_store = db::open_plugin_store_from_db(db.clone())?;
         if let Ok(scope) = pekv::NameScope::parse("sys:persist:app_state")
             && let Ok(val) = serde_json::to_value(state_store.snapshot())
         {
@@ -417,9 +418,12 @@ impl DamboRuntime {
         if let Err(e) = self.plugins.start_watching(self.cancel.child_token()) {
             log::warn!("Plugin directory watcher disabled: {}", e);
         }
+        crate::plugin::sync_declared_topics_for_plugins(&self.plugin_store, &self.plugins.list())
+            .await;
         crate::plugin_hub::spawn_registry_watcher(
             Arc::clone(&self.plugin_hub),
             self.plugins.clone(),
+            self.plugin_store.clone(),
             self.cancel.child_token(),
         );
 
@@ -1113,9 +1117,7 @@ mod tests {
         // Seed legacy var/plugins.redb with one persisted KV entry
         let legacy_plugin_db = temp_dir.join("var/plugins.redb");
         {
-            let store =
-                db::open_plugin_store_at(&legacy_plugin_db, crate::config::SecurityMode::Strict)
-                    .unwrap();
+            let store = db::open_plugin_store_at(&legacy_plugin_db).unwrap();
             store
                 .put_entry(
                     "game24@1",

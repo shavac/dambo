@@ -1976,6 +1976,9 @@
                 { skipPluginHeader: true }
             );
         },
+        contract: function () {
+            return apiFetch('GET', '/api/v1/plugins/' + encodeURIComponent('@self') + '/contract');
+        },
     };
 
     const sceneApi = {
@@ -2010,6 +2013,12 @@
         },
         get: function (target) {
             return apiFetch('GET', '/api/v1/plugins/' + encodeURIComponent(String(target)));
+        },
+        contract: function (target) {
+            return apiFetch(
+                'GET',
+                '/api/v1/plugins/' + encodeURIComponent(String(target || '@self')) + '/contract'
+            );
         },
     };
 

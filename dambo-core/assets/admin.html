@@ -1120,7 +1120,7 @@
           <div class="card between">
             <div>
               <h3>跨插件权限中心</h3>
-              <div class="muted">明确区分 <code>AutoGranted</code>（Open 模式自动放行读/订阅）与 <code>Granted</code>（管理员明确授权）；跨插件写权限（<code>Write</code>）始终需管理员明确批准。</div>
+              <div class="muted"><code>Open</code> / <code>Strict</code> 仅控制基于 IP 的管理界面访问边界（防止公网 IP 随意进入管理页）；所有跨插件变量读写与受控 Topic（<code>public: false</code>）订阅在任何模式下均必须经管理员明确 <code>approve</code> 授权。</div>
             </div>
             <div class="row">
               <select id="acl-filter" aria-label="权限状态过滤">
@@ -1303,6 +1303,7 @@
           <div id="drawer-subtitle" class="muted mono">-</div>
         </div>
         <div class="row">
+          <button type="button" id="drawer-copy-contract" class="sm" title="复制该插件的 AI 友好跨插件联动契约（Markdown）">复制 AI 契约</button>
           <button type="button" id="drawer-copy-obs" class="sm">复制 OBS 链接</button>
           <a id="drawer-external-link" class="btn-link sm dev-only" href="/" target="_blank" rel="noopener">新标签打开</a>
           <button type="button" id="btn-close-drawer" class="sm">关闭</button>
@@ -2388,6 +2389,22 @@
         copyText(url, null, '已复制，请粘贴到 OBS 浏览器源');
       }
 
+      function copyPluginAiContract(plugin) {
+        if (!plugin) return;
+        var target = plugin.plugin_name || plugin.plugin_id || '';
+        if (!target) return;
+        apiFetch('/api/v1/plugins/' + encodeURIComponent(target) + '/contract').then(function (data) {
+          var md = data && data.contract_markdown ? String(data.contract_markdown) : '';
+          if (!md) {
+            showToast('契约内容为空', 'warn');
+            return;
+          }
+          copyText(md, null, '已复制「' + (plugin.name || target) + '」AI 联动契约');
+        }).catch(function (err) {
+          showToast('导出 AI 联动契约失败: ' + (err && err.message ? err.message : String(err)), 'danger');
+        });
+      }
+
       function openPluginDrawer(plugin, overrideSceneId) {
         state.drawerPlugin = plugin || null;
         var sid = overrideSceneId !== undefined ? Number(overrideSceneId) : Number(state.activeScene || 0);
@@ -2445,6 +2462,9 @@
           var obsUrl = buildObsPluginUrl(plugin);
           var cfgCount = plugin.defaults ? Object.keys(plugin.defaults).length : 0;
           var topicCount = Array.isArray(plugin.topics) ? plugin.topics.length : 0;
+          var exportVarCount = (plugin.exports && Array.isArray(plugin.exports.variables))
+            ? plugin.exports.variables.length
+            : 0;
 
           var card = document.createElement('div');
           card.className = 'card plugin-card';
@@ -2522,11 +2542,17 @@
           var topicBadge = document.createElement('span');
           topicBadge.className = 'badge';
           topicBadge.textContent = topicCount + ' 个 Topic';
+          specs.appendChild(cfgBadge);
+          if (exportVarCount > 0) {
+            var varBadge = document.createElement('span');
+            varBadge.className = 'badge accent';
+            varBadge.textContent = exportVarCount + ' 个联动变量';
+            specs.appendChild(varBadge);
+          }
+          specs.appendChild(topicBadge);
           var domainBadge = document.createElement('span');
           domainBadge.className = 'badge mono';
           domainBadge.textContent = '/' + routeName + '/ · ' + (plugin.namedomain || routeName);
-          specs.appendChild(cfgBadge);
-          specs.appendChild(topicBadge);
           specs.appendChild(domainBadge);
           card.appendChild(specs);
 
@@ -2549,6 +2575,14 @@
             copyObsUrl(obsUrl);
           });
 
+          var btnCopyContract = document.createElement('button');
+          btnCopyContract.type = 'button';
+          btnCopyContract.className = 'sm';
+          btnCopyContract.textContent = '复制 AI 契约';
+          btnCopyContract.addEventListener('click', function () {
+            copyPluginAiContract(plugin);
+          });
+
           var btnInspect = document.createElement('button');
           btnInspect.type = 'button';
           btnInspect.className = 'sm';
@@ -2564,6 +2598,7 @@
 
           actions.appendChild(btnManage);
           actions.appendChild(btnCopyObsDev);
+          actions.appendChild(btnCopyContract);
           actions.appendChild(btnInspect);
           appendDesktopOverlayButton(actions, plugin, routeName, isDesktopOpen, '打开悬浮窗', '关闭悬浮窗');
           card.appendChild(actions);
@@ -2655,6 +2690,18 @@
 
           actions.appendChild(btnCopy);
           actions.appendChild(btnSetup);
+          var stExportCount = ((plugin.exports && Array.isArray(plugin.exports.variables)) ? plugin.exports.variables.length : 0)
+            + (Array.isArray(plugin.topics) ? plugin.topics.length : 0);
+          if (stExportCount > 0) {
+            var btnStContract = document.createElement('button');
+            btnStContract.type = 'button';
+            btnStContract.className = 'sm';
+            btnStContract.textContent = '复制 AI 契约';
+            btnStContract.addEventListener('click', function () {
+              copyPluginAiContract(plugin);
+            });
+            actions.appendChild(btnStContract);
+          }
           appendDesktopOverlayButton(actions, plugin, routeName, isDesktopOpen, '桌面悬浮', '关闭悬浮');
           card.appendChild(actions);
 
@@ -4047,6 +4094,11 @@
           });
         });
         $('btn-reload-plugins').addEventListener('click', refreshPlugins);
+        $('drawer-copy-contract').addEventListener('click', function () {
+          if (state.drawerPlugin) {
+            copyPluginAiContract(state.drawerPlugin);
+          }
+        });
         $('drawer-copy-obs').addEventListener('click', function () {
           if (state.drawerPlugin) {
             copyObsUrl(buildObsPluginUrl(state.drawerPlugin, state.drawerSceneId));

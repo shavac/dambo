@@ -100,6 +100,53 @@ static/html/<plugin-name>/
   - `struct`: object, supports `meta.fields` (nested per-field definitions supporting `optional: true` / `nullable: true`; omitted fields default to free-form JSON object)
 - All `defaults` entries also support `meta.label` and `meta.description` so the built-in management console renders clean human-readable forms.
 
+### 2.3 Cross-Plugin Interface Declarations (`exports`)
+A plugin may declare an optional `exports` object in `plugin.json` to advertise **externally writable/readable state variables** and **subscribable Topics** (automatically displayed in the management UI's "Interfaces" tab, pre-registered on scan/reload, and exported as an AI-friendly Markdown contract):
+
+```json
+{
+  "exports": {
+    "variables": [
+      {
+        "store": "persist",
+        "namespace": "scores",
+        "key": "src:<plugin>:uid:<uid>",
+        "key_pattern": true,
+        "type": "struct",
+        "access": "write",
+        "description": "Accepts player score writes from external plugins (requires user approve write)",
+        "example": { "uid": 42, "uname": "Alice", "score": 120 }
+      }
+    ],
+    "topics": [
+      {
+        "name": "leaderboard",
+        "public": true,
+        "description": "Live leaderboard snapshot broadcast (public subscription, no approval needed)",
+        "payload_example": { "event": "snapshot", "entries": [] }
+      },
+      {
+        "name": "secret_alert",
+        "public": false,
+        "description": "Internal alert stream (controlled subscription, requires user approve)",
+        "payload_example": { "level": "warn", "message": "..." }
+      }
+    ]
+  }
+}
+```
+
+- **`exports.variables`**:
+  - `store`: `"persist"` or `"memory"` (**forbidden** to target protected `persist:config`, which stays self/streamer-only for multi-Scene isolation);
+  - `namespace`: `[A-Za-z0-9_.-]{1,128}`;
+  - `key`: exact key or template pattern (keys containing `<...>` / `*` automatically set `key_pattern: true`);
+  - `access`: `"write"` (default; requires explicit user `approve` with `write`) or `"read"` (requires explicit user `approve` with `read`);
+  - `type` / `description` / `example`: rendered in the management UI and exported AI contract.
+- **`exports.topics`**:
+  - `name`: `[A-Za-z0-9_.-]{1,128}` (cannot use reserved internal name `dambo-scene-cfg`);
+  - `public`: `true` for open subscription (no approval needed); `false` (default) for controlled subscription (**requires explicit user `approve` with `subscribe` in BOTH `open` and `strict` server modes**);
+  - Declared topics are pre-registered into `redb` on first scan/reload if absent; subsequent visibility toggles in the management UI persist across reloads.
+
 ---
 
 ## 3. Live-Room Event Stream SDK (`Dambo.connect` & `Dambo.utils`)
@@ -174,12 +221,16 @@ Prefer built-in SDK helpers over reimplementing parsing/formatting/DOM safety lo
 ### 4.2 Exact API Signatures (`window.Dambo` v2.0.0)
 
 ```javascript
-// 1. Plugin Context & Discovery
+// 1. Plugin Context, Scene & Discovery
 Dambo.plugin.name                            // Directory plugin_name
 Dambo.plugin.mode                            // 'view' | 'manage'
-await Dambo.plugin.meta({ force?: boolean }) // { plugin_name, plugin_id, version, namedomain, defaults, config, topics, ... }
+Dambo.plugin.scene                           // Current URL numeric Scene ID (0 = default)
+await Dambo.plugin.meta({ force?: boolean }) // { plugin_name, plugin_id, version, namedomain, defaults, exports, config, scene, topics, ... }
+await Dambo.plugin.contract()                // Export current plugin's AI-friendly contract { contract_markdown, exports, topics, ... }
 await Dambo.plugins.list()
 await Dambo.plugins.get(target)
+await Dambo.plugins.contract(target)         // Export target plugin's AI-friendly contract
+Dambo.scene.id / Dambo.scene.isDefault / Dambo.scene.appendToUrl(url) / await Dambo.scene.list()
 
 // 2. Typed Config (backed by persist namespace "config", merged with defaults)
 await Dambo.config.get()                     // Flat { key: value, ... } object
@@ -237,6 +288,57 @@ await Dambo.plugin.unlockManage(token)
 - **Quotas**: Single entry JSON size `<= 256 KB`; `mset` max `256` entries per call; per-`namedomain` limit of `10,000` keys / `16 MB` separately for `persist` and `memory`; overflow rejects with `Dambo.DamboError` (`code === 'QUOTA_EXCEEDED'`).
 - **Management API Boundary**: Do NOT invoke management approval APIs (`Dambo.acl.set` / `Dambo.acl.remove`) automatically from a view page (`/{plugin-name}/`)—those belong strictly on `/{plugin-name}/m`. Normal `Dambo.config.set` / `Dambo.storage.set` / `Dambo.memory.set` work on loopback and unlocked browsers (if `UNAUTHORIZED` occurs on a custom `manage.html`, prompt for `admin_token` and call `Dambo.plugin.unlockManage(token)`).
 - **Errors & Cleanup**: Except `get()`/`getEntry()` returning `undefined`/`null` for `KEY_NOT_FOUND`, failures reject with `Dambo.DamboError` (`code`, `status`, `message`). When all `off()` unsubscribers from `watch`/`subscribe`/`onChange` are called, the SDK automatically closes the idle SSE stream.
+
+### 4.4 End-to-End Cross-Plugin Collaboration Workflow (Declare → Approve → AI Contract)
+
+> **Security Boundary Rule (Mandatory)**: `[server].security_mode` (`open` / `strict`) is **strictly an IP-based network boundary protecting management interfaces from public IPs**; it **never** relaxes cross-plugin ACLs. In **both** `open` and `strict` modes:
+> - Cross-plugin writes/reads to another plugin's state (`persist:<ns>` / `memory:<ns>`) → **always require explicit user `approve`**;
+> - Cross-plugin subscriptions to controlled Topics (`public: false`) → **always require explicit user `approve`**;
+> - Only Topics explicitly marked `public: true` allow open subscription without approval.
+
+#### Step 1 (Provider Plugin): Declare Interfaces & Watch/Publish
+1. Declare `exports.variables` and `exports.topics` in `plugin.json` (see Section 2.3).
+2. In `plugin.js`, watch externally writable namespaces via `Dambo.storage.watch(ns, cb)` / `Dambo.memory.watch(ns, cb)` and publish events via `Dambo.topics.publish(name, payload, { public, description })`.
+
+#### Step 2 (AI-Assisted Collaborating Plugin): Copy Contract → Paste to AI
+1. Open the provider plugin's management page (`/{plugin}/m` header or "Interfaces" tab, or the plugin card/drawer header in `/`) and click **"Copy AI Contract"**.
+2. Paste the copied Markdown contract together with `docs/PLUGIN_SPEC.en.md` into your AI assistant and describe the desired integration.
+
+#### Step 3 (Consumer Plugin): Check, Request `approve`, and React to Grants
+- **Public Topic (`public: true`, no approval needed)**:
+  ```javascript
+  const off = Dambo.topics.subscribe('game24', 'round', (msg) => {
+      console.log('Received round event:', msg.payload);
+  });
+  ```
+- **Writable Variable / Controlled Topic (always request `approve` and resume via `onChange`)**:
+  ```javascript
+  const TARGET = 'scoreboard';
+  const RESOURCE = 'persist:scores'; // For a controlled topic use 'topic:<name>' with level 'subscribe'
+
+  async function ensureApprovedAndWrite(key, payload) {
+      const perm = await Dambo.acl.check(TARGET, RESOURCE);
+      if (!perm || perm.effective_level !== 'write') {
+          await Dambo.acl.request(TARGET, {
+              resource: RESOURCE,
+              level: 'write',
+              reason: 'Write game scores to Scoreboard',
+          });
+          return false; // Display friendly "Waiting for streamer approval in /scoreboard/m" hint
+      }
+      await Dambo.storage.of(TARGET).set('scores', key, payload);
+      return true;
+  }
+
+  Dambo.acl.onChange((ev) => {
+      if (ev.resource === RESOURCE && ev.status === 'granted') {
+          syncPendingUpdates();
+      }
+  });
+  ```
+
+#### Step 4 (Streamer Approval)
+- Open the provider plugin's `/{plugin}/m` ("Interfaces" or "Cross-Plugin Permissions" tab) or the unified console `/` pending banner / ACL Center and click **Approve**. Grants take effect immediately and can be revoked or toggled at any time.
 
 ---
 

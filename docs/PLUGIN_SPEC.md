@@ -100,6 +100,53 @@ static/html/<plugin-name>/
   - `struct`：对象，支持 `meta.fields`（按字段嵌套类型，支持 `optional: true` / `nullable: true`；缺省则为自由 JSON 对象）
 - 所有 `defaults` 项还支持 `meta.label` 与 `meta.description` 供内置管理页渲染人类可读表单。
 
+### 2.3 `plugin.json` 对外联动接口声明（`exports`）
+若插件希望对外暴露**可接受外部修改/读取的状态变量**或**可被订阅的 Topic**，可在 `plugin.json` 中声明可选的 `exports` 字段（宿主会在管理页「联动接口」自动展示、预注册 Topic，并支持一键导出 AI 友好联动契约）：
+
+```json
+{
+  "exports": {
+    "variables": [
+      {
+        "store": "persist",
+        "namespace": "scores",
+        "key": "src:<plugin>:uid:<uid>",
+        "key_pattern": true,
+        "type": "struct",
+        "access": "write",
+        "description": "接收外部插件写入的玩家分数（必须经用户 approve write 授权）",
+        "example": { "uid": 42, "uname": "观众甲", "score": 120 }
+      }
+    ],
+    "topics": [
+      {
+        "name": "leaderboard",
+        "public": true,
+        "description": "实时榜单快照广播（公开订阅，无需审批）",
+        "payload_example": { "event": "snapshot", "entries": [] }
+      },
+      {
+        "name": "secret_alert",
+        "public": false,
+        "description": "内部告警事件（受控订阅，必须经用户 approve 授权）",
+        "payload_example": { "level": "warn", "message": "..." }
+      }
+    ]
+  }
+}
+```
+
+- **`exports.variables`**：
+  - `store`：`"persist"` 或 `"memory"`（**禁止**指向受保护的 `persist:config`，`defaults` 仅限本插件与主播管理页修改以保证多 Scene 隔离）；
+  - `namespace`：`[A-Za-z0-9_.-]{1,128}`；
+  - `key`：具体键名或模板键（含 `<...>` / `*` 时自动视为 `key_pattern: true`）；
+  - `access`：`"write"`（默认，可外部修改，需用户 `approve` `write` 权限）或 `"read"`（只读，需用户 `approve` `read` 权限）；
+  - `type` / `description` / `example`：供管理页展示与导出 AI 契约。
+- **`exports.topics`**：
+  - `name`：`[A-Za-z0-9_.-]{1,128}`（不得使用内部保留名 `dambo-scene-cfg`）；
+  - `public`：`true` 表示公开订阅（免审批）；`false`（默认）表示受控订阅（**无论网络处于 `open` 还是 `strict` 模式，均必须经用户明确 `approve` 授权 `subscribe`**）；
+  - 插件首次扫描/热重载时自动预注册未存在的 Topic，使未启动的插件也能在管理页展示与预授权；用户在管理页手动切换公开/受控后会持久化保留，不被热重载覆盖。
+
 ---
 
 ## 3. 直播间事件流 SDK（`Dambo.connect` & `Dambo.utils`）
@@ -174,12 +221,16 @@ const client = Dambo.connect({
 ### 4.2 核心 API 精确签名（`window.Dambo` v2.0.0）
 
 ```javascript
-// 1. 当前插件上下文与发现
+// 1. 当前插件上下文、场景与发现
 Dambo.plugin.name                            // 目录名 plugin_name
 Dambo.plugin.mode                            // 'view' | 'manage'
-await Dambo.plugin.meta({ force?: boolean }) // { plugin_name, plugin_id, version, namedomain, defaults, config, topics, ... }
+Dambo.plugin.scene                           // 当前 URL 的数值 Scene ID（0 = default）
+await Dambo.plugin.meta({ force?: boolean }) // { plugin_name, plugin_id, version, namedomain, defaults, exports, config, scene, topics, ... }
+await Dambo.plugin.contract()                // 导出当前插件的 AI 友好联动契约 { contract_markdown, exports, topics, ... }
 await Dambo.plugins.list()
 await Dambo.plugins.get(target)
+await Dambo.plugins.contract(target)         // 导出目标插件的 AI 友好联动契约
+Dambo.scene.id / Dambo.scene.isDefault / Dambo.scene.appendToUrl(url) / await Dambo.scene.list()
 
 // 2. 强类型配置（底层等价 persist 下的 "config" 命名空间，已合并 defaults）
 await Dambo.config.get()                     // 返回扁平键值对象 { key: value, ... }
@@ -237,6 +288,61 @@ await Dambo.plugin.unlockManage(token)
 - **配额限制**：单条值 JSON 序列化 `<= 256 KB`；`mset` 单批最多 `256` 条；单 `namedomain` 在 `persist` 或 `memory` 各自上限 `10,000` 键 / `16 MB`；超限抛出 `Dambo.DamboError`（`code === 'QUOTA_EXCEEDED'`）。
 - **管理态接口边界**：在普通展示页（`/{plugin-name}/`）中请勿自动调用管理态审批 API（`Dambo.acl.set` / `Dambo.acl.remove`），这些写操作仅应在管理页（`/{plugin-name}/m`）触发；普通 `Dambo.config.set` / `Dambo.storage.set` / `Dambo.memory.set` 在本机与授权浏览器均可正常使用（若遇 `UNAUTHORIZED`，自定义 `manage.html` 应提示输入 `admin_token` 调用 `Dambo.plugin.unlockManage(token)`）。
 - **优雅错误与销毁清理**：除 `get()`/`getEntry()` 对 `KEY_NOT_FOUND` 返回 `undefined`/`null` 外，其余接口失败均拒绝并抛出 `Dambo.DamboError`（含 `code`、`status`、`message`）；当动态注销全部 `watch`/`subscribe`/`onChange` 返回的 `off()` 函数后，SDK 会自动关闭闲置的 SSE 连接。
+
+### 4.4 跨插件联动开发完整步骤（声明 → 审批 → AI 契约协作）
+
+> **安全边界原则（必读）**：Dambo 的 `[server].security_mode`（`open` / `strict`）**完全是基于 IP 的网络与管理端访问边界**（用于防止公网 IP 随意进入管理界面），**不放宽跨插件权限**。无论处于 `open` 还是 `strict` 模式：
+> - 外部插件写入/读取目标插件的业务状态变量（`persist:<ns>` / `memory:<ns>`）→ **必须经用户明确 `approve`**；
+> - 外部插件订阅受控 Topic（`public: false`）→ **必须经用户明确 `approve`**；
+> - 仅显式设为 `public: true` 的公开 Topic 允许免审批直接订阅。
+
+#### 步骤 1（提供方插件）：声明对外联动接口并监听/发布
+1. 在 `plugin.json` 的 `exports.variables` 与 `exports.topics` 中声明对外开放的可写变量与 Topic（参见第 2.3 节）。
+2. 在 `plugin.js` 中：
+   - 对开放给外部写入的命名空间调用 `Dambo.storage.watch(ns, cb)` 或 `Dambo.memory.watch(ns, cb)` 实时响应外部写入；
+   - 对外广播事件调用 `Dambo.topics.publish(name, payload, { public: true/false, description })`。
+
+#### 步骤 2（用 AI 辅助开发新联动插件）：复制契约 → 粘贴给 AI
+1. 打开已有提供方插件的管理页（`/{plugin}/m` 顶栏或「联动接口」页签，或统一控制台 `/` 的插件卡片 / 抽屉顶栏），点击 **「复制 AI 联动契约」**。
+2. 将复制出的 Markdown 契约文本与本规范（`docs/PLUGIN_SPEC.md`）一并发送给 AI，描述你的联动需求即可。
+
+#### 步骤 3（调用方插件）：标准申请与 `approve` 响应式写法
+- **订阅公开 Topic（`public: true`，免审批）**：
+  ```javascript
+  const off = Dambo.topics.subscribe('game24', 'round', (msg) => {
+      console.log('收到 24 点播报:', msg.payload);
+  });
+  ```
+- **写入变量 / 订阅受控 Topic（必须先检查并申请 `approve`，获批后自动生效）**：
+  ```javascript
+  const TARGET = 'scoreboard';
+  const RESOURCE = 'persist:scores'; // 受控 Topic 则为 'topic:<name>'，level 为 'subscribe'
+
+  async function ensureApprovedAndWrite(key, payload) {
+      const perm = await Dambo.acl.check(TARGET, RESOURCE);
+      if (!perm || perm.effective_level !== 'write') {
+          await Dambo.acl.request(TARGET, {
+              resource: RESOURCE,
+              level: 'write',
+              reason: '将本插件互动得分写入积分榜',
+          });
+          // 在 UI 上友好提示：“等待主播在 /scoreboard/m 批准权限”
+          return false;
+      }
+      await Dambo.storage.of(TARGET).set('scores', key, payload);
+      return true;
+  }
+
+  // 监听主播批准事件，获批后立即恢复同步/订阅
+  Dambo.acl.onChange((ev) => {
+      if (ev.resource === RESOURCE && ev.status === 'granted') {
+          syncPendingUpdates();
+      }
+  });
+  ```
+
+#### 步骤 4（主播审批）
+- 主播进入提供方插件的 `/{plugin}/m`（「联动接口」或「跨插件权限」页签）或统一控制台 `/` 的待审批横幅 / 「权限中心」，点击 **批准（Approve）** 后即刻生效，也可随时撤销或切换 Topic 公开/受控状态。
 
 ---
 

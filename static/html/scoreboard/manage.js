@@ -25,6 +25,7 @@
     const obsUrlCodeEl = document.getElementById('obs-url-code');
     const pluginTechMetaEl = document.getElementById('plugin-tech-meta');
     const copyViewBtnEl = document.getElementById('copy-view-btn');
+    const copyContractBtnEl = document.getElementById('copy-contract-btn');
     const copyObsNoSafeBtnEl = document.getElementById('copy-obs-nosafe-btn');
     const reloadAllBtnEl = document.getElementById('reload-all-btn');
 
@@ -2221,6 +2222,23 @@
             showToast('OBS 链接: ' + fullUrl);
         }
     });
+
+    if (copyContractBtnEl) {
+        copyContractBtnEl.addEventListener('click', async function () {
+            try {
+                const payload = await Dambo.plugin.contract();
+                const md = (payload && payload.contract_markdown) ? String(payload.contract_markdown) : '';
+                if (!md) {
+                    showToast('契约内容为空', true);
+                    return;
+                }
+                await navigator.clipboard.writeText(md);
+                showToast('已复制 AI 联动契约（可直接粘贴给 AI 开发联动插件）');
+            } catch (err) {
+                handleApiError(err, '复制 AI 联动契约失败');
+            }
+        });
+    }
 
     reloadAllBtnEl.addEventListener('click', function () {
         initManagePage();
