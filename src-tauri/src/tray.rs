@@ -245,12 +245,45 @@ pub(crate) fn should_show_macos_dock(main_visible: bool, has_open_overlays: bool
     main_visible || has_open_overlays
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn should_refresh_macos_dock_icon(policy_changed: bool, show_dock: bool) -> bool {
+    policy_changed && show_dock
+}
+
+#[cfg(target_os = "macos")]
+const MACOS_APP_ICON_ICNS: &[u8] = include_bytes!("../icons/icon.icns");
+
+#[cfg(target_os = "macos")]
+const MACOS_DOCK_ICON_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis(120);
+
+#[cfg(target_os = "macos")]
+fn apply_macos_dock_icon(ns_app: &objc2_app_kit::NSApplication) {
+    use objc2::AllocAnyThread;
+    use objc2_app_kit::NSImage;
+    use objc2_foundation::NSData;
+
+    let data = NSData::with_bytes(MACOS_APP_ICON_ICNS);
+    if let Some(app_icon) = NSImage::initWithData(NSImage::alloc(), &data) {
+        // SAFETY: `app_icon` is a valid non-null `NSImage` created from the
+        // embedded `.icns` asset and applied on the main thread.
+        unsafe {
+            ns_app.setApplicationIconImage(Some(&app_icon));
+        }
+        ns_app.dockTile().display();
+    } else {
+        log::warn!("Failed to decode embedded icon.icns for macOS Dock tile");
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn sync_macos_dock_policy_with_main_visible(
     app: &AppHandle,
     excluding_label: Option<&str>,
     main_visible_override: Option<bool>,
 ) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+
     let windows = app.webview_windows();
     let main_visible = main_visible_override.unwrap_or_else(|| {
         windows
@@ -259,9 +292,45 @@ pub(crate) fn sync_macos_dock_policy_with_main_visible(
     });
     let has_overlays = has_open_overlay_labels(windows.keys().map(String::as_str), excluding_label);
     let show_dock = should_show_macos_dock(main_visible, has_overlays);
-    if let Err(e) = app.set_dock_visibility(show_dock) {
+    let target_policy = if show_dock {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    };
+
+    let app_for_delayed = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || {
+        let Some(mtm) = MainThreadMarker::new() else {
+            log::warn!("Skipping macOS activation policy update outside main thread");
+            return;
+        };
+        let ns_app = NSApplication::sharedApplication(mtm);
+        let policy_changed = ns_app.activationPolicy() != target_policy;
+        if policy_changed && !ns_app.setActivationPolicy(target_policy) {
+            log::warn!("Failed to update macOS activation policy ({})", show_dock);
+            return;
+        }
+        if should_refresh_macos_dock_icon(policy_changed, show_dock) {
+            apply_macos_dock_icon(&ns_app);
+            // macOS Dock rebuilds the app tile asynchronously right after
+            // Accessory -> Regular; re-apply once more after a short delay so
+            // the restored Dock tile never falls back to a generic icon.
+            let app_delayed = app_for_delayed.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(MACOS_DOCK_ICON_REFRESH_DELAY).await;
+                let _ = app_delayed.run_on_main_thread(|| {
+                    if let Some(mtm) = MainThreadMarker::new() {
+                        let ns_app = NSApplication::sharedApplication(mtm);
+                        if ns_app.activationPolicy() == NSApplicationActivationPolicy::Regular {
+                            apply_macos_dock_icon(&ns_app);
+                        }
+                    }
+                });
+            });
+        }
+    }) {
         log::warn!(
-            "Failed to update macOS Dock visibility ({}): {}",
+            "Failed to schedule macOS Dock policy update ({}): {}",
             show_dock,
             e
         );
@@ -536,5 +605,10 @@ mod tests {
         assert!(should_show_macos_dock(true, false));
         assert!(should_show_macos_dock(false, true));
         assert!(should_show_macos_dock(true, true));
+
+        assert!(should_refresh_macos_dock_icon(true, true));
+        assert!(!should_refresh_macos_dock_icon(false, true));
+        assert!(!should_refresh_macos_dock_icon(true, false));
+        assert!(!should_refresh_macos_dock_icon(false, false));
     }
 }
