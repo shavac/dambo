@@ -134,6 +134,7 @@ pub(crate) fn open_plugin_desktop_window(
         .transparent(true)
         .always_on_top(true)
         .shadow(false)
+        .skip_taskbar(false)
         .initialization_script(build_overlay_control_script(locale))
         .build()
         .map_err(|e| e.to_string())?;

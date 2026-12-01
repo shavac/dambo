@@ -194,15 +194,69 @@ pub(crate) fn refresh_tray_ui(app: &AppHandle, runtime: &DamboRuntime) {
     refresh_tray_ui_excluding(app, runtime, None);
 }
 
+pub(crate) fn should_hide_on_toggle(is_visible: bool, is_minimized: bool) -> bool {
+    is_visible && !is_minimized
+}
+
+pub(crate) fn should_intercept_os_minimize(is_visible: bool, is_minimized: bool) -> bool {
+    is_visible && is_minimized
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn has_open_overlay_labels<'a>(
+    labels: impl IntoIterator<Item = &'a str>,
+    excluding_label: Option<&str>,
+) -> bool {
+    labels.into_iter().any(|label| {
+        label.starts_with(crate::overlay::PLUGIN_OVERLAY_PREFIX) && excluding_label != Some(label)
+    })
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn should_show_macos_dock(has_open_overlays: bool) -> bool {
+    has_open_overlays
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn sync_macos_dock_policy(app: &AppHandle, excluding_label: Option<&str>) {
+    let windows = app.webview_windows();
+    let has_overlays = has_open_overlay_labels(windows.keys().map(String::as_str), excluding_label);
+    let show_dock = should_show_macos_dock(has_overlays);
+    if let Err(e) = app.set_dock_visibility(show_dock) {
+        log::warn!(
+            "Failed to update macOS Dock visibility ({}): {}",
+            show_dock,
+            e
+        );
+    }
+}
+
+pub(crate) fn hide_main_window_to_tray(win: &tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = win.set_skip_taskbar(true);
+    }
+    win.hide().map_err(|e| e.to_string())
+}
+
+pub(crate) fn show_main_window_from_tray(win: &tauri::WebviewWindow) {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = win.set_skip_taskbar(false);
+    }
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+}
+
 pub(crate) fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let visible = win.is_visible().unwrap_or(true);
-        if visible {
-            let _ = win.hide();
+        let minimized = win.is_minimized().unwrap_or(false);
+        if should_hide_on_toggle(visible, minimized) {
+            let _ = hide_main_window_to_tray(&win);
         } else {
-            let _ = win.unminimize();
-            let _ = win.show();
-            let _ = win.set_focus();
+            show_main_window_from_tray(&win);
         }
     }
 }
@@ -384,5 +438,38 @@ mod tests {
             last_used_at: 3,
         };
         assert_eq!(format_history_menu_label(&full), "1001 (Alice) - Chat");
+    }
+
+    #[test]
+    fn test_main_window_tray_toggle_and_os_minimize_decisions() {
+        assert!(should_hide_on_toggle(true, false));
+        assert!(!should_hide_on_toggle(true, true));
+        assert!(!should_hide_on_toggle(false, false));
+        assert!(!should_hide_on_toggle(false, true));
+
+        assert!(should_intercept_os_minimize(true, true));
+        assert!(!should_intercept_os_minimize(true, false));
+        assert!(!should_intercept_os_minimize(false, true));
+        assert!(!should_intercept_os_minimize(false, false));
+    }
+
+    #[test]
+    fn test_macos_dock_policy_depends_strictly_on_plugin_overlays() {
+        assert!(!has_open_overlay_labels(["main", "bili-qr-login"], None));
+        assert!(has_open_overlay_labels(
+            ["main", "plugin-overlay-default"],
+            None
+        ));
+        assert!(!has_open_overlay_labels(
+            ["main", "plugin-overlay-default"],
+            Some("plugin-overlay-default")
+        ));
+        assert!(has_open_overlay_labels(
+            ["main", "plugin-overlay-default", "plugin-overlay-list"],
+            Some("plugin-overlay-default")
+        ));
+
+        assert!(!should_show_macos_dock(false));
+        assert!(should_show_macos_dock(true));
     }
 }

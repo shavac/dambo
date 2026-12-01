@@ -49,6 +49,8 @@ pub(crate) fn sync_plugin_ui_state(
     runtime: &DamboRuntime,
     excluding_label: Option<&str>,
 ) {
+    #[cfg(target_os = "macos")]
+    tray::sync_macos_dock_policy(app, excluding_label);
     let list = runtime.list_plugins();
     let dtos = build_plugin_dtos(app, runtime, &list, excluding_label);
     let _ = app.emit_to("main", "plugins-updated", &dtos);
@@ -334,7 +336,7 @@ async fn refresh_qr_code(app: AppHandle, ctx: State<'_, AppContext>) -> Result<(
 
 #[tauri::command]
 async fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> {
-    window.hide().map_err(|e| e.to_string())
+    tray::hide_main_window_to_tray(&window)
 }
 
 #[tauri::command]
@@ -411,7 +413,20 @@ pub fn run(config_path: &str) {
         .on_window_event(move |window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 api.prevent_close();
-                let _ = window.hide();
+                if let Some(main_win) = window.app_handle().get_webview_window("main") {
+                    let _ = tray::hide_main_window_to_tray(&main_win);
+                }
+            }
+            tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(false)
+                if window.label() == "main" =>
+            {
+                let visible = window.is_visible().unwrap_or(false);
+                let minimized = window.is_minimized().unwrap_or(false);
+                if tray::should_intercept_os_minimize(visible, minimized)
+                    && let Some(main_win) = window.app_handle().get_webview_window("main")
+                {
+                    let _ = tray::hide_main_window_to_tray(&main_win);
+                }
             }
             tauri::WindowEvent::Destroyed if window.label().starts_with(overlay::PLUGIN_OVERLAY_PREFIX) => {
                 let destroyed_label = window.label().to_string();
@@ -456,6 +471,9 @@ pub fn run(config_path: &str) {
             close_window,
         ])
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
             let app_handle = app.handle().clone();
 
             // 1. Start dambo-core pipeline, plugin watcher & Axum dual-channel server;
