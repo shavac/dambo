@@ -114,8 +114,9 @@
   "toast.error_prefix": "操作失败：{error}",
 
   "overlay.drag_title": "拖动窗口",
-  "overlay.pin_title": "置顶窗口",
-  "overlay.unpin_title": "取消置顶",
+  "overlay.settings_title": "插件设置",
+  "overlay.pin_title": "置顶并开启鼠标穿透",
+  "overlay.unpin_title": "取消置顶与鼠标穿透",
   "overlay.close_title": "关闭窗口 (Esc)",
 
   "danmaku.toggle_title": "发送弹幕",

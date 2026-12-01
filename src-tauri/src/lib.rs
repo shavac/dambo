@@ -36,10 +36,11 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
-struct AppContext {
-    runtime: Arc<DamboRuntime>,
+pub(crate) struct AppContext {
+    pub(crate) runtime: Arc<DamboRuntime>,
     qr_poll_cancel: QrPollSlot,
     panel: Arc<Mutex<PanelGeometry>>,
+    pub(crate) overlays: overlay::OverlayRegistry,
 }
 
 pub(crate) fn active_locale(runtime: &DamboRuntime) -> &'static str {
@@ -449,15 +450,19 @@ pub fn run(config_path: &str) {
     );
     let log_level = runtime.config.log.level_filter();
     let qr_poll_cancel: QrPollSlot = Arc::new(Mutex::new(None));
+    let overlays = overlay::OverlayRegistry::default();
 
     let rt_win_event = runtime.clone();
+    let overlays_win_event = overlays.clone();
 
     tauri::Builder::default()
         .plugin(build_log_plugin(log_level, &runtime.log_dir))
+        .plugin(overlay::init_overlay_plugin())
         .manage(AppContext {
             runtime: runtime.clone(),
             qr_poll_cancel: qr_poll_cancel.clone(),
             panel: Arc::new(Mutex::new(PanelGeometry::default())),
+            overlays,
         })
         .on_window_event(move |window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
@@ -477,8 +482,14 @@ pub fn run(config_path: &str) {
                     let _ = tray::hide_main_window_to_tray(&main_win);
                 }
             }
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)
+                if window.label().starts_with(overlay::PLUGIN_OVERLAY_PREFIX) =>
+            {
+                overlays_win_event.note_geometry_activity(window.label());
+            }
             tauri::WindowEvent::Destroyed if window.label().starts_with(overlay::PLUGIN_OVERLAY_PREFIX) => {
                 let destroyed_label = window.label().to_string();
+                overlays_win_event.remove_window(&destroyed_label);
                 let app_c = window.app_handle().clone();
                 let rt_c = rt_win_event.clone();
                 tauri::async_runtime::spawn(async move {

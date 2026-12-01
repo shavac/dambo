@@ -196,13 +196,29 @@ mod tests {
         assert_eq!(t(LOCALE_JA, "plugin.close_desktop"), "デスクトップを閉じる");
         assert_eq!(t(LOCALE_EN, "plugin.close_desktop"), "Close Desktop");
 
-        assert_eq!(t(LOCALE_ZH_CN, "overlay.pin_title"), "置顶窗口");
-        assert_eq!(t(LOCALE_JA, "overlay.pin_title"), "常に最前面に表示");
-        assert_eq!(t(LOCALE_EN, "overlay.pin_title"), "Pin on top");
+        assert_eq!(t(LOCALE_ZH_CN, "overlay.settings_title"), "插件设置");
+        assert_eq!(t(LOCALE_JA, "overlay.settings_title"), "プラグイン設定");
+        assert_eq!(t(LOCALE_EN, "overlay.settings_title"), "Plugin settings");
 
-        assert_eq!(t(LOCALE_ZH_CN, "overlay.unpin_title"), "取消置顶");
-        assert_eq!(t(LOCALE_JA, "overlay.unpin_title"), "最前面表示を解除");
-        assert_eq!(t(LOCALE_EN, "overlay.unpin_title"), "Unpin from top");
+        assert_eq!(t(LOCALE_ZH_CN, "overlay.pin_title"), "置顶并开启鼠标穿透");
+        assert_eq!(
+            t(LOCALE_JA, "overlay.pin_title"),
+            "最前面固定＋マウス透過をオン"
+        );
+        assert_eq!(
+            t(LOCALE_EN, "overlay.pin_title"),
+            "Pin on top & enable click-through"
+        );
+
+        assert_eq!(t(LOCALE_ZH_CN, "overlay.unpin_title"), "取消置顶与鼠标穿透");
+        assert_eq!(
+            t(LOCALE_JA, "overlay.unpin_title"),
+            "最前面固定とマウス透過を解除"
+        );
+        assert_eq!(
+            t(LOCALE_EN, "overlay.unpin_title"),
+            "Unpin & disable click-through"
+        );
 
         assert_eq!(t(LOCALE_ZH_CN, "panel.connect"), "进入");
         assert_eq!(t(LOCALE_JA, "panel.connect"), "入室");

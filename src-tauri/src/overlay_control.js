@@ -3,29 +3,58 @@
   window.__DAMBO_OVERLAY_CTRL__ = true;
 
   const DRAG_TITLE = __DAMBO_DRAG_TITLE__;
+  const SETTINGS_TITLE = __DAMBO_SETTINGS_TITLE__;
   const PIN_TITLE = __DAMBO_PIN_TITLE__;
   const UNPIN_TITLE = __DAMBO_UNPIN_TITLE__;
   const CLOSE_TITLE = __DAMBO_CLOSE_TITLE__;
+
+  function invokeRaw(cmd, args) {
+    return window.__TAURI_INTERNALS__?.invoke?.(cmd, args);
+  }
+
+  function invokeOverlayCmd(cmd, args) {
+    if (cmd === 'get_pin_passthrough') {
+      return invokeRaw('plugin:dambo-overlay|get_pin_passthrough');
+    }
+    if (cmd === 'set_pin_passthrough') {
+      return invokeRaw('plugin:dambo-overlay|set_pin_passthrough', { enabled: Boolean(args?.enabled) });
+    }
+    if (cmd === 'open_manage') {
+      return invokeRaw('plugin:dambo-overlay|open_manage');
+    }
+    if (cmd === 'set_interacting') {
+      return invokeRaw('plugin:dambo-overlay|set_interacting', {
+        active: Boolean(args?.active),
+        touch: Boolean(args?.touch),
+      });
+    }
+  }
 
   function invokeWindowCmd(cmd, arg) {
     const api = window.__TAURI__?.window?.getCurrentWindow?.();
     if (cmd === 'start_dragging') {
       if (api && typeof api.startDragging === 'function') {
-        return api.startDragging().catch(() => window.__TAURI_INTERNALS__?.invoke?.('plugin:window|start_dragging'));
+        return api.startDragging().catch(() => invokeRaw('plugin:window|start_dragging'));
       }
-      return window.__TAURI_INTERNALS__?.invoke?.('plugin:window|start_dragging');
+      return invokeRaw('plugin:window|start_dragging');
+    }
+    if (cmd === 'start_resize_dragging') {
+      if (api && typeof api.startResizeDragging === 'function') {
+        return api.startResizeDragging(arg).catch(() => invokeRaw('plugin:window|start_resize_dragging', { value: arg }));
+      }
+      return invokeRaw('plugin:window|start_resize_dragging', { value: arg });
     }
     if (cmd === 'outer_position') {
       if (api && typeof api.outerPosition === 'function') {
-        return api.outerPosition().catch(() => window.__TAURI_INTERNALS__?.invoke?.('plugin:window|outer_position'));
+        return api.outerPosition().catch(() => invokeRaw('plugin:window|outer_position'));
       }
-      return window.__TAURI_INTERNALS__?.invoke?.('plugin:window|outer_position');
+      return invokeRaw('plugin:window|outer_position');
     }
     if (cmd === 'scale_factor') {
       if (api && typeof api.scaleFactor === 'function') {
-        return api.scaleFactor().catch(() => window.__TAURI_INTERNALS__?.invoke?.('plugin:window|scale_factor'));
+        return api.scaleFactor().catch(() => invokeRaw('plugin:window|scale_factor'));
       }
-      return window.__TAURI_INTERNALS__?.invoke?.('plugin:window|scale_factor');
+      return invokeRaw('plugin:window|scale_factor');
     }
     if (cmd === 'set_position') {
       const x = Math.round(arg.x);
@@ -33,42 +62,51 @@
       const PhysicalPositionCtor = window.__TAURI__?.window?.PhysicalPosition || window.__TAURI__?.dpi?.PhysicalPosition;
       if (api && typeof api.setPosition === 'function' && PhysicalPositionCtor) {
         return api.setPosition(new PhysicalPositionCtor(x, y)).catch(() =>
-          window.__TAURI_INTERNALS__?.invoke?.('plugin:window|set_position', { value: { Physical: { x, y } } })
+          invokeRaw('plugin:window|set_position', { value: { Physical: { x, y } } })
         );
       }
-      return window.__TAURI_INTERNALS__?.invoke?.('plugin:window|set_position', { value: { Physical: { x, y } } });
-    }
-    if (cmd === 'is_always_on_top') {
-      if (api && typeof api.isAlwaysOnTop === 'function') {
-        return api.isAlwaysOnTop().catch(() => window.__TAURI_INTERNALS__?.invoke?.('plugin:window|is_always_on_top'));
-      }
-      return window.__TAURI_INTERNALS__?.invoke?.('plugin:window|is_always_on_top');
-    }
-    if (cmd === 'set_always_on_top') {
-      const value = Boolean(arg);
-      if (api && typeof api.setAlwaysOnTop === 'function') {
-        return api.setAlwaysOnTop(value).catch(() => window.__TAURI_INTERNALS__?.invoke?.('plugin:window|set_always_on_top', { value }));
-      }
-      return window.__TAURI_INTERNALS__?.invoke?.('plugin:window|set_always_on_top', { value });
+      return invokeRaw('plugin:window|set_position', { value: { Physical: { x, y } } });
     }
     if (cmd === 'close') {
       if (api && typeof api.close === 'function') {
         return api.close().catch(() => {
           if (typeof api.destroy === 'function') return api.destroy();
-          return window.__TAURI_INTERNALS__?.invoke?.('plugin:window|close');
+          return invokeRaw('plugin:window|close');
         });
       }
-      const p = window.__TAURI_INTERNALS__?.invoke?.('plugin:window|close');
+      const p = invokeRaw('plugin:window|close');
       if (p && typeof p.catch === 'function') {
-        return p.catch(() => window.__TAURI_INTERNALS__?.invoke?.('plugin:window|destroy'));
+        return p.catch(() => invokeRaw('plugin:window|destroy'));
       }
       return p;
     }
   }
 
   function triggerDrag() {
-    Promise.resolve(invokeWindowCmd('start_dragging')).catch((err) => {
-      console.error('[dambo overlay] drag failed:', err);
+    Promise.resolve(invokeOverlayCmd('set_interacting', { active: true, touch: false })).catch(() => {});
+    Promise.resolve(invokeWindowCmd('start_dragging'))
+      .catch((err) => {
+        console.error('[dambo overlay] drag failed:', err);
+      })
+      .finally(() => {
+        Promise.resolve(invokeOverlayCmd('set_interacting', { active: false, touch: false })).catch(() => {});
+      });
+  }
+
+  function triggerResize(direction) {
+    Promise.resolve(invokeOverlayCmd('set_interacting', { active: true, touch: false })).catch(() => {});
+    Promise.resolve(invokeWindowCmd('start_resize_dragging', direction))
+      .catch((err) => {
+        console.error('[dambo overlay] resize failed:', err);
+      })
+      .finally(() => {
+        Promise.resolve(invokeOverlayCmd('set_interacting', { active: false, touch: false })).catch(() => {});
+      });
+  }
+
+  function triggerOpenManage() {
+    Promise.resolve(invokeOverlayCmd('open_manage')).catch((err) => {
+      console.error('[dambo overlay] open_manage failed:', err);
     });
   }
 
@@ -97,17 +135,31 @@
         .dambo-frame {
           position: fixed;
           inset: 0;
-          border: 1.5px dashed rgba(255, 255, 255, 0.36);
+          border: 1.5px dashed rgba(255, 255, 255, 0.38);
           border-radius: 10px;
           box-sizing: border-box;
           pointer-events: none;
           opacity: 0;
           transition: opacity 0.16s ease;
         }
+        .dambo-resize {
+          position: fixed;
+          pointer-events: auto;
+          background: transparent;
+          touch-action: none;
+          z-index: 1;
+        }
+        .dambo-resize-n { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+        .dambo-resize-s { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+        .dambo-resize-w { left: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+        .dambo-resize-e { right: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+        .dambo-resize-nw { top: 0; left: 0; width: 10px; height: 10px; cursor: nwse-resize; z-index: 2; }
+        .dambo-resize-ne { top: 0; right: 0; width: 10px; height: 10px; cursor: nesw-resize; z-index: 2; }
+        .dambo-resize-sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: nesw-resize; z-index: 2; }
+        .dambo-resize-se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: nwse-resize; z-index: 2; }
         .dambo-bar {
           position: fixed;
           top: 8px;
-          right: 8px;
           display: inline-flex;
           align-items: center;
           gap: 4px;
@@ -121,7 +173,14 @@
           pointer-events: none;
           touch-action: none;
           opacity: 0;
+          z-index: 3;
           transition: opacity 0.16s ease;
+        }
+        .dambo-bar-left {
+          left: 8px;
+        }
+        .dambo-bar-right {
+          right: 8px;
         }
         .dambo-root.visible .dambo-frame {
           opacity: 1;
@@ -158,6 +217,10 @@
         .dambo-drag:active {
           cursor: grabbing;
         }
+        .dambo-settings {
+          cursor: pointer;
+          touch-action: manipulation;
+        }
         .dambo-pin {
           cursor: pointer;
           touch-action: manipulation;
@@ -166,7 +229,7 @@
           transition: transform 0.16s ease, opacity 0.16s ease;
         }
         .dambo-pin:not(.pinned) {
-          color: rgba(245, 247, 250, 0.52);
+          color: rgba(245, 247, 250, 0.56);
           background: rgba(255, 255, 255, 0.06);
         }
         .dambo-pin:not(.pinned) .dambo-pin-icon {
@@ -194,7 +257,15 @@
       </style>
       <div id="dambo-root" class="dambo-root">
         <div class="dambo-frame"></div>
-        <div id="dambo-bar" class="dambo-bar">
+        <div class="dambo-resize dambo-resize-n" data-resize="North"></div>
+        <div class="dambo-resize dambo-resize-s" data-resize="South"></div>
+        <div class="dambo-resize dambo-resize-w" data-resize="West"></div>
+        <div class="dambo-resize dambo-resize-e" data-resize="East"></div>
+        <div class="dambo-resize dambo-resize-nw" data-resize="NorthWest"></div>
+        <div class="dambo-resize dambo-resize-ne" data-resize="NorthEast"></div>
+        <div class="dambo-resize dambo-resize-sw" data-resize="SouthWest"></div>
+        <div class="dambo-resize dambo-resize-se" data-resize="SouthEast"></div>
+        <div id="dambo-bar-left" class="dambo-bar dambo-bar-left">
           <button type="button" id="dambo-drag-btn" class="dambo-btn dambo-drag">
             <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor" aria-hidden="true">
               <circle cx="3" cy="2.5" r="1.15" />
@@ -205,7 +276,15 @@
               <circle cx="7" cy="11.5" r="1.15" />
             </svg>
           </button>
-          <button type="button" id="dambo-pin-btn" class="dambo-btn dambo-pin pinned" aria-pressed="true">
+          <button type="button" id="dambo-settings-btn" class="dambo-btn dambo-settings">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+        <div id="dambo-bar-right" class="dambo-bar dambo-bar-right">
+          <button type="button" id="dambo-pin-btn" class="dambo-btn dambo-pin" aria-pressed="false">
             <svg class="dambo-pin-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M16 4V5L14 7V12L17 15V17H13V22H11V17H7V15L10 12V7L8 5V4H16Z" />
             </svg>
@@ -221,30 +300,24 @@
     `;
 
     const rootEl = shadow.getElementById('dambo-root');
-    const barEl = shadow.getElementById('dambo-bar');
+    const leftBarEl = shadow.getElementById('dambo-bar-left');
+    const rightBarEl = shadow.getElementById('dambo-bar-right');
     const dragBtn = shadow.getElementById('dambo-drag-btn');
+    const settingsBtn = shadow.getElementById('dambo-settings-btn');
     const pinBtn = shadow.getElementById('dambo-pin-btn');
     const closeBtn = shadow.getElementById('dambo-close-btn');
+    const resizeHandles = shadow.querySelectorAll('.dambo-resize');
+
     dragBtn.title = DRAG_TITLE;
     dragBtn.setAttribute('aria-label', DRAG_TITLE);
+    settingsBtn.title = SETTINGS_TITLE;
+    settingsBtn.setAttribute('aria-label', SETTINGS_TITLE);
     closeBtn.title = CLOSE_TITLE;
     closeBtn.setAttribute('aria-label', CLOSE_TITLE);
 
-    let isPinned = true;
-    const renderPinState = (pinned) => {
-      isPinned = Boolean(pinned);
-      pinBtn.classList.toggle('pinned', isPinned);
-      const title = isPinned ? UNPIN_TITLE : PIN_TITLE;
-      pinBtn.title = title;
-      pinBtn.setAttribute('aria-label', title);
-      pinBtn.setAttribute('aria-pressed', String(isPinned));
-    };
-    renderPinState(true);
-    Promise.resolve(invokeWindowCmd('is_always_on_top'))
-      .then((val) => {
-        if (typeof val === 'boolean') renderPinState(val);
-      })
-      .catch(() => {});
+    let isPinned = false;
+    let isPassthrough = false;
+    let hotzoneActive = false;
 
     let touchHideTimer = null;
     const clearHideTimer = () => {
@@ -268,6 +341,40 @@
       rootEl.classList.remove('visible');
     };
 
+    const renderPinState = (state) => {
+      const pinned = Boolean(state && typeof state === 'object' ? state.pinned : state);
+      const passthrough = Boolean(state && typeof state === 'object' ? state.passthrough : false);
+      isPinned = pinned;
+      isPassthrough = pinned && passthrough;
+      pinBtn.classList.toggle('pinned', isPinned);
+      const title = isPinned ? UNPIN_TITLE : PIN_TITLE;
+      pinBtn.title = title;
+      pinBtn.setAttribute('aria-label', title);
+      pinBtn.setAttribute('aria-pressed', String(isPinned));
+      if (isPassthrough && !hotzoneActive) {
+        hideControls();
+      }
+    };
+    renderPinState({ pinned: false, passthrough: false });
+
+    Promise.resolve(invokeOverlayCmd('get_pin_passthrough'))
+      .then((state) => {
+        if (state && typeof state === 'object') {
+          renderPinState(state);
+        }
+      })
+      .catch(() => {});
+
+    host.addEventListener('dambo-hotzone', (ev) => {
+      hotzoneActive = Boolean(ev?.detail?.active);
+      if (!isPassthrough) return;
+      if (hotzoneActive) {
+        showControls(0);
+      } else {
+        hideControls();
+      }
+    });
+
     let activeTouchDrag = null;
     const stopTouchDrag = (keepVisible) => {
       if (!activeTouchDrag) return;
@@ -285,7 +392,8 @@
           dragBtn.releasePointerCapture(drag.pointerId);
         }
       } catch (_) {}
-      if (keepVisible) {
+      Promise.resolve(invokeOverlayCmd('set_interacting', { active: false, touch: true })).catch(() => {});
+      if (keepVisible && !isPassthrough) {
         showControls(4000);
       }
     };
@@ -293,6 +401,7 @@
     const startTouchDrag = (startEvent) => {
       stopTouchDrag(false);
       showControls(0);
+      Promise.resolve(invokeOverlayCmd('set_interacting', { active: true, touch: true })).catch(() => {});
 
       const pointerId = startEvent.pointerId;
       const startScreenX = startEvent.screenX;
@@ -395,11 +504,13 @@
     };
 
     const onPointerEnter = (e) => {
+      if (isPassthrough) return;
       if (e.pointerType === 'mouse' || !e.pointerType) {
         showControls(0);
       }
     };
     const onPointerDownWindow = (e) => {
+      if (isPassthrough) return;
       if (e.pointerType && e.pointerType !== 'mouse') {
         showControls(activeTouchDrag ? 0 : 4000);
       }
@@ -409,15 +520,39 @@
     document.addEventListener('pointermove', onPointerEnter, true);
     document.addEventListener('pointerdown', onPointerDownWindow, true);
     document.documentElement.addEventListener('pointerleave', (e) => {
+      if (isPassthrough) return;
       if (e.pointerType === 'mouse' || !e.pointerType) hideControls();
     });
-    document.documentElement.addEventListener('mouseleave', hideControls);
-    window.addEventListener('blur', () => {
-      stopTouchDrag(false);
+    document.documentElement.addEventListener('mouseleave', () => {
+      if (isPassthrough) return;
       hideControls();
     });
+    window.addEventListener('blur', () => {
+      stopTouchDrag(false);
+      if (!isPassthrough) {
+        hideControls();
+      }
+    });
 
-    barEl.addEventListener('pointerenter', () => showControls(0));
+    const onBarEnter = () => {
+      if (!isPassthrough || hotzoneActive) {
+        showControls(0);
+      }
+    };
+    leftBarEl.addEventListener('pointerenter', onBarEnter);
+    rightBarEl.addEventListener('pointerenter', onBarEnter);
+
+    resizeHandles.forEach((handle) => {
+      const dir = handle.getAttribute('data-resize');
+      if (!dir) return;
+      handle.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.stopPropagation();
+        e.preventDefault();
+        triggerResize(dir);
+      });
+    });
+
     dragBtn.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.stopPropagation();
@@ -428,24 +563,42 @@
       }
       startTouchDrag(e);
     });
+
     const stopBubble = (e) => {
       e.stopPropagation();
     };
+    settingsBtn.addEventListener('pointerdown', stopBubble);
+    settingsBtn.addEventListener('mousedown', stopBubble);
+    settingsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      triggerOpenManage();
+    });
+
     pinBtn.addEventListener('pointerdown', stopBubble);
     pinBtn.addEventListener('mousedown', stopBubble);
     pinBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       e.preventDefault();
-      if (e.pointerType && e.pointerType !== 'mouse') showControls(4000);
       const next = !isPinned;
-      Promise.resolve(invokeWindowCmd('set_always_on_top', next))
-        .then(() => {
-          renderPinState(next);
+      Promise.resolve(invokeOverlayCmd('set_pin_passthrough', { enabled: next }))
+        .then((state) => {
+          const resolved = state && typeof state === 'object' ? state : { pinned: next, passthrough: false };
+          hotzoneActive = Boolean(resolved.pinned && resolved.passthrough);
+          renderPinState(resolved);
+          if (resolved.pinned && resolved.passthrough) {
+            showControls(0);
+          } else if (e.pointerType && e.pointerType !== 'mouse') {
+            showControls(4000);
+          } else {
+            showControls(0);
+          }
         })
         .catch((err) => {
-          console.error('[dambo overlay] set_always_on_top failed:', err);
+          console.error('[dambo overlay] set_pin_passthrough failed:', err);
         });
     });
+
     closeBtn.addEventListener('pointerdown', stopBubble);
     closeBtn.addEventListener('mousedown', stopBubble);
     closeBtn.addEventListener('click', (e) => {
@@ -453,6 +606,7 @@
       e.preventDefault();
       triggerClose();
     });
+
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') triggerClose();
     }, true);

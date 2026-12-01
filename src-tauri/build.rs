@@ -8,5 +8,18 @@ fn main() {
         // Only removes the directory when empty; preserves any manual permissions if ever added.
         let _ = std::fs::remove_dir(permissions_dir);
     }
-    tauri_build::build()
+    tauri_build::try_build(
+        tauri_build::Attributes::new().plugin(
+            "dambo-overlay",
+            tauri_build::InlinedPlugin::new()
+                .commands(&[
+                    "get_pin_passthrough",
+                    "set_pin_passthrough",
+                    "open_manage",
+                    "set_interacting",
+                ])
+                .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
+        ),
+    )
+    .expect("failed to run tauri-build");
 }

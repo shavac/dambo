@@ -2301,6 +2301,60 @@
           "markdownDescription": "Denies the unminimize command without any pre-configured scope."
         },
         {
+          "description": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-get-pin-passthrough`\n- `allow-set-pin-passthrough`\n- `allow-open-manage`\n- `allow-set-interacting`",
+          "type": "string",
+          "const": "dambo-overlay:default",
+          "markdownDescription": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-get-pin-passthrough`\n- `allow-set-pin-passthrough`\n- `allow-open-manage`\n- `allow-set-interacting`"
+        },
+        {
+          "description": "Enables the get_pin_passthrough command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:allow-get-pin-passthrough",
+          "markdownDescription": "Enables the get_pin_passthrough command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_manage command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:allow-open-manage",
+          "markdownDescription": "Enables the open_manage command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_interacting command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:allow-set-interacting",
+          "markdownDescription": "Enables the set_interacting command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_pin_passthrough command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:allow-set-pin-passthrough",
+          "markdownDescription": "Enables the set_pin_passthrough command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_pin_passthrough command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:deny-get-pin-passthrough",
+          "markdownDescription": "Denies the get_pin_passthrough command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_manage command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:deny-open-manage",
+          "markdownDescription": "Denies the open_manage command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_interacting command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:deny-set-interacting",
+          "markdownDescription": "Denies the set_interacting command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_pin_passthrough command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:deny-set-pin-passthrough",
+          "markdownDescription": "Denies the set_pin_passthrough command without any pre-configured scope."
+        },
+        {
           "description": "Allows the log command\n#### This default permission set includes:\n\n- `allow-log`",
           "type": "string",
           "const": "log:default",
