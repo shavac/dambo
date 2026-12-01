@@ -112,7 +112,6 @@ function computeRequiredMinPanelWidth() {
     const dragHandle = document.getElementById('drag-handle');
     const accountBadge = document.getElementById('account-badge');
     const roomSwitchBtn = document.getElementById('room-switch-btn');
-    const sceneGroup = document.querySelector('.scene-menu-group');
     const pluginGroup = document.querySelector('.plugin-menu-group');
     const moreGroup = document.querySelector('.more-menu-group');
     const winControls = document.querySelector('.win-controls');
@@ -126,7 +125,6 @@ function computeRequiredMinPanelWidth() {
         accountBadge,
         ...dividers,
         roomSwitchBtn,
-        sceneGroup,
         pluginGroup,
         moreGroup,
         winControls,
@@ -411,57 +409,41 @@ function renderScenes(payload) {
     }
     const activeScene = sceneList.find((s) => Number(s.id) === Number(activeSceneId)) || sceneList[0] || { id: 0, name: 'general' };
     const triggerLabel = document.getElementById('scene-trigger-label');
-    const triggerBtn = document.getElementById('scene-dropdown-btn');
+    const triggerBtn = document.getElementById('plugin-dropdown-btn');
     if (triggerLabel) {
-        triggerLabel.innerText = formatSceneDisplayName(activeScene);
+        triggerLabel.textContent = formatSceneDisplayName(activeScene);
     }
     if (triggerBtn) {
-        triggerBtn.title = `${t('scene.trigger_title')}: ${formatSceneDisplayName(activeScene)} (#${activeScene.id})`;
+        triggerBtn.title = `${t('plugin.trigger_title')} · ${formatSceneDisplayName(activeScene)} (#${activeScene.id})`;
     }
 
-    const listEl = document.getElementById('scene-rows-list');
+    const listEl = document.getElementById('scene-chips-list');
     if (!listEl) return;
     listEl.replaceChildren();
 
     sceneList.forEach((s) => {
         const isActive = Number(s.id) === Number(activeSceneId);
-        const row = document.createElement('button');
-        row.type = 'button';
-        row.className = `scene-row${isActive ? ' active' : ''}`;
-        row.title = s.description ? `${formatSceneDisplayName(s)} (#${s.id})\n${s.description}` : `${formatSceneDisplayName(s)} (#${s.id})`;
-
-        const main = document.createElement('span');
-        main.className = 'scene-row-main';
-
-        const dot = document.createElement('span');
-        dot.className = `status-dot ${isActive ? 'dot-green' : 'dot-off'}`;
-        main.appendChild(dot);
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `scene-chip${isActive ? ' active' : ''}`;
+        chip.setAttribute('aria-pressed', String(isActive));
+        const chipName = formatSceneDisplayName(s);
+        const cnt = Number(s.plugin_count || 0);
+        const metaParts = [
+            `${chipName} (#${s.id})`,
+            cnt > 0 ? t('scene.plugins_count', { count: cnt }) : '',
+            s.description || '',
+        ].filter(Boolean);
+        chip.title = metaParts.join(' · ');
 
         const nameEl = document.createElement('span');
-        nameEl.className = 'scene-row-name';
-        nameEl.innerText = formatSceneDisplayName(s);
-        main.appendChild(nameEl);
+        nameEl.className = 'scene-chip-name';
+        nameEl.textContent = chipName;
+        chip.appendChild(nameEl);
 
-        const meta = document.createElement('span');
-        meta.className = 'scene-row-meta';
-        const cnt = Number(s.plugin_count || 0);
-        if (cnt > 0) {
-            const cntSpan = document.createElement('span');
-            cntSpan.innerText = t('scene.plugins_count', { count: cnt });
-            meta.appendChild(cntSpan);
-        }
-        const idSpan = document.createElement('span');
-        idSpan.innerText = `#${s.id}`;
-        meta.appendChild(idSpan);
-
-        row.appendChild(main);
-        row.appendChild(meta);
-
-        row.onclick = async (e) => {
+        chip.onclick = async (e) => {
             e.stopPropagation();
-            if (!invoke) return;
-            setSceneMenuOpen(false);
-            if (isActive) return;
+            if (!invoke || isActive) return;
             try {
                 const updated = await invoke('set_active_scene', { sceneId: Number(s.id) });
                 if (updated) {
@@ -474,25 +456,28 @@ function renderScenes(payload) {
                 if (pluginViewMode === 'qr') {
                     fetchPluginQrUrls();
                 }
-                showToast(t('toast.switched_scene', { name: formatSceneDisplayName(s) }));
+                showToast(t('toast.switched_scene', { name: chipName }));
             } catch (err) {
                 console.error('set_active_scene failed:', err);
                 showToast(t('toast.error_prefix', { error: String(err) }));
             }
         };
 
-        listEl.appendChild(row);
+        listEl.appendChild(chip);
     });
 
     scheduleSyncPanelMinWidth();
 }
 
+function createLinkSvgIcon() {
+    return createSvgIcon(12, [
+        ['path', { d: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' }],
+        ['path', { d: 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' }],
+    ]);
+}
+
 function renderPlugins(plugins) {
     pluginList = Array.isArray(plugins) ? plugins : [];
-    const triggerLabel = document.getElementById('plugin-trigger-label');
-    if (triggerLabel) {
-        triggerLabel.innerText = t('plugin.trigger_label', { count: pluginList.length });
-    }
 
     const listEl = document.getElementById('plugin-cards-list');
     if (!listEl) return;
@@ -501,11 +486,14 @@ function renderPlugins(plugins) {
     if (pluginList.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'plugin-empty';
-        empty.innerText = t('plugin.empty');
+        empty.textContent = t('plugin.empty');
         listEl.appendChild(empty);
     } else {
         pluginList.forEach((p) => {
             const isDesktopOpen = Boolean(p.is_desktop_open);
+            const sceneId = typeof p.active_scene === 'number' ? p.active_scene : Number(activeSceneId);
+            const hasOverride = Number(p.scene_override_count || 0) > 0;
+
             const row = document.createElement('div');
             row.className = `plugin-row${isDesktopOpen ? ' desktop-open' : ''}`;
             const tooltipParts = [p.description || '', p.url || ''].filter(Boolean);
@@ -522,17 +510,35 @@ function renderPlugins(plugins) {
 
             const title = document.createElement('span');
             title.className = 'plugin-row-title';
-            title.innerText = p.title || p.name;
+            title.textContent = p.title || p.name;
             main.appendChild(title);
+
+            const badge = document.createElement('span');
+            badge.className = `plugin-scene-badge${hasOverride ? ' is-custom' : ''}`;
+            if (sceneId === 0) {
+                badge.textContent = t(hasOverride ? 'hub.plugin_state_configured' : 'hub.plugin_state_default');
+            } else {
+                badge.textContent = t(hasOverride ? 'hub.plugin_state_custom' : 'hub.plugin_state_inherited');
+            }
+            main.appendChild(badge);
 
             const actions = document.createElement('div');
             actions.className = 'plugin-row-actions';
 
             const toggleDesktopBtn = document.createElement('button');
             toggleDesktopBtn.type = 'button';
-            toggleDesktopBtn.className = `plugin-btn ${isDesktopOpen ? 'danger' : 'primary'}`;
-            toggleDesktopBtn.innerText = t(isDesktopOpen ? 'plugin.close_short' : 'plugin.desktop_short');
-            toggleDesktopBtn.title = t(isDesktopOpen ? 'plugin.close_desktop' : 'plugin.open_desktop');
+            toggleDesktopBtn.className = `plugin-icon-btn${isDesktopOpen ? ' desktop-active' : ''}`;
+            const desktopLabel = t(isDesktopOpen ? 'plugin.close_desktop' : 'plugin.open_desktop');
+            toggleDesktopBtn.title = desktopLabel;
+            toggleDesktopBtn.setAttribute('aria-label', desktopLabel);
+            toggleDesktopBtn.setAttribute('aria-pressed', String(isDesktopOpen));
+            toggleDesktopBtn.appendChild(
+                createSvgIcon(12, [
+                    ['rect', { x: '2', y: '3', width: '20', height: '14', rx: '2' }],
+                    ['line', { x1: '8', y1: '21', x2: '16', y2: '21' }],
+                    ['line', { x1: '12', y1: '17', x2: '12', y2: '21' }],
+                ])
+            );
             toggleDesktopBtn.onclick = async (e) => {
                 e.stopPropagation();
                 if (!invoke) return;
@@ -554,19 +560,19 @@ function renderPlugins(plugins) {
 
             const copyBtn = document.createElement('button');
             copyBtn.type = 'button';
-            copyBtn.className = 'plugin-btn';
-            const copyShortLabel = t('plugin.copy_short');
-            copyBtn.innerText = copyShortLabel;
+            copyBtn.className = 'plugin-icon-btn';
             copyBtn.title = t('plugin.copy_url');
+            copyBtn.setAttribute('aria-label', t('plugin.copy_url'));
+            copyBtn.appendChild(createLinkSvgIcon());
             copyBtn.onclick = async (e) => {
                 e.stopPropagation();
                 try {
                     await navigator.clipboard.writeText(p.url);
                     copyBtn.classList.add('copied');
-                    copyBtn.innerText = '✓';
+                    copyBtn.replaceChildren(document.createTextNode('✓'));
                     setTimeout(() => {
                         copyBtn.classList.remove('copied');
-                        copyBtn.innerText = t('plugin.copy_short');
+                        copyBtn.replaceChildren(createLinkSvgIcon());
                     }, 1500);
                 } catch (err) {
                     console.error('Failed to copy plugin url:', err);
@@ -581,12 +587,13 @@ function renderPlugins(plugins) {
             manageBtn.setAttribute('aria-label', t('plugin.open_manage'));
             manageBtn.appendChild(
                 createSvgIcon(12, [
-                    ['line', { x1: '4', y1: '6', x2: '20', y2: '6' }],
-                    ['line', { x1: '4', y1: '12', x2: '20', y2: '12' }],
-                    ['line', { x1: '4', y1: '18', x2: '20', y2: '18' }],
-                    ['circle', { cx: '9', cy: '6', r: '2', fill: 'currentColor' }],
-                    ['circle', { cx: '15', cy: '12', r: '2', fill: 'currentColor' }],
-                    ['circle', { cx: '9', cy: '18', r: '2', fill: 'currentColor' }],
+                    ['circle', { cx: '12', cy: '12', r: '3' }],
+                    [
+                        'path',
+                        {
+                            d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
+                        },
+                    ],
                 ])
             );
             manageBtn.onclick = async (e) => {
@@ -1026,12 +1033,10 @@ function canSendDanmaku() {
 
 function isAnyMenuOpen() {
     const roomMenu = document.getElementById('room-dropdown-menu');
-    const sceneMenu = document.getElementById('scene-dropdown-menu');
     const pluginMenu = document.getElementById('plugin-dropdown-menu');
     const moreMenu = document.getElementById('more-dropdown-menu');
     return Boolean(
         (roomMenu && !roomMenu.classList.contains('hidden')) ||
-        (sceneMenu && !sceneMenu.classList.contains('hidden')) ||
         (pluginMenu && !pluginMenu.classList.contains('hidden')) ||
         (moreMenu && !moreMenu.classList.contains('hidden'))
     );
@@ -1196,9 +1201,6 @@ function syncDanmakuUiState() {
 
 function hideAllDropdownMenusOnly() {
     document.getElementById('room-dropdown-menu')?.classList.add('hidden');
-    document.getElementById('scene-dropdown-menu')?.classList.add('hidden');
-    document.getElementById('scene-dropdown-btn')?.classList.remove('active');
-    document.getElementById('scene-dropdown-btn')?.setAttribute('aria-expanded', 'false');
     setPluginViewMode('list');
     document.getElementById('plugin-dropdown-menu')?.classList.add('hidden');
     document.getElementById('plugin-dropdown-btn')?.classList.remove('active');
@@ -1270,10 +1272,6 @@ function openSingleDropdownMenu(target) {
     hideAllDropdownMenusOnly();
     if (target === 'room') {
         document.getElementById('room-dropdown-menu')?.classList.remove('hidden');
-    } else if (target === 'scene') {
-        document.getElementById('scene-dropdown-menu')?.classList.remove('hidden');
-        document.getElementById('scene-dropdown-btn')?.classList.add('active');
-        document.getElementById('scene-dropdown-btn')?.setAttribute('aria-expanded', 'true');
     } else if (target === 'plugin') {
         document.getElementById('plugin-dropdown-menu')?.classList.remove('hidden');
         document.getElementById('plugin-dropdown-btn')?.classList.add('active');
@@ -1290,17 +1288,6 @@ function setDropdownOpen(open) {
         openSingleDropdownMenu('room');
     } else {
         document.getElementById('room-dropdown-menu')?.classList.add('hidden');
-    }
-    syncWindowHeight();
-}
-
-function setSceneMenuOpen(open) {
-    if (open) {
-        openSingleDropdownMenu('scene');
-    } else {
-        document.getElementById('scene-dropdown-menu')?.classList.add('hidden');
-        document.getElementById('scene-dropdown-btn')?.classList.remove('active');
-        document.getElementById('scene-dropdown-btn')?.setAttribute('aria-expanded', 'false');
     }
     syncWindowHeight();
 }
@@ -1887,7 +1874,7 @@ podContainerEl?.addEventListener('pointerdown', (e) => {
     if (
         e.target instanceof Element &&
         e.target.closest(
-            'button, input, textarea, select, a, .room-pill, .resize-handle-right, .dropdown-menu, .scene-dropdown-menu, .plugin-dropdown-menu, .more-dropdown-menu'
+            'button, input, textarea, select, a, .room-pill, .resize-handle-right, .dropdown-menu, .plugin-dropdown-menu, .more-dropdown-menu'
         )
     ) {
         return;
@@ -2023,25 +2010,9 @@ document.getElementById('console-open-btn')?.addEventListener('click', async () 
     }
 });
 
-document.getElementById('scene-dropdown-btn')?.addEventListener('click', async () => {
-    const menu = document.getElementById('scene-dropdown-menu');
-    const willOpen = menu ? menu.classList.contains('hidden') : false;
-    setSceneMenuOpen(willOpen);
-    if (willOpen && invoke) {
-        try {
-            const payload = await invoke('get_scenes');
-            if (payload) {
-                renderScenes(payload);
-            }
-        } catch (e) {
-            console.error('Failed to fetch scenes:', e);
-        }
-    }
-});
-
 document.getElementById('scene-manage-btn')?.addEventListener('click', async () => {
     if (!invoke) return;
-    setSceneMenuOpen(false);
+    setPluginMenuOpen(false);
     try {
         await invoke('open_scenes_manage');
         showToast(t('toast.opened_scenes'));
@@ -2057,10 +2028,18 @@ document.getElementById('plugin-dropdown-btn')?.addEventListener('click', async 
     setPluginMenuOpen(willOpen);
     if (willOpen && invoke) {
         try {
-            const plugins = await invoke('get_plugins');
-            renderPlugins(plugins);
+            const [scenesPayload, plugins] = await Promise.all([
+                invoke('get_scenes'),
+                invoke('get_plugins'),
+            ]);
+            if (scenesPayload) {
+                renderScenes(scenesPayload);
+            }
+            if (Array.isArray(plugins)) {
+                renderPlugins(plugins);
+            }
         } catch (e) {
-            console.error('Failed to fetch plugins:', e);
+            console.error('Failed to refresh scenes/plugins:', e);
         }
     }
 });
@@ -2283,12 +2262,6 @@ document.addEventListener('click', (e) => {
         setDropdownOpen(false);
     }
 
-    const sceneMenu = document.getElementById('scene-dropdown-menu');
-    const sceneGroup = document.querySelector('.scene-menu-group');
-    if (sceneMenu && !sceneMenu.classList.contains('hidden') && sceneGroup && !sceneGroup.contains(e.target)) {
-        setSceneMenuOpen(false);
-    }
-
     const pluginMenu = document.getElementById('plugin-dropdown-menu');
     const pluginGroup = document.querySelector('.plugin-menu-group');
     if (pluginMenu && !pluginMenu.classList.contains('hidden') && pluginGroup && !pluginGroup.contains(e.target)) {
@@ -2309,7 +2282,7 @@ document.addEventListener('pointerdown', (e) => {
     if (target.closest('#danmaku-bar')) return;
     if (target.closest('#room-switch-btn')) return;
     if (target.closest('#drag-handle, #resize-handle-right')) return;
-    if (target.closest('button, input, textarea, select, a, .room-pill, .menu-item, .scene-row, .plugin-row')) {
+    if (target.closest('button, input, textarea, select, a, .room-pill, .menu-item, .scene-chip, .plugin-row')) {
         setDanmakuBarOpen(false);
     }
 }, true);

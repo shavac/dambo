@@ -32,6 +32,8 @@ pub(crate) struct PluginDto {
     pub(crate) description: Option<String>,
     pub(crate) obs_width: Option<u32>,
     pub(crate) obs_height: Option<u32>,
+    pub(crate) active_scene: u32,
+    pub(crate) scene_override_count: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -544,6 +546,22 @@ pub(crate) fn build_plugin_dtos(
     excluding_label: Option<&str>,
 ) -> Vec<PluginDto> {
     let active_scene = runtime.active_scene();
+    let summaries = runtime.scene_store.list_summaries_sync(
+        active_scene,
+        &runtime.plugins,
+        &runtime.plugin_store,
+    );
+    let override_map: HashMap<String, usize> = summaries
+        .into_iter()
+        .find(|s| s.id == active_scene)
+        .map(|s| {
+            s.plugins
+                .into_iter()
+                .map(|u| (u.namedomain, u.override_count))
+                .collect()
+        })
+        .unwrap_or_default();
+
     list.iter()
         .map(|p| PluginDto {
             name: p.name.clone(),
@@ -557,6 +575,8 @@ pub(crate) fn build_plugin_dtos(
             description: p.description.clone(),
             obs_width: p.obs_width,
             obs_height: p.obs_height,
+            active_scene,
+            scene_override_count: override_map.get(&p.namedomain).copied().unwrap_or(0),
         })
         .collect()
 }
