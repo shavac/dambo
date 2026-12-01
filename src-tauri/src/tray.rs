@@ -2,6 +2,7 @@ use crate::os::{copy_to_clipboard, open_config_file_in_os, open_dir_in_os};
 use crate::overlay::{
     close_plugin_desktop_window, is_plugin_desktop_open, open_admin_console_page,
     open_plugin_desktop_window, open_plugin_manage_page, open_plugins_directory,
+    open_scenes_manage_page,
 };
 use crate::qr::{self, QrPollSlot};
 use crate::{active_locale, apply_locale_change, i18n};
@@ -119,6 +120,26 @@ pub(crate) fn build_tray_menu_excluding(
     }
     let recent_menu = recent_sub.build()?;
 
+    let active_scene = runtime.active_scene();
+    let scenes = runtime.scene_store.list();
+    let mut scene_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.scene_menu"));
+    for s in &scenes {
+        let label = if s.id == dambo_core::scene::DEFAULT_SCENE_ID {
+            format!("{} (#0)", i18n::t(locale, "scene.default_name"))
+        } else {
+            format!("{} (#{})", s.name, s.id)
+        };
+        let item = CheckMenuItemBuilder::with_id(format!("scene:select:{}", s.id), label)
+            .checked(s.id == active_scene)
+            .build(app)?;
+        scene_sub = scene_sub.item(&item);
+    }
+    scene_sub = scene_sub.item(&PredefinedMenuItem::separator(app)?).text(
+        "scene:open_manage",
+        i18n::t(locale, "tray.scene_open_manage"),
+    );
+    let scene_menu = scene_sub.build()?;
+
     let mut plugin_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.plugin_menu"));
     let builtin_plugins: Vec<&PluginInfo> = plugins.iter().filter(|p| p.is_builtin).collect();
     let custom_plugins: Vec<&PluginInfo> = plugins.iter().filter(|p| !p.is_builtin).collect();
@@ -163,6 +184,7 @@ pub(crate) fn build_tray_menu_excluding(
         .text("open_admin_console", i18n::t(locale, "tray.open_admin"))
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&recent_menu)
+        .item(&scene_menu)
         .item(&plugin_menu)
         .text("relogin", i18n::t(locale, "tray.relogin"))
         .item(&PredefinedMenuItem::separator(app)?)
@@ -289,8 +311,20 @@ pub(crate) fn handle_tray_menu_event(
         }
         return;
     }
+    if let Some(scene_str) = menu_id.strip_prefix("scene:select:") {
+        if let Ok(scene_id) = scene_str.parse::<u32>()
+            && let Err(e) = runtime.set_active_scene(scene_id)
+        {
+            log::warn!("Tray set_active_scene({}) failed: {}", scene_id, e);
+        }
+        return;
+    }
+    if menu_id == "scene:open_manage" {
+        open_scenes_manage_page(runtime);
+        return;
+    }
     if let Some(plugin_name) = menu_id.strip_prefix("plugin:copy_url:") {
-        copy_to_clipboard(&runtime.plugin_url(plugin_name));
+        copy_to_clipboard(&runtime.plugin_url_for_scene(plugin_name, runtime.active_scene()));
         return;
     }
     if let Some(plugin_name) = menu_id.strip_prefix("plugin:open_manage:") {

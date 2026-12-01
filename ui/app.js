@@ -18,6 +18,8 @@ let currentAuthState = {
 let currentLocale = "en";
 let i18nMessages = {};
 let pluginList = [];
+let activeSceneId = 0;
+let sceneList = [{ id: 0, name: "default", is_builtin: true, plugin_count: 0 }];
 let currentHistoryRooms = [];
 let lastRoomOptions = null;
 let recordRawEnabled = false;
@@ -104,6 +106,7 @@ function computeRequiredMinPanelWidth() {
     const roomSwitchBtn = document.getElementById('room-switch-btn');
     const danmakuToggleBtn = document.getElementById('danmaku-toggle-btn');
     const consoleOpenBtn = document.getElementById('console-open-btn');
+    const sceneGroup = document.querySelector('.scene-menu-group');
     const pluginGroup = document.querySelector('.plugin-menu-group');
     const moreGroup = document.querySelector('.more-menu-group');
     const winControls = document.querySelector('.win-controls');
@@ -119,6 +122,7 @@ function computeRequiredMinPanelWidth() {
         roomSwitchBtn,
         danmakuToggleBtn,
         consoleOpenBtn,
+        sceneGroup,
         pluginGroup,
         moreGroup,
         winControls,
@@ -190,6 +194,7 @@ function applyTranslations(payload) {
 
     updateAccountDisplay(currentAuthState);
     updateRoomDisplay(currentRoomState, { fromBackendEvent: false });
+    renderScenes({ active_scene: activeSceneId, scenes: sceneList });
     renderPlugins(pluginList);
     syncQrViewControls();
     if (lastQrPayload) {
@@ -334,6 +339,107 @@ function createSvgIcon(size, specs) {
         svg.appendChild(node);
     });
     return svg;
+}
+
+function formatSceneDisplayName(scene) {
+    if (!scene || Number(scene.id) === 0) {
+        return t('scene.default_name');
+    }
+    return scene.name || `#${scene.id}`;
+}
+
+function appendSceneQueryParam(path, sceneId) {
+    const sid = Number(sceneId || 0);
+    if (!Number.isFinite(sid) || sid <= 0) return path;
+    const sep = path.includes('?') ? '&' : '?';
+    return `${path}${sep}scene=${encodeURIComponent(String(sid))}`;
+}
+
+function renderScenes(payload) {
+    if (payload && typeof payload === 'object') {
+        if (typeof payload.active_scene === 'number') {
+            activeSceneId = payload.active_scene;
+        }
+        if (Array.isArray(payload.scenes) && payload.scenes.length > 0) {
+            sceneList = payload.scenes;
+        }
+    }
+    const activeScene = sceneList.find((s) => Number(s.id) === Number(activeSceneId)) || sceneList[0] || { id: 0, name: 'default' };
+    const triggerLabel = document.getElementById('scene-trigger-label');
+    const triggerBtn = document.getElementById('scene-dropdown-btn');
+    if (triggerLabel) {
+        triggerLabel.innerText = formatSceneDisplayName(activeScene);
+    }
+    if (triggerBtn) {
+        triggerBtn.title = `${t('scene.trigger_title')}: ${formatSceneDisplayName(activeScene)} (#${activeScene.id})`;
+    }
+
+    const listEl = document.getElementById('scene-rows-list');
+    if (!listEl) return;
+    listEl.replaceChildren();
+
+    sceneList.forEach((s) => {
+        const isActive = Number(s.id) === Number(activeSceneId);
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `scene-row${isActive ? ' active' : ''}`;
+        row.title = s.description ? `${formatSceneDisplayName(s)} (#${s.id})\n${s.description}` : `${formatSceneDisplayName(s)} (#${s.id})`;
+
+        const main = document.createElement('span');
+        main.className = 'scene-row-main';
+
+        const dot = document.createElement('span');
+        dot.className = `status-dot ${isActive ? 'dot-green' : 'dot-off'}`;
+        main.appendChild(dot);
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'scene-row-name';
+        nameEl.innerText = formatSceneDisplayName(s);
+        main.appendChild(nameEl);
+
+        const meta = document.createElement('span');
+        meta.className = 'scene-row-meta';
+        const cnt = Number(s.plugin_count || 0);
+        if (cnt > 0) {
+            const cntSpan = document.createElement('span');
+            cntSpan.innerText = t('scene.plugins_count', { count: cnt });
+            meta.appendChild(cntSpan);
+        }
+        const idSpan = document.createElement('span');
+        idSpan.innerText = `#${s.id}`;
+        meta.appendChild(idSpan);
+
+        row.appendChild(main);
+        row.appendChild(meta);
+
+        row.onclick = async (e) => {
+            e.stopPropagation();
+            if (!invoke) return;
+            setSceneMenuOpen(false);
+            if (isActive) return;
+            try {
+                const updated = await invoke('set_active_scene', { sceneId: Number(s.id) });
+                if (updated) {
+                    renderScenes(updated);
+                }
+                const freshPlugins = await invoke('get_plugins');
+                if (Array.isArray(freshPlugins)) {
+                    renderPlugins(freshPlugins);
+                }
+                if (pluginViewMode === 'qr') {
+                    fetchPluginQrUrls();
+                }
+                showToast(t('toast.switched_scene', { name: formatSceneDisplayName(s) }));
+            } catch (err) {
+                console.error('set_active_scene failed:', err);
+                showToast(t('toast.error_prefix', { error: String(err) }));
+            }
+        };
+
+        listEl.appendChild(row);
+    });
+
+    scheduleSyncPanelMinWidth();
 }
 
 function renderPlugins(plugins) {
@@ -497,13 +603,13 @@ function resolveQrRequest() {
             const title = matched.title || matched.name;
             if (qrPluginPage === 'manage') {
                 return {
-                    path: `/${matched.name}/m`,
+                    path: appendSceneQueryParam(`/${matched.name}/m`, activeSceneId),
                     includeToken: true,
                     title,
                 };
             }
             return {
-                path: `/${matched.name}/`,
+                path: appendSceneQueryParam(`/${matched.name}/`, activeSceneId),
                 includeToken: false,
                 title,
             };
@@ -708,10 +814,12 @@ function canSendDanmaku() {
 
 function isAnyMenuOpen() {
     const roomMenu = document.getElementById('room-dropdown-menu');
+    const sceneMenu = document.getElementById('scene-dropdown-menu');
     const pluginMenu = document.getElementById('plugin-dropdown-menu');
     const moreMenu = document.getElementById('more-dropdown-menu');
     return Boolean(
         (roomMenu && !roomMenu.classList.contains('hidden')) ||
+        (sceneMenu && !sceneMenu.classList.contains('hidden')) ||
         (pluginMenu && !pluginMenu.classList.contains('hidden')) ||
         (moreMenu && !moreMenu.classList.contains('hidden'))
     );
@@ -891,6 +999,9 @@ function syncDanmakuUiState() {
 
 function hideAllDropdownMenusOnly() {
     document.getElementById('room-dropdown-menu')?.classList.add('hidden');
+    document.getElementById('scene-dropdown-menu')?.classList.add('hidden');
+    document.getElementById('scene-dropdown-btn')?.classList.remove('active');
+    document.getElementById('scene-dropdown-btn')?.setAttribute('aria-expanded', 'false');
     setPluginViewMode('list');
     document.getElementById('plugin-dropdown-menu')?.classList.add('hidden');
     document.getElementById('plugin-dropdown-btn')?.classList.remove('active');
@@ -962,6 +1073,10 @@ function openSingleDropdownMenu(target) {
     hideAllDropdownMenusOnly();
     if (target === 'room') {
         document.getElementById('room-dropdown-menu')?.classList.remove('hidden');
+    } else if (target === 'scene') {
+        document.getElementById('scene-dropdown-menu')?.classList.remove('hidden');
+        document.getElementById('scene-dropdown-btn')?.classList.add('active');
+        document.getElementById('scene-dropdown-btn')?.setAttribute('aria-expanded', 'true');
     } else if (target === 'plugin') {
         document.getElementById('plugin-dropdown-menu')?.classList.remove('hidden');
         document.getElementById('plugin-dropdown-btn')?.classList.add('active');
@@ -978,6 +1093,17 @@ function setDropdownOpen(open) {
         openSingleDropdownMenu('room');
     } else {
         document.getElementById('room-dropdown-menu')?.classList.add('hidden');
+    }
+    syncWindowHeight();
+}
+
+function setSceneMenuOpen(open) {
+    if (open) {
+        openSingleDropdownMenu('scene');
+    } else {
+        document.getElementById('scene-dropdown-menu')?.classList.add('hidden');
+        document.getElementById('scene-dropdown-btn')?.classList.remove('active');
+        document.getElementById('scene-dropdown-btn')?.setAttribute('aria-expanded', 'false');
     }
     syncWindowHeight();
 }
@@ -1158,10 +1284,11 @@ async function hydrateInitialState() {
     if (!invoke) return;
     try {
         await ensureBaseLogicalHeight();
-        const [i18nPayload, init, plugins] = await Promise.all([
+        const [i18nPayload, init, plugins, scenesPayload] = await Promise.all([
             invoke('get_i18n'),
             invoke('get_initial_state'),
             invoke('get_plugins'),
+            invoke('get_scenes').catch(() => null),
         ]);
         if (i18nPayload) {
             applyTranslations(i18nPayload);
@@ -1175,6 +1302,9 @@ async function hydrateInitialState() {
             updateAccountDisplay(init.auth_state);
             renderHistoryList(init.history_rooms || []);
             updateRecordRawDisplay(init.record_raw);
+        }
+        if (scenesPayload) {
+            renderScenes(scenesPayload);
         }
         if (Array.isArray(plugins)) {
             renderPlugins(plugins);
@@ -1219,6 +1349,15 @@ if (listen) {
     listen('plugins-updated', (event) => {
         if (Array.isArray(event.payload)) {
             renderPlugins(event.payload);
+        }
+    });
+
+    listen('scenes-updated', (event) => {
+        if (event.payload) {
+            renderScenes(event.payload);
+            if (pluginViewMode === 'qr') {
+                fetchPluginQrUrls();
+            }
         }
     });
 
@@ -1551,7 +1690,7 @@ podContainerEl?.addEventListener('pointerdown', (e) => {
     if (
         e.target instanceof Element &&
         e.target.closest(
-            'button, input, textarea, select, a, .room-pill, .resize-handle-right, .dropdown-menu, .plugin-dropdown-menu, .more-dropdown-menu'
+            'button, input, textarea, select, a, .room-pill, .resize-handle-right, .dropdown-menu, .scene-dropdown-menu, .plugin-dropdown-menu, .more-dropdown-menu'
         )
     ) {
         return;
@@ -1674,6 +1813,34 @@ document.getElementById('console-open-btn')?.addEventListener('click', async () 
         showToast(t('toast.opened_admin'));
     } catch (e) {
         console.error('open_admin_console failed:', e);
+        showToast(t('toast.error_prefix', { error: String(e) }));
+    }
+});
+
+document.getElementById('scene-dropdown-btn')?.addEventListener('click', async () => {
+    const menu = document.getElementById('scene-dropdown-menu');
+    const willOpen = menu ? menu.classList.contains('hidden') : false;
+    setSceneMenuOpen(willOpen);
+    if (willOpen && invoke) {
+        try {
+            const payload = await invoke('get_scenes');
+            if (payload) {
+                renderScenes(payload);
+            }
+        } catch (e) {
+            console.error('Failed to fetch scenes:', e);
+        }
+    }
+});
+
+document.getElementById('scene-manage-btn')?.addEventListener('click', async () => {
+    if (!invoke) return;
+    setSceneMenuOpen(false);
+    try {
+        await invoke('open_scenes_manage');
+        showToast(t('toast.opened_scenes'));
+    } catch (e) {
+        console.error('open_scenes_manage failed:', e);
         showToast(t('toast.error_prefix', { error: String(e) }));
     }
 });
@@ -1851,6 +2018,12 @@ document.addEventListener('click', (e) => {
         setDropdownOpen(false);
     }
 
+    const sceneMenu = document.getElementById('scene-dropdown-menu');
+    const sceneGroup = document.querySelector('.scene-menu-group');
+    if (sceneMenu && !sceneMenu.classList.contains('hidden') && sceneGroup && !sceneGroup.contains(e.target)) {
+        setSceneMenuOpen(false);
+    }
+
     const pluginMenu = document.getElementById('plugin-dropdown-menu');
     const pluginGroup = document.querySelector('.plugin-menu-group');
     if (pluginMenu && !pluginMenu.classList.contains('hidden') && pluginGroup && !pluginGroup.contains(e.target)) {
@@ -1871,7 +2044,7 @@ document.addEventListener('pointerdown', (e) => {
     if (target.closest('#danmaku-bar')) return;
     if (target.closest('#danmaku-toggle-btn')) return;
     if (target.closest('#drag-handle, #resize-handle-right')) return;
-    if (target.closest('button, input, textarea, select, a, .room-pill, .menu-item, .plugin-row')) {
+    if (target.closest('button, input, textarea, select, a, .room-pill, .menu-item, .scene-row, .plugin-row')) {
         setDanmakuBarOpen(false);
     }
 }, true);

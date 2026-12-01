@@ -56,11 +56,11 @@ impl TestServer {
         setup(&html_dir, &mut cfg);
 
         let plugins = Arc::new(PluginRegistry::new(html_dir.clone()));
-        let plugin_store = crate::db::open_plugin_store_at(
-            &temp_dir.join("plugins.redb"),
-            cfg.server.security_mode,
-        )
-        .unwrap();
+        let db = crate::db::open_database(&temp_dir.join("plugins.redb")).unwrap();
+        let state_store = Arc::new(crate::state::StateStore::from_db(db.clone(), None));
+        let scene_store = Arc::new(crate::scene::SceneStore::from_db(db.clone()));
+        let plugin_store =
+            crate::db::open_plugin_store_from_db(db, cfg.server.security_mode).unwrap();
         let plugin_hub = Arc::new(WebEventHub::new());
         let admin_sessions = Arc::new(AdminSessionStore::new());
         let hub = Arc::new(StateHub::new(&FeedConfig::default()));
@@ -85,7 +85,8 @@ impl TestServer {
             auth: None,
             collector: None,
             event_engine: None,
-            state_store: None,
+            state_store: Some(state_store),
+            scene_store: Some(scene_store),
             last_danmaku_sent_at: Arc::new(std::sync::Mutex::new(None)),
             html_dir,
             cancel: cancel.clone(),
@@ -2406,6 +2407,7 @@ async fn test_system_controls_require_admin_and_update_runtime_state() {
         collector: Some(collector.clone()),
         event_engine: Some(event_engine),
         state_store: Some(state_store.clone()),
+        scene_store: None,
         last_danmaku_sent_at: Arc::new(std::sync::Mutex::new(None)),
         html_dir,
         cancel: cancel.clone(),
@@ -2547,4 +2549,448 @@ async fn test_system_controls_require_admin_and_update_runtime_state() {
     collector.shutdown_and_wait().await;
     let _ = handle.await;
     let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
+    let srv = TestServer::start_with_config(
+        |html_dir, cfg| {
+            cfg.server.host = "127.0.0.1".to_string();
+            cfg.server.security_mode = SecurityMode::Strict;
+            fs::create_dir_all(html_dir.join("hud")).unwrap();
+            fs::write(html_dir.join("hud/plugin.html"), "<html>hud</html>").unwrap();
+            fs::write(
+                html_dir.join("hud/plugin.json"),
+                r#"{
+                    "plugin_id": "hud",
+                    "version": "1.0.0",
+                    "name": "HUD",
+                    "defaults": {
+                        "theme": { "type": "string", "value": "dark" },
+                        "font_size": { "type": "number", "value": 16 },
+                        "badge": { "type": "bool", "value": true }
+                    }
+                }"#,
+            )
+            .unwrap();
+        },
+        "127.0.0.1:0",
+    )
+    .await;
+
+    // 1. Direct route /admin/scenes serves admin console & mints loopback cookie; /admin/scenes/ 301 redirects
+    let scenes_page = srv
+        .client
+        .get(format!("{}/admin/scenes", srv.base_url))
+        .header("Sec-Fetch-Dest", "document")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(scenes_page.status(), StatusCode::OK);
+    let cookie_pair = scenes_page
+        .headers()
+        .get(header::SET_COOKIE)
+        .expect("GET /admin/scenes should mint loopback admin cookie")
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let scenes_html = scenes_page.text().await.unwrap();
+    assert!(scenes_html.contains("id=\"dambo-admin-root\""));
+    assert!(scenes_html.contains("id=\"view-scenes\""));
+
+    let scenes_slash = srv
+        .client
+        .get(format!("{}/admin/scenes/", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(scenes_slash.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        scenes_slash
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok()),
+        Some("/admin/scenes")
+    );
+
+    let scenes_referer = format!("{}/admin/scenes", srv.base_url);
+    let manage_referer = format!("{}/hud/m", srv.base_url);
+
+    // 2. Initial GET /api/v1/scenes lists built-in default (id=0), active_scene=0
+    let init_scenes: Value = srv
+        .client
+        .get(format!("{}/api/v1/scenes", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(init_scenes["active_scene"], 0);
+    assert_eq!(init_scenes["scenes"].as_array().unwrap().len(), 1);
+    assert_eq!(init_scenes["scenes"][0]["id"], 0);
+    assert_eq!(init_scenes["scenes"][0]["name"], "default");
+    assert_eq!(init_scenes["scenes"][0]["is_builtin"], true);
+
+    // 3. Create Scene #1 and #2 from /admin/scenes referer (verifies Strict Referer check accepts /admin/scenes)
+    let create_1 = srv
+        .client
+        .post(format!("{}/api/v1/scenes", srv.base_url))
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, &scenes_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "name": "游戏场景", "description": "FPS layout" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_1.status(), StatusCode::CREATED);
+    let created_1: Value = create_1.json().await.unwrap();
+    assert_eq!(created_1["scene"]["id"], 1);
+    assert_eq!(created_1["scene"]["name"], "游戏场景");
+
+    let create_2 = srv
+        .client
+        .post(format!("{}/api/v1/scenes", srv.base_url))
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, &scenes_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "name": "杂谈场景", "description": "" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_2.status(), StatusCode::CREATED);
+    let created_2: Value = create_2.json().await.unwrap();
+    assert_eq!(created_2["scene"]["id"], 2);
+
+    // Built-in default scene (id=0) cannot be updated or deleted
+    let edit_default = srv
+        .client
+        .put(format!("{}/api/v1/scenes/0", srv.base_url))
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, &scenes_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "name": "hack" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(edit_default.status(), StatusCode::BAD_REQUEST);
+
+    let delete_default = srv
+        .client
+        .delete(format!("{}/api/v1/scenes/0", srv.base_url))
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, &scenes_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(delete_default.status(), StatusCode::BAD_REQUEST);
+
+    // Edit Scene #1 name & description
+    let edit_1 = srv
+        .client
+        .put(format!("{}/api/v1/scenes/1", srv.base_url))
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, &scenes_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "name": "游戏主场景", "description": "Updated FPS" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(edit_1.status(), StatusCode::OK);
+    let edited_1: Value = edit_1.json().await.unwrap();
+    assert_eq!(edited_1["scene"]["name"], "游戏主场景");
+    assert_eq!(edited_1["scene"]["description"], "Updated FPS");
+
+    // 4. Switch active_scene to #1 (and verify invalid id returns 404)
+    let bad_active = srv
+        .client
+        .put(format!("{}/api/v1/system/active-scene", srv.base_url))
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, &scenes_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "scene_id": 99 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_active.status(), StatusCode::NOT_FOUND);
+
+    let set_active = srv
+        .client
+        .put(format!("{}/api/v1/system/active-scene", srv.base_url))
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, &scenes_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "scene_id": 1 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(set_active.status(), StatusCode::OK);
+    let active_body: Value = set_active.json().await.unwrap();
+    assert_eq!(active_body["active_scene"], 1);
+
+    // Open SSE stream subscribed to self-topic `dambo-scene-cfg` for plugin `hud`
+    let topics = json!([{ "owner": "@self", "topic": crate::scene::SCENE_CONFIG_WATCH_TOPIC }]);
+    let sse_res = srv
+        .client
+        .get(format!("{}/api/v1/events", srv.base_url))
+        .query(&[
+            ("plugin", "hud"),
+            ("mode", "view"),
+            ("topics", &topics.to_string()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_res.status(), StatusCode::OK);
+    let mut sse_reader = SseReader::new(sse_res);
+    let (ev_name, _) = sse_reader.next_event().await.unwrap();
+    assert_eq!(ev_name, "connected");
+
+    // 5. Key-level sparse inheritance:
+    //    Write `theme = "ocean"` into default scene (scene=0)
+    //    Write `font_size = 24` into Scene #1 (scene=1)
+    let put_default = srv
+        .client
+        .put(format!("{}/api/v1/plugins/@self/config", srv.base_url))
+        .header(header::COOKIE, &cookie_pair)
+        .header("X-Dambo-Plugin", "hud")
+        .header(header::REFERER, &manage_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "entries": { "theme": { "value": "ocean" } } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_default.status(), StatusCode::OK);
+
+    let put_scene1 = srv
+        .client
+        .put(format!(
+            "{}/api/v1/plugins/@self/config?scene=1",
+            srv.base_url
+        ))
+        .header(header::COOKIE, &cookie_pair)
+        .header("X-Dambo-Plugin", "hud")
+        .header(header::REFERER, &manage_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "entries": { "font_size": { "value": 24 } } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_scene1.status(), StatusCode::OK);
+
+    // Verify SSE topic event delivered for Scene #1 config mutation
+    let (cfg_ev_name, cfg_ev_data) = sse_reader.next_event().await.unwrap();
+    assert_eq!(cfg_ev_name, "topic.message");
+    assert_eq!(cfg_ev_data["topic"], crate::scene::SCENE_CONFIG_WATCH_TOPIC);
+    assert_eq!(cfg_ev_data["payload"]["scene"], 1);
+    assert_eq!(cfg_ev_data["payload"]["op"], "mset");
+    assert_eq!(cfg_ev_data["payload"]["keys"], json!(["font_size"]));
+
+    // Inspect Scene #1 merged config:
+    // - `theme` inherited from default_scene (`is_overridden: false`)
+    // - `font_size` overridden in Scene #1 (`is_overridden: true`, `source: "scene_override"`)
+    // - `badge` inherited from plugin.json default (`source: "plugin_default"`)
+    // - `route` carries `?scene=1`
+    let meta_s1: Value = srv
+        .client
+        .get(format!("{}/api/v1/plugins/@self?scene=1", srv.base_url))
+        .header("X-Dambo-Plugin", "hud")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(meta_s1["scene"], 1);
+    assert_eq!(meta_s1["route"], "/hud/?scene=1");
+    assert_eq!(meta_s1["manage_route"], "/hud/m?scene=1");
+    assert_eq!(meta_s1["config"]["theme"]["value"], "ocean");
+    assert_eq!(meta_s1["config"]["theme"]["is_overridden"], false);
+    assert_eq!(meta_s1["config"]["theme"]["source"], "default_scene");
+    assert_eq!(meta_s1["config"]["font_size"]["value"], 24);
+    assert_eq!(meta_s1["config"]["font_size"]["is_overridden"], true);
+    assert_eq!(meta_s1["config"]["font_size"]["source"], "scene_override");
+    assert_eq!(meta_s1["config"]["badge"]["value"], true);
+    assert_eq!(meta_s1["config"]["badge"]["is_overridden"], false);
+    assert_eq!(meta_s1["config"]["badge"]["source"], "plugin_default");
+
+    // Default scene (omitted ?scene=) stays isolated from Scene #1 and omits ?scene= in route
+    let meta_s0: Value = srv
+        .client
+        .get(format!("{}/api/v1/plugins/@self", srv.base_url))
+        .header("X-Dambo-Plugin", "hud")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(meta_s0["scene"], 0);
+    assert_eq!(meta_s0["route"], "/hud/");
+    assert_eq!(meta_s0["config"]["theme"]["value"], "ocean");
+    assert_eq!(meta_s0["config"]["theme"]["is_overridden"], true);
+    assert_eq!(meta_s0["config"]["font_size"]["value"], 16);
+    assert_eq!(meta_s0["config"]["font_size"]["is_overridden"], false);
+
+    // 6. GET /api/v1/scenes reports configured plugin usage for Scene #1
+    let scenes_with_usage: Value = srv
+        .client
+        .get(format!("{}/api/v1/scenes", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let s1_dto = scenes_with_usage["scenes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == 1)
+        .unwrap();
+    assert_eq!(s1_dto["plugin_count"], 1);
+    assert_eq!(s1_dto["override_count"], 1);
+    assert_eq!(s1_dto["plugins"][0]["plugin_name"], "hud");
+    assert_eq!(s1_dto["plugins"][0]["override_count"], 1);
+
+    // 7. Single-key reset in Scene #1 falls back cleanly to default, then re-override before cascade delete
+    let del_key = srv
+        .client
+        .delete(format!(
+            "{}/api/v1/plugins/@self/config/font_size?scene=1",
+            srv.base_url
+        ))
+        .header(header::COOKIE, &cookie_pair)
+        .header("X-Dambo-Plugin", "hud")
+        .header(header::REFERER, &manage_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del_key.status(), StatusCode::OK);
+    let meta_s1_after_reset: Value = srv
+        .client
+        .get(format!("{}/api/v1/plugins/@self?scene=1", srv.base_url))
+        .header("X-Dambo-Plugin", "hud")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(meta_s1_after_reset["config"]["font_size"]["value"], 16);
+    assert_eq!(
+        meta_s1_after_reset["config"]["font_size"]["is_overridden"],
+        false
+    );
+
+    // Re-add override on Scene #1 so cascade delete has data to clean
+    let put_again = srv
+        .client
+        .put(format!(
+            "{}/api/v1/plugins/@self/config?scene=1",
+            srv.base_url
+        ))
+        .header(header::COOKIE, &cookie_pair)
+        .header("X-Dambo-Plugin", "hud")
+        .header(header::REFERER, &manage_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "entries": { "font_size": { "value": 30 }, "theme": { "value": "neon" } } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_again.status(), StatusCode::OK);
+
+    // 8. Delete Scene #1 -> cascade deletes overrides, resets active_scene to 0
+    let del_s1 = srv
+        .client
+        .delete(format!("{}/api/v1/scenes/1", srv.base_url))
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, &scenes_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del_s1.status(), StatusCode::OK);
+    let del_s1_body: Value = del_s1.json().await.unwrap();
+    assert_eq!(del_s1_body["deleted_scene_id"], 1);
+    assert_eq!(del_s1_body["deleted_entries"], 2);
+    assert_eq!(
+        del_s1_body["affected_namedomains"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(del_s1_body["active_scene"], 0);
+
+    // Reading deleted Scene #1 falls back to default (scene=0); writing returns 404 SCENE_NOT_FOUND
+    let meta_deleted: Value = srv
+        .client
+        .get(format!("{}/api/v1/plugins/@self?scene=1", srv.base_url))
+        .header("X-Dambo-Plugin", "hud")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(meta_deleted["scene"], 0);
+    assert_eq!(meta_deleted["config"]["theme"]["value"], "ocean");
+    assert_eq!(meta_deleted["config"]["font_size"]["value"], 16);
+
+    let write_deleted = srv
+        .client
+        .put(format!(
+            "{}/api/v1/plugins/@self/config?scene=1",
+            srv.base_url
+        ))
+        .header(header::COOKIE, &cookie_pair)
+        .header("X-Dambo-Plugin", "hud")
+        .header(header::REFERER, &manage_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "entries": { "font_size": { "value": 99 } } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(write_deleted.status(), StatusCode::NOT_FOUND);
+    let write_err: Value = write_deleted.json().await.unwrap();
+    assert_eq!(write_err["error"]["code"], "SCENE_NOT_FOUND");
+
+    // 9. Creating a new Scene reuses smallest available positive ID (1) with zero stale overrides
+    let recreate = srv
+        .client
+        .post(format!("{}/api/v1/scenes", srv.base_url))
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, &scenes_referer)
+        .header(header::ORIGIN, &srv.base_url)
+        .json(&json!({ "name": "复用场景" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(recreate.status(), StatusCode::CREATED);
+    let recreated: Value = recreate.json().await.unwrap();
+    assert_eq!(recreated["scene"]["id"], 1);
+
+    let meta_reused: Value = srv
+        .client
+        .get(format!("{}/api/v1/plugins/@self?scene=1", srv.base_url))
+        .header("X-Dambo-Plugin", "hud")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(meta_reused["scene"], 1);
+    assert_eq!(meta_reused["config"]["theme"]["value"], "ocean");
+    assert_eq!(meta_reused["config"]["theme"]["is_overridden"], false);
+    assert_eq!(meta_reused["config"]["font_size"]["value"], 16);
+    assert_eq!(meta_reused["config"]["font_size"]["is_overridden"], false);
+
+    srv.shutdown().await;
 }

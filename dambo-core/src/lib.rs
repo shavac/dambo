@@ -10,6 +10,7 @@ pub mod net;
 pub mod plugin;
 pub mod plugin_hub;
 pub mod recorder;
+pub mod scene;
 pub mod server;
 pub mod state;
 
@@ -24,6 +25,7 @@ use crate::model::{
 };
 use crate::plugin::{PluginInfo, PluginRegistry};
 use crate::recorder::Recorder;
+use crate::scene::{SceneRecord, SceneStore, append_scene_query};
 use crate::server::AppState;
 use crate::state::{AppPersistedState, RoomHistoryEntry, StateStore};
 use anyhow::{Context, Result, anyhow};
@@ -79,6 +81,7 @@ pub struct DamboRuntime {
     pub db_path: PathBuf,
     pub config: Arc<Config>,
     pub state_store: Arc<StateStore>,
+    pub scene_store: Arc<SceneStore>,
     pub plugin_store: Arc<WebStateStore>,
     pub plugins: Arc<PluginRegistry>,
     pub plugin_hub: Arc<WebEventHub>,
@@ -127,6 +130,11 @@ impl DamboRuntime {
 
         let db = db::open_runtime_database(&db_path, legacy_plugin_db.as_deref())?;
         let state_store = Arc::new(StateStore::from_db(db.clone(), Some(&legacy_state_path)));
+        let scene_store = Arc::new(SceneStore::from_db(db.clone()));
+        let saved_scene = state_store.active_scene();
+        if saved_scene != scene::DEFAULT_SCENE_ID && !scene_store.contains(saved_scene) {
+            let _ = state_store.set_active_scene(scene::DEFAULT_SCENE_ID);
+        }
         let startup_auto_connect = Arc::new(AtomicBool::new(
             state_store.current_room_id().is_some_and(|id| id > 0) || cfg.bilibili.room_id > 0,
         ));
@@ -168,6 +176,7 @@ impl DamboRuntime {
             db_path,
             config: Arc::new(cfg),
             state_store,
+            scene_store,
             plugin_store,
             plugins,
             plugin_hub,
@@ -223,10 +232,16 @@ impl DamboRuntime {
         None
     }
 
-    /// Build the canonical view URL (`http://{host}:{port}/{plugin}/`) for a plugin.
-    pub fn plugin_url(&self, name: &str) -> String {
+    /// Build the canonical view URL (`http://{host}:{port}/{plugin}/[?scene=N]`) for a plugin.
+    pub fn plugin_url_for_scene(&self, name: &str, scene_id: u32) -> String {
         let host = server::format_url_host(server::connect_host(&self.config.server.host));
-        format!("http://{}:{}/{}/", host, self.config.server.port, name)
+        let base = format!("http://{}:{}/{}/", host, self.config.server.port, name);
+        append_scene_query(&base, scene_id)
+    }
+
+    /// Build the canonical view URL (`http://{host}:{port}/{plugin}/`) for a plugin under `default` Scene.
+    pub fn plugin_url(&self, name: &str) -> String {
+        self.plugin_url_for_scene(name, scene::DEFAULT_SCENE_ID)
     }
 
     pub fn local_http_origin(&self) -> String {
@@ -237,15 +252,29 @@ impl DamboRuntime {
         format!("http://{}:{}", host, self.config.server.port)
     }
 
-    /// Build the canonical management URL (`http://{host}:{port}/{plugin}/m`) for a plugin,
+    /// Build the canonical management URL (`http://{host}:{port}/{plugin}/m[?scene=N]`) for a plugin,
     /// preferring a local loopback host when accessible so local admin cookies auto-mint.
+    pub fn plugin_manage_url_for_scene(&self, name: &str, scene_id: u32) -> String {
+        let base = format!("{}/{}/m", self.local_http_origin(), name);
+        append_scene_query(&base, scene_id)
+    }
+
+    /// Build the canonical management URL (`http://{host}:{port}/{plugin}/m`) for a plugin under `default` Scene.
     pub fn plugin_manage_url(&self, name: &str) -> String {
-        format!("{}/{}/m", self.local_http_origin(), name)
+        self.plugin_manage_url_for_scene(name, scene::DEFAULT_SCENE_ID)
+    }
+
+    /// Build the direct URL to the Scene Management sub-module (`http://{host}:{port}/admin/scenes`).
+    pub fn scenes_url(&self) -> String {
+        format!("{}/admin/scenes", self.local_http_origin())
     }
 
     /// Build the unified control-panel URL (`http://{host}:{port}/[#view=...]`),
     /// preferring a local loopback host when accessible so local admin cookies auto-mint.
     pub fn admin_url(&self, view: Option<&str>) -> String {
+        if view.map(str::trim) == Some("scenes") {
+            return self.scenes_url();
+        }
         let base = format!("{}/", self.local_http_origin());
         match view.map(str::trim) {
             Some(v @ ("overview" | "plugins" | "acl" | "data")) => format!("{}#view={}", base, v),
@@ -407,6 +436,7 @@ impl DamboRuntime {
             collector: Some(self.collector.clone()),
             event_engine: Some(self.event_engine.clone()),
             state_store: Some(self.state_store.clone()),
+            scene_store: Some(self.scene_store.clone()),
             last_danmaku_sent_at: self.last_danmaku_sent_at.clone(),
             html_dir: self.html_dir.clone(),
             cancel: self.cancel.child_token(),
@@ -607,6 +637,26 @@ impl DamboRuntime {
         self.plugins.subscribe()
     }
 
+    pub fn scenes_rx(&self) -> watch::Receiver<Vec<SceneRecord>> {
+        self.scene_store.subscribe()
+    }
+
+    /// Returns the currently active Scene ID (`0` = built-in `default`), falling back to `0` if deleted.
+    pub fn active_scene(&self) -> u32 {
+        self.scene_store
+            .resolve_effective_read_scene(Some(self.state_store.active_scene()))
+    }
+
+    /// Validate, persist, and broadcast a global active Scene change.
+    pub fn set_active_scene(&self, scene_id: u32) -> Result<u32> {
+        if !self.scene_store.contains(scene_id) {
+            return Err(anyhow!("Scene #{} not found", scene_id));
+        }
+        self.state_store.set_active_scene(scene_id)?;
+        crate::plugin_hub::publish_active_scene_changed(&self.plugin_hub, scene_id);
+        Ok(scene_id)
+    }
+
     pub fn set_locale(&self, locale: Option<String>) -> Result<AppPersistedState> {
         self.state_store.set_locale(locale)
     }
@@ -638,6 +688,7 @@ impl DamboRuntime {
             history_rooms: persisted.room_history,
             record_raw: self.is_record_raw_enabled(),
             connecting,
+            active_scene: self.active_scene(),
         }
     }
 

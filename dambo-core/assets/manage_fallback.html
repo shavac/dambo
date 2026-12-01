@@ -385,6 +385,17 @@
 
       <div class="obs-bar">
         <div class="obs-url-wrap">
+          <span class="muted">当前场景 (Scene)</span>
+          <select id="scene-select" aria-label="选择配置场景"></select>
+          <span class="badge accent" id="scene-context-badge">default (#0)</span>
+        </div>
+        <div class="row">
+          <button type="button" class="small" id="open-scenes-btn">管理 Scene</button>
+        </div>
+      </div>
+
+      <div class="obs-bar">
+        <div class="obs-url-wrap">
           <span class="muted">OBS 浏览器源</span>
           <code class="obs-url-code" id="obs-url-code">-</code>
         </div>
@@ -543,6 +554,9 @@
       const pluginTitleEl = document.getElementById('plugin-title');
       const pluginDescEl = document.getElementById('plugin-desc');
       const pluginBadgesEl = document.getElementById('plugin-badges');
+      const sceneSelectEl = document.getElementById('scene-select');
+      const sceneContextBadgeEl = document.getElementById('scene-context-badge');
+      const openScenesBtnEl = document.getElementById('open-scenes-btn');
       const obsUrlCodeEl = document.getElementById('obs-url-code');
       const pluginTechMetaEl = document.getElementById('plugin-tech-meta');
       const copyViewBtnEl = document.getElementById('copy-view-btn');
@@ -798,8 +812,36 @@
       }
 
       function resolveCanonicalObsUrl(meta) {
-        const rel = (meta && meta.route) ? meta.route : `/${Dambo.plugin.name}/`;
+        const rel = (meta && meta.route) ? meta.route : Dambo.scene.appendToUrl(`/${Dambo.plugin.name}/`);
         return new URL(rel, window.location.origin).toString();
+      }
+
+      async function loadScenesSelector() {
+        const curId = Dambo.scene.id;
+        try {
+          const payload = await Dambo.scene.list();
+          const list = (payload && Array.isArray(payload.scenes)) ? payload.scenes : [{ id: 0, name: 'default' }];
+          clearChildren(sceneSelectEl);
+          let matched = null;
+          for (const s of list) {
+            const opt = document.createElement('option');
+            opt.value = String(s.id);
+            opt.textContent = s.id === 0 ? 'default (#0)' : `${s.name} (#${s.id})`;
+            if (Number(s.id) === curId) {
+              opt.selected = true;
+              matched = s;
+            }
+            sceneSelectEl.appendChild(opt);
+          }
+          if (!matched) {
+            sceneSelectEl.value = '0';
+          }
+          sceneContextBadgeEl.textContent = matched
+            ? (matched.id === 0 ? 'default (#0 · 兜底)' : `${matched.name} (#${matched.id})`)
+            : 'default (#0 · 回退)';
+        } catch (_) {
+          sceneContextBadgeEl.textContent = curId === 0 ? 'default (#0)' : `Scene #${curId}`;
+        }
       }
 
       function renderMetaHeader(meta) {
@@ -831,8 +873,10 @@
           renderMetaHeader(meta);
           const cfg = meta.config || {};
           const keys = Object.keys(cfg);
+          const effectiveScene = Number(meta.scene || 0);
           tabCountConfigEl.textContent = String(keys.length);
           resetAllCfgBtnEl.disabled = keys.length === 0;
+          resetAllCfgBtnEl.textContent = effectiveScene > 0 ? '清空本 Scene 独立配置' : '全部恢复默认';
           clearChildren(configListEl);
 
           if (keys.length === 0) {
@@ -869,7 +913,13 @@
             codeKey.textContent = key;
             left.appendChild(codeKey);
             left.appendChild(makeBadge(entry.type));
-            if (entry.is_overridden) {
+            if (effectiveScene > 0) {
+              if (entry.source === 'scene_override' || entry.is_overridden) {
+                left.appendChild(makeBadge('本 Scene 独立覆写', 'accent'));
+              } else if (entry.source === 'default_scene') {
+                left.appendChild(makeBadge('继承自 default', 'ok'));
+              }
+            } else if (entry.is_overridden) {
               left.appendChild(makeBadge('已自定义覆写', 'accent'));
             }
             top.appendChild(left);
@@ -883,7 +933,8 @@
                 const nextVal = reader.get();
                 await Dambo.config.set(key, nextVal);
                 showToast(`已保存配置 ${key}`);
-                await loadConfigPanel(true);
+                await loadScenesSelector();
+        await loadConfigPanel(true);
               } catch (err) {
                 handleApiError(err, '保存配置失败');
               }
@@ -907,7 +958,8 @@
                   try {
                     await Dambo.config.reset(key);
                     showToast(`已恢复配置 ${key} 默认值`);
-                    await loadConfigPanel(true);
+                    await loadScenesSelector();
+        await loadConfigPanel(true);
                   } catch (err) {
                     handleApiError(err, '恢复默认失败');
                   }
@@ -1379,6 +1431,21 @@
         });
       }
 
+      sceneSelectEl.addEventListener('change', () => {
+        const nextId = Number(sceneSelectEl.value || 0);
+        const target = new URL(window.location.href);
+        if (nextId > 0) {
+          target.searchParams.set('scene', String(nextId));
+        } else {
+          target.searchParams.delete('scene');
+        }
+        window.location.assign(target.toString());
+      });
+
+      openScenesBtnEl.addEventListener('click', () => {
+        window.open('/admin/scenes', '_blank', 'noopener');
+      });
+
       copyViewBtnEl.addEventListener('click', async () => {
         const fullUrl = resolveCanonicalObsUrl(currentMeta);
         try {
@@ -1399,7 +1466,8 @@
         try {
           await Dambo.config.reset();
           showToast('已恢复全部默认配置');
-          await loadConfigPanel(true);
+          await loadScenesSelector();
+        await loadConfigPanel(true);
         } catch (err) {
           handleApiError(err, '全部恢复默认失败');
         }
@@ -1438,7 +1506,8 @@
           showToast(`已清空命名空间 ${ns} (${count} 条)`);
           await loadNamespacesAndEntries();
           if (activeStore === 'persist' && ns === 'config') {
-            await loadConfigPanel(true);
+            await loadScenesSelector();
+        await loadConfigPanel(true);
           }
         } catch (err) {
           handleApiError(err, '清空命名空间失败');
@@ -1539,6 +1608,7 @@
         if (!offAclWatch) {
           offAclWatch = Dambo.acl.onChange(() => loadAclPanel());
         }
+        await loadScenesSelector();
         await loadConfigPanel(true);
         await Promise.all([
           loadAclPanel(),

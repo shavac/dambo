@@ -37,7 +37,14 @@ pub fn dambo_web_config(cfg: &ServerConfig) -> WebConfig {
         .with_cookie_path(COOKIE_PATH)
         .with_admin_domain("admin@0")
         .with_api_mount_prefix("/api/v1")
-        .with_exempt_caller_header_prefixes(["/auth/manage", "/system/", "/admin", "/admin/"])
+        .with_exempt_caller_header_prefixes([
+            "/auth/manage",
+            "/system/",
+            "/admin",
+            "/admin/",
+            "/scenes",
+            "/scenes/",
+        ])
 }
 
 /// Newtype adapter enabling Axum [`FromRef`] extraction of both [`AppState`] and [`WebRouterState`].

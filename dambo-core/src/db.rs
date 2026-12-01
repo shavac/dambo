@@ -7,6 +7,13 @@ use std::sync::Arc;
 /// Unified host metadata table stored inside the runtime `redb` database (`var/dambo.redb`).
 pub const APP_META_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("app_meta");
 
+/// Table storing JSON-serialized [`SceneRecord`](crate::scene::SceneRecord) entries keyed by numeric `scene_id`.
+pub const SCENES_TABLE: TableDefinition<u32, &[u8]> = TableDefinition::new("scenes");
+
+/// Table storing per-Scene plugin config overrides keyed by `(scene_id, owner_namedomain, key)`.
+pub const SCENE_CONFIGS_TABLE: TableDefinition<(u32, &str, &str), &[u8]> =
+    TableDefinition::new("scene_plugin_configs");
+
 /// Key in [`APP_META_TABLE`] holding the JSON-serialized Bilibili [`SessionData`](crate::auth::SessionData).
 pub const KEY_AUTH_SESSION: &str = "auth_session";
 
@@ -56,6 +63,8 @@ pub fn open_database(db_path: &Path) -> Result<Arc<Database>> {
     let write_txn = db.begin_write()?;
     {
         let _ = write_txn.open_table(APP_META_TABLE)?;
+        let _ = write_txn.open_table(SCENES_TABLE)?;
+        let _ = write_txn.open_table(SCENE_CONFIGS_TABLE)?;
     }
     write_txn.commit()?;
 

@@ -70,6 +70,22 @@
 
             <span class="divider"></span>
 
+            <!-- Scene switcher dropdown -->
+            <div class="scene-menu-group">
+                <button id="scene-dropdown-btn" class="pill-btn scene-trigger-btn" type="button" data-i18n-title="scene.trigger_title" title="Switch active Scene" aria-haspopup="true" aria-expanded="false">
+                    <span id="scene-trigger-label" class="scene-trigger-label">default</span> ▾
+                </button>
+
+                <div id="scene-dropdown-menu" class="scene-dropdown-menu hidden">
+                    <div id="scene-rows-list" class="scene-rows-list"></div>
+                    <div class="plugin-dropdown-footer">
+                        <button id="scene-manage-btn" class="plugin-dir-btn plugin-admin-qr-btn" type="button">
+                            <span data-i18n="scene.manage_btn">Manage Scenes</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
             <!-- Plugin manager & Mobile QR dropdown -->
             <div class="plugin-menu-group">
                 <button id="plugin-dropdown-btn" class="pill-btn" data-i18n-title="plugin.trigger_title" title="Manage plugins & desktop overlays" aria-haspopup="true" aria-expanded="false">

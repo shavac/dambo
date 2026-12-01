@@ -144,6 +144,8 @@ pub struct InitialUiState {
     pub record_raw: bool,
     #[serde(default)]
     pub connecting: bool,
+    #[serde(default)]
+    pub active_scene: u32,
 }
 
 pub(crate) fn room_info_snapshot_from_event(

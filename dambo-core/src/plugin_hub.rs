@@ -27,6 +27,44 @@ pub fn publish_plugins_changed(hub: &WebEventHub) {
     hub.publish_admin_event("plugins.changed", &data);
 }
 
+/// Broadcast a `scenes.changed` frame to active admin subscribers on [`WebEventHub`].
+pub fn publish_scenes_changed(hub: &WebEventHub) {
+    let data = serde_json::json!({ "ts": Utc::now().timestamp_millis() }).to_string();
+    hub.publish_admin_event("scenes.changed", &data);
+}
+
+/// Broadcast a `scene.active_changed` frame to active admin subscribers on [`WebEventHub`].
+pub fn publish_active_scene_changed(hub: &WebEventHub, active_scene: u32) {
+    let data = serde_json::json!({
+        "active_scene": active_scene,
+        "ts": Utc::now().timestamp_millis(),
+    })
+    .to_string();
+    hub.publish_admin_event("scene.active_changed", &data);
+}
+
+/// Notify plugin `Dambo.config.watch` subscribers of a custom Scene config mutation via the
+/// internal self-topic (`dambo-scene-cfg`) multiplexed on the existing single SSE connection.
+pub fn publish_scene_config_changed(
+    hub: &WebEventHub,
+    owner_domain: &str,
+    scene_id: u32,
+    op: &str,
+    keys: &[String],
+) {
+    let payload = serde_json::json!({
+        "scene": scene_id,
+        "op": op,
+        "keys": keys,
+        "ts": Utc::now().timestamp_millis(),
+    });
+    let _ = hub.publish_topic_message(
+        owner_domain,
+        crate::scene::SCENE_CONFIG_WATCH_TOPIC,
+        &payload,
+    );
+}
+
 /// Background task watching a [`PluginRegistry`] and disconnecting SSE clients whenever
 /// a plugin is removed or its `namedomain` changes across a hot reload.
 pub fn spawn_registry_watcher(
@@ -218,11 +256,13 @@ impl TenantResolver for PluginTenantResolver {
         referer_path == format!("/{}/m", caller_key)
             || referer_path == "/"
             || referer_path == "/admin"
+            || referer_path == "/admin/scenes"
     }
 
     fn allow_admin_referer(&self, referer_path: &str) -> bool {
         referer_path == "/"
             || referer_path == "/admin"
+            || referer_path == "/admin/scenes"
             || (referer_path.starts_with('/') && referer_path.ends_with("/m"))
     }
 }

@@ -9,6 +9,7 @@ use crate::os::{open_config_file_in_os, open_dir_in_os};
 use crate::overlay::{
     PluginDto, build_plugin_dtos, close_plugin_desktop_window, open_admin_console_page,
     open_plugin_desktop_window, open_plugin_manage_page, open_plugins_directory,
+    open_scenes_manage_page, sync_open_overlays_to_scene,
 };
 use crate::panel::{
     PanelGeometry, begin_panel_move_impl, end_panel_move_impl, move_panel_by_impl,
@@ -23,9 +24,11 @@ use dambo_core::api::AclStatus;
 use dambo_core::auth::SendDanmakuError;
 use dambo_core::config::parse_log_level;
 use dambo_core::model::{AuthState, InitialUiState, RoomOptionsPayload, RoomStateSnapshot};
+use dambo_core::scene::SceneSummaryDto;
 #[cfg(test)]
 use dambo_core::server::format_url_host;
 use dambo_core::state::{AppPersistedState, RoomHistoryEntry, normalize_locale};
+use serde::Serialize;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -81,6 +84,52 @@ pub(crate) fn apply_locale_change(
 #[tauri::command]
 async fn get_initial_state(ctx: State<'_, AppContext>) -> Result<InitialUiState, String> {
     Ok(ctx.runtime.initial_ui_state())
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct ScenesStateDto {
+    pub(crate) active_scene: u32,
+    pub(crate) scenes: Vec<SceneSummaryDto>,
+}
+
+pub(crate) fn build_scenes_state(runtime: &DamboRuntime) -> ScenesStateDto {
+    let active_scene = runtime.active_scene();
+    let scenes = runtime.scene_store.list_summaries_sync(
+        active_scene,
+        &runtime.plugins,
+        &runtime.plugin_store,
+    );
+    ScenesStateDto {
+        active_scene,
+        scenes,
+    }
+}
+
+pub(crate) fn sync_scene_ui_state(app: &AppHandle, runtime: &DamboRuntime) {
+    let payload = build_scenes_state(runtime);
+    let _ = app.emit_to("main", "scenes-updated", &payload);
+    sync_plugin_ui_state(app, runtime, None);
+}
+
+#[tauri::command]
+async fn get_scenes(ctx: State<'_, AppContext>) -> Result<ScenesStateDto, String> {
+    Ok(build_scenes_state(&ctx.runtime))
+}
+
+#[tauri::command]
+async fn set_active_scene(
+    scene_id: u32,
+    ctx: State<'_, AppContext>,
+) -> Result<ScenesStateDto, String> {
+    ctx.runtime
+        .set_active_scene(scene_id)
+        .map_err(|e| e.to_string())?;
+    Ok(build_scenes_state(&ctx.runtime))
+}
+
+#[tauri::command]
+async fn open_scenes_manage(ctx: State<'_, AppContext>) -> Result<String, String> {
+    Ok(open_scenes_manage_page(&ctx.runtime))
 }
 
 #[tauri::command]
@@ -440,6 +489,9 @@ pub fn run(config_path: &str) {
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
+            get_scenes,
+            set_active_scene,
+            open_scenes_manage,
             get_plugins,
             get_lan_urls,
             open_plugin_desktop,
@@ -601,15 +653,33 @@ pub fn run(config_path: &str) {
             }
             tray_builder.build(app)?;
 
-            // 6. Refresh tray menu and notify UI capsule whenever persisted runtime state changes
+            // 6. Refresh tray menu, sync open overlays & notify UI capsule whenever persisted runtime state changes
             let mut state_rx = runtime.state_rx();
             let app_state_sync = app_handle.clone();
             let rt_state_sync = runtime.clone();
+            let mut last_active_scene = runtime.active_scene();
             tauri::async_runtime::spawn(async move {
                 while state_rx.changed().await.is_ok() {
                     let persisted: AppPersistedState = state_rx.borrow().clone();
+                    let next_scene = rt_state_sync.active_scene();
                     let _ = app_state_sync.emit_to("main", "app_state_changed", &persisted);
-                    refresh_tray_ui(&app_state_sync, &rt_state_sync);
+                    if next_scene != last_active_scene {
+                        last_active_scene = next_scene;
+                        sync_open_overlays_to_scene(&app_state_sync, &rt_state_sync, next_scene);
+                        sync_scene_ui_state(&app_state_sync, &rt_state_sync);
+                    } else {
+                        refresh_tray_ui(&app_state_sync, &rt_state_sync);
+                    }
+                }
+            });
+
+            // 6b. Push `scenes-updated` & refresh tray whenever Scene definitions change
+            let mut scenes_rx = runtime.scenes_rx();
+            let app_scenes_sync = app_handle.clone();
+            let rt_scenes_sync = runtime.clone();
+            tauri::async_runtime::spawn(async move {
+                while scenes_rx.changed().await.is_ok() {
+                    sync_scene_ui_state(&app_scenes_sync, &rt_scenes_sync);
                 }
             });
 

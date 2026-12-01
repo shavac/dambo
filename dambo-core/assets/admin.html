@@ -734,6 +734,41 @@
     body:not(.dev-mode) .main-shell {
       padding-bottom: 0;
     }
+    body.scenes-standalone #streamer-home,
+    body.scenes-standalone #dev-workspace {
+      display: none !important;
+    }
+    .scenes-view-shell {
+      display: none;
+      flex-direction: column;
+      gap: 16px;
+      max-width: 1040px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    body.scenes-standalone .scenes-view-shell {
+      display: flex;
+    }
+    .scene-usage-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .scene-usage-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .scene-select-top {
+      max-width: 170px;
+      padding: 4px 8px;
+      font-size: 12px;
+    }
     .dev-workspace {
       display: none;
       flex-direction: column;
@@ -802,6 +837,10 @@
           <span>插件中心</span>
           <span id="nav-plugin-count" class="badge">0</span>
         </button>
+        <button type="button" class="nav-btn" data-view="scenes">
+          <span>场景管理</span>
+          <span id="nav-scene-count" class="badge">1</span>
+        </button>
         <button type="button" class="nav-btn" data-view="acl">
           <span>权限中心</span>
           <span id="desktop-pending-pill" class="count-pill hidden">0</span>
@@ -833,6 +872,8 @@
           <span id="topbar-auth-pill" class="badge">管理员未解锁</span>
         </div>
         <div class="row">
+          <select id="topbar-scene-select" class="scene-select-top" aria-label="切换当前激活 Scene" title="切换当前激活场景 (Scene)"></select>
+          <button type="button" id="btn-open-scenes" class="sm streamer-only">场景管理</button>
           <button type="button" id="btn-desktop-pin" class="sm desktop-only">窗口置顶</button>
           <button type="button" id="btn-open-auth" class="sm">解锁口令</button>
           <button type="button" id="btn-refresh-all" class="sm dev-only">刷新全部</button>
@@ -896,6 +937,36 @@
             </div>
           </section>
         </div>
+
+        <!-- Scene 管理子模块（直达路由 /admin/scenes，主播模式与开发者模式共用） -->
+        <section id="view-scenes" class="scenes-view-shell" aria-label="Scene 场景管理">
+          <div class="card between">
+            <div>
+              <h3>Scene 场景管理</h3>
+              <div class="muted">系统内置不可删除的 <code>default (#0)</code> 作为默认兜底；自定义场景按最小可用正整数分配 ID，插件链接附加 <code>?scene=&lt;id&gt;</code>，未指定或未覆写项自动回退 <code>default</code>。</div>
+            </div>
+            <div class="row">
+              <button type="button" id="btn-scenes-back" class="sm streamer-only">← 返回主页</button>
+              <button type="button" id="btn-reload-scenes" class="sm">刷新场景</button>
+            </div>
+          </div>
+
+          <div class="card stack">
+            <div>
+              <h3>新建自定义 Scene</h3>
+              <div class="muted">创建后自动分配最小可用正整数 ID（1, 2, 3…），可独立覆盖任意插件的配置参数。</div>
+            </div>
+            <form id="scene-create-form" class="row" style="align-items: stretch;">
+              <input id="scene-create-name" type="text" maxlength="64" placeholder="场景名称（例如：打游戏、歌回、联动）…" style="flex: 1; min-width: 180px;" required />
+              <input id="scene-create-desc" type="text" maxlength="256" placeholder="可选说明…" style="flex: 1.4; min-width: 200px;" />
+              <button type="submit" id="btn-scene-create" class="primary sm">新建 Scene</button>
+            </form>
+          </div>
+
+          <div id="scenes-grid" class="stack">
+            <div class="empty-state">正在加载场景列表…</div>
+          </div>
+        </section>
 
         <div id="dev-workspace" class="dev-workspace">
         <div id="global-pending-banner" class="card pending-alert" style="display: none;">
@@ -1210,6 +1281,9 @@
       <button type="button" class="nav-btn" data-view="plugins">
         <span>插件</span>
       </button>
+      <button type="button" class="nav-btn" data-view="scenes">
+        <span>场景</span>
+      </button>
       <button type="button" class="nav-btn" data-view="acl">
         <span>权限</span>
         <span id="mobile-pending-pill" class="count-pill hidden">0</span>
@@ -1255,6 +1329,47 @@
           <button type="submit" class="primary">验证并解锁</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- 编辑自定义 Scene 弹窗 -->
+  <div id="scene-edit-modal" class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="scene-edit-title">
+    <div class="auth-card">
+      <div class="between">
+        <h3 id="scene-edit-title">编辑 Scene</h3>
+        <button type="button" id="btn-close-scene-edit" class="sm">关闭</button>
+      </div>
+      <form id="scene-edit-form" class="stack">
+        <label class="stack" style="gap: 4px;">
+          <span class="muted">场景名称</span>
+          <input id="scene-edit-name" type="text" maxlength="64" required />
+        </label>
+        <label class="stack" style="gap: 4px;">
+          <span class="muted">场景说明（可选）</span>
+          <input id="scene-edit-desc" type="text" maxlength="256" />
+        </label>
+        <div class="row" style="justify-content: flex-end;">
+          <button type="button" id="btn-cancel-scene-edit" class="sm">取消</button>
+          <button type="submit" class="primary sm">保存修改</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 删除自定义 Scene 级联清理确认弹窗 -->
+  <div id="scene-delete-modal" class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="scene-delete-title">
+    <div class="auth-card">
+      <div class="between">
+        <h3 id="scene-delete-title">确认删除 Scene</h3>
+        <button type="button" id="btn-close-scene-delete" class="sm">关闭</button>
+      </div>
+      <p id="scene-delete-summary" style="margin: 0;"></p>
+      <div id="scene-delete-active-warn" class="muted" style="color: #fcd34d; display: none;"></div>
+      <div id="scene-delete-plugins-box" class="stack" style="gap: 6px; max-height: 220px; overflow-y: auto;"></div>
+      <div class="row" style="justify-content: flex-end;">
+        <button type="button" id="btn-cancel-scene-delete" class="sm">取消</button>
+        <button type="button" id="btn-confirm-scene-delete" class="danger sm">确认删除并清理配置</button>
+      </div>
     </div>
   </div>
 
@@ -1313,6 +1428,10 @@
         devMode: false,
         streamerSwitchOpen: false,
         activeView: 'overview',
+        activeScene: 0,
+        scenes: [],
+        editingSceneId: null,
+        deletingScene: null,
         status: null,
         roomOptions: { my_room: null, following_live: [], history_rooms: null },
         roomBusy: false,
@@ -1321,6 +1440,7 @@
         alwaysOnTop: false,
         pluginOriginFilter: 'all',
         drawerPlugin: null,
+        drawerSceneId: 0,
         aclRecords: [],
         securityMode: 'open',
         adminUnlocked: false,
@@ -1451,25 +1571,46 @@
         }
       }
 
+      function isScenesPathname() {
+        var p = String(window.location.pathname || '').replace(/\/+$/, '');
+        return p === '/admin/scenes';
+      }
+
       function applyHashViewIfPresent() {
+        if (isScenesPathname()) {
+          switchView('scenes', false);
+          return;
+        }
         var hash = window.location.hash || '';
-        if (!hash.startsWith('#')) return;
+        if (!hash.startsWith('#')) {
+          if (state.activeView === 'scenes') {
+            switchView('overview', false);
+          }
+          return;
+        }
         var params = new URLSearchParams(hash.slice(1));
         var view = params.get('view');
-        if (view && ['overview', 'plugins', 'acl', 'data'].indexOf(view) !== -1) {
+        if (view === 'scenes') {
+          switchView('scenes', false);
+        } else if (view && ['overview', 'plugins', 'acl', 'data'].indexOf(view) !== -1) {
           setDevMode(true, false);
-          switchView(view);
+          switchView(view, false);
         }
       }
 
       function consumeHashTokenIfPresent() {
+        if (isScenesPathname()) {
+          switchView('scenes', false);
+        }
         var hash = window.location.hash || '';
         if (!hash.startsWith('#')) return Promise.resolve(false);
         var params = new URLSearchParams(hash.slice(1));
         var view = params.get('view');
-        if (view && ['overview', 'plugins', 'acl', 'data'].indexOf(view) !== -1) {
+        if (view === 'scenes') {
+          switchView('scenes', false);
+        } else if (view && ['overview', 'plugins', 'acl', 'data'].indexOf(view) !== -1) {
           setDevMode(true, false);
-          switchView(view);
+          switchView(view, false);
         }
         var token = params.get('t');
         if (!token) return Promise.resolve(false);
@@ -1508,22 +1649,41 @@
         });
       }
 
-      function switchView(viewName) {
-        state.activeView = viewName;
+      function switchView(viewName, syncHistory) {
+        var nextView = viewName || 'overview';
+        state.activeView = nextView;
         var titleMap = {
           overview: '实时概览',
           plugins: '插件中心',
+          scenes: '场景管理',
           acl: '权限中心',
           data: '数据检视器'
         };
-        $('topbar-view-title').textContent = titleMap[viewName] || '管理后台';
+        $('topbar-view-title').textContent = titleMap[nextView] || '管理后台';
+        var isScenes = nextView === 'scenes';
+        document.body.classList.toggle('scenes-standalone', isScenes);
         document.querySelectorAll('.view-panel').forEach(function (el) {
-          el.classList.toggle('active', el.id === 'view-' + viewName);
+          el.classList.toggle('active', !isScenes && el.id === 'view-' + nextView);
         });
         document.querySelectorAll('.nav-btn').forEach(function (btn) {
-          btn.classList.toggle('active', btn.getAttribute('data-view') === viewName);
+          btn.classList.toggle('active', btn.getAttribute('data-view') === nextView);
         });
-        if (viewName === 'data' && state.selectedOwner) {
+        var openScenesBtn = $('btn-open-scenes');
+        if (openScenesBtn) {
+          openScenesBtn.classList.toggle('active', isScenes);
+        }
+        if (syncHistory !== false) {
+          try {
+            if (isScenes && !isScenesPathname()) {
+              window.history.pushState({ view: 'scenes' }, '', '/admin/scenes');
+            } else if (!isScenes && isScenesPathname()) {
+              window.history.pushState({ view: nextView }, '', '/');
+            }
+          } catch (_) {}
+        }
+        if (isScenes) {
+          refreshScenes();
+        } else if (nextView === 'data' && state.selectedOwner) {
           loadNamespaces();
         }
       }
@@ -1897,9 +2057,302 @@
         renderQrSvg($('lan-qr-box'), active.qr_svg);
       }
 
-      function buildObsPluginUrl(plugin) {
+      function appendSceneParam(urlStr, sceneId) {
+        var sid = Number(sceneId || 0);
+        if (!Number.isFinite(sid) || sid <= 0) return urlStr;
+        var sep = urlStr.indexOf('?') === -1 ? '?' : '&';
+        return urlStr + sep + 'scene=' + encodeURIComponent(String(sid));
+      }
+
+      function buildObsPluginUrl(plugin, overrideSceneId) {
         var routeName = plugin.plugin_name || plugin.plugin_id || '';
-        return new URL('/' + encodeURIComponent(routeName) + '/', window.location.origin).href;
+        var sid = overrideSceneId !== undefined ? Number(overrideSceneId) : Number(state.activeScene || 0);
+        var base = new URL('/' + encodeURIComponent(routeName) + '/', window.location.origin).href;
+        return appendSceneParam(base, sid);
+      }
+
+      function formatSceneLabel(scene) {
+        if (!scene) return 'default (#0)';
+        return Number(scene.id) === 0 ? 'default (#0)' : (scene.name + ' (#' + scene.id + ')');
+      }
+
+      function renderTopbarSceneSelect() {
+        var sel = $('topbar-scene-select');
+        if (!sel) return;
+        var list = Array.isArray(state.scenes) && state.scenes.length > 0
+          ? state.scenes
+          : [{ id: 0, name: 'default', is_builtin: true }];
+        sel.replaceChildren();
+        list.forEach(function (s) {
+          var opt = document.createElement('option');
+          opt.value = String(s.id);
+          opt.textContent = 'Scene: ' + formatSceneLabel(s);
+          if (Number(s.id) === Number(state.activeScene || 0)) {
+            opt.selected = true;
+          }
+          sel.appendChild(opt);
+        });
+        var navCount = $('nav-scene-count');
+        if (navCount) {
+          navCount.textContent = String(list.length);
+        }
+      }
+
+      function openSceneEditModal(scene) {
+        if (!scene || scene.is_builtin) return;
+        state.editingSceneId = Number(scene.id);
+        $('scene-edit-title').textContent = '编辑 Scene #' + scene.id;
+        $('scene-edit-name').value = scene.name || '';
+        $('scene-edit-desc').value = scene.description || '';
+        $('scene-edit-modal').classList.add('open');
+        $('scene-edit-name').focus();
+      }
+
+      function closeSceneEditModal() {
+        state.editingSceneId = null;
+        $('scene-edit-modal').classList.remove('open');
+      }
+
+      function openSceneDeleteModal(scene) {
+        if (!scene || scene.is_builtin) return;
+        state.deletingScene = scene;
+        var plugins = Array.isArray(scene.plugins) ? scene.plugins : [];
+        var totalOverrides = Number(scene.override_count || 0);
+        $('scene-delete-title').textContent = '删除 Scene #' + scene.id + '（' + scene.name + '）';
+        if (plugins.length > 0) {
+          $('scene-delete-summary').textContent =
+            '检测到该 Scene 下有 ' + plugins.length + ' 个插件保存了共 ' + totalOverrides + ' 项独立配置。确认删除后，将一并级联清理这些独立配置：';
+        } else {
+          $('scene-delete-summary').textContent =
+            '该 Scene 下暂无任何插件独立配置，删除后将立即释放 ID #' + scene.id + '。';
+        }
+
+        var activeWarn = $('scene-delete-active-warn');
+        if (Number(scene.id) === Number(state.activeScene || 0)) {
+          activeWarn.textContent = '提示：该 Scene 为当前激活场景，删除后全局上下文将自动回退到 default (#0)。';
+          activeWarn.style.display = '';
+        } else {
+          activeWarn.style.display = 'none';
+        }
+
+        var box = $('scene-delete-plugins-box');
+        box.replaceChildren();
+        plugins.forEach(function (u) {
+          var row = document.createElement('div');
+          row.className = 'scene-usage-chip between';
+          var left = document.createElement('span');
+          left.textContent = (u.name || u.namedomain) + (u.installed ? '' : ' [已卸载]');
+          var right = document.createElement('span');
+          right.className = 'badge warn';
+          right.textContent = u.override_count + ' 项独立配置';
+          row.appendChild(left);
+          row.appendChild(right);
+          box.appendChild(row);
+        });
+
+        $('scene-delete-modal').classList.add('open');
+      }
+
+      function closeSceneDeleteModal() {
+        state.deletingScene = null;
+        $('scene-delete-modal').classList.remove('open');
+      }
+
+      function switchActiveScene(sceneId) {
+        var nextId = Number(sceneId || 0);
+        return apiFetch('/api/v1/system/active-scene', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scene_id: nextId })
+        }).then(function (res) {
+          state.activeScene = Number((res && res.active_scene) || 0);
+          var matched = state.scenes.find(function (s) { return Number(s.id) === state.activeScene; });
+          showToast('已切换当前 Scene: ' + formatSceneLabel(matched || { id: state.activeScene, name: 'Scene' }), 'ok');
+          return Promise.all([refreshScenes(), refreshStatus()]).then(function () {
+            renderPlugins();
+          });
+        }).catch(function (err) {
+          renderTopbarSceneSelect();
+          showToast('切换 Scene 失败: ' + err.message, 'danger');
+        });
+      }
+
+      function renderScenes() {
+        renderTopbarSceneSelect();
+        var grid = $('scenes-grid');
+        if (!grid) return;
+        grid.replaceChildren();
+        var list = Array.isArray(state.scenes) ? state.scenes : [];
+        if (list.length === 0) {
+          var empty = document.createElement('div');
+          empty.className = 'empty-state';
+          empty.textContent = '暂无场景数据';
+          grid.appendChild(empty);
+          return;
+        }
+
+        list.forEach(function (scene) {
+          var isActive = Number(scene.id) === Number(state.activeScene || 0);
+          var card = document.createElement('div');
+          card.className = 'card stack';
+          if (isActive) {
+            card.style.borderColor = 'rgba(56, 189, 248, 0.55)';
+          }
+
+          var head = document.createElement('div');
+          head.className = 'between';
+
+          var left = document.createElement('div');
+          left.className = 'row';
+          var title = document.createElement('strong');
+          title.style.fontSize = '15px';
+          title.textContent = scene.name;
+          left.appendChild(title);
+
+          var idBadge = document.createElement('span');
+          idBadge.className = 'badge mono';
+          idBadge.textContent = '#' + scene.id;
+          left.appendChild(idBadge);
+
+          if (scene.is_builtin) {
+            var defBadge = document.createElement('span');
+            defBadge.className = 'badge accent';
+            defBadge.textContent = '内置默认兜底';
+            left.appendChild(defBadge);
+          }
+          if (isActive) {
+            var actBadge = document.createElement('span');
+            actBadge.className = 'badge ok';
+            actBadge.textContent = '当前激活';
+            left.appendChild(actBadge);
+          }
+          var statBadge = document.createElement('span');
+          statBadge.className = 'badge';
+          statBadge.textContent = Number(scene.plugin_count || 0) + ' 个插件 · ' + Number(scene.override_count || 0) + ' 项配置';
+          left.appendChild(statBadge);
+
+          var actions = document.createElement('div');
+          actions.className = 'row';
+
+          var btnActivate = document.createElement('button');
+          btnActivate.type = 'button';
+          btnActivate.className = isActive ? 'sm active' : 'primary sm';
+          btnActivate.textContent = isActive ? '当前激活' : '切换至此 Scene';
+          btnActivate.disabled = isActive;
+          btnActivate.addEventListener('click', function () {
+            switchActiveScene(scene.id);
+          });
+          actions.appendChild(btnActivate);
+
+          if (!scene.is_builtin) {
+            var btnEdit = document.createElement('button');
+            btnEdit.type = 'button';
+            btnEdit.className = 'sm';
+            btnEdit.textContent = '编辑';
+            btnEdit.addEventListener('click', function () {
+              openSceneEditModal(scene);
+            });
+            actions.appendChild(btnEdit);
+
+            var btnDel = document.createElement('button');
+            btnDel.type = 'button';
+            btnDel.className = 'danger sm';
+            btnDel.textContent = '删除';
+            btnDel.addEventListener('click', function () {
+              openSceneDeleteModal(scene);
+            });
+            actions.appendChild(btnDel);
+          }
+
+          head.appendChild(left);
+          head.appendChild(actions);
+          card.appendChild(head);
+
+          if (scene.description) {
+            var descEl = document.createElement('div');
+            descEl.className = 'muted';
+            descEl.textContent = scene.description;
+            card.appendChild(descEl);
+          }
+
+          var urlHint = document.createElement('div');
+          urlHint.className = 'muted mono';
+          urlHint.textContent = Number(scene.id) === 0
+            ? '插件链接参数：默认省略（未指定 ?scene 时自动使用本 Scene）'
+            : '插件链接参数：?scene=' + scene.id;
+          card.appendChild(urlHint);
+
+          var usageTitle = document.createElement('div');
+          usageTitle.className = 'muted';
+          usageTitle.textContent = Number(scene.id) === 0
+            ? '已覆盖默认参数的插件（default 兜底层）：'
+            : '已设置独立配置的插件：';
+          card.appendChild(usageTitle);
+
+          var usages = Array.isArray(scene.plugins) ? scene.plugins : [];
+          if (usages.length === 0) {
+            var none = document.createElement('div');
+            none.className = 'muted';
+            none.textContent = Number(scene.id) === 0
+              ? '暂无自定义覆写（全部插件使用 plugin.json 默认值）。'
+              : '暂无插件设置独立配置（全部插件自动回退使用 default Scene）。';
+            card.appendChild(none);
+          } else {
+            var usageWrap = document.createElement('div');
+            usageWrap.className = 'scene-usage-list';
+            usages.forEach(function (u) {
+              var chip = document.createElement('div');
+              chip.className = 'scene-usage-chip';
+              if (Array.isArray(u.keys) && u.keys.length > 0) {
+                chip.title = '独立覆写键: ' + u.keys.join(', ');
+              }
+              var label = document.createElement('span');
+              label.textContent = (u.name || u.namedomain) + (u.installed ? '' : ' [已卸载]');
+              var cnt = document.createElement('span');
+              cnt.className = 'badge accent';
+              cnt.textContent = u.override_count + ' 项';
+              chip.appendChild(label);
+              chip.appendChild(cnt);
+
+              if (u.installed && u.plugin_name) {
+                var btnCfg = document.createElement('button');
+                btnCfg.type = 'button';
+                btnCfg.className = 'sm';
+                btnCfg.textContent = '配置';
+                btnCfg.addEventListener('click', function () {
+                  var matched = state.plugins.find(function (p) {
+                    return p.plugin_name === u.plugin_name;
+                  }) || {
+                    plugin_name: u.plugin_name,
+                    name: u.name,
+                    namedomain: u.namedomain,
+                    manage_route: '/' + encodeURIComponent(u.plugin_name) + '/m',
+                    has_custom_manage: false
+                  };
+                  openPluginDrawer(matched, scene.id);
+                });
+                chip.appendChild(btnCfg);
+              }
+              usageWrap.appendChild(chip);
+            });
+            card.appendChild(usageWrap);
+          }
+
+          grid.appendChild(card);
+        });
+      }
+
+      function refreshScenes() {
+        return apiFetch('/api/v1/scenes').then(function (data) {
+          if (data && typeof data === 'object') {
+            state.activeScene = Number(data.active_scene || 0);
+            state.scenes = Array.isArray(data.scenes) ? data.scenes : [];
+            renderScenes();
+            renderPlugins();
+          }
+        }).catch(function (err) {
+          showToast('读取场景列表失败: ' + err.message, 'danger');
+        });
       }
 
       function copyText(text, label, fullMessage) {
@@ -1935,14 +2388,21 @@
         copyText(url, null, '已复制，请粘贴到 OBS 浏览器源');
       }
 
-      function openPluginDrawer(plugin) {
+      function openPluginDrawer(plugin, overrideSceneId) {
         state.drawerPlugin = plugin || null;
+        var sid = overrideSceneId !== undefined ? Number(overrideSceneId) : Number(state.activeScene || 0);
+        state.drawerSceneId = Number.isFinite(sid) && sid > 0 ? sid : 0;
         var routeName = plugin.plugin_name || plugin.plugin_id || '';
-        var manageBase = plugin.manage_route || ('/' + encodeURIComponent(routeName) + '/m');
+        var manageBase = appendSceneParam(
+          plugin.manage_route || ('/' + encodeURIComponent(routeName) + '/m'),
+          state.drawerSceneId
+        );
         var embedUrl = manageBase + (manageBase.indexOf('?') === -1 ? '?embed=1' : '&embed=1');
         var manageModeText = plugin.has_custom_manage ? '自定义管理页' : '内置配置页';
+        var sceneObj = state.scenes.find(function (s) { return Number(s.id) === state.drawerSceneId; });
+        var sceneLabel = formatSceneLabel(sceneObj || { id: state.drawerSceneId, name: 'default' });
         $('drawer-title').textContent = (plugin.name || routeName) + ' · 设置与玩法';
-        $('drawer-subtitle').textContent = manageBase + ' · ' + manageModeText + ' · ' + (plugin.namedomain || routeName);
+        $('drawer-subtitle').textContent = manageBase + ' · ' + sceneLabel + ' · ' + manageModeText;
         $('drawer-external-link').setAttribute('href', manageBase);
         $('drawer-iframe').setAttribute('src', embedUrl);
         $('plugin-drawer').classList.add('open');
@@ -2904,6 +3364,22 @@
         es.addEventListener('plugins.changed', function () {
           showToast('插件目录发生热重载更新', 'accent');
           refreshPlugins();
+          refreshScenes();
+          refreshStatus();
+        });
+
+        es.addEventListener('scenes.changed', function () {
+          refreshScenes();
+        });
+
+        es.addEventListener('scene.active_changed', function (evt) {
+          try {
+            var payload = JSON.parse(evt.data || '{}');
+            if (payload && payload.active_scene !== undefined) {
+              state.activeScene = Number(payload.active_scene || 0);
+            }
+          } catch (_) {}
+          refreshScenes();
           refreshStatus();
         });
 
@@ -3253,6 +3729,7 @@
       function refreshProtectedData() {
         return Promise.all([
           refreshStatus(),
+          refreshScenes(),
           refreshLanUrls(),
           refreshPlugins(),
           refreshAcl(),
@@ -3321,6 +3798,92 @@
       function bindUiEvents() {
         $('btn-dev-mode').addEventListener('click', function () {
           setDevMode(!state.devMode, true);
+        });
+
+        $('topbar-scene-select').addEventListener('change', function () {
+          switchActiveScene($('topbar-scene-select').value);
+        });
+        $('btn-open-scenes').addEventListener('click', function () {
+          switchView(state.activeView === 'scenes' ? 'overview' : 'scenes', true);
+        });
+        $('btn-scenes-back').addEventListener('click', function () {
+          switchView('overview', true);
+        });
+        $('btn-reload-scenes').addEventListener('click', refreshScenes);
+        $('scene-create-form').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var name = $('scene-create-name').value.trim();
+          var desc = $('scene-create-desc').value.trim();
+          if (!name) {
+            showToast('请输入场景名称', 'warn');
+            return;
+          }
+          $('btn-scene-create').disabled = true;
+          apiFetch('/api/v1/scenes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name, description: desc })
+          }).then(function (res) {
+            var created = res && res.scene;
+            $('scene-create-name').value = '';
+            $('scene-create-desc').value = '';
+            showToast('已新建 Scene: ' + formatSceneLabel(created), 'ok');
+            return refreshScenes();
+          }).catch(function (err) {
+            showToast('新建 Scene 失败: ' + err.message, 'danger');
+          }).finally(function () {
+            $('btn-scene-create').disabled = false;
+          });
+        });
+
+        $('btn-close-scene-edit').addEventListener('click', closeSceneEditModal);
+        $('btn-cancel-scene-edit').addEventListener('click', closeSceneEditModal);
+        $('scene-edit-modal').addEventListener('click', function (e) {
+          if (e.target === $('scene-edit-modal')) closeSceneEditModal();
+        });
+        $('scene-edit-form').addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (!state.editingSceneId) return;
+          var name = $('scene-edit-name').value.trim();
+          var desc = $('scene-edit-desc').value.trim();
+          if (!name) {
+            showToast('场景名称不能为空', 'warn');
+            return;
+          }
+          apiFetch('/api/v1/scenes/' + encodeURIComponent(String(state.editingSceneId)), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name, description: desc })
+          }).then(function () {
+            closeSceneEditModal();
+            showToast('Scene 修改已保存', 'ok');
+            return refreshScenes();
+          }).catch(function (err) {
+            showToast('保存 Scene 失败: ' + err.message, 'danger');
+          });
+        });
+
+        $('btn-close-scene-delete').addEventListener('click', closeSceneDeleteModal);
+        $('btn-cancel-scene-delete').addEventListener('click', closeSceneDeleteModal);
+        $('scene-delete-modal').addEventListener('click', function (e) {
+          if (e.target === $('scene-delete-modal')) closeSceneDeleteModal();
+        });
+        $('btn-confirm-scene-delete').addEventListener('click', function () {
+          if (!state.deletingScene) return;
+          var targetScene = state.deletingScene;
+          $('btn-confirm-scene-delete').disabled = true;
+          apiFetch('/api/v1/scenes/' + encodeURIComponent(String(targetScene.id)), {
+            method: 'DELETE'
+          }).then(function (res) {
+            closeSceneDeleteModal();
+            var cleaned = Number((res && res.deleted_entries) || 0);
+            showToast('已删除 Scene #' + targetScene.id + '（级联清理 ' + cleaned + ' 项插件配置）', 'ok');
+            return Promise.all([refreshScenes(), refreshStatus()]);
+          }).catch(function (err) {
+            showToast('删除 Scene 失败: ' + err.message, 'danger');
+          }).finally(function () {
+            $('btn-confirm-scene-delete').disabled = false;
+          });
         });
 
         $('btn-st-login').addEventListener('click', openBiliQrModal);
@@ -3486,7 +4049,7 @@
         $('btn-reload-plugins').addEventListener('click', refreshPlugins);
         $('drawer-copy-obs').addEventListener('click', function () {
           if (state.drawerPlugin) {
-            copyObsUrl(buildObsPluginUrl(state.drawerPlugin));
+            copyObsUrl(buildObsPluginUrl(state.drawerPlugin, state.drawerSceneId));
           }
         });
         $('btn-close-drawer').addEventListener('click', closePluginDrawer);
@@ -3500,6 +4063,12 @@
             }
             if ($('bili-qr-modal').classList.contains('open')) {
               closeBiliQrModal();
+            }
+            if ($('scene-edit-modal').classList.contains('open')) {
+              closeSceneEditModal();
+            }
+            if ($('scene-delete-modal').classList.contains('open')) {
+              closeSceneDeleteModal();
             }
           }
         });
@@ -3646,6 +4215,7 @@
       bindUiEvents();
       initDesktopBridge();
       window.addEventListener('hashchange', applyHashViewIfPresent);
+      window.addEventListener('popstate', applyHashViewIfPresent);
       connectLiveWs();
       consumeHashTokenIfPresent().then(function (unlockedByHash) {
         if (!unlockedByHash) {

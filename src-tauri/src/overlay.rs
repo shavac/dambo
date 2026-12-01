@@ -38,12 +38,13 @@ pub(crate) fn is_plugin_desktop_open(
     app.get_webview_window(&label).is_some()
 }
 
-fn desktop_overlay_url(runtime: &DamboRuntime, name: &str) -> String {
+fn desktop_overlay_url(runtime: &DamboRuntime, name: &str, scene_id: u32) -> String {
     if let Some(loopback) = runtime.local_loopback_host() {
         let port = runtime.config.server.port;
-        format!("http://{}:{}/{}/", loopback, port, name)
+        let base = format!("http://{}:{}/{}/", loopback, port, name);
+        dambo_core::scene::append_scene_query(&base, scene_id)
     } else {
-        let fallback = runtime.plugin_url(name);
+        let fallback = runtime.plugin_url_for_scene(name, scene_id);
         log::warn!(
             "Companion loopback listener unavailable for '{}'; opening overlay via {} (window controls require localhost/127.0.0.1 capability)",
             name,
@@ -59,13 +60,14 @@ pub(crate) fn build_plugin_dtos(
     list: &[PluginInfo],
     excluding_label: Option<&str>,
 ) -> Vec<PluginDto> {
+    let active_scene = runtime.active_scene();
     list.iter()
         .map(|p| PluginDto {
             name: p.name.clone(),
-            route: p.route.clone(),
-            url: runtime.plugin_url(&p.name),
-            manage_route: p.manage_route.clone(),
-            manage_url: runtime.plugin_manage_url(&p.name),
+            route: dambo_core::scene::append_scene_query(&p.route, active_scene),
+            url: runtime.plugin_url_for_scene(&p.name, active_scene),
+            manage_route: dambo_core::scene::append_scene_query(&p.manage_route, active_scene),
+            manage_url: runtime.plugin_manage_url_for_scene(&p.name, active_scene),
             is_builtin: p.is_builtin,
             is_desktop_open: is_plugin_desktop_open(app, &p.name, excluding_label),
             title: p.title.clone(),
@@ -110,18 +112,22 @@ pub(crate) fn open_plugin_desktop_window(
         .get(plugin_name)
         .ok_or_else(|| format!("Plugin '{}' not found", plugin_name))?;
 
+    let active_scene = runtime.active_scene();
+    let raw_url = desktop_overlay_url(runtime, &plugin.name, active_scene);
+    let parsed_url: tauri::Url = raw_url
+        .parse()
+        .map_err(|e| format!("Invalid plugin URL '{}': {}", raw_url, e))?;
+
     let label = plugin_overlay_label(&plugin.name);
     if let Some(win) = app.get_webview_window(&label) {
+        if win.url().ok().as_ref() != Some(&parsed_url) {
+            let _ = win.navigate(parsed_url);
+        }
         let _ = win.show();
         let _ = win.set_focus();
         sync_plugin_ui_state(app, runtime, None);
         return Ok(());
     }
-
-    let raw_url = desktop_overlay_url(runtime, &plugin.name);
-    let parsed_url: tauri::Url = raw_url
-        .parse()
-        .map_err(|e| format!("Invalid plugin URL '{}': {}", raw_url, e))?;
 
     let width = f64::from(plugin.obs_width.unwrap_or(420));
     let height = f64::from(plugin.obs_height.unwrap_or(720));
@@ -158,6 +164,36 @@ pub(crate) fn close_plugin_desktop_window(
     Ok(())
 }
 
+/// Reload-navigate all currently open `plugin-overlay-*` Desktop windows to the target Scene URL.
+pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntime, scene_id: u32) {
+    for (label, win) in app.webview_windows() {
+        let Some(plugin_name) = label.strip_prefix(PLUGIN_OVERLAY_PREFIX) else {
+            continue;
+        };
+        let raw_url = desktop_overlay_url(runtime, plugin_name, scene_id);
+        match raw_url.parse::<tauri::Url>() {
+            Ok(parsed) => {
+                if let Err(e) = win.navigate(parsed) {
+                    log::warn!(
+                        "Failed to navigate overlay '{}' to scene #{}: {}",
+                        label,
+                        scene_id,
+                        e
+                    );
+                }
+            }
+            Err(e) => {
+                log::warn!(
+                    "Invalid overlay URL '{}' while switching scene #{}: {}",
+                    raw_url,
+                    scene_id,
+                    e
+                );
+            }
+        }
+    }
+}
+
 pub(crate) fn open_plugin_manage_page(
     runtime: &DamboRuntime,
     plugin_name: &str,
@@ -166,9 +202,15 @@ pub(crate) fn open_plugin_manage_page(
         .plugins
         .get(plugin_name)
         .ok_or_else(|| format!("Plugin '{}' not found", plugin_name))?;
-    let url = runtime.plugin_manage_url(&plugin.name);
+    let url = runtime.plugin_manage_url_for_scene(&plugin.name, runtime.active_scene());
     open_in_os(&url);
     Ok(url)
+}
+
+pub(crate) fn open_scenes_manage_page(runtime: &DamboRuntime) -> String {
+    let url = runtime.scenes_url();
+    open_in_os(&url);
+    url
 }
 
 pub(crate) fn open_admin_console_page(runtime: &DamboRuntime, view: Option<&str>) -> String {
@@ -214,5 +256,25 @@ mod tests {
         assert!(ja_script.contains("常に最前面に表示"));
         assert!(ja_script.contains("最前面表示を解除"));
         assert!(ja_script.contains("ウィンドウを閉じる (Esc)"));
+    }
+
+    #[test]
+    fn test_scene_url_query_omitted_for_default_and_appended_for_custom() {
+        assert_eq!(
+            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/default/", 0),
+            "http://127.0.0.1:3838/default/"
+        );
+        assert_eq!(
+            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/default/", 2),
+            "http://127.0.0.1:3838/default/?scene=2"
+        );
+        assert_eq!(
+            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/default/m", 0),
+            "http://127.0.0.1:3838/default/m"
+        );
+        assert_eq!(
+            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/default/m", 3),
+            "http://127.0.0.1:3838/default/m?scene=3"
+        );
     }
 }

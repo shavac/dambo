@@ -59,6 +59,8 @@ pub struct AppPersistedState {
     pub room_history: Vec<RoomHistoryEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record_raw: Option<bool>,
+    #[serde(default)]
+    pub active_scene: u32,
 }
 
 /// Thread-safe, fault-tolerant, ACID `redb` persistence store for runtime host state.
@@ -207,6 +209,10 @@ impl StateStore {
         self.state_tx.borrow().record_raw
     }
 
+    pub fn active_scene(&self) -> u32 {
+        self.state_tx.borrow().active_scene
+    }
+
     /// Persist active room ID (and move it to top of `room_history` when connected).
     pub fn set_current_room(&self, room_id: Option<u64>) -> Result<AppPersistedState> {
         let normalized = room_id.filter(|&id| id > 0);
@@ -308,6 +314,13 @@ impl StateStore {
     pub fn set_record_raw(&self, record_raw: Option<bool>) -> Result<AppPersistedState> {
         self.update_and_persist(|state| {
             state.record_raw = record_raw;
+        })
+    }
+
+    /// Atomically persist the currently active Scene ID (`0` = built-in `default`).
+    pub fn set_active_scene(&self, scene_id: u32) -> Result<AppPersistedState> {
+        self.update_and_persist(|state| {
+            state.active_scene = scene_id;
         })
     }
 

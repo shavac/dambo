@@ -1728,23 +1728,48 @@
         return decoded;
     }
 
+    const SCENE_CONFIG_WATCH_TOPIC = 'dambo-scene-cfg';
+
+    function parseSceneIdFromSearch(search) {
+        try {
+            const params = new URLSearchParams(search || '');
+            const raw = params.get('scene');
+            if (raw === null) return 0;
+            const trimmed = raw.trim();
+            if (!trimmed || trimmed.toLowerCase() === 'default' || trimmed === '0') {
+                return 0;
+            }
+            if (/^\d+$/.test(trimmed)) {
+                const n = Number(trimmed);
+                if (Number.isSafeInteger(n) && n >= 0 && n <= 4294967295) {
+                    return n;
+                }
+            }
+        } catch (_) {
+            // fallback to default scene 0
+        }
+        return 0;
+    }
+
     function parsePluginContext() {
         if (typeof window === 'undefined' || !window.location || !window.location.pathname) {
-            return { pluginName: '', mode: 'view' };
+            return { pluginName: '', mode: 'view', sceneId: 0 };
         }
+        const sceneId = parseSceneIdFromSearch(window.location.search || '');
         const segments = window.location.pathname.split('/').filter(Boolean);
         if (segments.length === 0) {
-            return { pluginName: '', mode: 'view' };
+            return { pluginName: '', mode: 'view', sceneId: sceneId };
         }
         const first = decodePluginSegment(segments[0]);
         if (!first) {
-            return { pluginName: '', mode: 'view' };
+            return { pluginName: '', mode: 'view', sceneId: sceneId };
         }
         const mode = (segments.length >= 2 && segments[1] === 'm') ? 'manage' : 'view';
-        return { pluginName: first, mode: mode };
+        return { pluginName: first, mode: mode, sceneId: sceneId };
     }
 
     let metaCache = null;
+    let metaCacheScene = null;
     let metaInflight = null;
 
     const globalScope =
@@ -1913,18 +1938,25 @@
         get mode() {
             return parsePluginContext().mode;
         },
+        get scene() {
+            return parsePluginContext().sceneId;
+        },
         meta: function (opts) {
+            const sid = parsePluginContext().sceneId;
             if (!(opts && opts.force)) {
-                if (metaCache !== null) {
+                if (metaCache !== null && metaCacheScene === sid) {
                     return Promise.resolve(metaCache);
                 }
-                if (metaInflight !== null) {
+                if (metaInflight !== null && metaCacheScene === sid) {
                     return metaInflight;
                 }
             }
-            const p = apiFetch('GET', '/api/v1/plugins/' + encodeURIComponent('@self')).then(
+            metaCacheScene = sid;
+            const query = sid > 0 ? ('?scene=' + encodeURIComponent(String(sid))) : '';
+            const p = apiFetch('GET', '/api/v1/plugins/' + encodeURIComponent('@self') + query).then(
                 function (meta) {
                     metaCache = meta;
+                    metaCacheScene = sid;
                     metaInflight = null;
                     return meta;
                 },
@@ -1943,6 +1975,30 @@
                 { token: token == null ? '' : String(token) },
                 { skipPluginHeader: true }
             );
+        },
+    };
+
+    const sceneApi = {
+        get id() {
+            return parsePluginContext().sceneId;
+        },
+        get isDefault() {
+            return parsePluginContext().sceneId === 0;
+        },
+        list: function () {
+            return apiFetch('GET', '/api/v1/scenes', undefined, {
+                skipPluginHeader: true,
+            });
+        },
+        appendToUrl: function (urlStr) {
+            const sid = parsePluginContext().sceneId;
+            const str = String(urlStr || '');
+            if (!sid) return str;
+            const hashIdx = str.indexOf('#');
+            const base = hashIdx === -1 ? str : str.slice(0, hashIdx);
+            const hash = hashIdx === -1 ? '' : str.slice(hashIdx);
+            const sep = base.indexOf('?') === -1 ? '?' : '&';
+            return base + sep + 'scene=' + encodeURIComponent(String(sid)) + hash;
         },
     };
 
@@ -1989,16 +2045,73 @@
             });
         },
         set: function (keyOrMap, val) {
-            if (keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)) {
-                return storageSelf.mset('config', keyOrMap);
+            const sid = parsePluginContext().sceneId;
+            if (sid === 0) {
+                if (keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)) {
+                    return storageSelf.mset('config', keyOrMap);
+                }
+                return storageSelf.set('config', String(keyOrMap), val);
             }
-            return storageSelf.set('config', String(keyOrMap), val);
+            const qs = '?scene=' + encodeURIComponent(String(sid));
+            if (keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)) {
+                const entries = {};
+                const ks = Object.keys(keyOrMap);
+                for (let i = 0; i < ks.length; i++) {
+                    entries[ks[i]] = { value: keyOrMap[ks[i]] };
+                }
+                return apiFetch(
+                    'PUT',
+                    '/api/v1/plugins/' + encodeURIComponent('@self') + '/config' + qs,
+                    { entries: entries }
+                ).then(function (res) {
+                    metaCache = null;
+                    return res && res.entries ? res.entries : res;
+                });
+            }
+            const k = String(keyOrMap);
+            return apiFetch(
+                'PUT',
+                '/api/v1/plugins/' +
+                    encodeURIComponent('@self') +
+                    '/config/' +
+                    encodeURIComponent(k) +
+                    qs,
+                { value: val }
+            ).then(function (res) {
+                metaCache = null;
+                return res && res.entry ? res.entry : res;
+            });
         },
         reset: function (key) {
-            if (key !== undefined && key !== null) {
-                return storageSelf.delete('config', String(key));
+            const sid = parsePluginContext().sceneId;
+            if (sid === 0) {
+                if (key !== undefined && key !== null) {
+                    return storageSelf.delete('config', String(key));
+                }
+                return storageSelf.clearNamespace('config');
             }
-            return storageSelf.clearNamespace('config');
+            const qs = '?scene=' + encodeURIComponent(String(sid));
+            if (key !== undefined && key !== null) {
+                const k = String(key);
+                return apiFetch(
+                    'DELETE',
+                    '/api/v1/plugins/' +
+                        encodeURIComponent('@self') +
+                        '/config/' +
+                        encodeURIComponent(k) +
+                        qs
+                ).then(function (res) {
+                    metaCache = null;
+                    return Boolean(res && res.deleted);
+                });
+            }
+            return apiFetch(
+                'DELETE',
+                '/api/v1/plugins/' + encodeURIComponent('@self') + '/config' + qs
+            ).then(function (res) {
+                metaCache = null;
+                return Number((res && res.deleted) || 0);
+            });
         },
         schema: function () {
             return pluginApi.meta().then(function (meta) {
@@ -2006,7 +2119,7 @@
             });
         },
         watch: function (cb, opts) {
-            return storageSelf.watch(
+            const offBase = storageSelf.watch(
                 'config',
                 function (ev) {
                     metaCache = null;
@@ -2014,6 +2127,28 @@
                 },
                 opts
             );
+            const sid = parsePluginContext().sceneId;
+            let offScene = null;
+            if (sid > 0 && platform) {
+                offScene = platform.subscribeTopic('@self', SCENE_CONFIG_WATCH_TOPIC, function (payload) {
+                    const evScene =
+                        payload && payload.scene !== undefined ? Number(payload.scene) : sid;
+                    if (evScene === sid || evScene === 0) {
+                        metaCache = null;
+                        cb(
+                            payload || {
+                                store: 'persist',
+                                namespace: 'config',
+                                scene: sid,
+                            }
+                        );
+                    }
+                });
+            }
+            return function () {
+                if (typeof offBase === 'function') offBase();
+                if (typeof offScene === 'function') offScene();
+            };
         },
     };
 
@@ -2120,6 +2255,7 @@
         connect: connect,
         plugin: pluginApi,
         plugins: pluginsApi,
+        scene: sceneApi,
         config: configApi,
         storage: storageApi,
         memory: memoryApi,

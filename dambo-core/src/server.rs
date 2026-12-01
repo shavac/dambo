@@ -76,6 +76,7 @@ pub struct AppState {
     pub collector: Option<Arc<crate::collector::CollectorManager>>,
     pub event_engine: Option<Arc<crate::event_engine::EventEngine>>,
     pub state_store: Option<Arc<crate::state::StateStore>>,
+    pub scene_store: Option<Arc<crate::scene::SceneStore>>,
     pub last_danmaku_sent_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     pub html_dir: PathBuf,
     pub cancel: CancellationToken,
@@ -285,6 +286,10 @@ async fn redirect_admin_to_root(uri: Uri) -> Response {
     redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/", &uri)
 }
 
+async fn redirect_admin_scenes_slash(uri: Uri) -> Response {
+    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scenes", &uri)
+}
+
 async fn redirect_plugin_root(
     AxumPath(plugin): AxumPath<String>,
     uri: Uri,
@@ -491,6 +496,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/", get(serve_root))
         .route("/admin", get(redirect_admin_to_root))
         .route("/admin/", get(redirect_admin_to_root))
+        .route("/admin/scenes", get(serve_root))
+        .route("/admin/scenes/", get(redirect_admin_scenes_slash))
         .route("/sdk/dambo.js", get(serve_sdk_js))
         .route("/ws", get(ws_channel_a))
         .route("/ws/event", get(ws_channel_b))
@@ -799,6 +806,7 @@ mod tests {
             collector: None,
             event_engine: None,
             state_store: None,
+            scene_store: None,
             last_danmaku_sent_at: Arc::new(std::sync::Mutex::new(None)),
             html_dir: temp_dir.clone(),
             cancel: cancel.clone(),
@@ -1053,6 +1061,7 @@ mod tests {
         assert!(DAMBO_SDK_JS.contains("DamboError: DamboError"));
         assert!(DAMBO_SDK_JS.contains("plugin: pluginApi"));
         assert!(DAMBO_SDK_JS.contains("plugins: pluginsApi"));
+        assert!(DAMBO_SDK_JS.contains("scene: sceneApi"));
         assert!(DAMBO_SDK_JS.contains("config: configApi"));
         assert!(DAMBO_SDK_JS.contains("storage: storageApi"));
         assert!(DAMBO_SDK_JS.contains("memory: memoryApi"));
@@ -1108,6 +1117,9 @@ mod tests {
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/events?mode=admin"));
         assert!(ADMIN_CONSOLE_HTML.contains("/ws/event"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/status"));
+        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/scenes"));
+        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/active-scene"));
+        assert!(ADMIN_CONSOLE_HTML.contains("/admin/scenes"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/lan-urls?path=%2F"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/room/connect"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/record-raw"));
