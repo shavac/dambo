@@ -19,7 +19,7 @@ let currentLocale = "en";
 let i18nMessages = {};
 let pluginList = [];
 let activeSceneId = 0;
-let sceneList = [{ id: 0, name: "default", is_builtin: true, plugin_count: 0 }];
+let sceneList = [{ id: 0, name: "general", is_builtin: true, plugin_count: 0 }];
 let currentHistoryRooms = [];
 let lastRoomOptions = null;
 let recordRawEnabled = false;
@@ -105,7 +105,6 @@ function computeRequiredMinPanelWidth() {
     const accountBadge = document.getElementById('account-badge');
     const roomSwitchBtn = document.getElementById('room-switch-btn');
     const danmakuToggleBtn = document.getElementById('danmaku-toggle-btn');
-    const consoleOpenBtn = document.getElementById('console-open-btn');
     const sceneGroup = document.querySelector('.scene-menu-group');
     const pluginGroup = document.querySelector('.plugin-menu-group');
     const moreGroup = document.querySelector('.more-menu-group');
@@ -121,7 +120,6 @@ function computeRequiredMinPanelWidth() {
         ...dividers,
         roomSwitchBtn,
         danmakuToggleBtn,
-        consoleOpenBtn,
         sceneGroup,
         pluginGroup,
         moreGroup,
@@ -343,7 +341,10 @@ function createSvgIcon(size, specs) {
 
 function formatSceneDisplayName(scene) {
     if (!scene || Number(scene.id) === 0) {
-        return t('scene.default_name');
+        return t('scene.general_name');
+    }
+    if (scene.preset_key === 'chat' || scene.preset_key === 'game' || scene.preset_key === 'singing') {
+        return t(`scene.preset_${scene.preset_key}`);
     }
     return scene.name || `#${scene.id}`;
 }
@@ -364,7 +365,7 @@ function renderScenes(payload) {
             sceneList = payload.scenes;
         }
     }
-    const activeScene = sceneList.find((s) => Number(s.id) === Number(activeSceneId)) || sceneList[0] || { id: 0, name: 'default' };
+    const activeScene = sceneList.find((s) => Number(s.id) === Number(activeSceneId)) || sceneList[0] || { id: 0, name: 'general' };
     const triggerLabel = document.getElementById('scene-trigger-label');
     const triggerBtn = document.getElementById('scene-dropdown-btn');
     if (triggerLabel) {
@@ -510,7 +511,8 @@ function renderPlugins(plugins) {
             const copyBtn = document.createElement('button');
             copyBtn.type = 'button';
             copyBtn.className = 'plugin-btn';
-            copyBtn.innerText = 'OBS';
+            const copyShortLabel = t('plugin.copy_short');
+            copyBtn.innerText = copyShortLabel;
             copyBtn.title = t('plugin.copy_url');
             copyBtn.onclick = async (e) => {
                 e.stopPropagation();
@@ -520,7 +522,7 @@ function renderPlugins(plugins) {
                     copyBtn.innerText = '✓';
                     setTimeout(() => {
                         copyBtn.classList.remove('copied');
-                        copyBtn.innerText = 'OBS';
+                        copyBtn.innerText = t('plugin.copy_short');
                     }, 1500);
                 } catch (err) {
                     console.error('Failed to copy plugin url:', err);
@@ -745,10 +747,12 @@ async function fetchPluginQrUrls() {
 
 function renderPendingAclBadge(count) {
     const pendingCount = Number.isFinite(Number(count)) ? Math.max(0, Number(count)) : 0;
-    const badgeEl = document.getElementById('console-pending-badge');
-    if (badgeEl) {
-        badgeEl.innerText = String(pendingCount);
-        badgeEl.classList.toggle('hidden', pendingCount === 0);
+    for (const id of ['console-pending-badge', 'console-menu-pending-badge']) {
+        const badgeEl = document.getElementById(id);
+        if (badgeEl) {
+            badgeEl.innerText = String(pendingCount);
+            badgeEl.classList.toggle('hidden', pendingCount === 0);
+        }
     }
     scheduleSyncPanelMinWidth();
 }

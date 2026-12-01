@@ -757,7 +757,7 @@
         const mode = currentCfg.storage_mode === 'memory' ? 'memory' : 'persist';
         scoresModeHintEl.textContent = mode === 'memory'
             ? '当前存储模式：内存态（重启 Dambo 后清零，实时同步所有在线悬浮窗）'
-            : '当前存储模式：持久化（重启保留，实时同步所有在线 OBS / 悬浮窗）';
+            : '当前存储模式：持久化（重启保留，实时同步所有在线挂件 / 悬浮窗）';
 
         if (mode === scoreModeBound) return;
         cancelAllPendingWrites();
@@ -2158,7 +2158,7 @@
         pluginBadgesEl.appendChild(makeBadge('v' + meta.version, 'accent'));
         pluginBadgesEl.appendChild(makeBadge(currentCfg.storage_mode === 'memory' ? '内存模式' : '持久化模式', 'ok'));
         if (meta.obs && (meta.obs.width || meta.obs.height)) {
-            pluginBadgesEl.appendChild(makeBadge('OBS ' + (meta.obs.width || '?') + '×' + (meta.obs.height || '?')));
+            pluginBadgesEl.appendChild(makeBadge('画幅 ' + (meta.obs.width || '?') + '×' + (meta.obs.height || '?')));
         }
         pluginTechMetaEl.textContent = '目录: ' + meta.plugin_name + ' · 数据域: ' + meta.namedomain + ' · 布局: ' + (currentCfg.layout || 'list') + ' · 主题: ' + (currentCfg.theme || 'glass-dark');
     }
@@ -2207,9 +2207,9 @@
         const fullUrl = resolveCanonicalObsUrl(currentMeta);
         try {
             await navigator.clipboard.writeText(fullUrl);
-            showToast('已复制 OBS 链接');
+            showToast('已复制挂件链接（可粘贴到直播姬 / OBS 浏览器源）');
         } catch (_) {
-            showToast('OBS 链接: ' + fullUrl);
+            showToast('挂件链接: ' + fullUrl);
         }
     });
 
@@ -2217,9 +2217,9 @@
         const fullUrl = resolveCanonicalObsUrl(currentMeta) + '?safe_top=0';
         try {
             await navigator.clipboard.writeText(fullUrl);
-            showToast('已复制纯净 OBS 链接 (?safe_top=0)');
+            showToast('已复制纯净挂件链接 (?safe_top=0)');
         } catch (_) {
-            showToast('OBS 链接: ' + fullUrl);
+            showToast('挂件链接: ' + fullUrl);
         }
     });
 

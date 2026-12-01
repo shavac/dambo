@@ -377,7 +377,7 @@
         } else {
             runtimeHudBadgeEl.textContent = '等待连接展示端';
             runtimeHudBadgeEl.className = 'badge warn';
-            telemetryLineEl.textContent = '尚未收到展示端上报数据（请确认已在 OBS/浏览器打开 /us-stock-hud/）';
+            telemetryLineEl.textContent = '尚未收到展示端上报数据（请确认已在直播姬 / OBS / 浏览器打开 /us-stock-hud/）';
         }
 
         if (runtimeFocus) {
@@ -475,10 +475,10 @@
     });
 
     copyObsBtnEl.addEventListener('click', function () {
-        copyText(resolveObsUrl(currentMeta), 'OBS 链接');
+        copyText(resolveObsUrl(currentMeta), '挂件链接');
     });
     copyObsTransparentBtnEl.addEventListener('click', function () {
-        copyText(resolveObsUrl(currentMeta, { bg_mode: 'transparent' }), '纯透明 OBS 链接');
+        copyText(resolveObsUrl(currentMeta, { bg_mode: 'transparent' }), '纯透明挂件链接');
     });
 
     toggleKeyBtnEl.addEventListener('click', function () {

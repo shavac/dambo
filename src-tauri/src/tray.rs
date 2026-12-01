@@ -124,11 +124,17 @@ pub(crate) fn build_tray_menu_excluding(
     let scenes = runtime.scene_store.list();
     let mut scene_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.scene_menu"));
     for s in &scenes {
-        let label = if s.id == dambo_core::scene::DEFAULT_SCENE_ID {
-            format!("{} (#0)", i18n::t(locale, "scene.default_name"))
+        let display_name = if s.id == dambo_core::scene::DEFAULT_SCENE_ID {
+            i18n::t(locale, "scene.general_name")
         } else {
-            format!("{} (#{})", s.name, s.id)
+            match s.preset_key.as_deref() {
+                Some("chat") => i18n::t(locale, "scene.preset_chat"),
+                Some("game") => i18n::t(locale, "scene.preset_game"),
+                Some("singing") => i18n::t(locale, "scene.preset_singing"),
+                _ => s.name.as_str(),
+            }
         };
+        let label = format!("{} (#{})", display_name, s.id);
         let item = CheckMenuItemBuilder::with_id(format!("scene:select:{}", s.id), label)
             .checked(s.id == active_scene)
             .build(app)?;
@@ -235,15 +241,24 @@ pub(crate) fn has_open_overlay_labels<'a>(
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn should_show_macos_dock(has_open_overlays: bool) -> bool {
-    has_open_overlays
+pub(crate) fn should_show_macos_dock(main_visible: bool, has_open_overlays: bool) -> bool {
+    main_visible || has_open_overlays
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn sync_macos_dock_policy(app: &AppHandle, excluding_label: Option<&str>) {
+pub(crate) fn sync_macos_dock_policy_with_main_visible(
+    app: &AppHandle,
+    excluding_label: Option<&str>,
+    main_visible_override: Option<bool>,
+) {
     let windows = app.webview_windows();
+    let main_visible = main_visible_override.unwrap_or_else(|| {
+        windows
+            .get("main")
+            .is_some_and(|w| w.is_visible().unwrap_or(false))
+    });
     let has_overlays = has_open_overlay_labels(windows.keys().map(String::as_str), excluding_label);
-    let show_dock = should_show_macos_dock(has_overlays);
+    let show_dock = should_show_macos_dock(main_visible, has_overlays);
     if let Err(e) = app.set_dock_visibility(show_dock) {
         log::warn!(
             "Failed to update macOS Dock visibility ({}): {}",
@@ -253,18 +268,32 @@ pub(crate) fn sync_macos_dock_policy(app: &AppHandle, excluding_label: Option<&s
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn sync_macos_dock_policy(app: &AppHandle, excluding_label: Option<&str>) {
+    sync_macos_dock_policy_with_main_visible(app, excluding_label, None);
+}
+
 pub(crate) fn hide_main_window_to_tray(win: &tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = win.set_skip_taskbar(true);
     }
-    win.hide().map_err(|e| e.to_string())
+    win.hide().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        sync_macos_dock_policy_with_main_visible(win.app_handle(), None, Some(false));
+    }
+    Ok(())
 }
 
 pub(crate) fn show_main_window_from_tray(win: &tauri::WebviewWindow) {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = win.set_skip_taskbar(false);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        sync_macos_dock_policy_with_main_visible(win.app_handle(), None, Some(true));
     }
     let _ = win.unminimize();
     let _ = win.show();
@@ -488,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn test_macos_dock_policy_depends_strictly_on_plugin_overlays() {
+    fn test_macos_dock_policy_tracks_main_visibility_and_plugin_overlays() {
         assert!(!has_open_overlay_labels(["main", "bili-qr-login"], None));
         assert!(has_open_overlay_labels(
             ["main", "plugin-overlay-default"],
@@ -503,7 +532,9 @@ mod tests {
             Some("plugin-overlay-default")
         ));
 
-        assert!(!should_show_macos_dock(false));
-        assert!(should_show_macos_dock(true));
+        assert!(!should_show_macos_dock(false, false));
+        assert!(should_show_macos_dock(true, false));
+        assert!(should_show_macos_dock(false, true));
+        assert!(should_show_macos_dock(true, true));
     }
 }

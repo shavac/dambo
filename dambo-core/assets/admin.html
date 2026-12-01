@@ -907,7 +907,7 @@
               </div>
             </div>
 
-            <div id="st-room-meta" class="muted">输入房间号即可连接直播间；OBS 挂件请点击下方插件卡片「复制 OBS 链接」。</div>
+            <div id="st-room-meta" class="muted">输入房间号即可连接直播间；直播挂件请点击下方插件卡片「复制挂件链接」。</div>
 
             <form id="st-room-form" class="row" style="align-items: stretch;">
               <input id="st-room-input" type="text" placeholder="输入房间号或 live.bilibili.com 链接…" style="flex: 1; min-width: 210px;" />
@@ -929,7 +929,7 @@
 
           <section id="streamer-plugins-section" class="stack">
             <div class="between">
-              <h2 style="font-size: 16px;">插件与 OBS 挂件</h2>
+              <h2 style="font-size: 16px;">插件与直播挂件</h2>
               <span id="st-plugin-count" class="muted">加载中…</span>
             </div>
             <div id="st-plugins-grid" class="streamer-plugins-grid">
@@ -943,7 +943,7 @@
           <div class="card between">
             <div>
               <h3>Scene 场景管理</h3>
-              <div class="muted">系统内置不可删除的 <code>default (#0)</code> 作为默认兜底；自定义场景按最小可用正整数分配 ID，插件链接附加 <code>?scene=&lt;id&gt;</code>，未指定或未覆写项自动回退 <code>default</code>。</div>
+              <div class="muted">系统内置不可删除的 <code>general (#0 · 通用默认)</code> 作为默认兜底；自定义场景按最小可用正整数分配 ID，插件链接附加 <code>?scene=&lt;id&gt;</code>，未指定或未覆写项自动回退 <code>general</code>。</div>
             </div>
             <div class="row">
               <button type="button" id="btn-scenes-back" class="sm streamer-only">← 返回主页</button>
@@ -1097,7 +1097,7 @@
           <div class="card between">
             <div>
               <h3>插件中心</h3>
-              <div class="muted">查看各插件介绍、OBS 浏览器源地址（<code>/{id}/</code>）与配置规模；点击「配置与控制」可在右侧抽屉打开 <code>/{id}/m</code>。</div>
+              <div class="muted">查看各插件介绍、挂件地址（<code>/{id}/</code>，适用于直播姬 / OBS 浏览器源）与配置规模；点击「配置与控制」可在右侧抽屉打开 <code>/{id}/m</code>。</div>
             </div>
             <div class="row">
               <div class="seg-group" id="plugin-origin-filter" role="group" aria-label="插件来源筛选">
@@ -1304,7 +1304,7 @@
         </div>
         <div class="row">
           <button type="button" id="drawer-copy-contract" class="sm" title="复制该插件的 AI 友好跨插件联动契约（Markdown）">复制 AI 契约</button>
-          <button type="button" id="drawer-copy-obs" class="sm">复制 OBS 链接</button>
+          <button type="button" id="drawer-copy-obs" class="sm">复制挂件链接</button>
           <a id="drawer-external-link" class="btn-link sm dev-only" href="/" target="_blank" rel="noopener">新标签打开</a>
           <button type="button" id="btn-close-drawer" class="sm">关闭</button>
         </div>
@@ -1776,7 +1776,7 @@
 
         if (!isConnected) {
           setBadge($('st-room-badge'), '未连接', '');
-          $('st-room-meta').textContent = '输入房间号即可连接；OBS 挂件请点击下方插件卡片「复制 OBS 链接」。';
+          $('st-room-meta').textContent = '输入房间号即可连接；直播挂件请点击下方插件卡片「复制挂件链接」。';
         } else if (isLive) {
           setBadge($('st-room-badge'), '直播中 · ' + roomId, 'ok');
           $('st-room-meta').textContent = '当前直播间：' + title + ' · 主播：' + uname;
@@ -2073,8 +2073,8 @@
       }
 
       function formatSceneLabel(scene) {
-        if (!scene) return 'default (#0)';
-        return Number(scene.id) === 0 ? 'default (#0)' : (scene.name + ' (#' + scene.id + ')');
+        if (!scene) return 'general (#0)';
+        return Number(scene.id) === 0 ? 'general (#0)' : (scene.name + ' (#' + scene.id + ')');
       }
 
       function renderTopbarSceneSelect() {
@@ -2082,7 +2082,7 @@
         if (!sel) return;
         var list = Array.isArray(state.scenes) && state.scenes.length > 0
           ? state.scenes
-          : [{ id: 0, name: 'default', is_builtin: true }];
+          : [{ id: 0, name: 'general', is_builtin: true }];
         sel.replaceChildren();
         list.forEach(function (s) {
           var opt = document.createElement('option');
@@ -2130,7 +2130,7 @@
 
         var activeWarn = $('scene-delete-active-warn');
         if (Number(scene.id) === Number(state.activeScene || 0)) {
-          activeWarn.textContent = '提示：该 Scene 为当前激活场景，删除后全局上下文将自动回退到 default (#0)。';
+          activeWarn.textContent = '提示：该 Scene 为当前激活场景，删除后全局上下文将自动回退到 general (#0)。';
           activeWarn.style.display = '';
         } else {
           activeWarn.style.display = 'none';
@@ -2286,7 +2286,7 @@
           var usageTitle = document.createElement('div');
           usageTitle.className = 'muted';
           usageTitle.textContent = Number(scene.id) === 0
-            ? '已覆盖默认参数的插件（default 兜底层）：'
+            ? '已覆盖默认参数的插件（general 兜底层）：'
             : '已设置独立配置的插件：';
           card.appendChild(usageTitle);
 
@@ -2296,7 +2296,7 @@
             none.className = 'muted';
             none.textContent = Number(scene.id) === 0
               ? '暂无自定义覆写（全部插件使用 plugin.json 默认值）。'
-              : '暂无插件设置独立配置（全部插件自动回退使用 default Scene）。';
+              : '暂无插件设置独立配置（全部插件自动回退使用 general Scene）。';
             card.appendChild(none);
           } else {
             var usageWrap = document.createElement('div');
@@ -2386,7 +2386,7 @@
       }
 
       function copyObsUrl(url) {
-        copyText(url, null, '已复制，请粘贴到 OBS 浏览器源');
+        copyText(url, null, '已复制，可粘贴到直播姬网页源 / OBS 浏览器源');
       }
 
       function copyPluginAiContract(plugin) {
@@ -2417,7 +2417,7 @@
         var embedUrl = manageBase + (manageBase.indexOf('?') === -1 ? '?embed=1' : '&embed=1');
         var manageModeText = plugin.has_custom_manage ? '自定义管理页' : '内置配置页';
         var sceneObj = state.scenes.find(function (s) { return Number(s.id) === state.drawerSceneId; });
-        var sceneLabel = formatSceneLabel(sceneObj || { id: state.drawerSceneId, name: 'default' });
+        var sceneLabel = formatSceneLabel(sceneObj || { id: state.drawerSceneId, name: 'general' });
         $('drawer-title').textContent = (plugin.name || routeName) + ' · 设置与玩法';
         $('drawer-subtitle').textContent = manageBase + ' · ' + sceneLabel + ' · ' + manageModeText;
         $('drawer-external-link').setAttribute('href', manageBase);
@@ -2512,7 +2512,7 @@
           obsRow.className = 'obs-url-row';
           var obsLabel = document.createElement('span');
           obsLabel.className = 'muted';
-          obsLabel.textContent = 'OBS 源';
+          obsLabel.textContent = '挂件地址';
           var obsCode = document.createElement('code');
           obsCode.className = 'obs-url-code';
           obsCode.textContent = obsUrl;
@@ -2570,7 +2570,7 @@
           var btnCopyObsDev = document.createElement('button');
           btnCopyObsDev.type = 'button';
           btnCopyObsDev.className = 'sm';
-          btnCopyObsDev.textContent = '复制 OBS 链接';
+          btnCopyObsDev.textContent = '复制挂件链接';
           btnCopyObsDev.addEventListener('click', function () {
             copyObsUrl(obsUrl);
           });
@@ -2666,7 +2666,7 @@
 
           var desc = document.createElement('p');
           desc.className = 'plugin-desc';
-          desc.textContent = plugin.description || '点击下方按钮复制 OBS 浏览器源链接或设置插件玩法。';
+          desc.textContent = plugin.description || '点击下方按钮复制挂件链接或设置插件玩法。';
           card.appendChild(desc);
 
           var actions = document.createElement('div');
@@ -2675,7 +2675,7 @@
           var btnCopy = document.createElement('button');
           btnCopy.type = 'button';
           btnCopy.className = 'sm';
-          btnCopy.textContent = '复制 OBS 链接';
+          btnCopy.textContent = '复制挂件链接';
           btnCopy.addEventListener('click', function () {
             copyObsUrl(obsUrl);
           });

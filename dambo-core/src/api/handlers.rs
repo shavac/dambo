@@ -569,6 +569,7 @@ async fn list_scenes(State(state): State<Arc<AppState>>) -> Result<impl IntoResp
             name: crate::scene::DEFAULT_SCENE_NAME.to_string(),
             description: String::new(),
             is_builtin: true,
+            preset_key: None,
             created_at: 0,
             updated_at: 0,
             is_active: true,

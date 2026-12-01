@@ -1736,7 +1736,7 @@
             const raw = params.get('scene');
             if (raw === null) return 0;
             const trimmed = raw.trim();
-            if (!trimmed || trimmed.toLowerCase() === 'default' || trimmed === '0') {
+            if (!trimmed || trimmed.toLowerCase() === 'general' || trimmed === '0') {
                 return 0;
             }
             if (/^\d+$/.test(trimmed)) {
@@ -1985,7 +1985,7 @@
         get id() {
             return parsePluginContext().sceneId;
         },
-        get isDefault() {
+        get isGeneral() {
             return parsePluginContext().sceneId === 0;
         },
         list: function () {

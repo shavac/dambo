@@ -26,6 +26,10 @@ pub const KEY_APP_STATE: &str = "app_state";
 /// Marker key in [`APP_META_TABLE`] recorded once legacy `state.json` migration has been applied.
 pub const KEY_APP_STATE_MIGRATED: &str = "app_state_migrated";
 
+/// Marker key in [`APP_META_TABLE`] recorded once initial preset scenes (`chat`, `game`, `singing`)
+/// have been seeded on first startup so user deletions are never re-created.
+pub const KEY_SCENES_PRESETS_SEEDED: &str = "scenes_presets_seeded";
+
 /// Open or create the shared runtime `redb` database at `db_path`, restrict permissions on Unix,
 /// and ensure [`APP_META_TABLE`] exists.
 fn ensure_parent_dir(db_path: &Path) -> Result<()> {

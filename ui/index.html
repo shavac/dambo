@@ -73,7 +73,7 @@
             <!-- Scene switcher dropdown -->
             <div class="scene-menu-group">
                 <button id="scene-dropdown-btn" class="pill-btn scene-trigger-btn" type="button" data-i18n-title="scene.trigger_title" title="Switch active Scene" aria-haspopup="true" aria-expanded="false">
-                    <span id="scene-trigger-label" class="scene-trigger-label">default</span> ▾
+                    <span id="scene-trigger-label" class="scene-trigger-label">general</span> ▾
                 </button>
 
                 <div id="scene-dropdown-menu" class="scene-dropdown-menu hidden">
@@ -86,10 +86,12 @@
                 </div>
             </div>
 
-            <!-- Plugin manager & Mobile QR dropdown -->
+            <!-- Plugin manager, Console & Mobile QR dropdown -->
             <div class="plugin-menu-group">
-                <button id="plugin-dropdown-btn" class="pill-btn" data-i18n-title="plugin.trigger_title" title="Manage plugins & desktop overlays" aria-haspopup="true" aria-expanded="false">
-                    <span id="plugin-trigger-label">Plugins (0)</span> ▾
+                <button id="plugin-dropdown-btn" class="pill-btn plugin-trigger-btn" data-i18n-title="plugin.trigger_title" title="Manage plugins & desktop overlays" aria-haspopup="true" aria-expanded="false">
+                    <span id="plugin-trigger-label">Plugins (0)</span>
+                    <span id="console-pending-badge" class="console-pending-badge hidden">0</span>
+                    <span aria-hidden="true">▾</span>
                 </button>
 
                 <div id="plugin-dropdown-menu" class="plugin-dropdown-menu hidden">
@@ -99,15 +101,21 @@
                             <button id="plugin-open-dir-btn" class="plugin-dir-btn" type="button">
                                 📂 <span data-i18n="plugin.open_dir">Open Plugins Folder</span>
                             </button>
-                            <button id="plugin-admin-qr-btn" class="plugin-dir-btn plugin-admin-qr-btn" type="button">
-                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <rect x="3" y="3" width="7" height="7" rx="1" />
-                                    <rect x="14" y="3" width="7" height="7" rx="1" />
-                                    <rect x="3" y="14" width="7" height="7" rx="1" />
-                                    <path d="M14 14h3v3h-3zM20 14v3h-3M14 20h6" />
-                                </svg>
-                                <span data-i18n="plugin.qr_admin_btn">Admin QR</span>
-                            </button>
+                            <div class="plugin-footer-right">
+                                <button id="console-open-btn" class="plugin-dir-btn plugin-admin-qr-btn" type="button" data-i18n-title="console.trigger_title" title="Open Control Panel in browser">
+                                    <span id="console-trigger-label" data-i18n="console.trigger_label">Console</span>
+                                    <span id="console-menu-pending-badge" class="console-pending-badge hidden">0</span>
+                                </button>
+                                <button id="plugin-admin-qr-btn" class="plugin-dir-btn plugin-admin-qr-btn" type="button">
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <rect x="3" y="3" width="7" height="7" rx="1" />
+                                        <rect x="14" y="3" width="7" height="7" rx="1" />
+                                        <rect x="3" y="14" width="7" height="7" rx="1" />
+                                        <path d="M14 14h3v3h-3zM20 14v3h-3M14 20h6" />
+                                    </svg>
+                                    <span data-i18n="plugin.qr_admin_btn">Admin QR</span>
+                                </button>
+                            </div>
                         </div>
                     </div>
                     <div id="plugin-qr-panel" class="plugin-qr-panel hidden">
@@ -134,12 +142,6 @@
                     </div>
                 </div>
             </div>
-
-            <!-- Web Control Panel direct trigger -->
-            <button id="console-open-btn" class="pill-btn console-trigger-btn" type="button" data-i18n-title="console.trigger_title" title="Open Control Panel in browser">
-                <span id="console-trigger-label" data-i18n="console.trigger_label">Console</span>
-                <span id="console-pending-badge" class="console-pending-badge hidden">0</span>
-            </button>
 
             <!-- More actions menu button & popover -->
             <div class="more-menu-group">

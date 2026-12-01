@@ -25,12 +25,12 @@
 
       <div class="obs-bar">
         <div class="obs-url-box">
-          <span class="muted">OBS 浏览器源 (16:9，默认 1280×720 / 可拉至 1920×1080)</span>
+          <span class="muted">挂件地址（直播姬 / OBS 浏览器源，16:9，默认 1280×720）</span>
           <code class="obs-code" id="obs-url-code">-</code>
         </div>
         <div class="row">
-          <button type="button" class="small primary" id="copy-obs-btn">复制 OBS 链接</button>
-          <button type="button" class="small" id="copy-obs-transparent-btn">复制纯透明 OBS 链接 (?bg_mode=transparent)</button>
+          <button type="button" class="small primary" id="copy-obs-btn">复制挂件链接</button>
+          <button type="button" class="small" id="copy-obs-transparent-btn">复制纯透明链接 (?bg_mode=transparent)</button>
         </div>
       </div>
     </section>
@@ -81,7 +81,7 @@
       <div class="card-head" style="margin-top: 18px;">
         <div>
           <h2 class="card-title">全量游戏与视觉参数</h2>
-          <div class="muted">所有修改即时持久化到 Dambo 数据库并通过 SSE 热更新到 OBS/桌面展示端</div>
+          <div class="muted">所有修改即时持久化到 Dambo 数据库并通过 SSE 热更新到直播挂件 / 桌面展示端</div>
         </div>
         <div class="row">
           <button type="button" class="small primary" id="save-all-cfg-btn">保存全部参数</button>
@@ -202,7 +202,7 @@
         </fieldset>
 
         <fieldset class="cfg-group">
-          <legend>四、终端视觉与 OBS 透明叠加</legend>
+          <legend>四、终端视觉与透明叠加</legend>
           <div class="field-grid">
             <label>终端标题标识 (hud_title)
               <input type="text" id="cfg-hud-title" maxlength="48" />
@@ -211,7 +211,7 @@
               <select id="cfg-bg-mode">
                 <option value="solid">深炭灰/午夜蓝金融终端</option>
                 <option value="glass">半透明毛玻璃叠加</option>
-                <option value="transparent">纯透明背景 (OBS 叠加)</option>
+                <option value="transparent">纯透明背景 (直播叠加)</option>
               </select>
             </label>
             <label>背景不透明度 (bg_opacity)

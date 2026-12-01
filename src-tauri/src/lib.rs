@@ -523,9 +523,6 @@ pub fn run(config_path: &str) {
             close_window,
         ])
         .setup(move |app| {
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-
             let app_handle = app.handle().clone();
 
             // 1. Start dambo-core pipeline, plugin watcher & Axum dual-channel server;

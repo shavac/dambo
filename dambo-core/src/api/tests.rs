@@ -2646,7 +2646,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     let scenes_referer = format!("{}/admin/scenes", srv.base_url);
     let manage_referer = format!("{}/hud/m", srv.base_url);
 
-    // 2. Initial GET /api/v1/scenes lists built-in default (id=0), active_scene=0
+    // 2. Initial GET /api/v1/scenes lists built-in general (id=0) + 3 starter presets (#1 chat, #2 game, #3 singing)
     let init_scenes: Value = srv
         .client
         .get(format!("{}/api/v1/scenes", srv.base_url))
@@ -2657,42 +2657,34 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         .await
         .unwrap();
     assert_eq!(init_scenes["active_scene"], 0);
-    assert_eq!(init_scenes["scenes"].as_array().unwrap().len(), 1);
+    assert_eq!(init_scenes["scenes"].as_array().unwrap().len(), 4);
     assert_eq!(init_scenes["scenes"][0]["id"], 0);
-    assert_eq!(init_scenes["scenes"][0]["name"], "default");
+    assert_eq!(init_scenes["scenes"][0]["name"], "general");
     assert_eq!(init_scenes["scenes"][0]["is_builtin"], true);
+    assert_eq!(init_scenes["scenes"][1]["id"], 1);
+    assert_eq!(init_scenes["scenes"][1]["preset_key"], "chat");
+    assert_eq!(init_scenes["scenes"][2]["id"], 2);
+    assert_eq!(init_scenes["scenes"][2]["preset_key"], "game");
+    assert_eq!(init_scenes["scenes"][3]["id"], 3);
+    assert_eq!(init_scenes["scenes"][3]["preset_key"], "singing");
 
-    // 3. Create Scene #1 and #2 from /admin/scenes referer (verifies Strict Referer check accepts /admin/scenes)
-    let create_1 = srv
+    // 3. Create custom Scene #4 from /admin/scenes referer (verifies Strict Referer check accepts /admin/scenes)
+    let create_4 = srv
         .client
         .post(format!("{}/api/v1/scenes", srv.base_url))
         .header(header::COOKIE, &cookie_pair)
         .header(header::REFERER, &scenes_referer)
         .header(header::ORIGIN, &srv.base_url)
-        .json(&json!({ "name": "游戏场景", "description": "FPS layout" }))
+        .json(&json!({ "name": "联动场景", "description": "Collab layout" }))
         .send()
         .await
         .unwrap();
-    assert_eq!(create_1.status(), StatusCode::CREATED);
-    let created_1: Value = create_1.json().await.unwrap();
-    assert_eq!(created_1["scene"]["id"], 1);
-    assert_eq!(created_1["scene"]["name"], "游戏场景");
+    assert_eq!(create_4.status(), StatusCode::CREATED);
+    let created_4: Value = create_4.json().await.unwrap();
+    assert_eq!(created_4["scene"]["id"], 4);
+    assert_eq!(created_4["scene"]["name"], "联动场景");
 
-    let create_2 = srv
-        .client
-        .post(format!("{}/api/v1/scenes", srv.base_url))
-        .header(header::COOKIE, &cookie_pair)
-        .header(header::REFERER, &scenes_referer)
-        .header(header::ORIGIN, &srv.base_url)
-        .json(&json!({ "name": "杂谈场景", "description": "" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(create_2.status(), StatusCode::CREATED);
-    let created_2: Value = create_2.json().await.unwrap();
-    assert_eq!(created_2["scene"]["id"], 2);
-
-    // Built-in default scene (id=0) cannot be updated or deleted
+    // Built-in general scene (id=0) cannot be updated or deleted
     let edit_default = srv
         .client
         .put(format!("{}/api/v1/scenes/0", srv.base_url))
@@ -2716,7 +2708,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         .unwrap();
     assert_eq!(delete_default.status(), StatusCode::BAD_REQUEST);
 
-    // Edit Scene #1 name & description
+    // Edit preset Scene #1 name & description (clears preset_key)
     let edit_1 = srv
         .client
         .put(format!("{}/api/v1/scenes/1", srv.base_url))
@@ -2731,6 +2723,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     let edited_1: Value = edit_1.json().await.unwrap();
     assert_eq!(edited_1["scene"]["name"], "游戏主场景");
     assert_eq!(edited_1["scene"]["description"], "Updated FPS");
+    assert!(edited_1["scene"].get("preset_key").is_none());
 
     // 4. Switch active_scene to #1 (and verify invalid id returns 404)
     let bad_active = srv
@@ -2837,7 +2830,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     assert_eq!(meta_s1["manage_route"], "/hud/m?scene=1");
     assert_eq!(meta_s1["config"]["theme"]["value"], "ocean");
     assert_eq!(meta_s1["config"]["theme"]["is_overridden"], false);
-    assert_eq!(meta_s1["config"]["theme"]["source"], "default_scene");
+    assert_eq!(meta_s1["config"]["theme"]["source"], "general_scene");
     assert_eq!(meta_s1["config"]["font_size"]["value"], 24);
     assert_eq!(meta_s1["config"]["font_size"]["is_overridden"], true);
     assert_eq!(meta_s1["config"]["font_size"]["source"], "scene_override");

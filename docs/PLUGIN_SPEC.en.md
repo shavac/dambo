@@ -224,13 +224,13 @@ Prefer built-in SDK helpers over reimplementing parsing/formatting/DOM safety lo
 // 1. Plugin Context, Scene & Discovery
 Dambo.plugin.name                            // Directory plugin_name
 Dambo.plugin.mode                            // 'view' | 'manage'
-Dambo.plugin.scene                           // Current URL numeric Scene ID (0 = default)
+Dambo.plugin.scene                           // Current URL numeric Scene ID (0 = general)
 await Dambo.plugin.meta({ force?: boolean }) // { plugin_name, plugin_id, version, namedomain, defaults, exports, config, scene, topics, ... }
 await Dambo.plugin.contract()                // Export current plugin's AI-friendly contract { contract_markdown, exports, topics, ... }
 await Dambo.plugins.list()
 await Dambo.plugins.get(target)
 await Dambo.plugins.contract(target)         // Export target plugin's AI-friendly contract
-Dambo.scene.id / Dambo.scene.isDefault / Dambo.scene.appendToUrl(url) / await Dambo.scene.list()
+Dambo.scene.id / Dambo.scene.isGeneral / Dambo.scene.appendToUrl(url) / await Dambo.scene.list()
 
 // 2. Typed Config (backed by persist namespace "config", merged with defaults)
 await Dambo.config.get()                     // Flat { key: value, ... } object

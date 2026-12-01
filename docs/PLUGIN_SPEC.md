@@ -224,13 +224,13 @@ const client = Dambo.connect({
 // 1. 当前插件上下文、场景与发现
 Dambo.plugin.name                            // 目录名 plugin_name
 Dambo.plugin.mode                            // 'view' | 'manage'
-Dambo.plugin.scene                           // 当前 URL 的数值 Scene ID（0 = default）
+Dambo.plugin.scene                           // 当前 URL 的数值 Scene ID（0 = general）
 await Dambo.plugin.meta({ force?: boolean }) // { plugin_name, plugin_id, version, namedomain, defaults, exports, config, scene, topics, ... }
 await Dambo.plugin.contract()                // 导出当前插件的 AI 友好联动契约 { contract_markdown, exports, topics, ... }
 await Dambo.plugins.list()
 await Dambo.plugins.get(target)
 await Dambo.plugins.contract(target)         // 导出目标插件的 AI 友好联动契约
-Dambo.scene.id / Dambo.scene.isDefault / Dambo.scene.appendToUrl(url) / await Dambo.scene.list()
+Dambo.scene.id / Dambo.scene.isGeneral / Dambo.scene.appendToUrl(url) / await Dambo.scene.list()
 
 // 2. 强类型配置（底层等价 persist 下的 "config" 命名空间，已合并 defaults）
 await Dambo.config.get()                     // 返回扁平键值对象 { key: value, ... }

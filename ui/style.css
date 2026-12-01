@@ -305,8 +305,8 @@ body {
     border-color: var(--accent-blue);
 }
 
-/* Web Control Panel direct trigger */
-.console-trigger-btn {
+/* Plugin & Console trigger pill */
+.plugin-trigger-btn {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -747,12 +747,19 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     padding: 7px 10px;
     border-top: 1px solid rgba(255, 255, 255, 0.1);
     background: rgba(255, 255, 255, 0.03);
     flex-shrink: 0;
     cursor: default;
+}
+
+.plugin-footer-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
 }
 
 .plugin-dir-btn {
@@ -766,6 +773,7 @@ body {
     border-radius: 5px;
     color: var(--text-main);
     font-size: 10px;
+    white-space: nowrap;
     cursor: pointer;
 }
 .plugin-dir-btn:hover {

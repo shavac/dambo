@@ -1,4 +1,7 @@
-use crate::db::{PLUGIN_CONFIG_NAMESPACE, SCENE_CONFIGS_TABLE, SCENES_TABLE};
+use crate::db::{
+    APP_META_TABLE, KEY_SCENES_PRESETS_SEEDED, PLUGIN_CONFIG_NAMESPACE, SCENE_CONFIGS_TABLE,
+    SCENES_TABLE,
+};
 use crate::plugin::{PluginApiError, PluginRegistry};
 use crate::plugin_hub::resolve_requester_display;
 use pekv_web::{
@@ -15,11 +18,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
-/// Built-in fallback Scene ID (`0` = `default`, omitted in generated URLs).
+/// Built-in fallback Scene ID (`0` = `general`, omitted in generated URLs).
 pub const DEFAULT_SCENE_ID: u32 = 0;
 
 /// Built-in fallback Scene canonical name.
-pub const DEFAULT_SCENE_NAME: &str = "default";
+pub const DEFAULT_SCENE_NAME: &str = "general";
 
 /// Internal self-topic used to push custom Scene config mutations over the existing SSE stream.
 pub const SCENE_CONFIG_WATCH_TOPIC: &str = "dambo-scene-cfg";
@@ -45,6 +48,10 @@ pub struct SceneRecord {
     pub description: String,
     #[serde(default)]
     pub is_builtin: bool,
+    /// Optional preset identifier (`"chat"`, `"game"`, `"singing"`) used for dynamic localization
+    /// until the user renames the scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_key: Option<String>,
     #[serde(default)]
     pub created_at: u64,
     #[serde(default)]
@@ -59,9 +66,44 @@ impl SceneRecord {
             name: DEFAULT_SCENE_NAME.to_string(),
             description: String::new(),
             is_builtin: true,
+            preset_key: None,
             created_at: 0,
             updated_at: 0,
         }
+    }
+
+    /// Three editable/deletable starter scenes seeded once on first initialization.
+    #[must_use]
+    pub fn initial_presets(now: u64) -> Vec<Self> {
+        vec![
+            Self {
+                id: 1,
+                name: "杂谈".to_string(),
+                description: String::new(),
+                is_builtin: false,
+                preset_key: Some("chat".to_string()),
+                created_at: now,
+                updated_at: now,
+            },
+            Self {
+                id: 2,
+                name: "游戏".to_string(),
+                description: String::new(),
+                is_builtin: false,
+                preset_key: Some("game".to_string()),
+                created_at: now,
+                updated_at: now,
+            },
+            Self {
+                id: 3,
+                name: "歌回".to_string(),
+                description: String::new(),
+                is_builtin: false,
+                preset_key: Some("singing".to_string()),
+                created_at: now,
+                updated_at: now,
+            },
+        ]
     }
 }
 
@@ -84,6 +126,8 @@ pub struct SceneSummaryDto {
     pub name: String,
     pub description: String,
     pub is_builtin: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_key: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
     pub is_active: bool,
@@ -97,7 +141,7 @@ pub struct SceneSummaryDto {
 #[serde(rename_all = "snake_case")]
 pub enum SceneConfigSource {
     PluginDefault,
-    DefaultScene,
+    GeneralScene,
     SceneOverride,
 }
 
@@ -123,7 +167,7 @@ pub struct DeletedSceneResult {
 
 /// Parse a `?scene=...` query parameter into a numeric Scene ID.
 ///
-/// - Absent / empty / `"0"` / `"default"` (case-insensitive) -> `Some(0)`
+/// - Absent / empty / `"0"` / `"general"` (case-insensitive) -> `Some(0)`
 /// - Positive integer string -> `Some(id)`
 /// - Unparseable / non-numeric -> `None`
 #[must_use]
@@ -138,7 +182,7 @@ pub fn parse_scene_query(raw: Option<&str>) -> Option<u32> {
 }
 
 /// Append `?scene=<id>` (or `&scene=<id>`) to `base` when `scene_id > 0`;
-/// returns `base` unchanged for the built-in `default` Scene (`0`).
+/// returns `base` unchanged for the built-in `general` Scene (`0`).
 #[must_use]
 pub fn append_scene_query(base: &str, scene_id: u32) -> String {
     if scene_id == DEFAULT_SCENE_ID {
@@ -175,7 +219,7 @@ pub fn merge_config_for_scene(
 
     for (key, base) in default_merged {
         let base_source = if base.is_overridden {
-            SceneConfigSource::DefaultScene
+            SceneConfigSource::GeneralScene
         } else {
             SceneConfigSource::PluginDefault
         };
@@ -313,11 +357,34 @@ pub struct SceneStore {
 }
 
 impl SceneStore {
-    /// Initialize [`SceneStore`] backed by a shared `redb::Database`.
+    /// Initialize [`SceneStore`] backed by a shared `redb::Database`, seeding the 3 editable
+    /// starter scenes (`chat`, `game`, `singing`) once on first initialization.
     pub fn from_db(db: Arc<Database>) -> Self {
         if let Ok(write_txn) = db.begin_write() {
-            let _ = write_txn.open_table(SCENES_TABLE);
-            let _ = write_txn.open_table(SCENE_CONFIGS_TABLE);
+            let seeded = write_txn
+                .open_table(APP_META_TABLE)
+                .ok()
+                .is_some_and(|t| t.get(KEY_SCENES_PRESETS_SEEDED).ok().flatten().is_some());
+            {
+                let mut scenes_tbl = write_txn.open_table(SCENES_TABLE).ok();
+                let _ = write_txn.open_table(SCENE_CONFIGS_TABLE);
+                if !seeded {
+                    if let Some(ref mut tbl) = scenes_tbl {
+                        let is_empty = tbl.iter().ok().is_none_or(|mut it| it.next().is_none());
+                        if is_empty {
+                            let now = now_unix_secs();
+                            for preset in SceneRecord::initial_presets(now) {
+                                if let Ok(bytes) = serde_json::to_vec(&preset) {
+                                    let _ = tbl.insert(preset.id, bytes.as_slice());
+                                }
+                            }
+                        }
+                    }
+                    if let Ok(mut meta_tbl) = write_txn.open_table(APP_META_TABLE) {
+                        let _ = meta_tbl.insert(KEY_SCENES_PRESETS_SEEDED, b"1".as_slice());
+                    }
+                }
+            }
             let _ = write_txn.commit();
         }
         let initial = Self::load_all_scenes(&db);
@@ -416,6 +483,7 @@ impl SceneStore {
             name: clean_name,
             description: clean_desc,
             is_builtin: false,
+            preset_key: None,
             created_at: now,
             updated_at: now,
         };
@@ -446,7 +514,7 @@ impl SceneStore {
         Ok(record)
     }
 
-    /// Update a custom Scene's display name and description (`default` Scene `id = 0` is read-only).
+    /// Update a custom Scene's display name and description (`general` Scene `id = 0` is read-only).
     pub fn update_scene(
         &self,
         scene_id: u32,
@@ -455,7 +523,7 @@ impl SceneStore {
     ) -> Result<SceneRecord, PluginApiError> {
         if scene_id == DEFAULT_SCENE_ID {
             return Err(PluginApiError::invalid_argument(
-                "Built-in 'default' scene cannot be modified",
+                "Built-in 'general' scene cannot be modified",
             ));
         }
         let clean_name = validate_scene_name(name)?;
@@ -469,6 +537,9 @@ impl SceneStore {
         let Some(existing) = next_list.iter_mut().find(|s| s.id == scene_id) else {
             return Err(scene_not_found_error(scene_id));
         };
+        if existing.name != clean_name {
+            existing.preset_key = None;
+        }
         existing.name = clean_name;
         existing.description = clean_desc;
         existing.updated_at = now_unix_secs();
@@ -503,7 +574,7 @@ impl SceneStore {
     ) -> Result<DeletedSceneResult, PluginApiError> {
         if scene_id == DEFAULT_SCENE_ID {
             return Err(PluginApiError::invalid_argument(
-                "Built-in 'default' scene cannot be deleted",
+                "Built-in 'general' scene cannot be deleted",
             ));
         }
 
@@ -887,6 +958,7 @@ impl SceneStore {
                 name: s.name,
                 description: s.description,
                 is_builtin: s.is_builtin,
+                preset_key: s.preset_key,
                 created_at: s.created_at,
                 updated_at: s.updated_at,
                 is_active: s.id == active_scene,
@@ -972,6 +1044,7 @@ impl SceneStore {
                 name: s.name,
                 description: s.description,
                 is_builtin: s.is_builtin,
+                preset_key: s.preset_key,
                 created_at: s.created_at,
                 updated_at: s.updated_at,
                 is_active: s.id == active_scene,
@@ -1014,8 +1087,8 @@ mod tests {
         assert_eq!(parse_scene_query(None), Some(0));
         assert_eq!(parse_scene_query(Some("")), Some(0));
         assert_eq!(parse_scene_query(Some("0")), Some(0));
-        assert_eq!(parse_scene_query(Some("default")), Some(0));
-        assert_eq!(parse_scene_query(Some("DEFAULT")), Some(0));
+        assert_eq!(parse_scene_query(Some("general")), Some(0));
+        assert_eq!(parse_scene_query(Some("GENERAL")), Some(0));
         assert_eq!(parse_scene_query(Some("1")), Some(1));
         assert_eq!(parse_scene_query(Some("42")), Some(42));
         assert_eq!(parse_scene_query(Some("gaming")), None);
@@ -1044,17 +1117,30 @@ mod tests {
         let (dir, database) = temp_db("alloc_cascade");
         let store = SceneStore::from_db(database.clone());
 
-        // Built-in default scene #0 always exists and cannot be edited or deleted
-        assert_eq!(store.list().len(), 1);
-        assert_eq!(store.list()[0].id, 0);
-        assert!(store.list()[0].is_builtin);
+        // Built-in general scene #0 plus 3 editable/deletable starter presets (#1 chat, #2 game, #3 singing)
+        let init_list = store.list();
+        assert_eq!(init_list.len(), 4);
+        assert_eq!(init_list[0].id, 0);
+        assert_eq!(init_list[0].name, "general");
+        assert!(init_list[0].is_builtin);
+        assert_eq!(init_list[1].id, 1);
+        assert_eq!(init_list[1].preset_key.as_deref(), Some("chat"));
+        assert!(!init_list[1].is_builtin);
+        assert_eq!(init_list[2].id, 2);
+        assert_eq!(init_list[2].preset_key.as_deref(), Some("game"));
+        assert_eq!(init_list[3].id, 3);
+        assert_eq!(init_list[3].preset_key.as_deref(), Some("singing"));
         assert!(store.update_scene(0, "renamed", "").is_err());
         assert!(store.delete_scene_cascade(0).is_err());
 
-        let s1 = store.create_scene("游戏模式", "FPS 紧凑布局").unwrap();
-        let s2 = store.create_scene("杂谈歌回", "").unwrap();
-        let s3 = store.create_scene("联动", "").unwrap();
-        assert_eq!((s1.id, s2.id, s3.id), (1, 2, 3));
+        // Renaming a preset clears preset_key so user's custom name is preserved across locales
+        let renamed_game = store.update_scene(2, "FPS专场", "高帧率").unwrap();
+        assert_eq!(renamed_game.name, "FPS专场");
+        assert_eq!(renamed_game.preset_key, None);
+
+        // Creating a new custom scene allocates smallest available positive integer (#4)
+        let s4 = store.create_scene("联动", "").unwrap();
+        assert_eq!(s4.id, 4);
 
         // Write overrides into Scene #1 for two plugins
         let defs = BTreeMap::from([
@@ -1119,7 +1205,7 @@ mod tests {
                 .is_err()
         );
 
-        // Delete Scene #1 -> cascades both plugins' overrides
+        // Delete preset Scene #1 -> cascades both plugins' overrides
         let del = store.delete_scene_cascade(1).unwrap();
         assert_eq!(del.scene_id, 1);
         assert_eq!(del.deleted_entries, 2);
@@ -1134,33 +1220,30 @@ mod tests {
                 .is_empty()
         );
 
+        // Deleting all custom scenes & reloading MUST NOT re-seed presets (one-shot marker)
+        store.delete_scene_cascade(2).unwrap();
+        store.delete_scene_cascade(3).unwrap();
+        store.delete_scene_cascade(4).unwrap();
+        drop(store);
+        let reloaded_empty = SceneStore::from_db(database.clone());
+        assert_eq!(reloaded_empty.list().len(), 1);
+        assert_eq!(reloaded_empty.list()[0].id, 0);
+
         // Re-creating a scene allocates smallest available positive integer (#1) with zero stale config
-        let s1_reused = store.create_scene("新游戏场景", "").unwrap();
+        let s1_reused = reloaded_empty.create_scene("新游戏场景", "").unwrap();
         assert_eq!(s1_reused.id, 1);
         assert!(
-            store
+            reloaded_empty
                 .get_scene_overrides(1, "default@1")
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            store
+            reloaded_empty
                 .get_scene_overrides(1, "sc-ticker@1")
                 .unwrap()
                 .is_empty()
         );
-
-        // Delete #2 -> next created scene gets #2
-        store.delete_scene_cascade(2).unwrap();
-        let s2_reused = store.create_scene("复用2", "").unwrap();
-        assert_eq!(s2_reused.id, 2);
-
-        // Persistence across reload
-        drop(store);
-        let reloaded = SceneStore::from_db(database);
-        let ids: Vec<u32> = reloaded.list().into_iter().map(|s| s.id).collect();
-        assert_eq!(ids, vec![0, 1, 2, 3]);
-        assert_eq!(reloaded.get(1).unwrap().name, "新游戏场景");
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -1186,7 +1269,7 @@ mod tests {
         let merged = merge_config_for_scene(1, default_merged, scene1_overrides);
         assert_eq!(merged["font_size"].value, json!(16));
         assert!(!merged["font_size"].is_overridden);
-        assert_eq!(merged["font_size"].source, SceneConfigSource::DefaultScene);
+        assert_eq!(merged["font_size"].source, SceneConfigSource::GeneralScene);
 
         assert_eq!(merged["opacity"].value, json!(0.8));
         assert!(!merged["opacity"].is_overridden);

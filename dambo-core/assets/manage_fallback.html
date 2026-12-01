@@ -400,7 +400,7 @@
         <div class="obs-url-wrap">
           <span class="muted">当前场景 (Scene)</span>
           <select id="scene-select" aria-label="选择配置场景"></select>
-          <span class="badge accent" id="scene-context-badge">default (#0)</span>
+          <span class="badge accent" id="scene-context-badge">general (#0)</span>
         </div>
         <div class="row">
           <button type="button" class="small" id="open-scenes-btn">管理 Scene</button>
@@ -409,11 +409,11 @@
 
       <div class="obs-bar">
         <div class="obs-url-wrap">
-          <span class="muted">OBS 浏览器源</span>
+          <span class="muted">挂件地址（直播姬 / OBS 浏览器源）</span>
           <code class="obs-url-code" id="obs-url-code">-</code>
         </div>
         <div class="row">
-          <button type="button" class="small" id="copy-view-btn">复制 OBS 链接</button>
+          <button type="button" class="small" id="copy-view-btn">复制挂件链接</button>
         </div>
       </div>
 
@@ -868,13 +868,13 @@
         const curId = Dambo.scene.id;
         try {
           const payload = await Dambo.scene.list();
-          const list = (payload && Array.isArray(payload.scenes)) ? payload.scenes : [{ id: 0, name: 'default' }];
+          const list = (payload && Array.isArray(payload.scenes)) ? payload.scenes : [{ id: 0, name: 'general' }];
           clearChildren(sceneSelectEl);
           let matched = null;
           for (const s of list) {
             const opt = document.createElement('option');
             opt.value = String(s.id);
-            opt.textContent = s.id === 0 ? 'default (#0)' : `${s.name} (#${s.id})`;
+            opt.textContent = s.id === 0 ? 'general (#0)' : `${s.name} (#${s.id})`;
             if (Number(s.id) === curId) {
               opt.selected = true;
               matched = s;
@@ -885,10 +885,10 @@
             sceneSelectEl.value = '0';
           }
           sceneContextBadgeEl.textContent = matched
-            ? (matched.id === 0 ? 'default (#0 · 兜底)' : `${matched.name} (#${matched.id})`)
-            : 'default (#0 · 回退)';
+            ? (matched.id === 0 ? 'general (#0 · 兜底)' : `${matched.name} (#${matched.id})`)
+            : 'general (#0 · 回退)';
         } catch (_) {
-          sceneContextBadgeEl.textContent = curId === 0 ? 'default (#0)' : `Scene #${curId}`;
+          sceneContextBadgeEl.textContent = curId === 0 ? 'general (#0)' : `Scene #${curId}`;
         }
       }
 
@@ -907,7 +907,7 @@
         pluginBadgesEl.appendChild(makeBadge(`v${meta.version}`, 'accent'));
         pluginBadgesEl.appendChild(makeBadge(meta.is_builtin ? '内置' : '扩展'));
         if (meta.obs && (meta.obs.width || meta.obs.height)) {
-          pluginBadgesEl.appendChild(makeBadge(`OBS ${meta.obs.width || '?'}×${meta.obs.height || '?'}`));
+          pluginBadgesEl.appendChild(makeBadge(`画幅 ${meta.obs.width || '?'}×${meta.obs.height || '?'}`));
         }
 
         const cfgCount = Object.keys(meta.config || {}).length;
@@ -964,8 +964,8 @@
             if (effectiveScene > 0) {
               if (entry.source === 'scene_override' || entry.is_overridden) {
                 left.appendChild(makeBadge('本 Scene 独立覆写', 'accent'));
-              } else if (entry.source === 'default_scene') {
-                left.appendChild(makeBadge('继承自 default', 'ok'));
+              } else if (entry.source === 'general_scene') {
+                left.appendChild(makeBadge('继承自 general', 'ok'));
               }
             } else if (entry.is_overridden) {
               left.appendChild(makeBadge('已自定义覆写', 'accent'));
@@ -1759,9 +1759,9 @@
         const fullUrl = resolveCanonicalObsUrl(currentMeta);
         try {
           await navigator.clipboard.writeText(fullUrl);
-          showToast('已复制，请粘贴到 OBS 浏览器源');
+          showToast('已复制，可粘贴到直播姬网页源 / OBS 浏览器源');
         } catch (_) {
-          showToast('OBS 浏览器源: ' + fullUrl);
+          showToast('挂件地址: ' + fullUrl);
         }
       });
 
