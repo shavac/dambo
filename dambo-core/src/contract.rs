@@ -199,9 +199,17 @@ fn resolve_topic_schema(topic: &ResolvedExportedTopic) -> Value {
 /// in the standard 3-part format: **Markdown brief + JSON Schema + SDK call examples**.
 #[must_use]
 pub fn render_plugin_ai_contract(info: &PluginInfo, runtime_topics: &[TopicMeta]) -> String {
+    let topics = merge_exported_topics(&info.exports.topics, runtime_topics);
+    render_plugin_ai_contract_with_topics(info, &topics)
+}
+
+#[must_use]
+pub(crate) fn render_plugin_ai_contract_with_topics(
+    info: &PluginInfo,
+    topics: &[ResolvedExportedTopic],
+) -> String {
     let mut md = String::new();
     let display_title = info.display_title();
-    let topics = merge_exported_topics(&info.exports.topics, runtime_topics);
 
     let _ = writeln!(md, "# Dambo 插件 AI 联动契约：{}", display_title);
     let _ = writeln!(md);

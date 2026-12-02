@@ -3,7 +3,7 @@ use super::auth::{
     optional_caller_plugin,
 };
 use crate::auth::SendDanmakuError;
-use crate::contract::{merge_exported_topics, render_plugin_ai_contract};
+use crate::contract::{merge_exported_topics, render_plugin_ai_contract_with_topics};
 use crate::db::PLUGIN_CONFIG_NAMESPACE;
 use crate::plugin::{
     PluginApiError, PluginExports, PluginInfo, PluginRegistry, plugin_not_found_error,
@@ -230,7 +230,7 @@ async fn get_system_skill_wizard(
 async fn get_system_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let room_state = state.hub.room_state();
     let room_info = state.hub.room_info();
-    let plugin_count = state.plugins.list().len();
+    let plugin_count = state.plugins.len();
 
     let (rec_enabled, rec_raw, rec_active, rec_file) = match state.recorder.as_ref() {
         Some(rec) => {
@@ -601,7 +601,7 @@ async fn list_scenes(State(state): State<Arc<AppState>>) -> Result<impl IntoResp
             created_at: 0,
             updated_at: 0,
             is_active: true,
-            plugin_count: state.plugins.list().len(),
+            plugin_count: state.plugins.len(),
             override_count: 0,
             plugins: Vec::new(),
         }],
@@ -784,7 +784,7 @@ async fn get_plugin_contract(
     let target_info = resolve_target_plugin(&state.plugins, caller.as_ref(), &target)?;
     let runtime_topics = state.plugin_store.list_topics(&target_info.namedomain)?;
     let merged_topics = merge_exported_topics(&target_info.exports.topics, &runtime_topics);
-    let markdown = render_plugin_ai_contract(&target_info, &runtime_topics);
+    let markdown = render_plugin_ai_contract_with_topics(&target_info, &merged_topics);
 
     let wants_text = query
         .format
@@ -1039,13 +1039,15 @@ pub(super) async fn auth_manage(
     State(state): State<Arc<AppState>>,
     Json(body): Json<AuthManageBody>,
 ) -> Result<Response, ApiError> {
-    let web = Arc::<WebRouterState>::from_ref(&DamboRouterState(state));
+    let web_cfg = Arc::new(dambo_web_config(&state.config.server));
+    let web = Arc::<WebRouterState>::from_ref(&DamboRouterState::new(state, web_cfg));
     handle_auth_manage(peer_ip, &headers, &web, &body)
 }
 
 /// Build the Layer 1 `/api/v1/*` Axum router (mounted via `.nest_service("/api/v1", api_router(state))`).
 pub fn api_router(state: Arc<AppState>) -> Router {
     let web_cfg = Arc::new(dambo_web_config(&state.config.server));
+    let router_state = DamboRouterState::new(state, Arc::clone(&web_cfg));
     Router::new()
         .route("/system/status", get(get_system_status))
         .route("/system/skills/{kind}", get(get_system_skill_wizard))
@@ -1082,5 +1084,5 @@ pub fn api_router(state: Arc<AppState>) -> Router {
             web_cfg,
             security::api_security_middleware,
         ))
-        .with_state(DamboRouterState(state))
+        .with_state(router_state)
 }

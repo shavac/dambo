@@ -282,8 +282,8 @@ impl OverlayRegistry {
         window: &tauri::WebviewWindow,
         enabled: bool,
     ) -> Result<OverlayPinStateDto, String> {
-        let label = window.label().to_string();
-        if overlay_plugin_name_from_label(&label).is_none() {
+        let label = window.label();
+        if overlay_plugin_name_from_label(label).is_none() {
             return Err("Command is restricted to plugin overlay windows".to_string());
         }
 
@@ -293,7 +293,7 @@ impl OverlayRegistry {
 
         if !enabled {
             if let Ok(mut guard) = self.inner.lock() {
-                let st = guard.windows.entry(label).or_default();
+                let st = guard.windows.entry(label.to_string()).or_default();
                 st.pinned = false;
                 st.passthrough = false;
                 st.ignoring_cursor = false;
@@ -311,14 +311,12 @@ impl OverlayRegistry {
 
         if is_linux_wayland_session() {
             let should_warn = if let Ok(mut guard) = self.inner.lock() {
-                let st = guard.windows.entry(label).or_default();
+                let st = guard.windows.entry(label.to_string()).or_default();
                 st.pinned = true;
                 st.passthrough = false;
                 st.ignoring_cursor = false;
                 st.hotzone_visible = false;
-                let warn = !guard.wayland_warned;
-                guard.wayland_warned = true;
-                warn
+                !std::mem::replace(&mut guard.wayland_warned, true)
             } else {
                 false
             };
@@ -343,17 +341,12 @@ impl OverlayRegistry {
         let want_ignore = !in_hotzone;
 
         let spawn_monitor = if let Ok(mut guard) = self.inner.lock() {
-            let st = guard.windows.entry(label).or_default();
+            let st = guard.windows.entry(label.to_string()).or_default();
             st.pinned = true;
             st.passthrough = true;
             st.ignoring_cursor = want_ignore;
             st.hotzone_visible = !want_ignore;
-            if !guard.monitor_running {
-                guard.monitor_running = true;
-                true
-            } else {
-                false
-            }
+            !std::mem::replace(&mut guard.monitor_running, true)
         } else {
             false
         };

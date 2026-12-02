@@ -55,8 +55,6 @@ enum RecorderCmd {
 pub struct Recorder {
     enabled: bool,
     record_raw: Arc<AtomicBool>,
-    pub output_dir: PathBuf,
-    pub filename_pattern: String,
     paths: Arc<RwLock<RecorderPaths>>,
     tx: SyncSender<RecorderCmd>,
     join_handle: Mutex<Option<JoinHandle<()>>>,
@@ -95,8 +93,8 @@ impl Recorder {
         let mut inner = RecorderInner {
             enabled,
             record_raw,
-            output_dir: output_dir.clone(),
-            filename_pattern: filename_pattern.clone(),
+            output_dir,
+            filename_pattern,
             paths: paths.clone(),
             current_file: None,
             current_path: None,
@@ -119,8 +117,6 @@ impl Recorder {
         Self {
             enabled,
             record_raw: record_raw_flag,
-            output_dir,
-            filename_pattern,
             paths,
             tx,
             join_handle: Mutex::new(Some(join_handle)),

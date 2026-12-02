@@ -147,14 +147,15 @@ impl StateHub {
             connected,
             live_start_time: None,
         };
-        let snapshot = SnapshotData {
+        let has_ws_receivers = self.ws_tx.receiver_count() > 0;
+        let snapshot = has_ws_receivers.then(|| SnapshotData {
             room_id,
             room_uname: room_uname.clone(),
             room_title: room_title.clone(),
             is_live,
             connected,
             items: Vec::new(),
-        };
+        });
         {
             let mut guard = self.inner.write().expect("StateHub RwLock poisoned");
             guard.history.clear();
@@ -169,7 +170,7 @@ impl StateHub {
         }
 
         self.room_state_tx.send_replace(state);
-        if self.ws_tx.receiver_count() > 0 {
+        if let Some(snapshot) = snapshot {
             let _ = self.ws_tx.send(ChannelAMessage::Snapshot(snapshot));
         }
     }
@@ -251,12 +252,12 @@ impl StateHub {
 
     /// Broadcast an event in real time to `/ws` subscribers while keeping the `Snapshot`
     /// ring buffer focused on core visual events (`chat`, `gift`, `superchat`, `guard`).
-    pub fn push_event(&self, event: &RawBiliEvent) -> Option<SnapshotItem> {
+    pub fn push_event(&self, event: &RawBiliEvent) {
         if matches!(
             event.kind.as_str(),
             "combo_end" | "room_info" | "session_end"
         ) {
-            return None;
+            return;
         }
 
         let mut item_opt = (event.kind != "enter" || self.show_enter).then(|| {
@@ -346,15 +347,11 @@ impl StateHub {
             self.broadcast_room_state(state);
         }
 
-        if let Some(ref item) = item_opt
+        if let Some(item) = item_opt
             && self.ws_tx.receiver_count() > 0
         {
-            let _ = self
-                .ws_tx
-                .send(ChannelAMessage::Event(Box::new(item.clone())));
+            let _ = self.ws_tx.send(ChannelAMessage::Event(Box::new(item)));
         }
-
-        item_opt
     }
 }
 
@@ -498,11 +495,20 @@ mod tests {
             show_medal: false,
         };
         let hub = StateHub::new(&cfg);
+        let mut ws_rx = hub.subscribe_ws();
         hub.reset_room(21452505, "主播A".to_string(), String::new(), true, true);
+        let _ = ws_rx.try_recv();
 
-        assert!(hub.push_event(&mk_raw(1, "enter", "")).is_none());
-        let chat = hub.push_event(&mk_raw(2, "chat", "hello")).unwrap();
-        assert_eq!(chat.medal_name, None);
-        assert_eq!(chat.medal_level, None);
+        hub.push_event(&mk_raw(1, "enter", ""));
+        assert!(ws_rx.try_recv().is_err());
+
+        hub.push_event(&mk_raw(2, "chat", "hello"));
+        match ws_rx.try_recv() {
+            Ok(ChannelAMessage::Event(chat)) => {
+                assert_eq!(chat.medal_name, None);
+                assert_eq!(chat.medal_level, None);
+            }
+            other => panic!("expected Event for chat, got {other:?}"),
+        }
     }
 }

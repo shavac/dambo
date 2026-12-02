@@ -148,8 +148,8 @@ pub(crate) fn build_tray_menu_excluding(
     let scene_menu = scene_sub.build()?;
 
     let mut plugin_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.plugin_menu"));
-    let builtin_plugins: Vec<&PluginInfo> = plugins.iter().filter(|p| p.is_builtin).collect();
-    let custom_plugins: Vec<&PluginInfo> = plugins.iter().filter(|p| !p.is_builtin).collect();
+    let (builtin_plugins, custom_plugins): (Vec<&PluginInfo>, Vec<&PluginInfo>) =
+        plugins.iter().partition(|p| p.is_builtin);
 
     if plugins.is_empty() {
         let empty = MenuItemBuilder::with_id("plugin_empty", i18n::t(locale, "tray.plugin_empty"))
@@ -231,7 +231,7 @@ pub(crate) fn should_intercept_os_minimize(is_visible: bool, is_minimized: bool)
     is_visible && is_minimized
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn has_open_overlay_labels<'a>(
     labels: impl IntoIterator<Item = &'a str>,
     excluding_label: Option<&str>,
@@ -241,12 +241,12 @@ pub(crate) fn has_open_overlay_labels<'a>(
     })
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn should_show_macos_dock(main_visible: bool, has_open_overlays: bool) -> bool {
     main_visible || has_open_overlays
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn should_refresh_macos_dock_icon(policy_changed: bool, show_dock: bool) -> bool {
     policy_changed && show_dock
 }
@@ -316,10 +316,9 @@ pub(crate) fn sync_macos_dock_policy_with_main_visible(
             // macOS Dock rebuilds the app tile asynchronously right after
             // Accessory -> Regular; re-apply once more after a short delay so
             // the restored Dock tile never falls back to a generic icon.
-            let app_delayed = app_for_delayed.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(MACOS_DOCK_ICON_REFRESH_DELAY).await;
-                let _ = app_delayed.run_on_main_thread(|| {
+                let _ = app_for_delayed.run_on_main_thread(|| {
                     if let Some(mtm) = MainThreadMarker::new() {
                         let ns_app = NSApplication::sharedApplication(mtm);
                         if ns_app.activationPolicy() == NSApplicationActivationPolicy::Regular {

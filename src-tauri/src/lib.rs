@@ -241,14 +241,6 @@ async fn switch_room(target: String, ctx: State<'_, AppContext>) -> Result<u64, 
 }
 
 #[tauri::command]
-async fn disconnect_room(ctx: State<'_, AppContext>) -> Result<(), String> {
-    ctx.runtime
-        .disconnect_room()
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 async fn fetch_room_options(ctx: State<'_, AppContext>) -> Result<RoomOptionsPayload, String> {
     Ok(ctx.runtime.fetch_room_options().await)
 }
@@ -547,7 +539,6 @@ pub fn run(config_path: &str) {
             get_i18n,
             set_locale,
             switch_room,
-            disconnect_room,
             fetch_room_options,
             remove_history_room,
             set_record_raw,
@@ -582,7 +573,7 @@ pub fn run(config_path: &str) {
                         let _ = main_win.hide();
                     }
                     let locale = active_locale(&rt_start);
-                    let title = i18n::t(locale, "startup.error_title").to_string();
+                    let title = i18n::t(locale, "startup.error_title");
                     let message = if let Some(addr) = DamboRuntime::is_port_in_use_error(&e) {
                         let addr_str = addr.to_string();
                         i18n::t_fmt(locale, "startup.port_in_use", &[("addr", &addr_str)])
@@ -592,7 +583,7 @@ pub fn run(config_path: &str) {
                     };
                     eprintln!("❌ {}: {}", title, message);
                     let _ = tokio::task::spawn_blocking(move || {
-                        os::show_fatal_startup_dialog(&title, &message);
+                        os::show_fatal_startup_dialog(title, &message);
                     })
                     .await;
                     rt_start.shutdown();
@@ -732,9 +723,7 @@ pub fn run(config_path: &str) {
             let rt_plugins_sync = runtime.clone();
             tauri::async_runtime::spawn(async move {
                 while plugins_rx.changed().await.is_ok() {
-                    sync_plugin_ui_state(&app_plugins_sync, &rt_plugins_sync, None);
-                    let payload = build_scenes_state(&rt_plugins_sync);
-                    let _ = app_plugins_sync.emit_to("main", "scenes-updated", &payload);
+                    sync_scene_ui_state(&app_plugins_sync, &rt_plugins_sync);
                 }
             });
 

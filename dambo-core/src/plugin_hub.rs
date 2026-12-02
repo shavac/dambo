@@ -115,21 +115,15 @@ pub fn resolve_requester_display(
     plugins: &PluginRegistry,
     requester_namedomain: &str,
 ) -> RequesterDisplay {
-    let best = plugins
-        .list()
-        .into_iter()
-        .filter(|p| p.namedomain == requester_namedomain)
-        .max_by(|a, b| {
-            crate::plugin::compare_version_strs(&a.version, &b.version)
-                .then_with(|| b.name.cmp(&a.name))
-        });
-
-    match best {
-        Some(info) => RequesterDisplay {
-            plugin_name: Some(info.name.clone()),
-            name: Some(info.display_title().to_string()),
-            installed: true,
-        },
+    match plugins.find_by_namedomain(requester_namedomain) {
+        Some(info) => {
+            let display_name = info.display_title().to_string();
+            RequesterDisplay {
+                plugin_name: Some(info.name),
+                name: Some(display_name),
+                installed: true,
+            }
+        }
         None => RequesterDisplay {
             plugin_name: None,
             name: None,
@@ -202,12 +196,7 @@ impl TenantResolver for PluginTenantResolver {
 
     fn resolve_requester_domain(&self, raw_requester: &str) -> Result<String, PluginApiError> {
         let trimmed = raw_requester.trim();
-        if trimmed.contains('@') {
-            let Some((id, major_str)) = trimmed.split_once('@') else {
-                return Err(PluginApiError::invalid_argument(
-                    "Invalid requester namedomain",
-                ));
-            };
+        if let Some((id, major_str)) = trimmed.split_once('@') {
             if !is_valid_plugin_id(id)
                 || major_str.is_empty()
                 || !major_str.chars().all(|c| c.is_ascii_digit())

@@ -209,16 +209,14 @@ pub fn is_valid_plugin_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        && !RESERVED_PLUGIN_NAMES.contains(&id.to_ascii_lowercase().as_str())
+        && !RESERVED_PLUGIN_NAMES
+            .iter()
+            .any(|reserved| reserved.eq_ignore_ascii_case(id))
 }
 
 /// Validates a plugin directory name (`[A-Za-z0-9_-]`, 1..=64 bytes, excluding reserved routes).
 pub fn is_valid_plugin_name(name: &str) -> bool {
-    if !is_valid_plugin_id(name) {
-        return false;
-    }
-    let lower = name.to_ascii_lowercase();
-    !RESERVED_PLUGIN_NAMES.contains(&lower.as_str())
+    is_valid_plugin_id(name)
 }
 
 fn non_empty_trimmed(raw: Option<String>) -> Option<String> {
@@ -349,18 +347,16 @@ fn is_valid_export_ident(raw: &str) -> bool {
 }
 
 fn parse_exports_block(raw: Option<serde_json::Value>, plugin_name: &str) -> PluginExports {
-    let Some(val) = raw else {
-        return PluginExports::default();
-    };
-    if val.is_null() {
-        return PluginExports::default();
-    }
-    let Some(obj) = val.as_object() else {
-        log::warn!(
-            "Invalid 'exports' in plugin.json for plugin '{}' (expected JSON object); ignoring",
-            plugin_name
-        );
-        return PluginExports::default();
+    let mut obj = match raw {
+        None | Some(serde_json::Value::Null) => return PluginExports::default(),
+        Some(serde_json::Value::Object(map)) => map,
+        Some(_) => {
+            log::warn!(
+                "Invalid 'exports' in plugin.json for plugin '{}' (expected JSON object); ignoring",
+                plugin_name
+            );
+            return PluginExports::default();
+        }
     };
 
     let mut exports = PluginExports::default();
@@ -368,10 +364,11 @@ fn parse_exports_block(raw: Option<serde_json::Value>, plugin_name: &str) -> Plu
         std::collections::HashSet::new();
     let mut seen_topics: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    if let Some(raw_vars) = obj.get("variables") {
-        if let Some(arr) = raw_vars.as_array() {
+    match obj.remove("variables") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::Array(arr)) => {
             for item in arr {
-                let mut spec: ExportedVariableSpec = match serde_json::from_value(item.clone()) {
+                let mut spec: ExportedVariableSpec = match serde_json::from_value(item) {
                     Ok(v) => v,
                     Err(e) => {
                         log::warn!(
@@ -433,7 +430,8 @@ fn parse_exports_block(raw: Option<serde_json::Value>, plugin_name: &str) -> Plu
                     exports.variables.push(spec);
                 }
             }
-        } else if !raw_vars.is_null() {
+        }
+        Some(_) => {
             log::warn!(
                 "Invalid 'exports.variables' in plugin.json for plugin '{}' (expected JSON array); ignoring",
                 plugin_name
@@ -441,10 +439,11 @@ fn parse_exports_block(raw: Option<serde_json::Value>, plugin_name: &str) -> Plu
         }
     }
 
-    if let Some(raw_topics) = obj.get("topics") {
-        if let Some(arr) = raw_topics.as_array() {
+    match obj.remove("topics") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::Array(arr)) => {
             for item in arr {
-                let mut spec: ExportedTopicSpec = match serde_json::from_value(item.clone()) {
+                let mut spec: ExportedTopicSpec = match serde_json::from_value(item) {
                     Ok(t) => t,
                     Err(e) => {
                         log::warn!(
@@ -475,7 +474,8 @@ fn parse_exports_block(raw: Option<serde_json::Value>, plugin_name: &str) -> Plu
                     exports.topics.push(spec);
                 }
             }
-        } else if !raw_topics.is_null() {
+        }
+        Some(_) => {
             log::warn!(
                 "Invalid 'exports.topics' in plugin.json for plugin '{}' (expected JSON array); ignoring",
                 plugin_name
@@ -544,22 +544,23 @@ fn parse_plugin_manifest(plugin_dir: &Path, name: &str) -> PluginManifest {
     if !manifest_path.is_file() {
         return PluginManifest::default();
     }
-    match fs::read_to_string(&manifest_path) {
-        Ok(raw) => match serde_json::from_str::<PluginManifest>(&raw) {
-            Ok(m) => m,
-            Err(e) => {
-                log::warn!(
-                    "Invalid plugin.json for plugin '{}' at {:?} ({}); falling back to directory name",
-                    name,
-                    manifest_path,
-                    e
-                );
-                PluginManifest::default()
-            }
-        },
+    let raw = match fs::read_to_string(&manifest_path) {
+        Ok(raw) => raw,
         Err(e) => {
             log::warn!(
                 "Failed to read plugin.json for plugin '{}' at {:?} ({}); falling back to defaults",
+                name,
+                manifest_path,
+                e
+            );
+            return PluginManifest::default();
+        }
+    };
+    match serde_json::from_str::<PluginManifest>(&raw) {
+        Ok(m) => m,
+        Err(e) => {
+            log::warn!(
+                "Invalid plugin.json for plugin '{}' at {:?} ({}); falling back to directory name",
                 name,
                 manifest_path,
                 e
@@ -701,11 +702,31 @@ impl PluginRegistry {
         self.plugins_tx.borrow().clone()
     }
 
+    pub fn len(&self) -> usize {
+        self.plugins_tx.borrow().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.plugins_tx.borrow().is_empty()
+    }
+
     pub fn get(&self, name: &str) -> Option<PluginInfo> {
         self.plugins_tx
             .borrow()
             .iter()
             .find(|p| p.name == name)
+            .cloned()
+    }
+
+    /// Find the best installed plugin matching `namedomain` (highest full `version`, tie-break `name` asc).
+    pub fn find_by_namedomain(&self, namedomain: &str) -> Option<PluginInfo> {
+        self.plugins_tx
+            .borrow()
+            .iter()
+            .filter(|p| p.namedomain == namedomain)
+            .max_by(|a, b| {
+                compare_version_strs(&a.version, &b.version).then_with(|| b.name.cmp(&a.name))
+            })
             .cloned()
     }
 

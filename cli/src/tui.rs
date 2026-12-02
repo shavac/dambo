@@ -405,19 +405,19 @@ impl TuiApp {
     }
 
     fn announce_user_info(&mut self, action_tx: &mpsc::UnboundedSender<ActionResult>, force: bool) {
-        let auth = self.auth_state.clone();
-        if auth.is_login {
-            let key = (auth.mid, auth.uname.clone());
+        if self.auth_state.is_login {
+            let mid = self.auth_state.mid;
+            let key = (mid, self.auth_state.uname.clone());
             if !force && self.last_announced_auth.as_ref() == Some(&key) {
                 return;
             }
             self.last_announced_auth = Some(key);
             if !force {
-                self.push_entries(format_user_info_lines(&auth, None));
+                let lines = format_user_info_lines(&self.auth_state, None);
+                self.push_entries(lines);
             }
             let rt = self.runtime.clone();
             let tx = action_tx.clone();
-            let mid = auth.mid;
             tokio::spawn(async move {
                 let my_room = rt.auth.fetch_my_room().await.ok().flatten();
                 let _ = tx.send(ActionResult::MyRoomLoaded {
@@ -430,7 +430,8 @@ impl TuiApp {
             if self.last_announced_auth.is_none() {
                 self.last_announced_auth = Some((0, String::new()));
             }
-            self.push_entries(format_user_info_lines(&auth, None));
+            let lines = format_user_info_lines(&self.auth_state, None);
+            self.push_entries(lines);
         }
     }
 
@@ -670,7 +671,7 @@ impl TuiApp {
     ) {
         match cmd {
             CliCommand::Help => {
-                for line in help_lines() {
+                for &line in help_lines() {
                     self.push_entry(FeedEntry::always(Line::from(Span::styled(
                         line,
                         Style::default().fg(Color::Gray),
@@ -736,36 +737,7 @@ impl TuiApp {
                 );
                 self.push_entries(lines);
             }
-            CliCommand::Lan { selector } => {
-                let mut err_msg: Option<String> = None;
-                let mut cached_payload: Option<dambo_core::net::LanUrlsPayload> = None;
-                if let Some(raw) = selector {
-                    let trimmed = raw.trim();
-                    if let Ok(num) = trimmed.parse::<usize>() {
-                        let payload = self.runtime.lan_urls(self.lan_path.as_deref());
-                        if !payload.urls.is_empty() && (num == 0 || num > payload.urls.len()) {
-                            err_msg = Some(format!(
-                                "序号 {} 超出范围（可用范围: 1..={}）",
-                                num,
-                                payload.urls.len()
-                            ));
-                        } else if !payload.urls.is_empty() {
-                            self.lan_selected_idx = num - 1;
-                        }
-                        cached_payload = Some(payload);
-                    } else if !trimmed.is_empty() {
-                        self.lan_path = Some(trimmed.to_string());
-                        self.lan_selected_idx = 0;
-                    }
-                }
-                if let Some(msg) = err_msg {
-                    self.push_entry(FeedEntry::error(msg));
-                } else {
-                    let payload = cached_payload
-                        .unwrap_or_else(|| self.runtime.lan_urls(self.lan_path.as_deref()));
-                    self.push_entries(format_lan_info(&payload, self.lan_selected_idx));
-                }
-            }
+            CliCommand::Lan { selector } => self.handle_lan_command(selector),
             CliCommand::RawStatus => {
                 let enabled = self.runtime.is_record_raw_enabled();
                 self.push_entry(FeedEntry::system(format!(
@@ -1052,15 +1024,52 @@ impl TuiApp {
         frame.render_widget(header, area);
     }
 
+    fn handle_lan_command(&mut self, selector: Option<String>) {
+        let mut cached_payload = None;
+        if let Some(raw) = selector {
+            let trimmed = raw.trim();
+            if let Ok(num) = trimmed.parse::<usize>() {
+                let payload = self.runtime.lan_urls(self.lan_path.as_deref());
+                if !payload.urls.is_empty() {
+                    if num == 0 || num > payload.urls.len() {
+                        self.push_entry(FeedEntry::error(format!(
+                            "序号 {} 超出范围（可用范围: 1..={}）",
+                            num,
+                            payload.urls.len()
+                        )));
+                        return;
+                    }
+                    self.lan_selected_idx = num - 1;
+                }
+                cached_payload = Some(payload);
+            } else if !trimmed.is_empty() {
+                self.lan_path = Some(trimmed.to_string());
+                self.lan_selected_idx = 0;
+            }
+        }
+        let payload =
+            cached_payload.unwrap_or_else(|| self.runtime.lan_urls(self.lan_path.as_deref()));
+        self.push_entries(format_lan_info(&payload, self.lan_selected_idx));
+    }
+
     fn draw_feed(&mut self, frame: &mut Frame<'_>, area: Rect) {
-        let visible_lines: Vec<Line<'static>> = self
+        let visible_lines: Vec<Line<'_>> = self
             .entries
             .iter()
             .filter(|entry| match &entry.kind_filter {
                 Some((kind, price)) => self.filter.allows_kind(kind, *price),
                 None => true,
             })
-            .map(|entry| entry.line.clone())
+            .map(|entry| {
+                Line::from_iter(
+                    entry
+                        .line
+                        .spans
+                        .iter()
+                        .map(|s| Span::styled(s.content.as_ref(), s.style)),
+                )
+                .style(entry.line.style)
+            })
             .collect();
 
         let title = if self.scroll_from_bottom > 0 {
@@ -1129,7 +1138,7 @@ impl TuiApp {
         if let Some(eph_area) = ephemeral_area
             && let Some(eph_line) = self.ephemeral.active_line(&self.filter)
         {
-            frame.render_widget(Paragraph::new(eph_line.clone()), eph_area);
+            frame.render_widget(eph_line, eph_area);
         }
     }
 

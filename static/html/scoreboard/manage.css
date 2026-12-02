@@ -8,8 +8,6 @@
   --muted: #94a3b8;
   --accent: #38bdf8;
   --accent-hover: #0ea5e9;
-  --ok: #22c55e;
-  --warn: #f59e0b;
   --danger: #ef4444;
   --radius: 10px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -333,8 +331,7 @@ button.main-tab-btn.active:hover {
 
 .kv-list,
 .acl-list,
-.topic-list,
-.config-list {
+.topic-list {
   display: flex;
   flex-direction: column;
   gap: 10px;

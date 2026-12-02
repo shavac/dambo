@@ -298,7 +298,7 @@ pub(crate) async fn set_panel_mini_mode_impl(
             let mon_bounds = monitor_x_bounds(win);
 
             if enabled {
-                let target_mini_w = {
+                let (target_mini_w, mini_h) = {
                     let mut guard = panel.lock().map_err(|_| "PanelGeometry lock poisoned")?;
                     if !guard.mini_mode {
                         let cur_w = current_logical_width(win);
@@ -309,12 +309,8 @@ pub(crate) async fn set_panel_mini_mode_impl(
                     if let Some(w) = mini_width {
                         guard.mini_width = clamp_mini_width(w);
                     }
-                    guard.mini_width
+                    (guard.mini_width, guard.base_height.max(PANEL_MINI_HEIGHT))
                 };
-
-                let mini_h = panel
-                    .lock()
-                    .map_or(PANEL_MINI_HEIGHT, |g| g.base_height.max(PANEL_MINI_HEIGHT));
 
                 win.set_always_on_top(true).map_err(|e| e.to_string())?;
                 win.set_min_size(Some(Size::Logical(LogicalSize::new(
@@ -346,50 +342,49 @@ pub(crate) async fn set_panel_mini_mode_impl(
                     }
                 }
 
-                Ok(true)
-            } else {
-                let (min_w, max_w, min_h, max_h, target_w, target_h) = {
-                    let mut guard = panel.lock().map_err(|_| "PanelGeometry lock poisoned")?;
-                    guard.mini_mode = false;
-                    let (min_w, max_w) = compute_panel_width_bounds(guard.min_width);
-                    let (min_h, max_h) = compute_panel_height_bounds_for_base(guard.base_height);
-                    let target_w = clamp_panel_width(guard.expanded_width, guard.min_width);
-                    let target_h = clamp_panel_height(guard.base_height, guard.base_height);
-                    guard.target_height = target_h;
-                    (min_w, max_w, min_h, max_h, target_w, target_h)
-                };
-
-                win.set_always_on_top(false).map_err(|e| e.to_string())?;
-                let _ = win.set_resizable(true);
-                win.set_min_size(Some(Size::Logical(LogicalSize::new(min_w, min_h))))
-                    .map_err(|e| e.to_string())?;
-                win.set_max_size(Some(Size::Logical(LogicalSize::new(max_w, max_h))))
-                    .map_err(|e| e.to_string())?;
-                win.set_size(Size::Logical(LogicalSize::new(target_w, target_h)))
-                    .map_err(|e| e.to_string())?;
-
-                if let Some(pos) = top_left {
-                    let target_phys_w = (target_w * scale).round() as i32;
-                    let final_x = match cur_phys_w {
-                        Some(cur_w) => {
-                            compute_right_anchored_x(pos.x, cur_w, target_phys_w, mon_bounds)
-                        }
-                        None => match mon_bounds {
-                            Some((mon_x, mon_w)) => {
-                                clamp_expanded_x_to_monitor(pos.x, target_phys_w, mon_x, mon_w)
-                            }
-                            None => pos.x,
-                        },
-                    };
-                    if final_x != pos.x || cfg!(target_os = "macos") {
-                        let _ = win.set_position(Position::Physical(PhysicalPosition::new(
-                            final_x, pos.y,
-                        )));
-                    }
-                }
-
-                Ok(false)
+                return Ok(true);
             }
+
+            let (min_w, max_w, min_h, max_h, target_w, target_h) = {
+                let mut guard = panel.lock().map_err(|_| "PanelGeometry lock poisoned")?;
+                guard.mini_mode = false;
+                let (min_w, max_w) = compute_panel_width_bounds(guard.min_width);
+                let (min_h, max_h) = compute_panel_height_bounds_for_base(guard.base_height);
+                let target_w = clamp_panel_width(guard.expanded_width, guard.min_width);
+                let target_h = clamp_panel_height(guard.base_height, guard.base_height);
+                guard.target_height = target_h;
+                (min_w, max_w, min_h, max_h, target_w, target_h)
+            };
+
+            win.set_always_on_top(false).map_err(|e| e.to_string())?;
+            let _ = win.set_resizable(true);
+            win.set_min_size(Some(Size::Logical(LogicalSize::new(min_w, min_h))))
+                .map_err(|e| e.to_string())?;
+            win.set_max_size(Some(Size::Logical(LogicalSize::new(max_w, max_h))))
+                .map_err(|e| e.to_string())?;
+            win.set_size(Size::Logical(LogicalSize::new(target_w, target_h)))
+                .map_err(|e| e.to_string())?;
+
+            if let Some(pos) = top_left {
+                let target_phys_w = (target_w * scale).round() as i32;
+                let final_x = match cur_phys_w {
+                    Some(cur_w) => {
+                        compute_right_anchored_x(pos.x, cur_w, target_phys_w, mon_bounds)
+                    }
+                    None => match mon_bounds {
+                        Some((mon_x, mon_w)) => {
+                            clamp_expanded_x_to_monitor(pos.x, target_phys_w, mon_x, mon_w)
+                        }
+                        None => pos.x,
+                    },
+                };
+                if final_x != pos.x || cfg!(target_os = "macos") {
+                    let _ =
+                        win.set_position(Position::Physical(PhysicalPosition::new(final_x, pos.y)));
+                }
+            }
+
+            Ok(false)
         },
     )
     .await
@@ -405,21 +400,14 @@ pub(crate) async fn set_panel_mini_width_impl(
         &window,
         "Panel mini-width task dropped before completing on main thread",
         move |win| {
-            let (is_mini, target_w, mini_h) = {
+            let (target_w, mini_h) = {
                 let mut guard = panel.lock().map_err(|_| "PanelGeometry lock poisoned")?;
                 if !guard.mini_mode {
                     return Ok(());
                 }
                 guard.mini_width = clamp_mini_width(width);
-                (
-                    true,
-                    guard.mini_width,
-                    guard.base_height.max(PANEL_MINI_HEIGHT),
-                )
+                (guard.mini_width, guard.base_height.max(PANEL_MINI_HEIGHT))
             };
-            if !is_mini {
-                return Ok(());
-            }
             let top_left = win.outer_position().ok();
             let cur_phys_w = current_physical_width(win);
             let scale = win.scale_factor().unwrap_or(1.0);
@@ -491,14 +479,12 @@ pub(crate) async fn begin_panel_move_impl(
     run_on_main_result(
         &window,
         "Panel move init dropped before completing on main thread",
-        move |win| match win.outer_position() {
-            Ok(pos) => {
-                if let Ok(mut guard) = panel.lock() {
-                    guard.drag_origin = Some(pos);
-                }
-                Ok(())
+        move |win| {
+            let pos = win.outer_position().map_err(|e| e.to_string())?;
+            if let Ok(mut guard) = panel.lock() {
+                guard.drag_origin = Some(pos);
             }
-            Err(e) => Err(e.to_string()),
+            Ok(())
         },
     )
     .await

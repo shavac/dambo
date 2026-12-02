@@ -2353,7 +2353,7 @@ miniCapsuleEl?.addEventListener('pointerdown', (e) => {
                     console.error('Failed to start mini capsule drag:', err);
                 });
             } else {
-                startPointerPanelMove(e, miniCapsuleEl);
+                startPointerPanelMove(miniCapsuleEl, e);
             }
         }
     };
@@ -2505,7 +2505,7 @@ document.addEventListener('pointerdown', (e) => {
     if (target.closest('#danmaku-bar')) return;
     if (target.closest('#room-switch-btn')) return;
     if (target.closest('#drag-handle, #resize-handle-right')) return;
-    if (target.closest('button, input, textarea, select, a, .room-pill, .menu-item, .scene-chip, .plugin-row')) {
+    if (target.closest('button, input, textarea, select, a, .room-pill, .menu-item, .plugin-row')) {
         setDanmakuBarOpen(false);
     }
 }, true);

@@ -47,29 +47,39 @@ pub fn dambo_web_config(cfg: &ServerConfig) -> WebConfig {
         ])
 }
 
-/// Newtype adapter enabling Axum [`FromRef`] extraction of both [`AppState`] and [`WebRouterState`].
+/// Adapter state enabling Axum [`FromRef`] extraction of both [`AppState`] and cached [`WebRouterState`].
 #[derive(Clone)]
-pub struct DamboRouterState(pub Arc<AppState>);
-
-impl FromRef<DamboRouterState> for Arc<AppState> {
-    fn from_ref(wrapper: &DamboRouterState) -> Self {
-        Arc::clone(&wrapper.0)
-    }
+pub struct DamboRouterState {
+    app: Arc<AppState>,
+    web: Arc<WebRouterState>,
 }
 
-impl FromRef<DamboRouterState> for Arc<WebRouterState> {
-    fn from_ref(wrapper: &DamboRouterState) -> Self {
-        let app = &wrapper.0;
-        Arc::new(WebRouterState::new(
+impl DamboRouterState {
+    #[must_use]
+    pub fn new(app: Arc<AppState>, web_cfg: Arc<WebConfig>) -> Self {
+        let web = Arc::new(WebRouterState::new(
             Arc::clone(&app.plugin_store),
             Arc::clone(&app.plugin_hub),
             Arc::new(crate::plugin_hub::PluginTenantResolver::new(Arc::clone(
                 &app.plugins,
             ))),
             app.admin_sessions.as_ref().clone(),
-            Arc::new(dambo_web_config(&app.config.server)),
+            web_cfg,
             app.cancel.clone(),
-        ))
+        ));
+        Self { app, web }
+    }
+}
+
+impl FromRef<DamboRouterState> for Arc<AppState> {
+    fn from_ref(wrapper: &DamboRouterState) -> Self {
+        Arc::clone(&wrapper.app)
+    }
+}
+
+impl FromRef<DamboRouterState> for Arc<WebRouterState> {
+    fn from_ref(wrapper: &DamboRouterState) -> Self {
+        Arc::clone(&wrapper.web)
     }
 }
 

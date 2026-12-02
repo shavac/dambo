@@ -402,8 +402,7 @@ html, body {
 
 /* SuperChat 2-row inline card (left accent stripe + soft red ambient glow) */
 .item-superchat,
-.item-super_chat,
-.item-sc {
+.item-super_chat {
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -429,8 +428,7 @@ html, body {
     min-width: 0;
 }
 .item-superchat .sender-name,
-.item-super_chat .sender-name,
-.item-sc .sender-name {
+.item-super_chat .sender-name {
     color: #fef08a;
     font-weight: 700;
 }

@@ -52,17 +52,7 @@ pub struct CollectorManager {
     root_cancel: CancellationToken,
 }
 
-impl Default for CollectorManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl CollectorManager {
-    pub fn new() -> Self {
-        Self::with_cancel(CancellationToken::new())
-    }
-
     pub fn with_cancel(root_cancel: CancellationToken) -> Self {
         let (raw_tx, _) = broadcast::channel(1024);
         Self {

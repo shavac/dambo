@@ -538,52 +538,54 @@ impl EventEngine {
         }
 
         if kind == "gift" {
-            if ev.combo_stay_time > 0
-                && let Some(combo_id) = trimmed_combo_id(&ev)
-            {
-                let now = Instant::now();
-                let stay = Duration::from_secs(ev.combo_stay_time);
-                let max_wait = Duration::from_secs(self.max_combo_wait_secs.max(1));
-                let add_num = ev.num.unwrap_or(1).max(1);
-                let medal_level = ev.medal_level.unwrap_or(0);
-
-                if let Some(bucket) = combo_buckets.get_mut(combo_id) {
-                    bucket.total_num = bucket.total_num.saturating_add(add_num);
-                    bucket.total_price = bucket.total_price.saturating_add(ev.price);
-                    if bucket.face.is_none() && ev.face.is_some() {
-                        bucket.face = ev.face;
-                    }
-                    bucket.last_seq = ev.seq;
-                    bucket.timestamp = ev.timestamp;
-                    if medal_level > bucket.medal_level {
-                        bucket.medal_level = medal_level;
-                    }
-                    let max_dl = bucket.first_seen_at + max_wait;
-                    bucket.deadline = (now + stay).min(max_dl);
-                } else {
-                    let key = combo_id.to_string();
-                    let gift_name = extract_gift_base_name(&ev.content);
-                    combo_buckets.insert(
-                        key,
-                        ComboBucket {
-                            room_id: ev.room_id,
-                            room_uname: ev.room_uname,
-                            uid: ev.uid,
-                            uname: ev.uname,
-                            face: ev.face,
-                            medal_level,
-                            gift_name,
-                            total_num: add_num,
-                            total_price: ev.price,
-                            last_seq: ev.seq,
-                            timestamp: ev.timestamp,
-                            first_seen_at: now,
-                            deadline: (now + stay).min(now + max_wait),
-                        },
-                    );
-                }
-            } else {
+            let Some(combo_id) = (ev.combo_stay_time > 0)
+                .then(|| trimmed_combo_id(&ev))
+                .flatten()
+            else {
                 self.emit_single(ev, 1);
+                return;
+            };
+
+            let now = Instant::now();
+            let stay = Duration::from_secs(ev.combo_stay_time);
+            let max_wait = Duration::from_secs(self.max_combo_wait_secs.max(1));
+            let add_num = ev.num.unwrap_or(1).max(1);
+            let medal_level = ev.medal_level.unwrap_or(0);
+
+            if let Some(bucket) = combo_buckets.get_mut(combo_id) {
+                bucket.total_num = bucket.total_num.saturating_add(add_num);
+                bucket.total_price = bucket.total_price.saturating_add(ev.price);
+                if bucket.face.is_none() && ev.face.is_some() {
+                    bucket.face = ev.face;
+                }
+                bucket.last_seq = ev.seq;
+                bucket.timestamp = ev.timestamp;
+                if medal_level > bucket.medal_level {
+                    bucket.medal_level = medal_level;
+                }
+                let max_dl = bucket.first_seen_at + max_wait;
+                bucket.deadline = (now + stay).min(max_dl);
+            } else {
+                let key = combo_id.to_string();
+                let gift_name = extract_gift_base_name(&ev.content);
+                combo_buckets.insert(
+                    key,
+                    ComboBucket {
+                        room_id: ev.room_id,
+                        room_uname: ev.room_uname,
+                        uid: ev.uid,
+                        uname: ev.uname,
+                        face: ev.face,
+                        medal_level,
+                        gift_name,
+                        total_num: add_num,
+                        total_price: ev.price,
+                        last_seq: ev.seq,
+                        timestamp: ev.timestamp,
+                        first_seen_at: now,
+                        deadline: (now + stay).min(now + max_wait),
+                    },
+                );
             }
             return;
         }

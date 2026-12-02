@@ -218,8 +218,8 @@ pub fn complete_command(input: &str) -> Option<String> {
 }
 
 /// Concise Chinese help lines rendered when running `/help`.
-pub fn help_lines() -> Vec<&'static str> {
-    vec![
+pub fn help_lines() -> &'static [&'static str] {
+    &[
         "── 弹幕与交互命令帮助 ────────────────────────────",
         "  直接输入文字回车      发送弹幕（最多 40 字）",
         "  //文本 或 /say 文本   发送以 / 开头的弹幕",

@@ -182,7 +182,7 @@ fn announce_room_if_connected(
 }
 
 async fn run_headless(
-    runtime: Arc<DamboRuntime>,
+    runtime: &DamboRuntime,
     mut room_rx: watch::Receiver<dambo_core::model::RoomStateSnapshot>,
     mut event_rx: broadcast::Receiver<dambo_core::model::ChannelBMessage>,
     shutdown_rx: &mut watch::Receiver<bool>,
@@ -212,8 +212,10 @@ async fn run_headless(
     }
 
     let mut announced_room_id: Option<u64> = None;
-    let initial_state = room_rx.borrow().clone();
-    announce_room_if_connected(&runtime, &initial_state, &mut announced_room_id);
+    {
+        let initial_state = room_rx.borrow();
+        announce_room_if_connected(runtime, &initial_state, &mut announced_room_id);
+    }
 
     loop {
         tokio::select! {
@@ -222,13 +224,13 @@ async fn run_headless(
                 if res.is_err() {
                     break;
                 }
-                let state = room_rx.borrow().clone();
-                announce_room_if_connected(&runtime, &state, &mut announced_room_id);
+                let state = room_rx.borrow();
+                announce_room_if_connected(runtime, &state, &mut announced_room_id);
             }
             res = event_rx.recv() => {
                 if let Ok(dambo_core::model::ChannelBMessage::RoomInfo(_)) = res {
                     let state = runtime.hub.room_state();
-                    announce_room_if_connected(&runtime, &state, &mut announced_room_id);
+                    announce_room_if_connected(runtime, &state, &mut announced_room_id);
                 }
             }
         }
@@ -238,7 +240,10 @@ async fn run_headless(
 async fn async_main(args: Args, mut shutdown_rx: watch::Receiver<bool>) -> Result<()> {
     let runtime = Arc::new(DamboRuntime::from_config_path(&args.config)?);
     let log_level = runtime.config.log.level_filter();
+    #[cfg(feature = "tui")]
     let logger_handle = logger::init_logger(log_level)?;
+    #[cfg(not(feature = "tui"))]
+    let _ = logger::init_logger(log_level)?;
 
     if !args.no_login {
         let should_prompt_qr = if runtime.auth.current_session().is_some() {
@@ -282,15 +287,11 @@ async fn async_main(args: Args, mut shutdown_rx: watch::Receiver<bool>) -> Resul
     #[cfg(feature = "tui")]
     let use_tui =
         !args.headless && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    #[cfg(not(feature = "tui"))]
-    let use_tui = false;
 
     let room_rx = runtime.room_state_rx();
     let event_rx = runtime.subscribe_event();
     #[cfg(feature = "tui")]
     let tui_subs = use_tui.then(|| (runtime.hub.subscribe_ws(), runtime.auth_state_rx()));
-    #[cfg(not(feature = "tui"))]
-    let _ = (&logger_handle, use_tui);
 
     let start_res = tokio::select! {
         _ = wait_for_shutdown(&mut shutdown_rx) => {
@@ -335,11 +336,11 @@ async fn async_main(args: Args, mut shutdown_rx: watch::Receiver<bool>) -> Resul
         )
         .await?;
     } else {
-        run_headless(runtime.clone(), room_rx, event_rx, &mut shutdown_rx).await;
+        run_headless(&runtime, room_rx, event_rx, &mut shutdown_rx).await;
     }
 
     #[cfg(not(feature = "tui"))]
-    run_headless(runtime.clone(), room_rx, event_rx, &mut shutdown_rx).await;
+    run_headless(&runtime, room_rx, event_rx, &mut shutdown_rx).await;
 
     log::info!("🛑 Shutting down dambo-cli...");
     runtime.shutdown();

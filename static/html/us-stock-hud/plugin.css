@@ -1,8 +1,4 @@
 :root {
-  --bg-base: #090D16;
-  --bg-panel: #111827;
-  --bg-card: #161F31;
-  --bg-elevated: #1D283E;
   --bg-opacity: 0.95;
   --border-subtle: rgba(148, 163, 184, 0.16);
   --border-strong: rgba(148, 163, 184, 0.30);
@@ -13,7 +9,6 @@
   --color-down: #FF3B30;
   --color-gold: #F59E0B;
   --color-cyan: #38BDF8;
-  --color-purple: #A855F7;
   --panel-alpha-bg: rgba(17, 24, 39, var(--bg-opacity));
   --card-alpha-bg: rgba(22, 31, 49, var(--bg-opacity));
   --shell-alpha-bg: rgba(9, 13, 22, var(--bg-opacity));

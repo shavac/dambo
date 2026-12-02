@@ -95,12 +95,12 @@ pub(crate) fn open_in_os(target: &str) {
 
 pub(crate) fn open_dir_in_os(dir: &Path) {
     let base = if dir.as_os_str().is_empty() {
-        PathBuf::from(".")
+        Path::new(".")
     } else {
         let _ = std::fs::create_dir_all(dir);
-        dir.to_path_buf()
+        dir
     };
-    let target = normalize_os_path_str(&base, cfg!(target_os = "windows"));
+    let target = normalize_os_path_str(base, cfg!(target_os = "windows"));
 
     #[cfg(target_os = "windows")]
     {

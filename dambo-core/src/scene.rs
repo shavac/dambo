@@ -232,29 +232,16 @@ pub fn merge_config_for_scene(
         } else {
             SceneConfigSource::PluginDefault
         };
-        if scene_id == DEFAULT_SCENE_ID {
-            out.insert(
-                key,
-                SceneConfigEntryView {
-                    data_type: base.data_type,
-                    value: base.value,
-                    meta: base.meta,
-                    is_overridden: base.is_overridden,
-                    source: base_source,
-                },
-            );
-        } else {
-            out.insert(
-                key,
-                SceneConfigEntryView {
-                    data_type: base.data_type,
-                    value: base.value,
-                    meta: base.meta,
-                    is_overridden: false,
-                    source: base_source,
-                },
-            );
-        }
+        out.insert(
+            key,
+            SceneConfigEntryView {
+                data_type: base.data_type,
+                value: base.value,
+                meta: base.meta,
+                is_overridden: scene_id == DEFAULT_SCENE_ID && base.is_overridden,
+                source: base_source,
+            },
+        );
     }
 
     if scene_id > DEFAULT_SCENE_ID {
@@ -369,33 +356,7 @@ impl SceneStore {
     /// Initialize [`SceneStore`] backed by a shared `redb::Database`, seeding the 3 editable
     /// starter scenes (`chat`, `game`, `singing`) once on first initialization.
     pub fn from_db(db: Arc<Database>) -> Self {
-        if let Ok(write_txn) = db.begin_write() {
-            let seeded = write_txn
-                .open_table(APP_META_TABLE)
-                .ok()
-                .is_some_and(|t| t.get(KEY_SCENES_PRESETS_SEEDED).ok().flatten().is_some());
-            {
-                let mut scenes_tbl = write_txn.open_table(SCENES_TABLE).ok();
-                let _ = write_txn.open_table(SCENE_CONFIGS_TABLE);
-                if !seeded {
-                    if let Some(ref mut tbl) = scenes_tbl {
-                        let is_empty = tbl.iter().ok().is_none_or(|mut it| it.next().is_none());
-                        if is_empty {
-                            let now = now_unix_secs();
-                            for preset in SceneRecord::initial_presets(now) {
-                                if let Ok(bytes) = serde_json::to_vec(&preset) {
-                                    let _ = tbl.insert(preset.id, bytes.as_slice());
-                                }
-                            }
-                        }
-                    }
-                    if let Ok(mut meta_tbl) = write_txn.open_table(APP_META_TABLE) {
-                        let _ = meta_tbl.insert(KEY_SCENES_PRESETS_SEEDED, b"1".as_slice());
-                    }
-                }
-            }
-            let _ = write_txn.commit();
-        }
+        Self::seed_initial_presets_if_needed(&db);
         let initial = Self::load_all_scenes(&db);
         let (scenes_tx, _) = watch::channel(initial);
         Self {
@@ -403,6 +364,36 @@ impl SceneStore {
             write_lock: Mutex::new(()),
             scenes_tx,
         }
+    }
+
+    fn seed_initial_presets_if_needed(db: &Database) {
+        let Ok(write_txn) = db.begin_write() else {
+            return;
+        };
+        let seeded = write_txn
+            .open_table(APP_META_TABLE)
+            .ok()
+            .is_some_and(|t| t.get(KEY_SCENES_PRESETS_SEEDED).ok().flatten().is_some());
+        {
+            let mut scenes_tbl = write_txn.open_table(SCENES_TABLE).ok();
+            let _ = write_txn.open_table(SCENE_CONFIGS_TABLE);
+            if !seeded {
+                if let Some(ref mut tbl) = scenes_tbl
+                    && tbl.iter().ok().is_none_or(|mut it| it.next().is_none())
+                {
+                    let now = now_unix_secs();
+                    for preset in SceneRecord::initial_presets(now) {
+                        if let Ok(bytes) = serde_json::to_vec(&preset) {
+                            let _ = tbl.insert(preset.id, bytes.as_slice());
+                        }
+                    }
+                }
+                if let Ok(mut meta_tbl) = write_txn.open_table(APP_META_TABLE) {
+                    let _ = meta_tbl.insert(KEY_SCENES_PRESETS_SEEDED, b"1".as_slice());
+                }
+            }
+        }
+        let _ = write_txn.commit();
     }
 
     fn load_all_scenes(db: &Database) -> Vec<SceneRecord> {
@@ -449,14 +440,6 @@ impl SceneStore {
 
     pub fn subscribe(&self) -> watch::Receiver<Vec<SceneRecord>> {
         self.scenes_tx.subscribe()
-    }
-
-    pub fn get(&self, scene_id: u32) -> Option<SceneRecord> {
-        self.scenes_tx
-            .borrow()
-            .iter()
-            .find(|s| s.id == scene_id)
-            .cloned()
     }
 
     pub fn contains(&self, scene_id: u32) -> bool {
@@ -958,7 +941,7 @@ impl SceneStore {
         let mut out = Vec::with_capacity(scenes.len());
         for s in scenes {
             let plugin_usages = if s.id == DEFAULT_SCENE_ID {
-                default_plugins.clone()
+                std::mem::take(&mut default_plugins)
             } else {
                 let mut usages = Vec::new();
                 if let Some(by_domain) = custom_grouped.remove(&s.id) {
@@ -967,7 +950,6 @@ impl SceneStore {
                         let display = resolve_requester_display(plugins, &namedomain);
                         let label = display
                             .name
-                            .clone()
                             .or_else(|| display.plugin_name.clone())
                             .unwrap_or_else(|| namedomain.clone());
                         usages.push(ScenePluginUsage {
@@ -1019,7 +1001,7 @@ impl SceneStore {
         plugin_store: &WebStateStore,
     ) -> Vec<SceneSummaryDto> {
         let scenes = self.list();
-        let installed_plugin_count = plugins.list().len();
+        let installed_plugin_count = plugins.len();
         let mut custom_grouped = self.grouped_custom_scene_keys().unwrap_or_default();
 
         // Inspect persist/config scopes synchronously via PekvEngine key scan
@@ -1035,16 +1017,21 @@ impl SceneStore {
         {
             for scope in scopes {
                 // Format: plugin:<namedomain>:db:config:<key>
-                let parts: Vec<&str> = scope.as_str().splitn(5, ':').collect();
-                if parts.len() == 5
-                    && parts[2] == "db"
-                    && parts[3] == PLUGIN_CONFIG_NAMESPACE
-                    && !parts[4].is_empty()
-                {
+                let mut parts = scope.as_str().splitn(5, ':');
+                let (Some(_prefix), Some(domain), Some(store_part), Some(ns), Some(key)) = (
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                ) else {
+                    continue;
+                };
+                if store_part == "db" && ns == PLUGIN_CONFIG_NAMESPACE && !key.is_empty() {
                     default_domains
-                        .entry(parts[1].to_string())
+                        .entry(domain.to_string())
                         .or_default()
-                        .push(parts[4].to_string());
+                        .push(key.to_string());
                 }
             }
         }
@@ -1062,7 +1049,6 @@ impl SceneStore {
                 let display = resolve_requester_display(plugins, &namedomain);
                 let label = display
                     .name
-                    .clone()
                     .or_else(|| display.plugin_name.clone())
                     .unwrap_or_else(|| namedomain.clone());
                 usages.push(ScenePluginUsage {

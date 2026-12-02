@@ -79,7 +79,6 @@ pub struct DamboRuntime {
     pub html_dir: PathBuf,
     pub rec_dir: PathBuf,
     pub log_dir: PathBuf,
-    pub db_path: PathBuf,
     pub config: Arc<Config>,
     pub state_store: Arc<StateStore>,
     pub scene_store: Arc<SceneStore>,
@@ -174,7 +173,6 @@ impl DamboRuntime {
             html_dir,
             rec_dir,
             log_dir,
-            db_path,
             config: Arc::new(cfg),
             state_store,
             scene_store,
@@ -193,11 +191,6 @@ impl DamboRuntime {
             service_tasks: Mutex::new(Vec::new()),
             cancel,
         })
-    }
-
-    /// Expose the underlying [`pekv::PekvEngine`] state, ACL, lease, and watch kernel.
-    pub fn pekv(&self) -> &Arc<pekv::PekvEngine> {
-        self.plugin_store.engine()
     }
 
     /// Returns whether local loopback access (`localhost` / `127.0.0.1` / `[::1]`) is bound for HTTP/WS services.

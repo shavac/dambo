@@ -1,11 +1,15 @@
 use anyhow::{Result, anyhow};
 use env_logger::{Builder, Env, Logger};
-use log::{Level, LevelFilter, Log, Metadata, Record};
+#[cfg(feature = "tui")]
+use log::Level;
+use log::{LevelFilter, Log, Metadata, Record};
+#[cfg(feature = "tui")]
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "tui")]
 use tokio::sync::mpsc;
 
 /// Structured log entry forwarded to the TUI message stream when interactive mode is active.
-#[cfg_attr(not(feature = "tui"), allow(dead_code))]
+#[cfg(feature = "tui")]
 #[derive(Clone, Debug)]
 pub struct CliLogEntry {
     pub level: Level,
@@ -16,12 +20,13 @@ pub struct CliLogEntry {
 /// Handle allowing the TUI to attach/detach its log receiver around terminal mode transitions.
 #[derive(Clone, Default)]
 pub struct CliLoggerHandle {
+    #[cfg(feature = "tui")]
     tui_tx: Arc<Mutex<Option<mpsc::UnboundedSender<CliLogEntry>>>>,
 }
 
+#[cfg(feature = "tui")]
 impl CliLoggerHandle {
     /// Route subsequent log records to the TUI channel instead of writing to `stderr`.
-    #[cfg_attr(not(feature = "tui"), allow(dead_code))]
     pub fn attach_tui(&self, tx: mpsc::UnboundedSender<CliLogEntry>) {
         if let Ok(mut guard) = self.tui_tx.lock() {
             *guard = Some(tx);
@@ -29,7 +34,6 @@ impl CliLoggerHandle {
     }
 
     /// Detach the TUI channel so logs resume writing cleanly via `env_logger` to `stderr`.
-    #[cfg_attr(not(feature = "tui"), allow(dead_code))]
     pub fn detach_tui(&self) {
         if let Ok(mut guard) = self.tui_tx.lock() {
             *guard = None;
@@ -39,6 +43,7 @@ impl CliLoggerHandle {
 
 struct CliLogger {
     inner: Logger,
+    #[cfg(feature = "tui")]
     tui_tx: Arc<Mutex<Option<mpsc::UnboundedSender<CliLogEntry>>>>,
 }
 
@@ -52,20 +57,23 @@ impl Log for CliLogger {
             return;
         }
 
-        let tx_opt = self.tui_tx.lock().ok().and_then(|guard| guard.clone());
-        if let Some(tx) = tx_opt {
-            let entry = CliLogEntry {
-                level: record.level(),
-                target: record.target().to_string(),
-                message: format!("{}", record.args()),
-            };
-            if tx.send(entry).is_ok() {
-                return;
-            }
-            if let Ok(mut guard) = self.tui_tx.lock()
-                && guard.as_ref().is_some_and(|cur| cur.same_channel(&tx))
-            {
-                *guard = None;
+        #[cfg(feature = "tui")]
+        {
+            let tx_opt = self.tui_tx.lock().ok().and_then(|guard| guard.clone());
+            if let Some(tx) = tx_opt {
+                let entry = CliLogEntry {
+                    level: record.level(),
+                    target: record.target().to_string(),
+                    message: format!("{}", record.args()),
+                };
+                if tx.send(entry).is_ok() {
+                    return;
+                }
+                if let Ok(mut guard) = self.tui_tx.lock()
+                    && guard.as_ref().is_some_and(|cur| cur.same_channel(&tx))
+                {
+                    *guard = None;
+                }
             }
         }
 
@@ -94,9 +102,11 @@ pub fn init_logger(log_level: LevelFilter) -> Result<CliLoggerHandle> {
     let inner = Builder::from_env(Env::default().default_filter_or(&default_filter)).build();
     let max_level = inner.filter();
 
+    #[cfg(feature = "tui")]
     let tui_tx = Arc::new(Mutex::new(None));
     let logger = CliLogger {
         inner,
+        #[cfg(feature = "tui")]
         tui_tx: tui_tx.clone(),
     };
 
@@ -104,7 +114,10 @@ pub fn init_logger(log_level: LevelFilter) -> Result<CliLoggerHandle> {
         .map_err(|e| anyhow!("Failed to install CLI logger: {}", e))?;
     log::set_max_level(max_level);
 
-    Ok(CliLoggerHandle { tui_tx })
+    Ok(CliLoggerHandle {
+        #[cfg(feature = "tui")]
+        tui_tx,
+    })
 }
 
 #[cfg(test)]
@@ -123,6 +136,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "tui")]
     #[test]
     fn test_logger_handle_attach_detach_routes_and_recovers() {
         let tui_tx = Arc::new(Mutex::new(None));

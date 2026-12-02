@@ -641,13 +641,13 @@ pub fn format_snapshot_item(item: &SnapshotItem) -> FeedEntry {
                     .fg(Color::Magenta)
                     .add_modifier(Modifier::BOLD),
             ));
-            let detail = if item.content.trim().is_empty() {
-                format!("开通了{}", gname)
+            let detail_span = if item.content.trim().is_empty() {
+                format!(" 开通了{}", gname)
             } else {
-                item.content.clone()
+                format!(" {}", item.content)
             };
             spans.push(Span::styled(
-                format!(" {}", detail),
+                detail_span,
                 Style::default().fg(Color::LightMagenta),
             ));
             if !price_str.is_empty() {
@@ -700,9 +700,9 @@ pub fn format_snapshot_item(item: &SnapshotItem) -> FeedEntry {
         }
         "live" | "reconnected" => {
             let msg = if item.content.trim().is_empty() {
-                kind.to_string()
+                kind
             } else {
-                item.content.clone()
+                item.content.as_str()
             };
             spans.push(Span::styled(
                 format!("● {}", msg),
@@ -713,9 +713,9 @@ pub fn format_snapshot_item(item: &SnapshotItem) -> FeedEntry {
         }
         "preparing" | "room_silent" | "room_block" | "warning" | "cut_off" => {
             let msg = if item.content.trim().is_empty() {
-                kind.to_string()
+                kind
             } else {
-                item.content.clone()
+                item.content.as_str()
             };
             spans.push(Span::styled(
                 format!("▲ {}", msg),
@@ -741,15 +741,12 @@ pub fn format_snapshot_item(item: &SnapshotItem) -> FeedEntry {
             ));
         }
         _ => {
-            let label = if item.uname.is_empty() {
-                item.content.clone()
+            let text = if item.uname.is_empty() {
+                format!("[{}] {}", kind, item.content)
             } else {
-                format!("{}: {}", item.uname, item.content)
+                format!("[{}] {}: {}", kind, item.uname, item.content)
             };
-            spans.push(Span::styled(
-                format!("[{}] {}", kind, label),
-                Style::default().fg(Color::Gray),
-            ));
+            spans.push(Span::styled(text, Style::default().fg(Color::Gray)));
         }
     }
 
@@ -827,18 +824,13 @@ pub fn format_room_options(opts: &RoomOptionsPayload) -> Vec<FeedEntry> {
             } else {
                 h.uname.as_str()
             };
-            let title = if h.title.is_empty() {
-                ""
-            } else {
-                h.title.as_str()
-            };
             out.push(FeedEntry::always(Line::from(vec![
                 Span::styled(
                     format!("    {} ", h.room_id),
                     Style::default().fg(Color::White),
                 ),
                 Span::styled(format!("{} ", uname), Style::default().fg(Color::Yellow)),
-                Span::styled(title.to_string(), Style::default().fg(Color::Gray)),
+                Span::styled(h.title.clone(), Style::default().fg(Color::Gray)),
             ])));
         }
     }
@@ -1031,14 +1023,9 @@ pub fn format_lan_info(payload: &LanUrlsPayload, selected_idx: usize) -> Vec<Fee
                     .fg(Color::Green)
                     .add_modifier(Modifier::BOLD),
             ))),
-            LanDisplayLine::AltUrl(s) => FeedEntry::always(Line::from(Span::styled(
-                s,
-                Style::default().fg(Color::White),
-            ))),
-            LanDisplayLine::Qr(s) => FeedEntry::always(Line::from(Span::styled(
-                s,
-                Style::default().fg(Color::White),
-            ))),
+            LanDisplayLine::AltUrl(s) | LanDisplayLine::Qr(s) => FeedEntry::always(Line::from(
+                Span::styled(s, Style::default().fg(Color::White)),
+            )),
         })
         .collect()
 }

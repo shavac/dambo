@@ -74,7 +74,7 @@ pub(crate) async fn start_qr_poll_flow(
     };
 
     let locale = active_locale(&runtime);
-    let mut qr = match runtime.auth.generate_qr().await {
+    let qr = match runtime.auth.generate_qr().await {
         Ok(q) => q,
         Err(e) => {
             let err_str = e.to_string();
@@ -87,13 +87,9 @@ pub(crate) async fn start_qr_poll_flow(
             return Err(err_str);
         }
     };
+    let mut qrcode_key = qr.qrcode_key;
 
-    emit_qr_update(
-        &app,
-        qr.svg.clone(),
-        i18n::t(locale, "qr.scan_prompt"),
-        false,
-    );
+    emit_qr_update(&app, qr.svg, i18n::t(locale, "qr.scan_prompt"), false);
 
     tauri::async_runtime::spawn(async move {
         loop {
@@ -107,7 +103,7 @@ pub(crate) async fn start_qr_poll_flow(
             }
 
             let cur_locale = active_locale(&runtime);
-            match runtime.auth.poll_qr(&qr.qrcode_key).await {
+            match runtime.auth.poll_qr(&qrcode_key).await {
                 Ok(QrPollStatus::Waiting) => {}
                 Ok(QrPollStatus::Scanned) => {
                     emit_qr_update(
@@ -119,10 +115,10 @@ pub(crate) async fn start_qr_poll_flow(
                 }
                 Ok(QrPollStatus::Expired) => match runtime.auth.generate_qr().await {
                     Ok(fresh) => {
-                        qr = fresh;
+                        qrcode_key = fresh.qrcode_key;
                         emit_qr_update(
                             &app,
-                            qr.svg.clone(),
+                            fresh.svg,
                             i18n::t(cur_locale, "qr.expired_refreshed"),
                             false,
                         );
