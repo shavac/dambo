@@ -83,6 +83,8 @@ pub struct ExportedVariableSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub example: Option<serde_json::Value>,
 }
 
@@ -102,6 +104,8 @@ pub struct ExportedTopicSpec {
     pub public: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_schema: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload_example: Option<serde_json::Value>,
 }
@@ -381,6 +385,9 @@ fn parse_exports_block(raw: Option<serde_json::Value>, plugin_name: &str) -> Plu
                 spec.namespace = spec.namespace.trim().to_string();
                 spec.key = spec.key.trim().to_string();
                 spec.description = non_empty_trimmed(spec.description);
+                if spec.schema.as_ref().is_some_and(|v| !v.is_object()) {
+                    spec.schema = None;
+                }
 
                 if !is_valid_export_ident(&spec.namespace) {
                     log::warn!(
@@ -450,6 +457,9 @@ fn parse_exports_block(raw: Option<serde_json::Value>, plugin_name: &str) -> Plu
                 };
                 spec.name = spec.name.trim().to_string();
                 spec.description = non_empty_trimmed(spec.description);
+                if spec.payload_schema.as_ref().is_some_and(|v| !v.is_object()) {
+                    spec.payload_schema = None;
+                }
 
                 if !is_valid_export_ident(&spec.name)
                     || spec.name == crate::scene::SCENE_CONFIG_WATCH_TOPIC

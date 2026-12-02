@@ -8,7 +8,7 @@
 
 ### Documentation & Quick Links
 
-- **AI Custom Plugin Docs**: [`docs/PLUGIN_GUIDE.en.md`](docs/PLUGIN_GUIDE.en.md) (Requirements Interview, [中文](docs/PLUGIN_GUIDE.md)) · [`docs/PLUGIN_SPEC.en.md`](docs/PLUGIN_SPEC.en.md) (Technical Spec & SDK Contract, [中文](docs/PLUGIN_SPEC.md))
+- **AI Plugin Skills & Spec**: [`skills/DAMBO_NEW_PLUGIN/`](skills/DAMBO_NEW_PLUGIN/SKILL.md) (Create Wizard, [中文](skills/DAMBO_NEW_PLUGIN/SKILL.zh-CN.md) / [日本語](skills/DAMBO_NEW_PLUGIN/SKILL.ja.md)) · [`skills/DAMBO_EDIT_PLUGIN/`](skills/DAMBO_EDIT_PLUGIN/SKILL.md) (Edit Wizard, [中文](skills/DAMBO_EDIT_PLUGIN/SKILL.zh-CN.md) / [日本語](skills/DAMBO_EDIT_PLUGIN/SKILL.ja.md)) · [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) (Authoritative Spec)
 - **Architecture, Config & Contributing**: [`docs/PLUGIN_API_DESIGN.md`](docs/PLUGIN_API_DESIGN.md) (Platform Design) · [`etc/config.sample.toml`](etc/config.sample.toml) (Sample Config) · [`CONTRIBUTING.md`](CONTRIBUTING.md) (Dev & Testing Conventions)
 
 ---
@@ -114,12 +114,11 @@ Dambo includes four ready-to-use web plugins out of the box:
 
 No coding required—turn an idea into a working plugin in two simple steps with any AI assistant (ChatGPT / Claude / Gemini / DeepSeek, etc.), from a simple gift goal bar to interactive mini-games with live controller-to-OBS sync and cross-plugin state sharing (no custom backend server needed):
 
-1. **Refine Your Idea**: Download [`docs/PLUGIN_GUIDE.en.md`](docs/PLUGIN_GUIDE.en.md) ([中文](docs/PLUGIN_GUIDE.md)) from this repo, upload it to your AI, and describe your idea in one sentence (e.g., *"I want a gift battery goal progress bar"*).
-2. **Generate the Plugin**: Answer the AI's 2 rounds of multiple-choice questions to lock down the details, then upload [`docs/PLUGIN_SPEC.en.md`](docs/PLUGIN_SPEC.en.md) ([中文](docs/PLUGIN_SPEC.md)) when prompted and reply **`Start generating`**. Drop the generated folder into `static/html/` and it is ready to use.
+1. **Create a New Plugin**: Click **Copy Create Plugin Wizard** at the top of `/admin/plugins` (or activate [`skills/DAMBO_NEW_PLUGIN/`](skills/DAMBO_NEW_PLUGIN/SKILL.md) directly in a local AI IDE, which silently loads the bundled `references/PLUGIN_SPEC.md`) and follow the 5-stage guided workflow.
+2. **Upgrade / Edit an Existing Plugin**: Click **Copy Edit Plugin Wizard** (or activate [`skills/DAMBO_EDIT_PLUGIN/`](skills/DAMBO_EDIT_PLUGIN/SKILL.md)) and provide your plugin folder or `.zip` for an automated spec audit, multi-Scene upgrade, and minimal-invasive refactor.
+3. **Cross-Plugin Integration**: Click **Copy AI Contract** on any installed plugin in `/admin/plugins` (exports brief Markdown + JSON Schema + SDK examples) and paste it directly into your AI conversation.
 
-**Direct Fast-Track (For Clear Specifications)**: If you are confident in your ability to articulate your requirements clearly in one go, you can skip Step 1 altogether—upload [`docs/PLUGIN_SPEC.en.md`](docs/PLUGIN_SPEC.en.md) ([中文](docs/PLUGIN_SPEC.md)) directly to your AI along with your requirements, and instruct it: **"Build this strictly following the uploaded `PLUGIN_SPEC`."**
-
-> Click **Plugins -> Open Plugins Folder** in Dambo (`static/html/`) and drop in the generated folder (`plugin.html`, `plugin.json`, `plugin.css`, `plugin.js`, plus optional `manage.html` / `manage.css` / `manage.js` and static assets). Dambo hot-reloads it in ~200ms with no restart required. For manual plugin development, refer to [`docs/PLUGIN_SPEC.en.md`](docs/PLUGIN_SPEC.en.md) above.
+> Click **Plugins Dir** in Dambo (`static/html/`) and drop in the generated folder (`plugin.html`, `plugin.json`, `plugin.css`, `plugin.js`, plus optional `manage.html` / `manage.css` / `manage.js` and `assets/`). Dambo hot-reloads it in ~200ms with no restart required. For manual development, refer to [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md).
 
 ---
 

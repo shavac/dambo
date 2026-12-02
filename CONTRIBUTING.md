@@ -38,7 +38,7 @@ All built-in and community plugins under `static/html/<plugin-id>/` must remain 
   └── assets/         # [OPTIONAL] Static images, fonts, or audio (referenced as ./assets/<file>)
   ```
 - **Strict Pure-Web Isolation**: Never use `window.__TAURI__`, Node.js APIs, `require()`, bare `npm` imports, or `.innerHTML` with user-supplied text.
-- See [docs/PLUGIN_SPEC.en.md](docs/PLUGIN_SPEC.en.md) / [docs/PLUGIN_SPEC.md](docs/PLUGIN_SPEC.md) for full SDK contracts and self-verification steps.
+- See [docs/PLUGIN_SPEC.md](docs/PLUGIN_SPEC.md) for the authoritative SDK contracts, JSON Schemas, multi-Scene rules, and self-verification steps.
 
 ## Pull Request Guidelines
 

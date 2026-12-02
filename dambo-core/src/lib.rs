@@ -265,21 +265,31 @@ impl DamboRuntime {
         self.plugin_manage_url_for_scene(name, scene::DEFAULT_SCENE_ID)
     }
 
-    /// Build the direct URL to the Scene Management sub-module (`http://{host}:{port}/admin/scenes`).
+    /// Build the direct URL to the Scene Management overview (`http://{host}:{port}/admin/scene/`).
     pub fn scenes_url(&self) -> String {
-        format!("{}/admin/scenes", self.local_http_origin())
+        format!("{}/admin/scene/", self.local_http_origin())
     }
 
-    /// Build the unified control-panel URL (`http://{host}:{port}/[#view=...]`),
+    /// Build the direct URL to an individual Scene detail page (`http://{host}:{port}/admin/scene/{id}`).
+    pub fn scene_detail_url(&self, scene_id: u32) -> String {
+        format!("{}/admin/scene/{}", self.local_http_origin(), scene_id)
+    }
+
+    /// Build the direct URL to create a new Scene (`http://{host}:{port}/admin/scene/new`).
+    pub fn scene_new_url(&self) -> String {
+        format!("{}/admin/scene/new", self.local_http_origin())
+    }
+
+    /// Build the unified control-panel URL (`http://{host}:{port}/` or `/admin/<module>`),
     /// preferring a local loopback host when accessible so local admin cookies auto-mint.
     pub fn admin_url(&self, view: Option<&str>) -> String {
-        if view.map(str::trim) == Some("scenes") {
-            return self.scenes_url();
-        }
-        let base = format!("{}/", self.local_http_origin());
+        let origin = self.local_http_origin();
         match view.map(str::trim) {
-            Some(v @ ("overview" | "plugins" | "acl" | "data")) => format!("{}#view={}", base, v),
-            _ => base,
+            Some("plugins") => format!("{}/admin/plugins", origin),
+            Some("scene" | "scenes") => format!("{}/admin/scene/", origin),
+            Some("acl") => format!("{}/admin/acl", origin),
+            Some("data") => format!("{}/admin/data", origin),
+            _ => format!("{}/", origin),
         }
     }
 
@@ -1287,7 +1297,19 @@ mod tests {
             "http://localhost:3948/default/m"
         );
         assert_eq!(rt.admin_url(None), "http://localhost:3948/");
-        assert_eq!(rt.admin_url(Some("acl")), "http://localhost:3948/#view=acl");
+        assert_eq!(
+            rt.admin_url(Some("plugins")),
+            "http://localhost:3948/admin/plugins"
+        );
+        assert_eq!(rt.admin_url(Some("acl")), "http://localhost:3948/admin/acl");
+        assert_eq!(
+            rt.admin_url(Some("data")),
+            "http://localhost:3948/admin/data"
+        );
+        assert_eq!(rt.scenes_url(), "http://localhost:3948/admin/scene/");
+        assert_eq!(rt.scene_detail_url(0), "http://localhost:3948/admin/scene/0");
+        assert_eq!(rt.scene_detail_url(3), "http://localhost:3948/admin/scene/3");
+        assert_eq!(rt.scene_new_url(), "http://localhost:3948/admin/scene/new");
         assert_eq!(rt.admin_url(Some("invalid")), "http://localhost:3948/");
 
         rt.shutdown_and_wait().await;

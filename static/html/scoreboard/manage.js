@@ -28,6 +28,9 @@
     const copyContractBtnEl = document.getElementById('copy-contract-btn');
     const copyObsNoSafeBtnEl = document.getElementById('copy-obs-nosafe-btn');
     const reloadAllBtnEl = document.getElementById('reload-all-btn');
+    const sceneSelectEl = document.getElementById('scene-select');
+    const sceneContextBadgeEl = document.getElementById('scene-context-badge');
+    const openScenesBtnEl = document.getElementById('open-scenes-btn');
 
     const mainTabBtns = Array.from(document.querySelectorAll('[data-main-tab]'));
     const tabCountScoresEl = document.getElementById('tab-count-scores');
@@ -291,8 +294,46 @@
     }
 
     function resolveCanonicalObsUrl(meta) {
-        const rel = meta && meta.route ? meta.route : ('/' + Dambo.plugin.name + '/');
+        const rel = meta && meta.route
+            ? meta.route
+            : (Dambo.scene && typeof Dambo.scene.appendToUrl === 'function'
+                ? Dambo.scene.appendToUrl('/' + Dambo.plugin.name + '/')
+                : ('/' + Dambo.plugin.name + '/'));
         return new URL(rel, window.location.origin).toString();
+    }
+
+    async function loadSceneSelector() {
+        if (!sceneSelectEl || !Dambo.scene || typeof Dambo.scene.list !== 'function') return;
+        const curId = Number(Dambo.scene.id || 0);
+        try {
+            const payload = await Dambo.scene.list();
+            const list = (payload && Array.isArray(payload.scenes))
+                ? payload.scenes
+                : [{ id: 0, name: 'general' }];
+            sceneSelectEl.replaceChildren();
+            let matched = null;
+            list.forEach(function (s) {
+                const sid = Number(s.id || 0);
+                if (sid === curId) matched = s;
+                const opt = document.createElement('option');
+                opt.value = String(sid);
+                opt.textContent = sid === 0 ? '通用 (#0)' : (s.name + ' (#' + sid + ')');
+                if (sid === curId) opt.selected = true;
+                sceneSelectEl.appendChild(opt);
+            });
+            if (!matched) {
+                sceneSelectEl.value = '0';
+            }
+            if (sceneContextBadgeEl) {
+                sceneContextBadgeEl.textContent = matched
+                    ? (Number(matched.id) === 0 ? '通用 (#0)' : (matched.name + ' (#' + matched.id + ')'))
+                    : (curId === 0 ? '通用 (#0)' : ('Scene #' + curId));
+            }
+        } catch (_) {
+            if (sceneContextBadgeEl) {
+                sceneContextBadgeEl.textContent = curId === 0 ? '通用 (#0)' : ('Scene #' + curId);
+            }
+        }
     }
 
     function switchMainTab(tabName) {
@@ -2214,7 +2255,9 @@
     });
 
     copyObsNoSafeBtnEl.addEventListener('click', async function () {
-        const fullUrl = resolveCanonicalObsUrl(currentMeta) + '?safe_top=0';
+        const parsed = new URL(resolveCanonicalObsUrl(currentMeta));
+        parsed.searchParams.set('safe_top', '0');
+        const fullUrl = parsed.toString();
         try {
             await navigator.clipboard.writeText(fullUrl);
             showToast('已复制纯净挂件链接 (?safe_top=0)');
@@ -2222,6 +2265,25 @@
             showToast('挂件链接: ' + fullUrl);
         }
     });
+
+    if (sceneSelectEl) {
+        sceneSelectEl.addEventListener('change', function () {
+            const nextId = Number(sceneSelectEl.value || 0);
+            const target = new URL(window.location.href);
+            if (nextId > 0) {
+                target.searchParams.set('scene', String(nextId));
+            } else {
+                target.searchParams.delete('scene');
+            }
+            window.location.assign(target.toString());
+        });
+    }
+
+    if (openScenesBtnEl) {
+        openScenesBtnEl.addEventListener('click', function () {
+            window.open('/admin/scene/', '_blank', 'noopener');
+        });
+    }
 
     if (copyContractBtnEl) {
         copyContractBtnEl.addEventListener('click', async function () {
@@ -2720,6 +2782,7 @@
             });
         }
         renderProtocolExamples();
+        await loadSceneSelector();
         await refreshConfigAndData();
         await Promise.all([
             loadAclPanel(),

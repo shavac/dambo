@@ -257,16 +257,34 @@ impl TenantResolver for PluginTenantResolver {
     }
 
     fn allow_manage_referer(&self, caller_key: &str, referer_path: &str) -> bool {
-        referer_path == format!("/{}/m", caller_key)
-            || referer_path == "/"
-            || referer_path == "/admin"
-            || referer_path == "/admin/scenes"
+        referer_path == format!("/{}/m", caller_key) || is_admin_console_referer_path(referer_path)
     }
 
     fn allow_admin_referer(&self, referer_path: &str) -> bool {
-        referer_path == "/"
-            || referer_path == "/admin"
-            || referer_path == "/admin/scenes"
+        is_admin_console_referer_path(referer_path)
             || (referer_path.starts_with('/') && referer_path.ends_with("/m"))
     }
+}
+
+fn is_admin_console_referer_path(referer_path: &str) -> bool {
+    let trimmed = referer_path.trim_end_matches('/');
+    if trimmed.is_empty()
+        || matches!(
+            trimmed,
+            "/admin"
+                | "/admin/plugins"
+                | "/admin/acl"
+                | "/admin/data"
+                | "/admin/scene"
+                | "/admin/scene/new"
+        )
+    {
+        return true;
+    }
+    if let Some(scene_seg) = trimmed.strip_prefix("/admin/scene/") {
+        return !scene_seg.is_empty()
+            && !scene_seg.contains('/')
+            && (scene_seg.eq_ignore_ascii_case("general") || scene_seg.parse::<u32>().is_ok());
+    }
+    false
 }

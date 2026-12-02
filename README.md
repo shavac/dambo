@@ -8,7 +8,7 @@
 
 ### 文档与资源索引
 
-- **AI 定制插件文档**：[`docs/PLUGIN_GUIDE.md`](docs/PLUGIN_GUIDE.md)（需求访谈，[English](docs/PLUGIN_GUIDE.en.md)） · [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)（技术契约与 SDK 规范，[English](docs/PLUGIN_SPEC.en.md)）
+- **AI 插件 Skill 与权威规范**：[`skills/DAMBO_NEW_PLUGIN/`](skills/DAMBO_NEW_PLUGIN/SKILL.zh-CN.md)（创建插件向导，[EN](skills/DAMBO_NEW_PLUGIN/SKILL.md) / [日本語](skills/DAMBO_NEW_PLUGIN/SKILL.ja.md)） · [`skills/DAMBO_EDIT_PLUGIN/`](skills/DAMBO_EDIT_PLUGIN/SKILL.zh-CN.md)（存量改造向导，[EN](skills/DAMBO_EDIT_PLUGIN/SKILL.md) / [日本語](skills/DAMBO_EDIT_PLUGIN/SKILL.ja.md)） · [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)（权威技术规范）
 - **架构与配置参考**：[`docs/PLUGIN_API_DESIGN.md`](docs/PLUGIN_API_DESIGN.md)（插件平台架构设计） · [`etc/config.sample.toml`](etc/config.sample.toml)（示例配置） · [`CONTRIBUTING.md`](CONTRIBUTING.md)（测试与开发约定）
 
 ---
@@ -114,12 +114,11 @@ Dambo 默认自带 4 款即开即用的网页插件：
 
 无需编写代码，只需两步即可让任意 AI（ChatGPT / Claude / Gemini / DeepSeek 等）为你生成可用插件——从简单的礼物进度条，到“管理页遥控、OBS 与桌面端实时联动”甚至跨插件共享数据的互动小游戏都能直接搞定（无需自写后端服务）：
 
-1. **梳理想法**：下载本仓库的 [`docs/PLUGIN_GUIDE.md`](docs/PLUGIN_GUIDE.md)（[English](docs/PLUGIN_GUIDE.en.md)）上传给 AI，并用一句话描述你的初步想法（例如：*“我想做一个礼物电池目标进度条”*）。
-2. **生成代码**：回答 AI 的 2 轮选择题确认细节后，按 AI 提示上传 [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)（[English](docs/PLUGIN_SPEC.en.md)）并回复 **`开始生成`**，将生成的文件夹放入 `static/html/` 即可使用。
+1. **创建新插件**：在 `/admin/plugins` 顶部一键点击 **「复制创建插件向导」**（或在本地 AI IDE 中直接启用 [`skills/DAMBO_NEW_PLUGIN/`](skills/DAMBO_NEW_PLUGIN/SKILL.zh-CN.md)，自动静默加载固化的 `references/PLUGIN_SPEC.md`），按 5 阶段导引描述需求即可生成完整插件。
+2. **升级/改造存量插件**：点击 **「复制编辑插件向导」**（或启用 [`skills/DAMBO_EDIT_PLUGIN/`](skills/DAMBO_EDIT_PLUGIN/SKILL.zh-CN.md)）上传存量插件，自动完成契约体检、多 Scene 适配与最小侵入式重构。
+3. **跨插件联动**：在 `/admin/plugins` 点击任意已有插件的 **「复制 AI 契约」**（自动导出 Markdown 说明 + JSON Schema + 调用示例），直接粘贴给 AI 即可精准联动。
 
-**一步直达（适合表达清晰的进阶用法）**：如果你对自己的表达能力有信心，能够一次性把功能、样式和交互要求说清楚，也可以跳过第 1 步访谈，直接把 [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md)（[English](docs/PLUGIN_SPEC.en.md)）上传给 AI，附上你的完整需求并明确要求：**“请严格依照上传的 `PLUGIN_SPEC` 规范实现我的需求”**。
-
-> 在控制舱点击 **插件 -> 打开插件目录**（即 `static/html/`）放入插件文件夹（标准结构为 `plugin.html`、`plugin.json`、`plugin.css`、`plugin.js`，可选 `manage.html` / `manage.css` / `manage.js` 及同级静态资源），保存后约 200ms 自动识别上线，**无需重启 Dambo** 即可直接在桌面打开、访问管理页或复制到 OBS 使用。如需手动编写，也可直接查阅上述 [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) 技术规范。
+> 在主控面板点击 **插件目录**（即 `static/html/`）放入插件文件夹（标准结构为 `plugin.html`、`plugin.json`、`plugin.css`、`plugin.js`，可选 `manage.html` / `manage.css` / `manage.js` 及 `assets/` 静态资源），保存后约 200ms 自动识别上线，**无需重启 Dambo** 即可直接在桌面打开、按场景（`/admin/scene/`）独立配置或复制到 OBS 使用。如需手动编写，也可直接查阅 [`docs/PLUGIN_SPEC.md`](docs/PLUGIN_SPEC.md) 权威技术规范。
 
 ---
 

@@ -731,6 +731,18 @@ pub(crate) fn open_scenes_manage_page(runtime: &DamboRuntime) -> String {
     url
 }
 
+pub(crate) fn open_scene_detail_page(runtime: &DamboRuntime, scene_id: u32) -> String {
+    let url = runtime.scene_detail_url(scene_id);
+    open_in_os(&url);
+    url
+}
+
+pub(crate) fn open_scene_new_page(runtime: &DamboRuntime) -> String {
+    let url = runtime.scene_new_url();
+    open_in_os(&url);
+    url
+}
+
 pub(crate) fn open_admin_console_page(runtime: &DamboRuntime, view: Option<&str>) -> String {
     let url = runtime.admin_url(view);
     open_in_os(&url);

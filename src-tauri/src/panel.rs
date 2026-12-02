@@ -78,6 +78,38 @@ pub(crate) fn clamp_expanded_x_to_monitor(
     win_x.min(max_x).max(mon_x)
 }
 
+/// Compute the new physical top-left `x` so that the window's right edge (`cur_x + cur_phys_width`)
+/// stays anchored across collapse/expand/width updates, clamped to the current monitor when available.
+pub(crate) fn compute_right_anchored_x(
+    cur_x: i32,
+    cur_phys_width: i32,
+    target_phys_width: i32,
+    monitor_bounds: Option<(i32, i32)>,
+) -> i32 {
+    let right_edge = cur_x.saturating_add(cur_phys_width);
+    let ideal_x = right_edge.saturating_sub(target_phys_width);
+    match monitor_bounds {
+        Some((mon_x, mon_width)) if mon_width > 0 && target_phys_width > 0 => {
+            clamp_expanded_x_to_monitor(ideal_x, target_phys_width, mon_x, mon_width)
+        }
+        _ => ideal_x,
+    }
+}
+
+fn current_physical_width(window: &tauri::WebviewWindow) -> Option<i32> {
+    window
+        .outer_size()
+        .or_else(|_| window.inner_size())
+        .ok()
+        .and_then(|s| i32::try_from(s.width).ok())
+}
+
+fn monitor_x_bounds(window: &tauri::WebviewWindow) -> Option<(i32, i32)> {
+    let mon = window.current_monitor().ok()??;
+    let mon_w = i32::try_from(mon.size().width).ok()?;
+    Some((mon.position().x, mon_w))
+}
+
 fn current_logical_width(window: &tauri::WebviewWindow) -> f64 {
     let scale = window.scale_factor().unwrap_or(1.0);
     match window.inner_size() {
@@ -205,6 +237,9 @@ pub(crate) async fn set_panel_mini_mode_impl(
         "Panel mini-mode task dropped before completing on main thread",
         move |win| {
             let top_left = win.outer_position().ok();
+            let cur_phys_w = current_physical_width(win);
+            let scale = win.scale_factor().unwrap_or(1.0);
+            let mon_bounds = monitor_x_bounds(win);
 
             if enabled {
                 let target_mini_w = {
@@ -240,9 +275,19 @@ pub(crate) async fn set_panel_mini_mode_impl(
                     .map_err(|e| e.to_string())?;
                 let _ = win.set_resizable(false);
 
-                #[cfg(target_os = "macos")]
                 if let Some(pos) = top_left {
-                    let _ = win.set_position(Position::Physical(pos));
+                    let target_phys_w = (target_mini_w * scale).round() as i32;
+                    let final_x = match cur_phys_w {
+                        Some(cur_w) => {
+                            compute_right_anchored_x(pos.x, cur_w, target_phys_w, mon_bounds)
+                        }
+                        None => pos.x,
+                    };
+                    if final_x != pos.x || cfg!(target_os = "macos") {
+                        let _ = win.set_position(Position::Physical(PhysicalPosition::new(
+                            final_x, pos.y,
+                        )));
+                    }
                 }
 
                 Ok(true)
@@ -268,17 +313,18 @@ pub(crate) async fn set_panel_mini_mode_impl(
                     .map_err(|e| e.to_string())?;
 
                 if let Some(pos) = top_left {
-                    let mut final_x = pos.x;
-                    if let Ok(Some(mon)) = win.current_monitor() {
-                        let scale = win.scale_factor().unwrap_or(1.0);
-                        let target_phys_w = (target_w * scale).round() as i32;
-                        final_x = clamp_expanded_x_to_monitor(
-                            pos.x,
-                            target_phys_w,
-                            mon.position().x,
-                            mon.size().width as i32,
-                        );
-                    }
+                    let target_phys_w = (target_w * scale).round() as i32;
+                    let final_x = match cur_phys_w {
+                        Some(cur_w) => {
+                            compute_right_anchored_x(pos.x, cur_w, target_phys_w, mon_bounds)
+                        }
+                        None => match mon_bounds {
+                            Some((mon_x, mon_w)) => {
+                                clamp_expanded_x_to_monitor(pos.x, target_phys_w, mon_x, mon_w)
+                            }
+                            None => pos.x,
+                        },
+                    };
                     if final_x != pos.x || cfg!(target_os = "macos") {
                         let _ = win.set_position(Position::Physical(PhysicalPosition::new(
                             final_x, pos.y,
@@ -318,15 +364,27 @@ pub(crate) async fn set_panel_mini_width_impl(
             if !is_mini {
                 return Ok(());
             }
-            #[cfg(target_os = "macos")]
             let top_left = win.outer_position().ok();
+            let cur_phys_w = current_physical_width(win);
+            let scale = win.scale_factor().unwrap_or(1.0);
+            let mon_bounds = monitor_x_bounds(win);
 
             win.set_size(Size::Logical(LogicalSize::new(target_w, mini_h)))
                 .map_err(|e| e.to_string())?;
 
-            #[cfg(target_os = "macos")]
             if let Some(pos) = top_left {
-                let _ = win.set_position(Position::Physical(pos));
+                let target_phys_w = (target_w * scale).round() as i32;
+                let final_x = match cur_phys_w {
+                    Some(cur_w) => {
+                        compute_right_anchored_x(pos.x, cur_w, target_phys_w, mon_bounds)
+                    }
+                    None => pos.x,
+                };
+                if final_x != pos.x || cfg!(target_os = "macos") {
+                    let _ = win.set_position(Position::Physical(PhysicalPosition::new(
+                        final_x, pos.y,
+                    )));
+                }
             }
             Ok(())
         },
@@ -472,6 +530,36 @@ mod tests {
         // Secondary monitor on left (-1920..0)
         assert_eq!(clamp_expanded_x_to_monitor(-200, 580, -1920, 1920), -580);
         assert_eq!(clamp_expanded_x_to_monitor(-2000, 580, -1920, 1920), -1920);
+
+        // Right-edge anchoring: collapse -> keep right edge (1000 + 580 = 1580 -> 1360 + 220)
+        assert_eq!(
+            compute_right_anchored_x(1000, 580, 220, Some((0, 1920))),
+            1360
+        );
+        // Right-edge anchoring: expand back -> exact round-trip (1360 + 220 = 1580 -> 1000 + 580)
+        assert_eq!(
+            compute_right_anchored_x(1360, 220, 580, Some((0, 1920))),
+            1000
+        );
+        // Right-edge anchoring: dynamic mini-width update keeps right edge fixed
+        assert_eq!(
+            compute_right_anchored_x(1360, 220, 250, Some((0, 1920))),
+            1330
+        );
+        // Right-edge anchoring: mini pill near left edge clamps to monitor left edge on expand
+        assert_eq!(
+            compute_right_anchored_x(40, 220, 580, Some((0, 1920))),
+            0
+        );
+        // Secondary monitor on left (-1920..0)
+        assert_eq!(
+            compute_right_anchored_x(-700, 580, 220, Some((-1920, 1920))),
+            -340
+        );
+        assert_eq!(
+            compute_right_anchored_x(-1880, 220, 580, Some((-1920, 1920))),
+            -1920
+        );
     }
 
     #[test]

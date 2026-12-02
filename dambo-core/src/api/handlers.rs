@@ -137,6 +137,7 @@ struct SceneQuery {
 
 #[derive(Deserialize)]
 struct SceneUpsertBody {
+    #[serde(default)]
     name: String,
     #[serde(default)]
     description: String,
@@ -197,6 +198,33 @@ pub(super) async fn get_system_lan_urls(
         query.path.as_deref(),
         include_token,
     ))
+}
+
+#[derive(Deserialize)]
+struct SkillWizardQuery {
+    #[serde(default)]
+    lang: Option<String>,
+}
+
+async fn get_system_skill_wizard(
+    AxumPath(kind): AxumPath<String>,
+    Query(query): Query<SkillWizardQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let Some((skill, lang, markdown)) =
+        crate::contract::get_embedded_skill_wizard(&kind, query.lang.as_deref())
+    else {
+        return Err(ApiError(PluginApiError::new(
+            StatusCode::NOT_FOUND,
+            "SKILL_NOT_FOUND",
+            format!("Skill wizard '{}' not found", kind),
+        )));
+    };
+    Ok(Json(serde_json::json!({
+        "kind": kind.trim().to_ascii_lowercase(),
+        "skill": skill,
+        "lang": lang,
+        "markdown": markdown,
+    })))
 }
 
 async fn get_system_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -590,7 +618,7 @@ async fn post_scene(
     Json(body): Json<SceneUpsertBody>,
 ) -> Result<impl IntoResponse, ApiError> {
     let scene_store = require_scene_store(&state)?;
-    let created = scene_store.create_scene(&body.name, &body.description)?;
+    let created = scene_store.create_scene_with_optional_name(&body.name, &body.description)?;
     publish_scenes_changed(&state.plugin_hub);
     Ok((
         StatusCode::CREATED,
@@ -1020,6 +1048,7 @@ pub fn api_router(state: Arc<AppState>) -> Router {
     let web_cfg = Arc::new(dambo_web_config(&state.config.server));
     Router::new()
         .route("/system/status", get(get_system_status))
+        .route("/system/skills/{kind}", get(get_system_skill_wizard))
         .route("/system/danmaku", post(post_system_danmaku))
         .route("/system/lan-urls", get(get_system_lan_urls))
         .route("/system/room/options", get(get_system_room_options))

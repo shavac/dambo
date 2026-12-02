@@ -9,7 +9,8 @@ use crate::os::{open_config_file_in_os, open_dir_in_os};
 use crate::overlay::{
     PluginDto, build_plugin_dtos, close_plugin_desktop_window, open_admin_console_page,
     open_plugin_desktop_window, open_plugin_manage_page, open_plugins_directory,
-    open_scenes_manage_page, sync_open_overlays_to_scene,
+    open_scene_detail_page, open_scene_new_page, open_scenes_manage_page,
+    sync_open_overlays_to_scene,
 };
 use crate::panel::{
     PanelGeometry, begin_panel_move_impl, end_panel_move_impl, move_panel_by_impl,
@@ -132,6 +133,16 @@ async fn set_active_scene(
 #[tauri::command]
 async fn open_scenes_manage(ctx: State<'_, AppContext>) -> Result<String, String> {
     Ok(open_scenes_manage_page(&ctx.runtime))
+}
+
+#[tauri::command]
+async fn open_scene_detail(scene_id: u32, ctx: State<'_, AppContext>) -> Result<String, String> {
+    Ok(open_scene_detail_page(&ctx.runtime, scene_id))
+}
+
+#[tauri::command]
+async fn open_scene_new(ctx: State<'_, AppContext>) -> Result<String, String> {
+    Ok(open_scene_new_page(&ctx.runtime))
 }
 
 #[tauri::command]
@@ -523,6 +534,8 @@ pub fn run(config_path: &str) {
             get_scenes,
             set_active_scene,
             open_scenes_manage,
+            open_scene_detail,
+            open_scene_new,
             get_plugins,
             get_lan_urls,
             open_plugin_desktop,

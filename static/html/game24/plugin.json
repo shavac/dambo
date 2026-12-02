@@ -59,6 +59,14 @@
         "type": "struct",
         "access": "read",
         "description": "本场 24 点游戏实时内存积分表（按 uid:<uid> 或 name:<uname> 存储），需用户 approve read 后可跨插件读取或监听",
+        "schema": {
+          "type": "object",
+          "required": ["uname", "score"],
+          "properties": {
+            "uname": { "type": "string" },
+            "score": { "type": "integer", "minimum": 0 }
+          }
+        },
         "example": {
           "uname": "观众甲",
           "score": 3
@@ -70,6 +78,18 @@
         "name": "round",
         "public": true,
         "description": "扑克24点回合状态与结算播报（公开订阅，无需审批）",
+        "payload_schema": {
+          "type": "object",
+          "required": ["event", "round"],
+          "properties": {
+            "event": { "type": "string", "enum": ["deal", "win", "timeout", "skip"] },
+            "round": { "type": "integer", "minimum": 1 },
+            "uid": { "type": "integer" },
+            "uname": { "type": "string" },
+            "expression": { "type": "string" },
+            "score": { "type": "integer" }
+          }
+        },
         "payload_example": {
           "event": "win",
           "round": 5,

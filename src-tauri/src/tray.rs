@@ -131,6 +131,7 @@ pub(crate) fn build_tray_menu_excluding(
                 Some("chat") => i18n::t(locale, "scene.preset_chat"),
                 Some("game") => i18n::t(locale, "scene.preset_game"),
                 Some("singing") => i18n::t(locale, "scene.preset_singing"),
+                Some("watch") => i18n::t(locale, "scene.preset_watch"),
                 _ => s.name.as_str(),
             }
         };

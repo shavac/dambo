@@ -48,7 +48,7 @@ pub struct SceneRecord {
     pub description: String,
     #[serde(default)]
     pub is_builtin: bool,
-    /// Optional preset identifier (`"chat"`, `"game"`, `"singing"`) used for dynamic localization
+    /// Optional preset identifier (`"chat"`, `"game"`, `"singing"`, `"watch"`) used for dynamic localization
     /// until the user renames the scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset_key: Option<String>,
@@ -72,7 +72,7 @@ impl SceneRecord {
         }
     }
 
-    /// Three editable/deletable starter scenes seeded once on first initialization.
+    /// Four editable/deletable starter scenes seeded once on first initialization.
     #[must_use]
     pub fn initial_presets(now: u64) -> Vec<Self> {
         vec![
@@ -100,6 +100,15 @@ impl SceneRecord {
                 description: String::new(),
                 is_builtin: false,
                 preset_key: Some("singing".to_string()),
+                created_at: now,
+                updated_at: now,
+            },
+            Self {
+                id: 4,
+                name: "一起看".to_string(),
+                description: String::new(),
+                is_builtin: false,
+                preset_key: Some("watch".to_string()),
                 created_at: now,
                 updated_at: now,
             },
@@ -469,6 +478,29 @@ impl SceneStore {
         description: &str,
     ) -> Result<SceneRecord, PluginApiError> {
         let clean_name = validate_scene_name(name)?;
+        self.create_scene_inner(Some(clean_name), description)
+    }
+
+    /// Create a new custom Scene; when `name` is empty/whitespace, automatically assigns `场景 <next_id>`.
+    pub fn create_scene_with_optional_name(
+        &self,
+        name: &str,
+        description: &str,
+    ) -> Result<SceneRecord, PluginApiError> {
+        let trimmed = name.trim();
+        let explicit_name = if trimmed.is_empty() {
+            None
+        } else {
+            Some(validate_scene_name(trimmed)?)
+        };
+        self.create_scene_inner(explicit_name, description)
+    }
+
+    fn create_scene_inner(
+        &self,
+        explicit_name: Option<String>,
+        description: &str,
+    ) -> Result<SceneRecord, PluginApiError> {
         let clean_desc = validate_scene_description(description)?;
 
         let _guard = self
@@ -477,6 +509,7 @@ impl SceneStore {
             .expect("SceneStore write_lock poisoned");
         let existing = self.list();
         let next_id = allocate_next_scene_id(existing.iter().map(|s| &s.id));
+        let clean_name = explicit_name.unwrap_or_else(|| format!("场景 {}", next_id));
         let now = now_unix_secs();
         let record = SceneRecord {
             id: next_id,
@@ -1117,9 +1150,9 @@ mod tests {
         let (dir, database) = temp_db("alloc_cascade");
         let store = SceneStore::from_db(database.clone());
 
-        // Built-in general scene #0 plus 3 editable/deletable starter presets (#1 chat, #2 game, #3 singing)
+        // Built-in general scene #0 plus 4 editable/deletable starter presets (#1 chat, #2 game, #3 singing, #4 watch)
         let init_list = store.list();
-        assert_eq!(init_list.len(), 4);
+        assert_eq!(init_list.len(), 5);
         assert_eq!(init_list[0].id, 0);
         assert_eq!(init_list[0].name, "general");
         assert!(init_list[0].is_builtin);
@@ -1130,6 +1163,8 @@ mod tests {
         assert_eq!(init_list[2].preset_key.as_deref(), Some("game"));
         assert_eq!(init_list[3].id, 3);
         assert_eq!(init_list[3].preset_key.as_deref(), Some("singing"));
+        assert_eq!(init_list[4].id, 4);
+        assert_eq!(init_list[4].preset_key.as_deref(), Some("watch"));
         assert!(store.update_scene(0, "renamed", "").is_err());
         assert!(store.delete_scene_cascade(0).is_err());
 
@@ -1138,9 +1173,9 @@ mod tests {
         assert_eq!(renamed_game.name, "FPS专场");
         assert_eq!(renamed_game.preset_key, None);
 
-        // Creating a new custom scene allocates smallest available positive integer (#4)
-        let s4 = store.create_scene("联动", "").unwrap();
-        assert_eq!(s4.id, 4);
+        // Creating a new custom scene allocates smallest available positive integer (#5)
+        let s5 = store.create_scene("联动", "").unwrap();
+        assert_eq!(s5.id, 5);
 
         // Write overrides into Scene #1 for two plugins
         let defs = BTreeMap::from([
@@ -1224,14 +1259,18 @@ mod tests {
         store.delete_scene_cascade(2).unwrap();
         store.delete_scene_cascade(3).unwrap();
         store.delete_scene_cascade(4).unwrap();
+        store.delete_scene_cascade(5).unwrap();
         drop(store);
         let reloaded_empty = SceneStore::from_db(database.clone());
         assert_eq!(reloaded_empty.list().len(), 1);
         assert_eq!(reloaded_empty.list()[0].id, 0);
 
-        // Re-creating a scene allocates smallest available positive integer (#1) with zero stale config
-        let s1_reused = reloaded_empty.create_scene("新游戏场景", "").unwrap();
+        // Re-creating a scene with blank name allocates smallest available positive integer (#1) and default name
+        let s1_reused = reloaded_empty
+            .create_scene_with_optional_name("", "")
+            .unwrap();
         assert_eq!(s1_reused.id, 1);
+        assert_eq!(s1_reused.name, "场景 1");
         assert!(
             reloaded_empty
                 .get_scene_overrides(1, "default@1")

@@ -24,6 +24,17 @@
 
       <p class="intro-desc" id="plugin-desc">接收其他插件通过 Topic 或数据存储推送的积分并实时排名，支持多数据源加权合并、多主题多布局、持久化与实时调分。</p>
 
+      <div class="obs-bar" id="scene-bar">
+        <div class="row">
+          <span class="muted">当前场景 (Scene)</span>
+          <select id="scene-select" aria-label="选择配置场景"></select>
+          <span class="badge accent" id="scene-context-badge">通用 (#0)</span>
+        </div>
+        <div class="row">
+          <button type="button" class="small" id="open-scenes-btn">场景管理</button>
+        </div>
+      </div>
+
       <div class="obs-bar">
         <div class="obs-url-wrap">
           <span class="muted">挂件地址（直播姬 / OBS 浏览器源）</span>

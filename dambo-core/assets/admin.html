@@ -714,41 +714,6 @@
       width: 196px;
       height: 196px;
     }
-    .dev-only,
-    .dev-only-block {
-      display: none !important;
-    }
-    body.dev-mode .dev-only {
-      display: inline-flex !important;
-    }
-    body.dev-mode .dev-only-block {
-      display: flex !important;
-    }
-    body.dev-mode .streamer-only {
-      display: none !important;
-    }
-    body:not(.dev-mode) .sidebar,
-    body:not(.dev-mode) .mobile-nav {
-      display: none !important;
-    }
-    body:not(.dev-mode) .main-shell {
-      padding-bottom: 0;
-    }
-    body.scenes-standalone #streamer-home,
-    body.scenes-standalone #dev-workspace {
-      display: none !important;
-    }
-    .scenes-view-shell {
-      display: none;
-      flex-direction: column;
-      gap: 16px;
-      max-width: 1040px;
-      width: 100%;
-      margin: 0 auto;
-    }
-    body.scenes-standalone .scenes-view-shell {
-      display: flex;
-    }
     .scene-usage-list {
       display: flex;
       flex-wrap: wrap;
@@ -769,56 +734,63 @@
       padding: 4px 8px;
       font-size: 12px;
     }
-    .dev-workspace {
-      display: none;
-      flex-direction: column;
-      gap: 16px;
+    .module-index-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 12px;
     }
-    body.dev-mode .dev-workspace {
+    .module-index-card {
+      text-align: left;
       display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--text);
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
     }
-    #btn-dev-mode.active,
-    #btn-dev-mode.active:hover {
-      background: rgba(148, 163, 184, 0.18);
-      border-color: rgba(148, 163, 184, 0.5);
-      color: #f8fafc;
+    .module-index-card:hover {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(56, 189, 248, 0.08);
+      transform: translateY(-1px);
     }
-    .streamer-home {
-      max-width: 920px;
+    .module-index-card .module-path {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .scene-new-shell {
+      max-width: 520px;
       width: 100%;
-      margin: 0 auto;
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
+      margin: 48px auto;
+      text-align: center;
+      align-items: center;
+      padding: 28px 24px;
     }
-    .streamer-feed-box {
-      max-height: 260px;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding-right: 4px;
+    .scene-spinner {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 3px solid rgba(56, 189, 248, 0.25);
+      border-top-color: var(--accent);
+      animation: dambo-spin 0.8s linear infinite;
     }
-    .streamer-acl-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
+    @keyframes dambo-spin {
+      to { transform: rotate(360deg); }
     }
-    .streamer-acl-row {
+    .scene-detail-plugin-row {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      background: var(--panel-alt);
-      border: 1px solid rgba(245, 158, 11, 0.45);
-      border-radius: 10px;
       padding: 10px 12px;
-    }
-    .streamer-plugins-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-      gap: 14px;
+      border-radius: 10px;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
     }
   </style>
 </head>
@@ -827,25 +799,25 @@
     <aside class="sidebar" aria-label="主导航">
       <div class="brand">
         <h1>Dambo</h1>
-        <span class="muted">服务控制与开发者控制台</span>
+        <span class="muted">直播状态与管理后台</span>
       </div>
       <nav class="nav-list" id="desktop-nav">
-        <button type="button" class="nav-btn active" data-view="overview">
-          <span>实时概览</span>
+        <button type="button" class="nav-btn active" data-view="overview" data-path="/">
+          <span>状态与索引</span>
         </button>
-        <button type="button" class="nav-btn" data-view="plugins">
-          <span>插件中心</span>
+        <button type="button" class="nav-btn" data-view="plugins" data-path="/admin/plugins">
+          <span>插件管理</span>
           <span id="nav-plugin-count" class="badge">0</span>
         </button>
-        <button type="button" class="nav-btn" data-view="scenes">
+        <button type="button" class="nav-btn" data-view="scenes" data-path="/admin/scene/">
           <span>场景管理</span>
           <span id="nav-scene-count" class="badge">1</span>
         </button>
-        <button type="button" class="nav-btn" data-view="acl">
+        <button type="button" class="nav-btn" data-view="acl" data-path="/admin/acl">
           <span>权限中心</span>
           <span id="desktop-pending-pill" class="count-pill hidden">0</span>
         </button>
-        <button type="button" class="nav-btn" data-view="data">
+        <button type="button" class="nav-btn" data-view="data" data-path="/admin/data">
           <span>数据检视器</span>
         </button>
       </nav>
@@ -865,110 +837,20 @@
     <div class="main-shell">
       <header class="topbar">
         <div class="row">
-          <strong class="streamer-only">Dambo</strong>
-          <strong id="topbar-view-title" class="dev-only">实时概览</strong>
+          <strong id="topbar-view-title">状态与索引</strong>
           <span id="topbar-room-pill" class="badge">房间状态未知</span>
-          <span id="topbar-mode-pill" class="badge dev-only">模式: -</span>
+          <span id="topbar-mode-pill" class="badge">模式: -</span>
           <span id="topbar-auth-pill" class="badge">管理员未解锁</span>
         </div>
         <div class="row">
           <select id="topbar-scene-select" class="scene-select-top" aria-label="切换当前激活 Scene" title="切换当前激活场景 (Scene)"></select>
-          <button type="button" id="btn-open-scenes" class="sm streamer-only">场景管理</button>
           <button type="button" id="btn-desktop-pin" class="sm desktop-only">窗口置顶</button>
           <button type="button" id="btn-open-auth" class="sm">解锁口令</button>
-          <button type="button" id="btn-refresh-all" class="sm dev-only">刷新全部</button>
-          <button type="button" id="btn-dev-mode" class="sm" role="switch" aria-checked="false">🛠️ 开发者视图</button>
+          <button type="button" id="btn-refresh-all" class="sm">刷新全部</button>
         </div>
       </header>
 
       <main class="content">
-        <!-- 普通主播模式（默认首屏） -->
-        <div id="streamer-home" class="streamer-home streamer-only">
-          <div id="streamer-acl-banner" class="card pending-alert stack" style="display: none;">
-            <div class="between">
-              <strong>插件权限确认</strong>
-              <span id="streamer-acl-count" class="badge warn">0 条待确认</span>
-            </div>
-            <div id="streamer-acl-list" class="streamer-acl-list"></div>
-          </div>
-
-          <section id="streamer-room-card" class="card stack">
-            <div class="between">
-              <div class="row">
-                <h2 style="font-size: 16px;">直播间</h2>
-                <span id="st-room-badge" class="badge">未连接</span>
-                <span id="st-auth-badge" class="badge ok" style="display: none;">已登录</span>
-              </div>
-              <div class="row">
-                <button type="button" id="btn-st-login" class="sm">扫码登录</button>
-                <button type="button" id="btn-st-logout" class="sm" style="display: none;">退出账号</button>
-                <button type="button" id="btn-st-switch" class="sm" style="display: none;">切换房间</button>
-                <button type="button" id="btn-st-leave" class="danger sm" style="display: none;">离开房间</button>
-              </div>
-            </div>
-
-            <div id="st-room-meta" class="muted">输入房间号即可连接直播间；直播挂件请点击下方插件卡片「复制挂件链接」。</div>
-
-            <form id="st-room-form" class="row" style="align-items: stretch;">
-              <input id="st-room-input" type="text" placeholder="输入房间号或 live.bilibili.com 链接…" style="flex: 1; min-width: 210px;" />
-              <button type="submit" id="btn-st-connect" class="sm">连接</button>
-            </form>
-
-            <div id="st-quick-rooms" class="stack" style="gap: 8px; display: none;"></div>
-
-            <div id="st-live-area" class="stack" style="display: none;">
-              <div id="st-feed-list" class="streamer-feed-box">
-                <div class="empty-state">已连接直播间，等待实时弹幕与礼物…</div>
-              </div>
-              <form id="st-danmaku-form" class="row" style="align-items: stretch;">
-                <input id="st-danmaku-input" type="text" maxlength="40" placeholder="输入弹幕内容，回车发送…" style="flex: 1; min-width: 200px;" />
-                <button type="submit" id="btn-st-danmaku" class="sm">发弹幕</button>
-              </form>
-            </div>
-          </section>
-
-          <section id="streamer-plugins-section" class="stack">
-            <div class="between">
-              <h2 style="font-size: 16px;">插件与直播挂件</h2>
-              <span id="st-plugin-count" class="muted">加载中…</span>
-            </div>
-            <div id="st-plugins-grid" class="streamer-plugins-grid">
-              <div class="empty-state">正在加载插件…</div>
-            </div>
-          </section>
-        </div>
-
-        <!-- Scene 管理子模块（直达路由 /admin/scenes，主播模式与开发者模式共用） -->
-        <section id="view-scenes" class="scenes-view-shell" aria-label="Scene 场景管理">
-          <div class="card between">
-            <div>
-              <h3>Scene 场景管理</h3>
-              <div class="muted">系统内置不可删除的 <code>general (#0 · 通用)</code> 作为兜底场景；自定义场景按最小可用正整数分配 ID，插件链接附加 <code>?scene=&lt;id&gt;</code>，未指定或未覆写项自动回退 <code>general</code>。</div>
-            </div>
-            <div class="row">
-              <button type="button" id="btn-scenes-back" class="sm streamer-only">← 返回主页</button>
-              <button type="button" id="btn-reload-scenes" class="sm">刷新场景</button>
-            </div>
-          </div>
-
-          <div class="card stack">
-            <div>
-              <h3>新建自定义 Scene</h3>
-              <div class="muted">创建后自动分配最小可用正整数 ID（1, 2, 3…），可独立覆盖任意插件的配置参数。</div>
-            </div>
-            <form id="scene-create-form" class="row" style="align-items: stretch;">
-              <input id="scene-create-name" type="text" maxlength="64" placeholder="场景名称（例如：打游戏、歌回、联动）…" style="flex: 1; min-width: 180px;" required />
-              <input id="scene-create-desc" type="text" maxlength="256" placeholder="可选说明…" style="flex: 1.4; min-width: 200px;" />
-              <button type="submit" id="btn-scene-create" class="primary sm">新建 Scene</button>
-            </form>
-          </div>
-
-          <div id="scenes-grid" class="stack">
-            <div class="empty-state">正在加载场景列表…</div>
-          </div>
-        </section>
-
-        <div id="dev-workspace" class="dev-workspace">
         <div id="global-pending-banner" class="card pending-alert" style="display: none;">
           <div class="between">
             <div>
@@ -979,7 +861,7 @@
           </div>
         </div>
 
-        <!-- 1. 实时概览 -->
+        <!-- 1. 首页：当前状态页与功能模块索引页 (/) -->
         <section id="view-overview" class="view-panel active">
           <div class="grid-3">
             <div class="card stack">
@@ -992,13 +874,14 @@
             </div>
             <div class="card stack">
               <div class="between">
-                <h3>录制状态</h3>
-                <span id="ov-rec-badge" class="badge">未启用</span>
+                <h3>当前激活场景</h3>
+                <span id="ov-scene-id-badge" class="badge accent mono">#0</span>
               </div>
-              <div id="ov-rec-detail">等待状态同步…</div>
-              <div id="ov-rec-file" class="muted mono">-</div>
+              <div id="ov-scene-name" style="font-weight: 600;">通用</div>
+              <div id="ov-scene-meta" class="muted">正在同步场景状态…</div>
               <div class="row">
-                <button type="button" id="btn-toggle-record-raw" class="sm">原始包录制: 未开启</button>
+                <button type="button" id="btn-ov-scene-detail" class="sm">当前场景设置</button>
+                <button type="button" id="btn-ov-scene-list" class="sm">全部场景</button>
               </div>
             </div>
             <div class="card stack">
@@ -1013,6 +896,64 @@
                 <button type="button" id="btn-bili-logout" class="danger sm" style="display: none;">退出登录</button>
               </div>
             </div>
+          </div>
+
+          <!-- 功能模块快捷导航索引 -->
+          <div class="card stack">
+            <div class="between">
+              <div>
+                <h3>功能模块导航</h3>
+                <div class="muted">所有管理后台统一收拢至 <code>/admin/</code> 路径下，点击卡片直达对应模块。</div>
+              </div>
+            </div>
+            <div id="module-index-grid" class="module-index-grid">
+              <button type="button" class="module-index-card" data-nav-path="/admin/plugins">
+                <div class="between">
+                  <strong>插件管理</strong>
+                  <span id="idx-plugins-badge" class="badge">0 个插件</span>
+                </div>
+                <div class="muted">管理已安装插件、复制直播挂件链接、配置插件参数与 AI 契约。</div>
+                <div class="module-path">/admin/plugins</div>
+              </button>
+              <button type="button" class="module-index-card" data-nav-path="/admin/scene/">
+                <div class="between">
+                  <strong>场景管理</strong>
+                  <span id="idx-scenes-badge" class="badge">1 个场景</span>
+                </div>
+                <div class="muted">切换激活场景、管理各场景独立插件配置、新建或清理自定义场景。</div>
+                <div class="module-path">/admin/scene/</div>
+              </button>
+              <button type="button" class="module-index-card" data-nav-path="/admin/acl">
+                <div class="between">
+                  <strong>权限中心</strong>
+                  <span id="idx-acl-badge" class="badge">0 待审批</span>
+                </div>
+                <div class="muted">审批跨插件数据读写与受控 Topic 订阅授权规则。</div>
+                <div class="module-path">/admin/acl</div>
+              </button>
+              <button type="button" class="module-index-card" data-nav-path="/admin/data">
+                <div class="between">
+                  <strong>数据检视器</strong>
+                  <span class="badge">KV / Topic</span>
+                </div>
+                <div class="muted">按插件域检视与编辑持久化/内存数据，或发送测试 Topic 消息。</div>
+                <div class="module-path">/admin/data</div>
+              </button>
+            </div>
+          </div>
+
+          <div class="card stack">
+            <div class="between">
+              <div>
+                <h3>录制状态</h3>
+                <div id="ov-rec-detail" class="muted">等待状态同步…</div>
+              </div>
+              <div class="row">
+                <span id="ov-rec-badge" class="badge">未启用</span>
+                <button type="button" id="btn-toggle-record-raw" class="sm">原始包录制: 未开启</button>
+              </div>
+            </div>
+            <div id="ov-rec-file" class="muted mono">-</div>
           </div>
 
           <div class="card stack">
@@ -1092,22 +1033,37 @@
           </div>
         </section>
 
-        <!-- 2. 插件中心 -->
+        <!-- 2. 插件管理 (/admin/plugins) -->
         <section id="view-plugins" class="view-panel">
-          <div class="card between">
-            <div>
-              <h3>插件中心</h3>
-              <div class="muted">查看各插件介绍、挂件地址（<code>/{id}/</code>，适用于直播姬 / OBS 浏览器源）与配置规模；点击「配置与控制」可在右侧抽屉打开 <code>/{id}/m</code>。</div>
-            </div>
-            <div class="row">
-              <div class="seg-group" id="plugin-origin-filter" role="group" aria-label="插件来源筛选">
-                <button type="button" class="seg-btn active" data-origin="all">全部</button>
-                <button type="button" class="seg-btn" data-origin="builtin">内置</button>
-                <button type="button" class="seg-btn" data-origin="custom">扩展</button>
+          <div class="card stack">
+            <div class="between">
+              <div>
+                <h3>插件管理</h3>
+                <div class="muted">查看各插件介绍、挂件地址（<code>/{id}/</code>，适用于直播姬 / OBS 浏览器源）、AI 契约与配置规模；点击「配置与控制」可在右侧抽屉打开 <code>/{id}/m</code>。</div>
               </div>
-              <input id="plugin-search" type="search" placeholder="搜索插件 ID、名称或描述…" />
-              <button type="button" id="btn-desktop-plugins-dir" class="sm desktop-only">打开插件目录</button>
-              <button type="button" id="btn-reload-plugins" class="sm">刷新插件</button>
+              <div class="row">
+                <select id="skill-wizard-lang" aria-label="向导语种" title="选择复制的 AI 插件向导语种">
+                  <option value="zh-CN">中文</option>
+                  <option value="en">EN</option>
+                  <option value="ja">日本語</option>
+                </select>
+                <button type="button" id="btn-copy-skill-new" class="primary sm" title="仅复制轻量 SKILL 创建向导指令（不含长篇规范全文）">复制创建插件向导</button>
+                <button type="button" id="btn-copy-skill-edit" class="sm" title="仅复制轻量 SKILL 编辑向导指令（不含长篇规范全文）">复制编辑插件向导</button>
+              </div>
+            </div>
+            <div class="between">
+              <div class="row">
+                <div class="seg-group" id="plugin-origin-filter" role="group" aria-label="插件来源筛选">
+                  <button type="button" class="seg-btn active" data-origin="all">全部</button>
+                  <button type="button" class="seg-btn" data-origin="builtin">内置</button>
+                  <button type="button" class="seg-btn" data-origin="custom">扩展</button>
+                </div>
+                <input id="plugin-search" type="search" placeholder="搜索插件 ID、名称或描述…" />
+              </div>
+              <div class="row">
+                <button type="button" id="btn-desktop-plugins-dir" class="sm desktop-only">打开插件目录</button>
+                <button type="button" id="btn-reload-plugins" class="sm">刷新插件</button>
+              </div>
             </div>
           </div>
           <div id="plugins-grid" class="grid-cards">
@@ -1115,7 +1071,92 @@
           </div>
         </section>
 
-        <!-- 3. 权限中心 -->
+        <!-- 3. 场景总设置管理页 (/admin/scene/) -->
+        <section id="view-scenes" class="view-panel" aria-label="场景管理">
+          <div class="card between">
+            <div>
+              <h3>场景管理</h3>
+              <div class="muted">内置不可删除的 <code>general (#0 · 通用)</code> 置顶；新建场景将自动分配最小未使用正整数 ID（1, 2, 3…），点击「场景设置」进入 <code>/admin/scene/&lt;id&gt;</code> 管理该场景下的独立插件配置。</div>
+            </div>
+            <div class="row">
+              <button type="button" id="btn-scene-new-entry" class="primary sm">+ 新建场景</button>
+              <button type="button" id="btn-reload-scenes" class="sm">刷新场景</button>
+            </div>
+          </div>
+
+          <div id="scenes-grid" class="stack">
+            <div class="empty-state">正在加载场景列表…</div>
+          </div>
+        </section>
+
+        <!-- 3b. 新建场景过渡页 (/admin/scene/new) -->
+        <section id="view-scene-new" class="view-panel" aria-label="生成新场景">
+          <div class="card stack scene-new-shell">
+            <div id="scene-new-spinner" class="scene-spinner" aria-hidden="true"></div>
+            <h3 id="scene-new-heading">正在生成新场景…</h3>
+            <div id="scene-new-status" class="muted">正在向后端请求分配当前未使用的最小正整数 ID，创建完成后将自动跳转至该场景设置页。</div>
+            <div id="scene-new-actions" class="row" style="display: none; justify-content: center;">
+              <button type="button" id="btn-scene-new-retry" class="primary sm">重试生成</button>
+              <button type="button" id="btn-scene-new-back" class="sm">返回场景管理</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3c. 单个场景设置详情页 (/admin/scene/<id>) -->
+        <section id="view-scene-detail" class="view-panel" aria-label="单个场景设置">
+          <div class="card between">
+            <div class="row">
+              <button type="button" id="btn-scene-detail-back" class="sm">← 返回场景管理</button>
+              <h3 id="scene-detail-title">场景详情</h3>
+              <span id="scene-detail-id-badge" class="badge mono">#0</span>
+              <span id="scene-detail-active-badge" class="badge ok" style="display: none;">当前激活</span>
+            </div>
+            <div class="row">
+              <button type="button" id="btn-scene-detail-activate" class="primary sm">设为当前场景</button>
+              <button type="button" id="btn-scene-detail-delete" class="danger sm" style="display: none;">删除场景</button>
+            </div>
+          </div>
+
+          <div id="scene-detail-notfound" class="card stack" style="display: none;">
+            <h3>未找到指定场景</h3>
+            <div id="scene-detail-notfound-msg" class="muted">该场景可能已被删除或不存在。</div>
+            <div class="row">
+              <button type="button" id="btn-scene-notfound-back" class="primary sm">返回场景管理</button>
+            </div>
+          </div>
+
+          <div id="scene-detail-body" class="stack">
+            <div class="card stack">
+              <div class="between">
+                <h3>基本信息</h3>
+                <span id="scene-detail-url-hint" class="muted mono">-</span>
+              </div>
+              <div id="scene-detail-builtin-note" class="muted" style="display: none;">
+                <code>general (#0 · 通用)</code> 为内置不可删除场景，名称固定不可修改；你可以在下方直接配置各插件在通用场景下的参数。
+              </div>
+              <form id="scene-detail-form" class="row" style="align-items: stretch;">
+                <input id="scene-detail-name-input" type="text" maxlength="64" placeholder="场景名称…" style="flex: 1; min-width: 180px;" required />
+                <input id="scene-detail-desc-input" type="text" maxlength="256" placeholder="可选说明…" style="flex: 1.4; min-width: 200px;" />
+                <button type="submit" id="btn-scene-detail-save" class="primary sm">保存修改</button>
+              </form>
+            </div>
+
+            <div class="card stack">
+              <div class="between">
+                <div>
+                  <h3>本场景插件配置</h3>
+                  <div class="muted">为各插件在本场景下独立配置参数或复制带场景参数的访问链接。</div>
+                </div>
+                <span id="scene-detail-plugin-count" class="badge"></span>
+              </div>
+              <div id="scene-detail-plugins" class="stack" style="gap: 8px;">
+                <div class="empty-state">正在加载插件列表…</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. 权限中心 (/admin/acl) -->
         <section id="view-acl" class="view-panel">
           <div class="card between">
             <div>
@@ -1270,25 +1311,24 @@
             </div>
           </div>
         </section>
-        </div>
       </main>
     </div>
 
     <nav class="mobile-nav" id="mobile-nav" aria-label="移动端底部导航">
-      <button type="button" class="nav-btn active" data-view="overview">
-        <span>概览</span>
+      <button type="button" class="nav-btn active" data-view="overview" data-path="/">
+        <span>索引</span>
       </button>
-      <button type="button" class="nav-btn" data-view="plugins">
+      <button type="button" class="nav-btn" data-view="plugins" data-path="/admin/plugins">
         <span>插件</span>
       </button>
-      <button type="button" class="nav-btn" data-view="scenes">
+      <button type="button" class="nav-btn" data-view="scenes" data-path="/admin/scene/">
         <span>场景</span>
       </button>
-      <button type="button" class="nav-btn" data-view="acl">
+      <button type="button" class="nav-btn" data-view="acl" data-path="/admin/acl">
         <span>权限</span>
         <span id="mobile-pending-pill" class="count-pill hidden">0</span>
       </button>
-      <button type="button" class="nav-btn" data-view="data">
+      <button type="button" class="nav-btn" data-view="data" data-path="/admin/data">
         <span>数据</span>
       </button>
     </nav>
@@ -1305,7 +1345,7 @@
         <div class="row">
           <button type="button" id="drawer-copy-contract" class="sm" title="复制该插件的 AI 友好跨插件联动契约（Markdown）">复制 AI 契约</button>
           <button type="button" id="drawer-copy-obs" class="sm">复制挂件链接</button>
-          <a id="drawer-external-link" class="btn-link sm dev-only" href="/" target="_blank" rel="noopener">新标签打开</a>
+          <a id="drawer-external-link" class="btn-link sm" href="/" target="_blank" rel="noopener">新标签打开</a>
           <button type="button" id="btn-close-drawer" class="sm">关闭</button>
         </div>
       </div>
@@ -1328,30 +1368,6 @@
         <div id="auth-error-msg" class="muted" style="color: #fca5a5;"></div>
         <div class="row" style="justify-content: flex-end;">
           <button type="submit" class="primary">验证并解锁</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- 编辑自定义 Scene 弹窗 -->
-  <div id="scene-edit-modal" class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="scene-edit-title">
-    <div class="auth-card">
-      <div class="between">
-        <h3 id="scene-edit-title">编辑 Scene</h3>
-        <button type="button" id="btn-close-scene-edit" class="sm">关闭</button>
-      </div>
-      <form id="scene-edit-form" class="stack">
-        <label class="stack" style="gap: 4px;">
-          <span class="muted">场景名称</span>
-          <input id="scene-edit-name" type="text" maxlength="64" required />
-        </label>
-        <label class="stack" style="gap: 4px;">
-          <span class="muted">场景说明（可选）</span>
-          <input id="scene-edit-desc" type="text" maxlength="256" />
-        </label>
-        <div class="row" style="justify-content: flex-end;">
-          <button type="button" id="btn-cancel-scene-edit" class="sm">取消</button>
-          <button type="submit" class="primary sm">保存修改</button>
         </div>
       </form>
     </div>
@@ -1423,15 +1439,15 @@
         return Promise.resolve();
       }
 
-      var DEV_MODE_STORAGE_KEY = 'dambo_dev_mode';
-
       var state = {
-        devMode: false,
-        streamerSwitchOpen: false,
         activeView: 'overview',
         activeScene: 0,
+        detailSceneId: null,
+        focusDetailNameOnce: false,
+        creatingNewScene: false,
+        pendingNewSceneAfterUnlock: false,
         scenes: [],
-        editingSceneId: null,
+        scenesLoaded: false,
         deletingScene: null,
         status: null,
         roomOptions: { my_room: null, following_live: [], history_rooms: null },
@@ -1546,73 +1562,81 @@
         $('auth-modal').classList.remove('open');
       }
 
-      function readSavedDevMode() {
-        try {
-          return window.localStorage.getItem(DEV_MODE_STORAGE_KEY) === '1';
-        } catch (_) {
-          return false;
+      function parseRouteFromPathname(pathname) {
+        var raw = String(pathname || '/');
+        var trimmed = raw.replace(/\/+$/, '') || '/';
+        if (trimmed === '/' || trimmed === '/admin') {
+          return { view: 'overview', path: '/' };
         }
+        if (trimmed === '/admin/plugins') {
+          return { view: 'plugins', path: '/admin/plugins' };
+        }
+        if (trimmed === '/admin/acl') {
+          return { view: 'acl', path: '/admin/acl' };
+        }
+        if (trimmed === '/admin/data') {
+          return { view: 'data', path: '/admin/data' };
+        }
+        if (trimmed === '/admin/scene') {
+          return { view: 'scenes', path: '/admin/scene/' };
+        }
+        if (trimmed === '/admin/scene/new') {
+          return { view: 'scene_new', path: '/admin/scene/new' };
+        }
+        if (trimmed.indexOf('/admin/scene/') === 0) {
+          var seg = trimmed.slice('/admin/scene/'.length);
+          if (seg.toLowerCase() === 'general') {
+            return { view: 'scene_detail', sceneId: 0, path: '/admin/scene/0' };
+          }
+          if (/^\d+$/.test(seg)) {
+            return { view: 'scene_detail', sceneId: Number(seg), path: '/admin/scene/' + Number(seg) };
+          }
+        }
+        return { view: 'overview', path: '/' };
       }
 
-      function setDevMode(enabled, persist) {
-        state.devMode = Boolean(enabled);
-        document.body.classList.toggle('dev-mode', state.devMode);
-        var btn = $('btn-dev-mode');
-        if (btn) {
-          btn.classList.toggle('active', state.devMode);
-          btn.setAttribute('aria-checked', state.devMode ? 'true' : 'false');
+      function pathForView(viewName, sceneId) {
+        if (viewName === 'plugins') return '/admin/plugins';
+        if (viewName === 'scenes') return '/admin/scene/';
+        if (viewName === 'scene_new') return '/admin/scene/new';
+        if (viewName === 'scene_detail') return '/admin/scene/' + Number(sceneId || 0);
+        if (viewName === 'acl') return '/admin/acl';
+        if (viewName === 'data') return '/admin/data';
+        return '/';
+      }
+
+      function navigateToPath(targetPath, opts) {
+        var options = opts || {};
+        var nextPath = String(targetPath || '/');
+        if (options.focusName) {
+          state.focusDetailNameOnce = true;
         }
-        if (persist) {
+        if (window.location.pathname !== nextPath) {
           try {
-            window.localStorage.setItem(DEV_MODE_STORAGE_KEY, state.devMode ? '1' : '0');
+            if (options.replace) {
+              window.history.replaceState(null, '', nextPath);
+            } else {
+              window.history.pushState(null, '', nextPath);
+            }
           } catch (_) {}
         }
-        if (state.devMode && state.activeView === 'data' && state.selectedOwner) {
-          loadNamespaces();
-        }
+        applyRouteFromLocation();
       }
 
-      function isScenesPathname() {
-        var p = String(window.location.pathname || '').replace(/\/+$/, '');
-        return p === '/admin/scenes';
-      }
-
-      function applyHashViewIfPresent() {
-        if (isScenesPathname()) {
-          switchView('scenes', false);
-          return;
+      function applyRouteFromLocation() {
+        var route = parseRouteFromPathname(window.location.pathname);
+        if (route.view === 'scene_detail') {
+          state.detailSceneId = Number(route.sceneId);
+        } else {
+          state.detailSceneId = null;
         }
-        var hash = window.location.hash || '';
-        if (!hash.startsWith('#')) {
-          if (state.activeView === 'scenes') {
-            switchView('overview', false);
-          }
-          return;
-        }
-        var params = new URLSearchParams(hash.slice(1));
-        var view = params.get('view');
-        if (view === 'scenes') {
-          switchView('scenes', false);
-        } else if (view && ['overview', 'plugins', 'acl', 'data'].indexOf(view) !== -1) {
-          setDevMode(true, false);
-          switchView(view, false);
-        }
+        activateView(route.view);
       }
 
       function consumeHashTokenIfPresent() {
-        if (isScenesPathname()) {
-          switchView('scenes', false);
-        }
         var hash = window.location.hash || '';
         if (!hash.startsWith('#')) return Promise.resolve(false);
         var params = new URLSearchParams(hash.slice(1));
-        var view = params.get('view');
-        if (view === 'scenes') {
-          switchView('scenes', false);
-        } else if (view && ['overview', 'plugins', 'acl', 'data'].indexOf(view) !== -1) {
-          setDevMode(true, false);
-          switchView(view, false);
-        }
         var token = params.get('t');
         if (!token) return Promise.resolve(false);
         params.delete('t');
@@ -1640,6 +1664,10 @@
           }
           connectAdminSse();
           return refreshProtectedData().then(function () {
+            if (state.pendingNewSceneAfterUnlock && state.activeView === 'scene_new') {
+              state.pendingNewSceneAfterUnlock = false;
+              runAutoCreateNewScene();
+            }
             return true;
           });
         }).catch(function (err) {
@@ -1650,43 +1678,40 @@
         });
       }
 
-      function switchView(viewName, syncHistory) {
+      function activateView(viewName) {
         var nextView = viewName || 'overview';
         state.activeView = nextView;
         var titleMap = {
-          overview: '实时概览',
-          plugins: '插件中心',
+          overview: '状态与索引',
+          plugins: '插件管理',
           scenes: '场景管理',
+          scene_new: '生成新场景',
+          scene_detail: '场景设置',
           acl: '权限中心',
           data: '数据检视器'
         };
         $('topbar-view-title').textContent = titleMap[nextView] || '管理后台';
-        var isScenes = nextView === 'scenes';
-        document.body.classList.toggle('scenes-standalone', isScenes);
+        var navActiveView = (nextView === 'scene_detail' || nextView === 'scene_new') ? 'scenes' : nextView;
         document.querySelectorAll('.view-panel').forEach(function (el) {
-          el.classList.toggle('active', !isScenes && el.id === 'view-' + nextView);
+          el.classList.toggle('active', el.id === 'view-' + nextView.replace('_', '-'));
         });
         document.querySelectorAll('.nav-btn').forEach(function (btn) {
-          btn.classList.toggle('active', btn.getAttribute('data-view') === nextView);
+          btn.classList.toggle('active', btn.getAttribute('data-view') === navActiveView);
         });
-        var openScenesBtn = $('btn-open-scenes');
-        if (openScenesBtn) {
-          openScenesBtn.classList.toggle('active', isScenes);
-        }
-        if (syncHistory !== false) {
-          try {
-            if (isScenes && !isScenesPathname()) {
-              window.history.pushState({ view: 'scenes' }, '', '/admin/scenes');
-            } else if (!isScenes && isScenesPathname()) {
-              window.history.pushState({ view: nextView }, '', '/');
-            }
-          } catch (_) {}
-        }
-        if (isScenes) {
+        if (nextView === 'scenes') {
           refreshScenes();
+        } else if (nextView === 'scene_detail') {
+          renderSceneDetail();
+          refreshScenes();
+        } else if (nextView === 'scene_new') {
+          runAutoCreateNewScene();
         } else if (nextView === 'data' && state.selectedOwner) {
           loadNamespaces();
         }
+      }
+
+      function switchView(viewName) {
+        navigateToPath(pathForView(viewName, state.detailSceneId));
       }
 
       function renderStatus() {
@@ -1760,54 +1785,48 @@
 
         syncRoomButtons();
         renderRoomQuickArea();
-        renderStreamerStatus();
+        renderOverviewIndex();
       }
 
-      function renderStreamerStatus() {
-        var st = state.status || {};
-        var rs = st.room_state || {};
-        var ri = st.room_info || {};
-        var auth = st.auth || {};
-        var isConnected = Boolean(rs.connected) && Number(rs.room_id || 0) > 0;
-        var isLive = Boolean(rs.is_live) || Number(ri.live_status) === 1;
-        var roomId = rs.room_id || ri.room_id || '';
-        var title = rs.room_title || ri.title || '直播间';
-        var uname = rs.room_uname || ri.uname || '主播';
-
-        if (!isConnected) {
-          setBadge($('st-room-badge'), '未连接', '');
-          $('st-room-meta').textContent = '输入房间号即可连接；直播挂件请点击下方插件卡片「复制挂件链接」。';
-        } else if (isLive) {
-          setBadge($('st-room-badge'), '直播中 · ' + roomId, 'ok');
-          $('st-room-meta').textContent = '当前直播间：' + title + ' · 主播：' + uname;
-        } else {
-          setBadge($('st-room-badge'), '已连接(未开播) · ' + roomId, 'accent');
-          $('st-room-meta').textContent = '当前直播间：' + title + ' · 主播：' + uname;
+      function renderOverviewIndex() {
+        var list = Array.isArray(state.scenes) && state.scenes.length > 0
+          ? state.scenes
+          : [{ id: 0, name: 'general', is_builtin: true, plugin_count: 0 }];
+        var active = list.find(function (s) {
+          return Number(s.id) === Number(state.activeScene || 0);
+        }) || list[0];
+        var sceneIdEl = $('ov-scene-id-badge');
+        if (sceneIdEl) {
+          sceneIdEl.textContent = '#' + active.id;
         }
-
-        if (auth.is_login) {
-          $('st-auth-badge').textContent = '@' + (auth.uname || auth.mid || '已登录');
-          $('st-auth-badge').style.display = '';
-          $('btn-st-login').textContent = '切换账号';
-          $('btn-st-logout').style.display = '';
-          $('btn-st-danmaku').disabled = false;
-          $('st-danmaku-input').disabled = false;
-          $('st-danmaku-input').placeholder = '输入弹幕内容，回车发送…';
-        } else {
-          $('st-auth-badge').style.display = 'none';
-          $('btn-st-login').textContent = '扫码登录';
-          $('btn-st-logout').style.display = 'none';
-          $('btn-st-danmaku').disabled = true;
-          $('st-danmaku-input').disabled = true;
-          $('st-danmaku-input').placeholder = '请先点击右上角「扫码登录」后再发弹幕';
+        var sceneNameEl = $('ov-scene-name');
+        if (sceneNameEl) {
+          sceneNameEl.textContent = formatSceneName(active);
         }
-
-        var showRoomForm = !isConnected || state.streamerSwitchOpen;
-        $('st-room-form').style.display = showRoomForm ? 'flex' : 'none';
-        $('st-live-area').style.display = isConnected ? 'flex' : 'none';
-        $('btn-st-leave').style.display = isConnected ? '' : 'none';
-        $('btn-st-switch').style.display = isConnected ? '' : 'none';
-        $('btn-st-switch').textContent = state.streamerSwitchOpen ? '收起切换' : '切换房间';
+        var sceneMetaEl = $('ov-scene-meta');
+        if (sceneMetaEl) {
+          var pCount = Number(active.plugin_count || 0);
+          var descPart = active.description ? (' · ' + active.description) : '';
+          sceneMetaEl.textContent = (pCount > 0 ? (pCount + ' 个插件已独立配置') : '当前场景暂无独立插件配置') + descPart;
+        }
+        var idxPlugins = $('idx-plugins-badge');
+        if (idxPlugins) {
+          var pluginTotal = Array.isArray(state.plugins) && state.plugins.length > 0
+            ? state.plugins.length
+            : Number((state.status && state.status.plugin_count) || 0);
+          idxPlugins.textContent = pluginTotal + ' 个插件';
+        }
+        var idxScenes = $('idx-scenes-badge');
+        if (idxScenes) {
+          idxScenes.textContent = list.length + ' 个场景';
+        }
+        var pendingCount = (state.aclRecords || []).filter(function (r) {
+          return String(r.status || '').toLowerCase() === 'pending';
+        }).length;
+        var idxAcl = $('idx-acl-badge');
+        if (idxAcl) {
+          setBadge(idxAcl, pendingCount + ' 待审批', pendingCount > 0 ? 'warn' : '');
+        }
       }
 
       function syncRoomButtons() {
@@ -1816,7 +1835,6 @@
         var isConnected = Boolean(rs.connected) && Number(rs.room_id || 0) > 0;
         var enterBtn = $('btn-room-enter');
         var leaveBtn = $('btn-room-leave');
-        var stConnectBtn = $('btn-st-connect');
         var inputEl = $('room-target-input');
         if (!enterBtn || !leaveBtn) return;
 
@@ -1824,18 +1842,10 @@
           enterBtn.textContent = '处理中…';
           enterBtn.disabled = true;
           leaveBtn.disabled = true;
-          if (stConnectBtn) {
-            stConnectBtn.textContent = '连接中…';
-            stConnectBtn.disabled = true;
-          }
           return;
         }
         var draft = String(inputEl ? inputEl.value : '').trim();
         enterBtn.disabled = false;
-        if (stConnectBtn) {
-          stConnectBtn.textContent = '连接';
-          stConnectBtn.disabled = false;
-        }
         if (!isConnected) {
           enterBtn.textContent = '进入';
         } else if (draft && draft !== String(rs.room_id || '')) {
@@ -1977,14 +1987,6 @@
 
       function renderRoomQuickArea() {
         populateQuickRoomContainer($('room-quick-area'), true, true);
-        var stQuick = $('st-quick-rooms');
-        if (stQuick) {
-          var st = state.status || {};
-          var rs = st.room_state || {};
-          var isConnected = Boolean(rs.connected) && Number(rs.room_id || 0) > 0;
-          var count = populateQuickRoomContainer(stQuick, false, false);
-          stQuick.style.display = (count > 0 && (!isConnected || state.streamerSwitchOpen)) ? 'flex' : 'none';
-        }
       }
 
       function renderQrSvg(container, svgMarkup) {
@@ -2072,9 +2074,23 @@
         return appendSceneParam(base, sid);
       }
 
+      function formatSceneName(scene) {
+        if (!scene || Number(scene.id) === 0) return '通用';
+        var presetMap = {
+          chat: '杂谈',
+          game: '游戏',
+          singing: '歌回',
+          watch: '一起看'
+        };
+        if (scene.preset_key && presetMap[scene.preset_key]) {
+          return presetMap[scene.preset_key];
+        }
+        return scene.name || ('场景 ' + scene.id);
+      }
+
       function formatSceneLabel(scene) {
-        if (!scene) return 'general (#0)';
-        return Number(scene.id) === 0 ? 'general (#0)' : (scene.name + ' (#' + scene.id + ')');
+        if (!scene) return '通用 (#0)';
+        return formatSceneName(scene) + ' (#' + scene.id + ')';
       }
 
       function renderTopbarSceneSelect() {
@@ -2087,7 +2103,7 @@
         list.forEach(function (s) {
           var opt = document.createElement('option');
           opt.value = String(s.id);
-          opt.textContent = 'Scene: ' + formatSceneLabel(s);
+          opt.textContent = '场景: ' + formatSceneLabel(s);
           if (Number(s.id) === Number(state.activeScene || 0)) {
             opt.selected = true;
           }
@@ -2099,38 +2115,23 @@
         }
       }
 
-      function openSceneEditModal(scene) {
-        if (!scene || scene.is_builtin) return;
-        state.editingSceneId = Number(scene.id);
-        $('scene-edit-title').textContent = '编辑 Scene #' + scene.id;
-        $('scene-edit-name').value = scene.name || '';
-        $('scene-edit-desc').value = scene.description || '';
-        $('scene-edit-modal').classList.add('open');
-        $('scene-edit-name').focus();
-      }
-
-      function closeSceneEditModal() {
-        state.editingSceneId = null;
-        $('scene-edit-modal').classList.remove('open');
-      }
-
       function openSceneDeleteModal(scene) {
         if (!scene || scene.is_builtin) return;
         state.deletingScene = scene;
         var plugins = Array.isArray(scene.plugins) ? scene.plugins : [];
         var totalOverrides = Number(scene.override_count || 0);
-        $('scene-delete-title').textContent = '删除 Scene #' + scene.id + '（' + scene.name + '）';
+        $('scene-delete-title').textContent = '删除场景 #' + scene.id + '（' + formatSceneName(scene) + '）';
         if (plugins.length > 0) {
           $('scene-delete-summary').textContent =
-            '检测到该 Scene 下有 ' + plugins.length + ' 个插件保存了共 ' + totalOverrides + ' 项独立配置。确认删除后，将一并级联清理这些独立配置：';
+            '检测到该场景下有 ' + plugins.length + ' 个插件保存了共 ' + totalOverrides + ' 项独立配置。确认删除后，将一并级联清理这些独立配置：';
         } else {
           $('scene-delete-summary').textContent =
-            '该 Scene 下暂无任何插件独立配置，删除后将立即释放 ID #' + scene.id + '。';
+            '该场景下暂无任何插件独立配置，删除后将立即释放 ID #' + scene.id + '。';
         }
 
         var activeWarn = $('scene-delete-active-warn');
         if (Number(scene.id) === Number(state.activeScene || 0)) {
-          activeWarn.textContent = '提示：该 Scene 为当前激活场景，删除后全局上下文将自动回退到 general (#0)。';
+          activeWarn.textContent = '提示：该场景为当前激活场景，删除后全局上下文将自动回退到通用场景 (#0)。';
           activeWarn.style.display = '';
         } else {
           activeWarn.style.display = 'none';
@@ -2168,22 +2169,33 @@
         }).then(function (res) {
           state.activeScene = Number((res && res.active_scene) || 0);
           var matched = state.scenes.find(function (s) { return Number(s.id) === state.activeScene; });
-          showToast('已切换当前 Scene: ' + formatSceneLabel(matched || { id: state.activeScene, name: 'Scene' }), 'ok');
+          showToast('已切换当前场景: ' + formatSceneLabel(matched || { id: state.activeScene, name: 'Scene' }), 'ok');
           return Promise.all([refreshScenes(), refreshStatus()]).then(function () {
             renderPlugins();
           });
         }).catch(function (err) {
           renderTopbarSceneSelect();
-          showToast('切换 Scene 失败: ' + err.message, 'danger');
+          showToast('切换场景失败: ' + err.message, 'danger');
         });
+      }
+
+      function orderedScenesList() {
+        var list = Array.isArray(state.scenes) ? state.scenes.slice() : [];
+        list.sort(function (a, b) {
+          if (Number(a.id) === 0) return -1;
+          if (Number(b.id) === 0) return 1;
+          return Number(a.id) - Number(b.id);
+        });
+        return list;
       }
 
       function renderScenes() {
         renderTopbarSceneSelect();
+        renderOverviewIndex();
         var grid = $('scenes-grid');
         if (!grid) return;
         grid.replaceChildren();
-        var list = Array.isArray(state.scenes) ? state.scenes : [];
+        var list = orderedScenesList();
         if (list.length === 0) {
           var empty = document.createElement('div');
           empty.className = 'empty-state';
@@ -2207,7 +2219,7 @@
           left.className = 'row';
           var title = document.createElement('strong');
           title.style.fontSize = '15px';
-          title.textContent = scene.name;
+          title.textContent = formatSceneName(scene);
           left.appendChild(title);
 
           var idBadge = document.createElement('span');
@@ -2215,22 +2227,20 @@
           idBadge.textContent = '#' + scene.id;
           left.appendChild(idBadge);
 
-          if (scene.is_builtin) {
-            var defBadge = document.createElement('span');
-            defBadge.className = 'badge accent';
-            defBadge.textContent = '内置默认兜底';
-            left.appendChild(defBadge);
-          }
           if (isActive) {
             var actBadge = document.createElement('span');
             actBadge.className = 'badge ok';
             actBadge.textContent = '当前激活';
             left.appendChild(actBadge);
           }
-          var statBadge = document.createElement('span');
-          statBadge.className = 'badge';
-          statBadge.textContent = Number(scene.plugin_count || 0) + ' 个插件 · ' + Number(scene.override_count || 0) + ' 项配置';
-          left.appendChild(statBadge);
+
+          var pCount = Number(scene.plugin_count || 0);
+          if (pCount > 0) {
+            var statBadge = document.createElement('span');
+            statBadge.className = 'badge accent';
+            statBadge.textContent = pCount + ' 个插件';
+            left.appendChild(statBadge);
+          }
 
           var actions = document.createElement('div');
           actions.className = 'row';
@@ -2238,23 +2248,23 @@
           var btnActivate = document.createElement('button');
           btnActivate.type = 'button';
           btnActivate.className = isActive ? 'sm active' : 'primary sm';
-          btnActivate.textContent = isActive ? '当前激活' : '切换至此 Scene';
+          btnActivate.textContent = isActive ? '当前激活' : '设为当前场景';
           btnActivate.disabled = isActive;
           btnActivate.addEventListener('click', function () {
             switchActiveScene(scene.id);
           });
           actions.appendChild(btnActivate);
 
-          if (!scene.is_builtin) {
-            var btnEdit = document.createElement('button');
-            btnEdit.type = 'button';
-            btnEdit.className = 'sm';
-            btnEdit.textContent = '编辑';
-            btnEdit.addEventListener('click', function () {
-              openSceneEditModal(scene);
-            });
-            actions.appendChild(btnEdit);
+          var btnDetail = document.createElement('button');
+          btnDetail.type = 'button';
+          btnDetail.className = 'sm';
+          btnDetail.textContent = '场景设置';
+          btnDetail.addEventListener('click', function () {
+            navigateToPath('/admin/scene/' + scene.id);
+          });
+          actions.appendChild(btnDetail);
 
+          if (!scene.is_builtin) {
             var btnDel = document.createElement('button');
             btnDel.type = 'button';
             btnDel.className = 'danger sm';
@@ -2276,29 +2286,8 @@
             card.appendChild(descEl);
           }
 
-          var urlHint = document.createElement('div');
-          urlHint.className = 'muted mono';
-          urlHint.textContent = Number(scene.id) === 0
-            ? '插件链接参数：默认省略（未指定 ?scene 时自动使用本 Scene）'
-            : '插件链接参数：?scene=' + scene.id;
-          card.appendChild(urlHint);
-
-          var usageTitle = document.createElement('div');
-          usageTitle.className = 'muted';
-          usageTitle.textContent = Number(scene.id) === 0
-            ? '已覆盖默认参数的插件（general 兜底层）：'
-            : '已设置独立配置的插件：';
-          card.appendChild(usageTitle);
-
           var usages = Array.isArray(scene.plugins) ? scene.plugins : [];
-          if (usages.length === 0) {
-            var none = document.createElement('div');
-            none.className = 'muted';
-            none.textContent = Number(scene.id) === 0
-              ? '暂无自定义覆写（全部插件使用 plugin.json 默认值）。'
-              : '暂无插件设置独立配置（全部插件自动回退使用 general Scene）。';
-            card.appendChild(none);
-          } else {
+          if (usages.length > 0) {
             var usageWrap = document.createElement('div');
             usageWrap.className = 'scene-usage-list';
             usages.forEach(function (u) {
@@ -2343,12 +2332,262 @@
         });
       }
 
+      function clearScenePluginConfig(pluginName, sceneId) {
+        var qs = Number(sceneId) > 0 ? ('?scene=' + encodeURIComponent(String(sceneId))) : '';
+        return apiFetch('/api/v1/plugins/' + encodeURIComponent(pluginName) + '/config' + qs, {
+          method: 'DELETE',
+          headers: { 'X-Dambo-Plugin': pluginName }
+        }).then(function () {
+          showToast('已清除该插件在此场景的独立配置', 'ok');
+          return refreshScenes();
+        }).catch(function (err) {
+          showToast('清除配置失败: ' + err.message, 'danger');
+        });
+      }
+
+      function renderSceneDetail() {
+        if (state.activeView !== 'scene_detail' || state.detailSceneId === null) return;
+        var targetId = Number(state.detailSceneId);
+        var scene = (state.scenes || []).find(function (s) {
+          return Number(s.id) === targetId;
+        });
+
+        var notFoundEl = $('scene-detail-notfound');
+        var bodyEl = $('scene-detail-body');
+        var activateBtn = $('btn-scene-detail-activate');
+        var deleteBtn = $('btn-scene-detail-delete');
+        var activeBadge = $('scene-detail-active-badge');
+
+        $('scene-detail-id-badge').textContent = '#' + targetId;
+
+        if (!scene) {
+          if (!state.scenesLoaded) {
+            $('scene-detail-title').textContent = '正在加载场景 #' + targetId + '…';
+            notFoundEl.style.display = 'none';
+            bodyEl.style.display = 'none';
+            return;
+          }
+          $('scene-detail-title').textContent = '场景 #' + targetId + ' 不存在';
+          $('scene-detail-notfound-msg').textContent = '未找到 ID 为 #' + targetId + ' 的场景，可能已被删除。';
+          notFoundEl.style.display = 'flex';
+          bodyEl.style.display = 'none';
+          activateBtn.style.display = 'none';
+          deleteBtn.style.display = 'none';
+          activeBadge.style.display = 'none';
+          return;
+        }
+
+        notFoundEl.style.display = 'none';
+        bodyEl.style.display = 'flex';
+
+        var isActive = Number(scene.id) === Number(state.activeScene || 0);
+        $('scene-detail-title').textContent = formatSceneName(scene);
+        activeBadge.style.display = isActive ? '' : 'none';
+        activateBtn.style.display = '';
+        activateBtn.disabled = isActive;
+        activateBtn.textContent = isActive ? '当前激活' : '设为当前场景';
+        deleteBtn.style.display = scene.is_builtin ? 'none' : '';
+
+        $('scene-detail-url-hint').textContent = Number(scene.id) === 0
+          ? '插件链接参数：默认省略'
+          : ('插件链接参数：?scene=' + scene.id);
+
+        var formEl = $('scene-detail-form');
+        var builtinNote = $('scene-detail-builtin-note');
+        if (scene.is_builtin) {
+          formEl.style.display = 'none';
+          builtinNote.style.display = '';
+        } else {
+          formEl.style.display = 'flex';
+          builtinNote.style.display = 'none';
+          var nameInput = $('scene-detail-name-input');
+          var descInput = $('scene-detail-desc-input');
+          if (document.activeElement !== nameInput) {
+            nameInput.value = scene.name || '';
+          }
+          if (document.activeElement !== descInput) {
+            descInput.value = scene.description || '';
+          }
+          if (state.focusDetailNameOnce) {
+            state.focusDetailNameOnce = false;
+            nameInput.focus();
+            nameInput.select();
+          }
+        }
+
+        var countBadge = $('scene-detail-plugin-count');
+        var pCount = Number(scene.plugin_count || 0);
+        countBadge.textContent = pCount > 0 ? (pCount + ' 个插件') : '';
+        countBadge.style.display = pCount > 0 ? '' : 'none';
+
+        var usageMap = Object.create(null);
+        (scene.plugins || []).forEach(function (u) {
+          usageMap[u.namedomain] = u;
+        });
+
+        var listEl = $('scene-detail-plugins');
+        listEl.replaceChildren();
+
+        var installed = Array.isArray(state.plugins) ? state.plugins : [];
+        var renderedDomains = Object.create(null);
+
+        installed.forEach(function (plugin) {
+          renderedDomains[plugin.namedomain] = true;
+          var usage = usageMap[plugin.namedomain] || null;
+          var overrideCount = usage ? Number(usage.override_count || 0) : 0;
+
+          var row = document.createElement('div');
+          row.className = 'scene-detail-plugin-row';
+
+          var left = document.createElement('div');
+          left.className = 'stack';
+          left.style.gap = '2px';
+
+          var titleRow = document.createElement('div');
+          titleRow.className = 'row';
+          var nameEl = document.createElement('strong');
+          nameEl.textContent = plugin.name || plugin.plugin_name;
+          titleRow.appendChild(nameEl);
+
+          var routeCode = document.createElement('span');
+          routeCode.className = 'muted mono';
+          routeCode.textContent = appendSceneParam('/' + encodeURIComponent(plugin.plugin_name) + '/', scene.id);
+          titleRow.appendChild(routeCode);
+
+          if (overrideCount > 0) {
+            var ovBadge = document.createElement('span');
+            ovBadge.className = 'badge accent';
+            ovBadge.textContent = overrideCount + ' 项配置';
+            if (usage && Array.isArray(usage.keys) && usage.keys.length > 0) {
+              ovBadge.title = '覆写键: ' + usage.keys.join(', ');
+            }
+            titleRow.appendChild(ovBadge);
+          }
+          left.appendChild(titleRow);
+
+          if (plugin.description) {
+            var desc = document.createElement('div');
+            desc.className = 'muted';
+            desc.style.fontSize = '12px';
+            desc.textContent = plugin.description;
+            left.appendChild(desc);
+          }
+
+          var right = document.createElement('div');
+          right.className = 'row';
+
+          var btnCfg = document.createElement('button');
+          btnCfg.type = 'button';
+          btnCfg.className = 'primary sm';
+          btnCfg.textContent = '配置插件';
+          btnCfg.addEventListener('click', function () {
+            openPluginDrawer(plugin, scene.id);
+          });
+          right.appendChild(btnCfg);
+
+          var btnCopy = document.createElement('button');
+          btnCopy.type = 'button';
+          btnCopy.className = 'sm';
+          btnCopy.textContent = '复制链接';
+          btnCopy.addEventListener('click', function () {
+            copyObsUrl(buildObsPluginUrl(plugin, scene.id));
+          });
+          right.appendChild(btnCopy);
+
+          if (overrideCount > 0) {
+            var btnClear = document.createElement('button');
+            btnClear.type = 'button';
+            btnClear.className = 'danger sm';
+            btnClear.textContent = '清除配置';
+            btnClear.addEventListener('click', function () {
+              clearScenePluginConfig(plugin.plugin_name, scene.id);
+            });
+            right.appendChild(btnClear);
+          }
+
+          row.appendChild(left);
+          row.appendChild(right);
+          listEl.appendChild(row);
+        });
+
+        (scene.plugins || []).forEach(function (u) {
+          if (renderedDomains[u.namedomain]) return;
+          var row = document.createElement('div');
+          row.className = 'scene-detail-plugin-row';
+          var left = document.createElement('div');
+          left.className = 'row';
+          var lbl = document.createElement('strong');
+          lbl.textContent = (u.name || u.namedomain) + ' [已卸载]';
+          var ov = document.createElement('span');
+          ov.className = 'badge warn';
+          ov.textContent = u.override_count + ' 项残留配置';
+          left.appendChild(lbl);
+          left.appendChild(ov);
+          row.appendChild(left);
+          listEl.appendChild(row);
+        });
+
+        if (listEl.childElementCount === 0) {
+          var empty = document.createElement('div');
+          empty.className = 'empty-state';
+          empty.textContent = '未发现已安装插件';
+          listEl.appendChild(empty);
+        }
+      }
+
+      function runAutoCreateNewScene() {
+        if (state.creatingNewScene) return;
+        state.creatingNewScene = true;
+        var spinner = $('scene-new-spinner');
+        var heading = $('scene-new-heading');
+        var statusEl = $('scene-new-status');
+        var actionsEl = $('scene-new-actions');
+        if (spinner) spinner.style.display = '';
+        if (heading) heading.textContent = '正在生成新场景…';
+        if (statusEl) {
+          statusEl.textContent = '正在向后端请求分配当前未使用的最小正整数 ID，创建完成后将自动跳转至该场景设置页。';
+        }
+        if (actionsEl) actionsEl.style.display = 'none';
+
+        apiFetch('/api/v1/scenes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        }).then(function (res) {
+          var created = res && res.scene;
+          if (!created || created.id === undefined) {
+            throw new Error('后端未返回有效的场景 ID');
+          }
+          showToast('已生成新场景: ' + formatSceneLabel(created), 'ok');
+          return refreshScenes().then(function () {
+            state.creatingNewScene = false;
+            navigateToPath('/admin/scene/' + created.id, { replace: true, focusName: true });
+          });
+        }).catch(function (err) {
+          state.creatingNewScene = false;
+          if (err && err.status === 401) {
+            state.pendingNewSceneAfterUnlock = true;
+            if (heading) heading.textContent = '请先解锁管理员会话';
+            if (statusEl) statusEl.textContent = '验证管理员口令后将自动继续生成新场景。';
+            if (spinner) spinner.style.display = 'none';
+            if (actionsEl) actionsEl.style.display = 'flex';
+            return;
+          }
+          if (spinner) spinner.style.display = 'none';
+          if (heading) heading.textContent = '生成新场景失败';
+          if (statusEl) statusEl.textContent = err.message || '请求失败，请稍后重试。';
+          if (actionsEl) actionsEl.style.display = 'flex';
+        });
+      }
+
       function refreshScenes() {
         return apiFetch('/api/v1/scenes').then(function (data) {
           if (data && typeof data === 'object') {
+            state.scenesLoaded = true;
             state.activeScene = Number(data.active_scene || 0);
             state.scenes = Array.isArray(data.scenes) ? data.scenes : [];
             renderScenes();
+            renderSceneDetail();
             renderPlugins();
           }
         }).catch(function (err) {
@@ -2387,6 +2626,31 @@
 
       function copyObsUrl(url) {
         copyText(url, null, '已复制，可粘贴到直播姬网页源 / OBS 浏览器源');
+      }
+
+      function detectDefaultSkillLang() {
+        var raw = String((navigator && navigator.language) || 'zh-CN').toLowerCase();
+        if (raw.indexOf('ja') === 0) return 'ja';
+        if (raw.indexOf('zh') === 0) return 'zh-CN';
+        return 'en';
+      }
+
+      function copySkillWizard(kind) {
+        var langSel = $('skill-wizard-lang');
+        var lang = langSel ? String(langSel.value || 'zh-CN') : detectDefaultSkillLang();
+        var label = kind === 'edit' ? '编辑插件向导' : '创建插件向导';
+        apiFetch('/api/v1/system/skills/' + encodeURIComponent(kind) + '?lang=' + encodeURIComponent(lang))
+          .then(function (data) {
+            var md = data && data.markdown ? String(data.markdown) : '';
+            if (!md) {
+              showToast('向导内容为空', 'warn');
+              return;
+            }
+            copyText(md, null, '已复制' + label + '（' + (data.lang || lang) + '）');
+          })
+          .catch(function (err) {
+            showToast('读取' + label + '失败: ' + (err && err.message ? err.message : String(err)), 'danger');
+          });
       }
 
       function copyPluginAiContract(plugin) {
@@ -2605,7 +2869,8 @@
 
           grid.appendChild(card);
         });
-        renderStreamerPlugins();
+        renderOverviewIndex();
+        renderSceneDetail();
       }
 
       function appendDesktopOverlayButton(actionsEl, plugin, routeName, isDesktopOpen, openText, closeText) {
@@ -2624,89 +2889,6 @@
           });
         });
         actionsEl.appendChild(btnDesktopToggle);
-      }
-
-      function renderStreamerPlugins() {
-        var grid = $('st-plugins-grid');
-        var countEl = $('st-plugin-count');
-        if (!grid) return;
-        grid.replaceChildren();
-        var list = state.plugins || [];
-        if (countEl) {
-          countEl.textContent = list.length + ' 个可用插件';
-        }
-        if (list.length === 0) {
-          var empty = document.createElement('div');
-          empty.className = 'empty-state';
-          empty.textContent = '未发现插件';
-          grid.appendChild(empty);
-          return;
-        }
-        list.forEach(function (plugin) {
-          var routeName = plugin.plugin_name || plugin.plugin_id || '';
-          var obsUrl = buildObsPluginUrl(plugin);
-          var isDesktopOpen = isTauriDesktop && Boolean(state.desktopOpenMap[routeName]);
-
-          var card = document.createElement('div');
-          card.className = 'card plugin-card';
-
-          var top = document.createElement('div');
-          top.className = 'between';
-          var title = document.createElement('div');
-          title.className = 'plugin-title';
-          title.textContent = plugin.name || routeName;
-          top.appendChild(title);
-          if (isDesktopOpen) {
-            var desktopBadge = document.createElement('span');
-            desktopBadge.className = 'badge ok';
-            desktopBadge.textContent = '悬浮窗运行中';
-            top.appendChild(desktopBadge);
-          }
-          card.appendChild(top);
-
-          var desc = document.createElement('p');
-          desc.className = 'plugin-desc';
-          desc.textContent = plugin.description || '点击下方按钮复制挂件链接或设置插件玩法。';
-          card.appendChild(desc);
-
-          var actions = document.createElement('div');
-          actions.className = 'plugin-foot';
-
-          var btnCopy = document.createElement('button');
-          btnCopy.type = 'button';
-          btnCopy.className = 'sm';
-          btnCopy.textContent = '复制挂件链接';
-          btnCopy.addEventListener('click', function () {
-            copyObsUrl(obsUrl);
-          });
-
-          var btnSetup = document.createElement('button');
-          btnSetup.type = 'button';
-          btnSetup.className = 'sm';
-          btnSetup.textContent = '设置 / 玩法';
-          btnSetup.addEventListener('click', function () {
-            openPluginDrawer(plugin);
-          });
-
-          actions.appendChild(btnCopy);
-          actions.appendChild(btnSetup);
-          var stExportCount = ((plugin.exports && Array.isArray(plugin.exports.variables)) ? plugin.exports.variables.length : 0)
-            + (Array.isArray(plugin.topics) ? plugin.topics.length : 0);
-          if (stExportCount > 0) {
-            var btnStContract = document.createElement('button');
-            btnStContract.type = 'button';
-            btnStContract.className = 'sm';
-            btnStContract.textContent = '复制 AI 契约';
-            btnStContract.addEventListener('click', function () {
-              copyPluginAiContract(plugin);
-            });
-            actions.appendChild(btnStContract);
-          }
-          appendDesktopOverlayButton(actions, plugin, routeName, isDesktopOpen, '桌面悬浮', '关闭悬浮');
-          card.appendChild(actions);
-
-          grid.appendChild(card);
-        });
       }
 
       function syncDataOwnerOptions() {
@@ -3010,74 +3192,7 @@
             otherList.appendChild(buildAclItemNode(rec));
           });
         }
-        renderStreamerAclBanner(pending);
-      }
-
-      function formatPlainAclSummary(rec) {
-        var reqName = formatDisplay(rec.requester_display, rec.requester);
-        var ownName = formatDisplay(rec.owner_display, rec.owner);
-        var reqLevel = rec.requested_level || rec.level || 'read';
-        var verb = reqLevel === 'write' ? '修改' : (reqLevel === 'subscribe' ? '订阅' : '读取');
-        var res = String(rec.resource || '');
-        var resLabel = res;
-        if (res === 'persist:config') {
-          resLabel = '配置';
-        } else if (res.startsWith('persist:')) {
-          resLabel = '持久化数据';
-        } else if (res.startsWith('memory:')) {
-          resLabel = '实时数据';
-        } else if (res.startsWith('topic:')) {
-          resLabel = '消息订阅';
-        }
-        var text = '插件「' + reqName + '」申请' + verb + '插件「' + ownName + '」的' + resLabel;
-        if (rec.reason) {
-          text += '（' + rec.reason + '）';
-        }
-        return text;
-      }
-
-      function renderStreamerAclBanner(pending) {
-        var banner = $('streamer-acl-banner');
-        var listEl = $('streamer-acl-list');
-        if (!banner || !listEl) return;
-        listEl.replaceChildren();
-        if (!pending || pending.length === 0) {
-          banner.style.display = 'none';
-          return;
-        }
-        banner.style.display = 'flex';
-        $('streamer-acl-count').textContent = pending.length + ' 条待确认';
-        pending.forEach(function (rec) {
-          var row = document.createElement('div');
-          row.className = 'streamer-acl-row';
-          var textEl = document.createElement('div');
-          textEl.textContent = formatPlainAclSummary(rec);
-          var btns = document.createElement('div');
-          btns.className = 'row';
-          var reqLevel = rec.requested_level || rec.level || 'read';
-
-          var btnAllow = document.createElement('button');
-          btnAllow.type = 'button';
-          btnAllow.className = 'ok sm';
-          btnAllow.textContent = '允许';
-          btnAllow.addEventListener('click', function () {
-            sendAdminAclPut(rec.owner, rec.requester, rec.resource, reqLevel, rec.note);
-          });
-
-          var btnDeny = document.createElement('button');
-          btnDeny.type = 'button';
-          btnDeny.className = 'danger sm';
-          btnDeny.textContent = '拒绝';
-          btnDeny.addEventListener('click', function () {
-            sendAdminAclPut(rec.owner, rec.requester, rec.resource, 'none', rec.note);
-          });
-
-          btns.appendChild(btnAllow);
-          btns.appendChild(btnDeny);
-          row.appendChild(textEl);
-          row.appendChild(btns);
-          listEl.appendChild(row);
-        });
+        renderOverviewIndex();
       }
 
       function inferEntryType(value) {
@@ -3356,11 +3471,6 @@
           devItems,
           state.wsConnected ? '已连接实时流，等待直播间事件…' : '等待 WebSocket 事件…'
         );
-        renderFeedToBox(
-          $('st-feed-list'),
-          state.feedItems.slice(0, 60),
-          state.wsConnected ? '已连接直播间，等待实时弹幕与礼物…' : '正在连接实时事件流…'
-        );
       }
 
       function updateConnSummary() {
@@ -3526,7 +3636,6 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ target: clean })
         }).then(function (res) {
-          state.streamerSwitchOpen = false;
           showToast('正在连接直播间 ' + (res && res.room_id ? res.room_id : clean), 'ok');
           return Promise.all([refreshStatus(), refreshRoomOptions()]);
         }).catch(function (err) {
@@ -3843,70 +3952,73 @@
       }
 
       function bindUiEvents() {
-        $('btn-dev-mode').addEventListener('click', function () {
-          setDevMode(!state.devMode, true);
-        });
-
         $('topbar-scene-select').addEventListener('change', function () {
           switchActiveScene($('topbar-scene-select').value);
         });
-        $('btn-open-scenes').addEventListener('click', function () {
-          switchView(state.activeView === 'scenes' ? 'overview' : 'scenes', true);
+
+        $('btn-ov-scene-detail').addEventListener('click', function () {
+          navigateToPath('/admin/scene/' + Number(state.activeScene || 0));
         });
-        $('btn-scenes-back').addEventListener('click', function () {
-          switchView('overview', true);
+        $('btn-ov-scene-list').addEventListener('click', function () {
+          navigateToPath('/admin/scene/');
         });
-        $('btn-reload-scenes').addEventListener('click', refreshScenes);
-        $('scene-create-form').addEventListener('submit', function (e) {
-          e.preventDefault();
-          var name = $('scene-create-name').value.trim();
-          var desc = $('scene-create-desc').value.trim();
-          if (!name) {
-            showToast('请输入场景名称', 'warn');
-            return;
-          }
-          $('btn-scene-create').disabled = true;
-          apiFetch('/api/v1/scenes', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: name, description: desc })
-          }).then(function (res) {
-            var created = res && res.scene;
-            $('scene-create-name').value = '';
-            $('scene-create-desc').value = '';
-            showToast('已新建 Scene: ' + formatSceneLabel(created), 'ok');
-            return refreshScenes();
-          }).catch(function (err) {
-            showToast('新建 Scene 失败: ' + err.message, 'danger');
-          }).finally(function () {
-            $('btn-scene-create').disabled = false;
+
+        document.querySelectorAll('[data-nav-path]').forEach(function (el) {
+          el.addEventListener('click', function () {
+            navigateToPath(el.getAttribute('data-nav-path'));
           });
         });
 
-        $('btn-close-scene-edit').addEventListener('click', closeSceneEditModal);
-        $('btn-cancel-scene-edit').addEventListener('click', closeSceneEditModal);
-        $('scene-edit-modal').addEventListener('click', function (e) {
-          if (e.target === $('scene-edit-modal')) closeSceneEditModal();
+        $('btn-scene-new-entry').addEventListener('click', function () {
+          navigateToPath('/admin/scene/new');
         });
-        $('scene-edit-form').addEventListener('submit', function (e) {
+        $('btn-reload-scenes').addEventListener('click', refreshScenes);
+
+        $('btn-scene-new-retry').addEventListener('click', function () {
+          runAutoCreateNewScene();
+        });
+        $('btn-scene-new-back').addEventListener('click', function () {
+          navigateToPath('/admin/scene/');
+        });
+
+        $('btn-scene-detail-back').addEventListener('click', function () {
+          navigateToPath('/admin/scene/');
+        });
+        $('btn-scene-notfound-back').addEventListener('click', function () {
+          navigateToPath('/admin/scene/');
+        });
+        $('btn-scene-detail-activate').addEventListener('click', function () {
+          if (state.detailSceneId === null) return;
+          switchActiveScene(state.detailSceneId);
+        });
+        $('btn-scene-detail-delete').addEventListener('click', function () {
+          if (state.detailSceneId === null) return;
+          var target = (state.scenes || []).find(function (s) {
+            return Number(s.id) === Number(state.detailSceneId);
+          });
+          if (target) openSceneDeleteModal(target);
+        });
+        $('scene-detail-form').addEventListener('submit', function (e) {
           e.preventDefault();
-          if (!state.editingSceneId) return;
-          var name = $('scene-edit-name').value.trim();
-          var desc = $('scene-edit-desc').value.trim();
+          if (state.detailSceneId === null || Number(state.detailSceneId) === 0) return;
+          var name = $('scene-detail-name-input').value.trim();
+          var desc = $('scene-detail-desc-input').value.trim();
           if (!name) {
             showToast('场景名称不能为空', 'warn');
             return;
           }
-          apiFetch('/api/v1/scenes/' + encodeURIComponent(String(state.editingSceneId)), {
+          $('btn-scene-detail-save').disabled = true;
+          apiFetch('/api/v1/scenes/' + encodeURIComponent(String(state.detailSceneId)), {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: name, description: desc })
           }).then(function () {
-            closeSceneEditModal();
-            showToast('Scene 修改已保存', 'ok');
+            showToast('场景设置已保存', 'ok');
             return refreshScenes();
           }).catch(function (err) {
-            showToast('保存 Scene 失败: ' + err.message, 'danger');
+            showToast('保存场景失败: ' + err.message, 'danger');
+          }).finally(function () {
+            $('btn-scene-detail-save').disabled = false;
           });
         });
 
@@ -3924,45 +4036,32 @@
           }).then(function (res) {
             closeSceneDeleteModal();
             var cleaned = Number((res && res.deleted_entries) || 0);
-            showToast('已删除 Scene #' + targetScene.id + '（级联清理 ' + cleaned + ' 项插件配置）', 'ok');
-            return Promise.all([refreshScenes(), refreshStatus()]);
+            showToast('已删除场景 #' + targetScene.id + '（级联清理 ' + cleaned + ' 项插件配置）', 'ok');
+            return Promise.all([refreshScenes(), refreshStatus()]).then(function () {
+              if (state.activeView === 'scene_detail' && Number(state.detailSceneId) === Number(targetScene.id)) {
+                navigateToPath('/admin/scene/', { replace: true });
+              }
+            });
           }).catch(function (err) {
-            showToast('删除 Scene 失败: ' + err.message, 'danger');
+            showToast('删除场景失败: ' + err.message, 'danger');
           }).finally(function () {
             $('btn-confirm-scene-delete').disabled = false;
           });
         });
 
-        $('btn-st-login').addEventListener('click', openBiliQrModal);
-        $('btn-st-logout').addEventListener('click', logoutBiliAccount);
-        $('btn-st-leave').addEventListener('click', disconnectCurrentRoom);
-        $('btn-st-switch').addEventListener('click', function () {
-          state.streamerSwitchOpen = !state.streamerSwitchOpen;
-          renderStreamerStatus();
-          renderRoomQuickArea();
-        });
-        $('st-room-form').addEventListener('submit', function (e) {
-          e.preventDefault();
-          var target = $('st-room-input').value.trim();
-          if (!target) {
-            showToast('请输入房间号或直播间链接', 'warn');
-            return;
-          }
-          connectRoomTarget(target);
-        });
-        $('st-danmaku-form').addEventListener('submit', function (e) {
-          e.preventDefault();
-          submitDanmakuForm($('st-danmaku-input'), $('btn-st-danmaku'), null);
-        });
-
         document.querySelectorAll('.nav-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
-            switchView(btn.getAttribute('data-view'));
+            var p = btn.getAttribute('data-path');
+            if (p) {
+              navigateToPath(p);
+            } else {
+              switchView(btn.getAttribute('data-view'));
+            }
           });
         });
 
         $('btn-jump-acl').addEventListener('click', function () {
-          switchView('acl');
+          navigateToPath('/admin/acl');
         });
 
         $('btn-refresh-all').addEventListener('click', function () {
@@ -4092,6 +4191,16 @@
             });
             renderPlugins();
           });
+        });
+        var skillLangSel = $('skill-wizard-lang');
+        if (skillLangSel) {
+          skillLangSel.value = detectDefaultSkillLang();
+        }
+        $('btn-copy-skill-new').addEventListener('click', function () {
+          copySkillWizard('new');
+        });
+        $('btn-copy-skill-edit').addEventListener('click', function () {
+          copySkillWizard('edit');
         });
         $('btn-reload-plugins').addEventListener('click', refreshPlugins);
         $('drawer-copy-contract').addEventListener('click', function () {
@@ -4263,13 +4372,12 @@
         });
       }
 
-      setDevMode(readSavedDevMode(), false);
       bindUiEvents();
       initDesktopBridge();
-      window.addEventListener('hashchange', applyHashViewIfPresent);
-      window.addEventListener('popstate', applyHashViewIfPresent);
+      window.addEventListener('popstate', applyRouteFromLocation);
       connectLiveWs();
       consumeHashTokenIfPresent().then(function (unlockedByHash) {
+        applyRouteFromLocation();
         if (!unlockedByHash) {
           refreshProtectedData();
         }

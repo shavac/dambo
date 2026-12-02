@@ -253,7 +253,7 @@ fn missing_plugin_response(state: &AppState, plugin: &str) -> Option<Response> {
     }
 }
 
-async fn serve_root(
+async fn serve_admin_page(
     api::OptionalPeerIp(peer_ip): api::OptionalPeerIp,
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
@@ -286,8 +286,57 @@ async fn redirect_admin_to_root(uri: Uri) -> Response {
     redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/", &uri)
 }
 
-async fn redirect_admin_scenes_slash(uri: Uri) -> Response {
-    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scenes", &uri)
+async fn redirect_admin_plugins_slash(uri: Uri) -> Response {
+    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/plugins", &uri)
+}
+
+async fn redirect_admin_acl_slash(uri: Uri) -> Response {
+    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/acl", &uri)
+}
+
+async fn redirect_admin_data_slash(uri: Uri) -> Response {
+    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/data", &uri)
+}
+
+async fn redirect_admin_scene_root(uri: Uri) -> Response {
+    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scene/", &uri)
+}
+
+async fn redirect_admin_scene_new_slash(uri: Uri) -> Response {
+    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scene/new", &uri)
+}
+
+async fn serve_admin_scene_detail(
+    AxumPath(scene_id): AxumPath<String>,
+    uri: Uri,
+    peer_ip: api::OptionalPeerIp,
+    headers: HeaderMap,
+    state: State<Arc<AppState>>,
+) -> Response {
+    if scene_id.eq_ignore_ascii_case("general") {
+        return redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scene/0", &uri);
+    }
+    if scene_id.parse::<u32>().is_err() {
+        return (StatusCode::NOT_FOUND, "Scene not found").into_response();
+    }
+    serve_admin_page(peer_ip, headers, state).await
+}
+
+async fn redirect_admin_scene_detail_slash(
+    AxumPath(scene_id): AxumPath<String>,
+    uri: Uri,
+) -> Response {
+    if scene_id.eq_ignore_ascii_case("general") {
+        return redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scene/0", &uri);
+    }
+    let Ok(parsed) = scene_id.parse::<u32>() else {
+        return (StatusCode::NOT_FOUND, "Scene not found").into_response();
+    };
+    redirect_with_query(
+        StatusCode::MOVED_PERMANENTLY,
+        &format!("/admin/scene/{}", parsed),
+        &uri,
+    )
 }
 
 async fn redirect_plugin_root(
@@ -488,16 +537,28 @@ async fn handle_ws_b(mut socket: WebSocket, state: Arc<AppState>) {
     .await;
 }
 
-/// Build the unified Axum router serving `/`, `/admin` (301 -> `/`), `/sdk/dambo.js`, `/ws`, `/ws/event`, `/api/v1/*`,
+/// Build the unified Axum router serving `/` (status & index), `/admin` (301 -> `/`),
+/// `/admin/plugins`, `/admin/acl`, `/admin/data`, `/admin/scene/`, `/admin/scene/new`,
+/// `/admin/scene/{id}`, `/sdk/dambo.js`, `/ws`, `/ws/event`, `/api/v1/*`,
 /// `/{plugin}` (301), `/{plugin}/`, `/{plugin}/m`, `/{plugin}/m/` (301), and `/{plugin}/{*path}`.
 pub fn build_router(state: Arc<AppState>) -> Router {
     let api = api::api_router(state.clone());
     Router::new()
-        .route("/", get(serve_root))
+        .route("/", get(serve_admin_page))
         .route("/admin", get(redirect_admin_to_root))
         .route("/admin/", get(redirect_admin_to_root))
-        .route("/admin/scenes", get(serve_root))
-        .route("/admin/scenes/", get(redirect_admin_scenes_slash))
+        .route("/admin/plugins", get(serve_admin_page))
+        .route("/admin/plugins/", get(redirect_admin_plugins_slash))
+        .route("/admin/acl", get(serve_admin_page))
+        .route("/admin/acl/", get(redirect_admin_acl_slash))
+        .route("/admin/data", get(serve_admin_page))
+        .route("/admin/data/", get(redirect_admin_data_slash))
+        .route("/admin/scene", get(redirect_admin_scene_root))
+        .route("/admin/scene/", get(serve_admin_page))
+        .route("/admin/scene/new", get(serve_admin_page))
+        .route("/admin/scene/new/", get(redirect_admin_scene_new_slash))
+        .route("/admin/scene/{id}", get(serve_admin_scene_detail))
+        .route("/admin/scene/{id}/", get(redirect_admin_scene_detail_slash))
         .route("/sdk/dambo.js", get(serve_sdk_js))
         .route("/ws", get(ws_channel_a))
         .route("/ws/event", get(ws_channel_b))
@@ -847,6 +908,48 @@ mod tests {
         assert!(admin_slash.contains("301 Moved Permanently"));
         assert!(admin_slash.to_lowercase().contains("location: /\r\n"));
 
+        // Verify unified /admin/* routes & trailing-slash normalization
+        let admin_plugins = http_get_raw(addr, "/admin/plugins").await;
+        assert!(admin_plugins.contains("200 OK"));
+        assert!(admin_plugins.contains("id=\"dambo-admin-root\""));
+        let admin_plugins_slash = http_get_raw(addr, "/admin/plugins/").await;
+        assert!(admin_plugins_slash.contains("301 Moved Permanently"));
+        assert!(
+            admin_plugins_slash
+                .to_lowercase()
+                .contains("location: /admin/plugins\r\n")
+        );
+
+        let admin_scene_noslash = http_get_raw(addr, "/admin/scene").await;
+        assert!(admin_scene_noslash.contains("301 Moved Permanently"));
+        assert!(
+            admin_scene_noslash
+                .to_lowercase()
+                .contains("location: /admin/scene/\r\n")
+        );
+
+        let admin_scene_index = http_get_raw(addr, "/admin/scene/").await;
+        assert!(admin_scene_index.contains("200 OK"));
+        assert!(admin_scene_index.contains("id=\"dambo-admin-root\""));
+
+        let admin_scene_new = http_get_raw(addr, "/admin/scene/new").await;
+        assert!(admin_scene_new.contains("200 OK"));
+
+        let admin_scene_0 = http_get_raw(addr, "/admin/scene/0").await;
+        assert!(admin_scene_0.contains("200 OK"));
+
+        let admin_scene_general = http_get_raw(addr, "/admin/scene/general").await;
+        assert!(admin_scene_general.contains("301 Moved Permanently"));
+        assert!(
+            admin_scene_general
+                .to_lowercase()
+                .contains("location: /admin/scene/0\r\n")
+        );
+
+        let admin_scene_bad = http_get_raw(addr, "/admin/scene/abc").await;
+        assert!(admin_scene_bad.contains("404 Not Found"));
+        assert!(!admin_scene_bad.to_lowercase().contains("set-cookie:"));
+
         // Verify /admin/m, /admin/m/, and /admin/plugin.html strictly return 404 without minting admin cookies
         let admin_m = http_get_raw(addr, "/admin/m").await;
         assert!(admin_m.contains("404 Not Found"));
@@ -1106,11 +1209,13 @@ mod tests {
     #[test]
     fn test_embedded_admin_html_security() {
         assert!(ADMIN_CONSOLE_HTML.contains("id=\"dambo-admin-root\""));
-        assert!(ADMIN_CONSOLE_HTML.contains("hashchange"));
-        assert!(ADMIN_CONSOLE_HTML.contains("btn-dev-mode"));
-        assert!(ADMIN_CONSOLE_HTML.contains("dambo_dev_mode"));
-        assert!(ADMIN_CONSOLE_HTML.contains("streamer-home"));
-        assert!(ADMIN_CONSOLE_HTML.contains("streamer-acl-banner"));
+        assert!(ADMIN_CONSOLE_HTML.contains("popstate"));
+        assert!(ADMIN_CONSOLE_HTML.contains("module-index-grid"));
+        assert!(ADMIN_CONSOLE_HTML.contains("/admin/plugins"));
+        assert!(ADMIN_CONSOLE_HTML.contains("/admin/scene/"));
+        assert!(ADMIN_CONSOLE_HTML.contains("/admin/scene/new"));
+        assert!(ADMIN_CONSOLE_HTML.contains("view-scene-detail"));
+        assert!(ADMIN_CONSOLE_HTML.contains("view-scene-new"));
         assert!(ADMIN_CONSOLE_HTML.contains("plugin-origin-filter"));
         assert!(ADMIN_CONSOLE_HTML.contains("embed=1"));
         assert!(ADMIN_CONSOLE_HTML.contains("__TAURI_INTERNALS__"));
@@ -1119,9 +1224,11 @@ mod tests {
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/status"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/scenes"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/active-scene"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/admin/scenes"));
         assert!(ADMIN_CONSOLE_HTML.contains("drawer-copy-contract"));
         assert!(ADMIN_CONSOLE_HTML.contains("/contract"));
+        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/skills/"));
+        assert!(ADMIN_CONSOLE_HTML.contains("btn-copy-skill-new"));
+        assert!(ADMIN_CONSOLE_HTML.contains("btn-copy-skill-edit"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/lan-urls?path=%2F"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/room/connect"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/record-raw"));
@@ -1130,6 +1237,7 @@ mod tests {
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/admin/acl"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/admin/data/"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/admin/topics/"));
+        assert!(!ADMIN_CONSOLE_HTML.contains("/admin/scenes"));
         assert!(!ADMIN_CONSOLE_HTML.contains("id=\"link-portal\""));
         assert!(!ADMIN_CONSOLE_HTML.contains("drawer-preview-link"));
         assert!(!ADMIN_CONSOLE_HTML.contains("innerHTML"));

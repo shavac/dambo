@@ -393,5 +393,141 @@
         "label": "顶部双层跑马灯滚动周期 (秒)"
       }
     }
+  },
+  "exports": {
+    "variables": [
+      {
+        "store": "persist",
+        "namespace": "accounts",
+        "key": "uid:<uid>",
+        "key_pattern": true,
+        "type": "struct",
+        "access": "read",
+        "description": "玩家美股模拟交易账户与持仓账本（按 uid:<uid> 存储），需用户 approve read 后可跨插件读取或监听",
+        "schema": {
+          "type": "object",
+          "required": ["uid", "uname", "cash", "positions"],
+          "properties": {
+            "uid": { "type": "integer" },
+            "uname": { "type": "string" },
+            "cash": { "type": "number" },
+            "positions": { "type": "object" },
+            "realizedPnl": { "type": "number" }
+          }
+        },
+        "example": {
+          "uid": 42,
+          "uname": "观众甲",
+          "cash": 92500.0,
+          "positions": {},
+          "realizedPnl": 1250.5
+        }
+      },
+      {
+        "store": "memory",
+        "namespace": "quotes",
+        "key": "<symbol>",
+        "key_pattern": true,
+        "type": "struct",
+        "access": "read",
+        "description": "实时缓存的美股标的报价（按股票代码如 NVDA / AAPL 存储），需用户 approve read 授权",
+        "schema": {
+          "type": "object",
+          "required": ["symbol", "c", "pc", "dp"],
+          "properties": {
+            "symbol": { "type": "string" },
+            "name": { "type": "string" },
+            "c": { "type": "number", "description": "Latest price" },
+            "pc": { "type": "number", "description": "Previous close" },
+            "dp": { "type": "number", "description": "Change percent" }
+          }
+        },
+        "example": {
+          "symbol": "NVDA",
+          "name": "NVIDIA",
+          "c": 142.5,
+          "pc": 139.2,
+          "dp": 2.37
+        }
+      },
+      {
+        "store": "memory",
+        "namespace": "runtime",
+        "key": "focus",
+        "type": "struct",
+        "access": "read",
+        "description": "当前 HUD 主图焦点标的与大航海锁定队列状态，需用户 approve read 授权",
+        "schema": {
+          "type": "object",
+          "required": ["currentFocus", "queueLength"],
+          "properties": {
+            "currentFocus": { "type": "string" },
+            "queueLength": { "type": "integer", "minimum": 0 },
+            "activeLock": { "type": ["object", "null"] }
+          }
+        },
+        "example": {
+          "currentFocus": "NVDA",
+          "queueLength": 0,
+          "activeLock": null
+        }
+      },
+      {
+        "store": "memory",
+        "namespace": "control",
+        "key": "command",
+        "type": "struct",
+        "access": "write",
+        "description": "向美股实盘 HUD 发送焦点切换或模拟指令，必须经用户 approve write 授权",
+        "schema": {
+          "type": "object",
+          "required": ["action"],
+          "properties": {
+            "action": { "type": "string", "enum": ["focus", "clear_focus", "sim_danmaku"] },
+            "symbol": { "type": "string" },
+            "text": { "type": "string" },
+            "ts": { "type": "integer" }
+          }
+        },
+        "example": {
+          "action": "focus",
+          "symbol": "AAPL",
+          "ts": 1763280000000
+        }
+      }
+    ],
+    "topics": [
+      {
+        "name": "trade_feed",
+        "public": true,
+        "description": "美股实盘 HUD 弹幕实时成交流水与大单/爆仓播报（公开订阅，无需审批）",
+        "payload_schema": {
+          "type": "object",
+          "required": ["side", "symbol", "uname", "amountUsd", "price", "ts"],
+          "properties": {
+            "side": { "type": "string", "enum": ["buy", "sell", "short", "cover", "liquidate"] },
+            "symbol": { "type": "string" },
+            "uid": { "type": "integer" },
+            "uname": { "type": "string" },
+            "amountUsd": { "type": "number" },
+            "shares": { "type": "number" },
+            "price": { "type": "number" },
+            "isWhale": { "type": "boolean" },
+            "ts": { "type": "integer" }
+          }
+        },
+        "payload_example": {
+          "side": "buy",
+          "symbol": "NVDA",
+          "uid": 42,
+          "uname": "观众甲",
+          "amountUsd": 5000,
+          "shares": 35.0877,
+          "price": 142.5,
+          "isWhale": false,
+          "ts": 1763280000000
+        }
+      }
+    ]
   }
 }

@@ -2605,10 +2605,12 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     )
     .await;
 
-    // 1. Direct route /admin/scenes serves admin console & mints loopback cookie; /admin/scenes/ 301 redirects
+    // 1. Direct route /admin/scene/ serves admin console & mints loopback cookie;
+    //    /admin/scene -> 301 /admin/scene/, /admin/scene/general -> 301 /admin/scene/0,
+    //    /admin/scene/new & /admin/scene/0 & /admin/plugins serve 200; invalid scene id -> 404
     let scenes_page = srv
         .client
-        .get(format!("{}/admin/scenes", srv.base_url))
+        .get(format!("{}/admin/scene/", srv.base_url))
         .header("Sec-Fetch-Dest", "document")
         .send()
         .await
@@ -2617,7 +2619,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     let cookie_pair = scenes_page
         .headers()
         .get(header::SET_COOKIE)
-        .expect("GET /admin/scenes should mint loopback admin cookie")
+        .expect("GET /admin/scene/ should mint loopback admin cookie")
         .to_str()
         .unwrap()
         .split(';')
@@ -2628,25 +2630,77 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     assert!(scenes_html.contains("id=\"dambo-admin-root\""));
     assert!(scenes_html.contains("id=\"view-scenes\""));
 
-    let scenes_slash = srv
+    let scene_noslash = srv
         .client
-        .get(format!("{}/admin/scenes/", srv.base_url))
+        .get(format!("{}/admin/scene", srv.base_url))
         .send()
         .await
         .unwrap();
-    assert_eq!(scenes_slash.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(scene_noslash.status(), StatusCode::MOVED_PERMANENTLY);
     assert_eq!(
-        scenes_slash
+        scene_noslash
             .headers()
             .get(header::LOCATION)
             .and_then(|v| v.to_str().ok()),
-        Some("/admin/scenes")
+        Some("/admin/scene/")
     );
 
-    let scenes_referer = format!("{}/admin/scenes", srv.base_url);
+    let scene_general_redir = srv
+        .client
+        .get(format!("{}/admin/scene/general", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(scene_general_redir.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        scene_general_redir
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok()),
+        Some("/admin/scene/0")
+    );
+
+    let scene_new_page = srv
+        .client
+        .get(format!("{}/admin/scene/new", srv.base_url))
+        .header("Sec-Fetch-Dest", "document")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(scene_new_page.status(), StatusCode::OK);
+
+    let scene_detail_page = srv
+        .client
+        .get(format!("{}/admin/scene/0", srv.base_url))
+        .header("Sec-Fetch-Dest", "document")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(scene_detail_page.status(), StatusCode::OK);
+
+    let scene_invalid_page = srv
+        .client
+        .get(format!("{}/admin/scene/notanumber", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(scene_invalid_page.status(), StatusCode::NOT_FOUND);
+    assert!(scene_invalid_page.headers().get(header::SET_COOKIE).is_none());
+
+    let plugins_page = srv
+        .client
+        .get(format!("{}/admin/plugins", srv.base_url))
+        .header("Sec-Fetch-Dest", "document")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(plugins_page.status(), StatusCode::OK);
+
+    let scenes_referer = format!("{}/admin/scene/", srv.base_url);
+    let scene_new_referer = format!("{}/admin/scene/new", srv.base_url);
     let manage_referer = format!("{}/hud/m", srv.base_url);
 
-    // 2. Initial GET /api/v1/scenes lists built-in general (id=0) + 3 starter presets (#1 chat, #2 game, #3 singing)
+    // 2. Initial GET /api/v1/scenes lists built-in general (id=0) + 4 starter presets (#1 chat, #2 game, #3 singing, #4 watch)
     let init_scenes: Value = srv
         .client
         .get(format!("{}/api/v1/scenes", srv.base_url))
@@ -2657,7 +2711,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         .await
         .unwrap();
     assert_eq!(init_scenes["active_scene"], 0);
-    assert_eq!(init_scenes["scenes"].as_array().unwrap().len(), 4);
+    assert_eq!(init_scenes["scenes"].as_array().unwrap().len(), 5);
     assert_eq!(init_scenes["scenes"][0]["id"], 0);
     assert_eq!(init_scenes["scenes"][0]["name"], "general");
     assert_eq!(init_scenes["scenes"][0]["is_builtin"], true);
@@ -2667,22 +2721,24 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     assert_eq!(init_scenes["scenes"][2]["preset_key"], "game");
     assert_eq!(init_scenes["scenes"][3]["id"], 3);
     assert_eq!(init_scenes["scenes"][3]["preset_key"], "singing");
+    assert_eq!(init_scenes["scenes"][4]["id"], 4);
+    assert_eq!(init_scenes["scenes"][4]["preset_key"], "watch");
 
-    // 3. Create custom Scene #4 from /admin/scenes referer (verifies Strict Referer check accepts /admin/scenes)
-    let create_4 = srv
+    // 3. Create custom Scene #5 via /admin/scene/new referer with blank name (auto-allocated smallest positive integer)
+    let create_5 = srv
         .client
         .post(format!("{}/api/v1/scenes", srv.base_url))
         .header(header::COOKIE, &cookie_pair)
-        .header(header::REFERER, &scenes_referer)
+        .header(header::REFERER, &scene_new_referer)
         .header(header::ORIGIN, &srv.base_url)
-        .json(&json!({ "name": "联动场景", "description": "Collab layout" }))
+        .json(&json!({}))
         .send()
         .await
         .unwrap();
-    assert_eq!(create_4.status(), StatusCode::CREATED);
-    let created_4: Value = create_4.json().await.unwrap();
-    assert_eq!(created_4["scene"]["id"], 4);
-    assert_eq!(created_4["scene"]["name"], "联动场景");
+    assert_eq!(create_5.status(), StatusCode::CREATED);
+    let created_5: Value = create_5.json().await.unwrap();
+    assert_eq!(created_5["scene"]["id"], 5);
+    assert_eq!(created_5["scene"]["name"], "场景 5");
 
     // Built-in general scene (id=0) cannot be updated or deleted
     let edit_default = srv

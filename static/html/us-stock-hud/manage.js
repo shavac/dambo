@@ -22,7 +22,11 @@
     const pluginDescEl = document.getElementById('plugin-desc');
     const pluginBadgesEl = document.getElementById('plugin-badges');
     const obsUrlCodeEl = document.getElementById('obs-url-code');
+    const copyContractBtnEl = document.getElementById('copy-contract-btn');
     const reloadAllBtnEl = document.getElementById('reload-all-btn');
+    const sceneSelectEl = document.getElementById('scene-select');
+    const sceneContextBadgeEl = document.getElementById('scene-context-badge');
+    const openScenesBtnEl = document.getElementById('open-scenes-btn');
     const copyObsBtnEl = document.getElementById('copy-obs-btn');
     const copyObsTransparentBtnEl = document.getElementById('copy-obs-transparent-btn');
 
@@ -179,7 +183,11 @@
     }
 
     function resolveObsUrl(meta, extraQuery) {
-        const rel = meta && meta.route ? meta.route : ('/' + Dambo.plugin.name + '/');
+        const rel = meta && meta.route
+            ? meta.route
+            : (Dambo.scene && typeof Dambo.scene.appendToUrl === 'function'
+                ? Dambo.scene.appendToUrl('/' + Dambo.plugin.name + '/')
+                : ('/' + Dambo.plugin.name + '/'));
         const url = new URL(rel, window.location.origin);
         if (extraQuery) {
             Object.keys(extraQuery).forEach(function (k) {
@@ -187,6 +195,40 @@
             });
         }
         return url.toString();
+    }
+
+    async function loadSceneSelector() {
+        if (!sceneSelectEl || !Dambo.scene || typeof Dambo.scene.list !== 'function') return;
+        const curId = Number(Dambo.scene.id || 0);
+        try {
+            const payload = await Dambo.scene.list();
+            const list = (payload && Array.isArray(payload.scenes))
+                ? payload.scenes
+                : [{ id: 0, name: 'general' }];
+            sceneSelectEl.replaceChildren();
+            let matched = null;
+            list.forEach(function (s) {
+                const sid = Number(s.id || 0);
+                if (sid === curId) matched = s;
+                const opt = document.createElement('option');
+                opt.value = String(sid);
+                opt.textContent = sid === 0 ? '通用 (#0)' : (s.name + ' (#' + sid + ')');
+                if (sid === curId) opt.selected = true;
+                sceneSelectEl.appendChild(opt);
+            });
+            if (!matched) {
+                sceneSelectEl.value = '0';
+            }
+            if (sceneContextBadgeEl) {
+                sceneContextBadgeEl.textContent = matched
+                    ? (Number(matched.id) === 0 ? '通用 (#0)' : (matched.name + ' (#' + matched.id + ')'))
+                    : (curId === 0 ? '通用 (#0)' : ('Scene #' + curId));
+            }
+        } catch (_) {
+            if (sceneContextBadgeEl) {
+                sceneContextBadgeEl.textContent = curId === 0 ? '通用 (#0)' : ('Scene #' + curId);
+            }
+        }
     }
 
     async function copyText(str, label) {
@@ -480,6 +522,38 @@
     copyObsTransparentBtnEl.addEventListener('click', function () {
         copyText(resolveObsUrl(currentMeta, { bg_mode: 'transparent' }), '纯透明挂件链接');
     });
+    if (copyContractBtnEl) {
+        copyContractBtnEl.addEventListener('click', async function () {
+            try {
+                const payload = await Dambo.plugin.contract();
+                const md = (payload && payload.contract_markdown) ? String(payload.contract_markdown) : '';
+                if (!md) {
+                    showToast('契约内容为空', true);
+                    return;
+                }
+                await copyText(md, 'AI 联动契约');
+            } catch (err) {
+                handleApiError(err, '复制 AI 联动契约失败');
+            }
+        });
+    }
+    if (sceneSelectEl) {
+        sceneSelectEl.addEventListener('change', function () {
+            const nextId = Number(sceneSelectEl.value || 0);
+            const target = new URL(window.location.href);
+            if (nextId > 0) {
+                target.searchParams.set('scene', String(nextId));
+            } else {
+                target.searchParams.delete('scene');
+            }
+            window.location.assign(target.toString());
+        });
+    }
+    if (openScenesBtnEl) {
+        openScenesBtnEl.addEventListener('click', function () {
+            window.open('/admin/scene/', '_blank', 'noopener');
+        });
+    }
 
     toggleKeyBtnEl.addEventListener('click', function () {
         const isPass = cfgFinnhubKeyEl.type === 'password';
@@ -749,6 +823,7 @@
     // -------------------------------------------------------------------------
     async function loadAll() {
         try {
+            await loadSceneSelector();
             const results = await Promise.all([
                 Dambo.plugin.meta({ force: true }),
                 Dambo.config.get(),

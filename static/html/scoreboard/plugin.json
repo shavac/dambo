@@ -443,6 +443,18 @@
         "type": "struct",
         "access": "write",
         "description": "直接写入持久化积分榜的玩家分值记录（覆盖更新对应来源下该玩家的绝对分数），必须经用户 approve write 授权",
+        "schema": {
+          "type": "object",
+          "required": ["source_id", "uid", "uname", "score"],
+          "properties": {
+            "source_id": { "type": "string" },
+            "uid": { "type": "integer" },
+            "uname": { "type": "string" },
+            "score": { "type": "number" },
+            "tag": { "type": "string" },
+            "updated_at": { "type": "integer" }
+          }
+        },
         "example": {
           "source_id": "myplugin",
           "uid": 42,
@@ -460,6 +472,18 @@
         "type": "struct",
         "access": "write",
         "description": "当积分榜切换为内存态模式（storage_mode = memory）时写入临时榜单记录，必须经用户 approve write 授权",
+        "schema": {
+          "type": "object",
+          "required": ["source_id", "uid", "uname", "score"],
+          "properties": {
+            "source_id": { "type": "string" },
+            "uid": { "type": "integer" },
+            "uname": { "type": "string" },
+            "score": { "type": "number" },
+            "tag": { "type": "string" },
+            "updated_at": { "type": "integer" }
+          }
+        },
         "example": {
           "source_id": "myplugin",
           "uid": 42,
@@ -475,6 +499,27 @@
         "name": "leaderboard",
         "public": true,
         "description": "实时汇总排行榜快照广播（需在积分榜设置中开启 publish_leaderboard_topic；公开订阅无需审批）",
+        "payload_schema": {
+          "type": "object",
+          "required": ["event", "total_players", "entries"],
+          "properties": {
+            "event": { "type": "string", "enum": ["snapshot"] },
+            "total_players": { "type": "integer", "minimum": 0 },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["rank", "uid", "uname", "score"],
+                "properties": {
+                  "rank": { "type": "integer", "minimum": 1 },
+                  "uid": { "type": "integer" },
+                  "uname": { "type": "string" },
+                  "score": { "type": "number" }
+                }
+              }
+            }
+          }
+        },
         "payload_example": {
           "event": "snapshot",
           "total_players": 2,
