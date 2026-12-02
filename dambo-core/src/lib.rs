@@ -1307,8 +1307,14 @@ mod tests {
             "http://localhost:3948/admin/data"
         );
         assert_eq!(rt.scenes_url(), "http://localhost:3948/admin/scene/");
-        assert_eq!(rt.scene_detail_url(0), "http://localhost:3948/admin/scene/0");
-        assert_eq!(rt.scene_detail_url(3), "http://localhost:3948/admin/scene/3");
+        assert_eq!(
+            rt.scene_detail_url(0),
+            "http://localhost:3948/admin/scene/0"
+        );
+        assert_eq!(
+            rt.scene_detail_url(3),
+            "http://localhost:3948/admin/scene/3"
+        );
         assert_eq!(rt.scene_new_url(), "http://localhost:3948/admin/scene/new");
         assert_eq!(rt.admin_url(Some("invalid")), "http://localhost:3948/");
 

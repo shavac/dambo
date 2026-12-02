@@ -24,7 +24,12 @@ pub fn get_embedded_skill_wizard(
     kind: &str,
     lang: Option<&str>,
 ) -> Option<(&'static str, &'static str, &'static str)> {
-    let resolved_lang = match lang.map(str::trim).unwrap_or("en").to_ascii_lowercase().as_str() {
+    let resolved_lang = match lang
+        .map(str::trim)
+        .unwrap_or("en")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "zh" | "zh-cn" | "zh_cn" | "zh-hans" => "zh-CN",
         "ja" | "ja-jp" | "ja_jp" => "ja",
         _ => "en",
@@ -571,7 +576,8 @@ mod tests {
     fn test_embedded_trilingual_skills_and_solidified_plugin_spec_sync() {
         let master_spec = include_str!("../../docs/PLUGIN_SPEC.md");
         let new_ref_spec = include_str!("../../skills/DAMBO_NEW_PLUGIN/references/PLUGIN_SPEC.md");
-        let edit_ref_spec = include_str!("../../skills/DAMBO_EDIT_PLUGIN/references/PLUGIN_SPEC.md");
+        let edit_ref_spec =
+            include_str!("../../skills/DAMBO_EDIT_PLUGIN/references/PLUGIN_SPEC.md");
         assert!(!master_spec.trim().is_empty());
         assert_eq!(
             master_spec, new_ref_spec,

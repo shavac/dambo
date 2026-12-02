@@ -2685,7 +2685,12 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         .await
         .unwrap();
     assert_eq!(scene_invalid_page.status(), StatusCode::NOT_FOUND);
-    assert!(scene_invalid_page.headers().get(header::SET_COOKIE).is_none());
+    assert!(
+        scene_invalid_page
+            .headers()
+            .get(header::SET_COOKIE)
+            .is_none()
+    );
 
     let plugins_page = srv
         .client

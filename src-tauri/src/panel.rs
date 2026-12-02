@@ -381,9 +381,8 @@ pub(crate) async fn set_panel_mini_width_impl(
                     None => pos.x,
                 };
                 if final_x != pos.x || cfg!(target_os = "macos") {
-                    let _ = win.set_position(Position::Physical(PhysicalPosition::new(
-                        final_x, pos.y,
-                    )));
+                    let _ =
+                        win.set_position(Position::Physical(PhysicalPosition::new(final_x, pos.y)));
                 }
             }
             Ok(())
@@ -547,10 +546,7 @@ mod tests {
             1330
         );
         // Right-edge anchoring: mini pill near left edge clamps to monitor left edge on expand
-        assert_eq!(
-            compute_right_anchored_x(40, 220, 580, Some((0, 1920))),
-            0
-        );
+        assert_eq!(compute_right_anchored_x(40, 220, 580, Some((0, 1920))), 0);
         // Secondary monitor on left (-1920..0)
         assert_eq!(
             compute_right_anchored_x(-700, 580, 220, Some((-1920, 1920))),
