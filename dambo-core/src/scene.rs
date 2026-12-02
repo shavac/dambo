@@ -923,9 +923,11 @@ impl SceneStore {
         let mut custom_grouped = self.grouped_custom_scene_keys()?;
 
         // Compute plugins that have custom overrides in default Scene (persist/config)
+        let installed_plugins = plugins.list();
+        let installed_plugin_count = installed_plugins.len();
         let mut default_plugins: Vec<ScenePluginUsage> = Vec::new();
         let mut seen_default_domains = BTreeSet::new();
-        for info in plugins.list() {
+        for info in installed_plugins {
             if !seen_default_domains.insert(info.namedomain.clone()) {
                 continue;
             }
@@ -986,6 +988,11 @@ impl SceneStore {
                 usages
             };
             let override_count = plugin_usages.iter().map(|u| u.override_count).sum();
+            let plugin_count = if s.id == DEFAULT_SCENE_ID {
+                installed_plugin_count
+            } else {
+                plugin_usages.len()
+            };
             out.push(SceneSummaryDto {
                 id: s.id,
                 name: s.name,
@@ -995,7 +1002,7 @@ impl SceneStore {
                 created_at: s.created_at,
                 updated_at: s.updated_at,
                 is_active: s.id == active_scene,
-                plugin_count: plugin_usages.len(),
+                plugin_count,
                 override_count,
                 plugins: plugin_usages,
             });
@@ -1012,6 +1019,7 @@ impl SceneStore {
         plugin_store: &WebStateStore,
     ) -> Vec<SceneSummaryDto> {
         let scenes = self.list();
+        let installed_plugin_count = plugins.list().len();
         let mut custom_grouped = self.grouped_custom_scene_keys().unwrap_or_default();
 
         // Inspect persist/config scopes synchronously via PekvEngine key scan
@@ -1072,6 +1080,11 @@ impl SceneStore {
                     .then_with(|| a.namedomain.cmp(&b.namedomain))
             });
             let override_count = usages.iter().map(|u| u.override_count).sum();
+            let plugin_count = if s.id == DEFAULT_SCENE_ID {
+                installed_plugin_count
+            } else {
+                usages.len()
+            };
             out.push(SceneSummaryDto {
                 id: s.id,
                 name: s.name,
@@ -1081,7 +1094,7 @@ impl SceneStore {
                 created_at: s.created_at,
                 updated_at: s.updated_at,
                 is_active: s.id == active_scene,
-                plugin_count: usages.len(),
+                plugin_count,
                 override_count,
                 plugins: usages,
             });

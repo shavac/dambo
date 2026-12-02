@@ -726,13 +726,15 @@ pub fn run(config_path: &str) {
                 }
             });
 
-            // 7. Hot-reload tray Plugin submenu and push `plugins-updated` to UI on static/html/ changes
+            // 7. Hot-reload tray Plugin submenu and push `plugins-updated` / `scenes-updated` to UI on static/html/ changes
             let mut plugins_rx = runtime.plugins_rx();
             let app_plugins_sync = app_handle.clone();
             let rt_plugins_sync = runtime.clone();
             tauri::async_runtime::spawn(async move {
                 while plugins_rx.changed().await.is_ok() {
                     sync_plugin_ui_state(&app_plugins_sync, &rt_plugins_sync, None);
+                    let payload = build_scenes_state(&rt_plugins_sync);
+                    let _ = app_plugins_sync.emit_to("main", "scenes-updated", &payload);
                 }
             });
 

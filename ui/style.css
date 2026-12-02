@@ -385,7 +385,7 @@ body {
     top: calc(100% + 12px);
     right: -116px;
     width: min(376px, calc(100vw - 24px));
-    max-height: 344px;
+    max-height: var(--plugin-menu-max-height, 85vh);
     display: flex;
     flex-direction: column;
     background: rgba(20, 22, 28, 0.97);
@@ -405,8 +405,10 @@ body {
 .plugin-list-view {
     display: flex;
     flex-direction: column;
+    flex: 1 1 auto;
     min-height: 0;
-    max-height: 344px;
+    max-height: var(--plugin-menu-max-height, 85vh);
+    overflow: hidden;
 }
 .plugin-list-view.hidden,
 .plugin-qr-panel.hidden {
@@ -498,9 +500,6 @@ body {
     display: flex;
     flex-direction: column;
     gap: 3px;
-    max-height: 152px;
-    overflow-y: auto;
-    touch-action: pan-y;
     padding-top: 2px;
 }
 .hub-scene-list.hidden {
@@ -633,6 +632,7 @@ body {
 
 .plugin-rows-list {
     flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
     touch-action: pan-y;
     padding: 6px 8px;

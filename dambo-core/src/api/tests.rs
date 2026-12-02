@@ -2720,8 +2720,16 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     assert_eq!(init_scenes["scenes"][0]["id"], 0);
     assert_eq!(init_scenes["scenes"][0]["name"], "general");
     assert_eq!(init_scenes["scenes"][0]["is_builtin"], true);
+    let installed_plugin_total = srv.state.plugins.list().len();
+    assert!(installed_plugin_total >= 1);
+    assert_eq!(
+        init_scenes["scenes"][0]["plugin_count"],
+        installed_plugin_total
+    );
+    assert_eq!(init_scenes["scenes"][0]["override_count"], 0);
     assert_eq!(init_scenes["scenes"][1]["id"], 1);
     assert_eq!(init_scenes["scenes"][1]["preset_key"], "chat");
+    assert_eq!(init_scenes["scenes"][1]["plugin_count"], 0);
     assert_eq!(init_scenes["scenes"][2]["id"], 2);
     assert_eq!(init_scenes["scenes"][2]["preset_key"], "game");
     assert_eq!(init_scenes["scenes"][3]["id"], 3);
