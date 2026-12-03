@@ -10,6 +10,7 @@ pub mod model;
 pub mod net;
 pub mod plugin;
 pub mod plugin_hub;
+pub mod presence;
 pub mod recorder;
 pub mod scene;
 pub mod server;
@@ -25,6 +26,7 @@ use crate::model::{
     AuthState, ChannelBMessage, InitialUiState, RoomOptionsPayload, RoomStateSnapshot,
 };
 use crate::plugin::{PluginInfo, PluginRegistry};
+use crate::presence::InstanceRegistry;
 use crate::recorder::Recorder;
 use crate::scene::{SceneRecord, SceneStore, append_scene_query};
 use crate::server::AppState;
@@ -85,12 +87,15 @@ pub struct DamboRuntime {
     pub plugin_store: Arc<WebStateStore>,
     pub plugins: Arc<PluginRegistry>,
     pub plugin_hub: Arc<WebEventHub>,
+    pub instances: Arc<InstanceRegistry>,
     pub admin_sessions: Arc<AdminSessionStore>,
     pub auth: Arc<AuthManager>,
     pub collector: Arc<CollectorManager>,
     pub recorder: Arc<Recorder>,
     pub hub: Arc<StateHub>,
     pub event_engine: Arc<EventEngine>,
+    pub started_at: Instant,
+    pub started_at_ms: u64,
     startup_auto_connect: Arc<AtomicBool>,
     loopback_accessible: Arc<AtomicBool>,
     last_danmaku_sent_at: Arc<Mutex<Option<Instant>>>,
@@ -149,7 +154,10 @@ impl DamboRuntime {
         }
         let plugins = Arc::new(PluginRegistry::new(html_dir.clone()));
         let plugin_hub = Arc::new(WebEventHub::new());
+        let instances = Arc::new(InstanceRegistry::new());
         let admin_sessions = Arc::new(AdminSessionStore::new());
+        let started_at = Instant::now();
+        let started_at_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
 
         let cancel = CancellationToken::new();
         let auth = Arc::new(AuthManager::from_db(db, Some(&legacy_session_path)));
@@ -179,12 +187,15 @@ impl DamboRuntime {
             plugin_store,
             plugins,
             plugin_hub,
+            instances,
             admin_sessions,
             auth,
             collector,
             recorder,
             hub,
             event_engine,
+            started_at,
+            started_at_ms,
             startup_auto_connect,
             loopback_accessible,
             last_danmaku_sent_at: Arc::new(Mutex::new(None)),
@@ -429,12 +440,18 @@ impl DamboRuntime {
             self.plugin_store.clone(),
             self.cancel.child_token(),
         );
+        crate::plugin_hub::spawn_instances_watcher(
+            Arc::clone(&self.plugin_hub),
+            Arc::clone(&self.instances),
+            self.cancel.child_token(),
+        );
 
         let app_state = Arc::new(AppState {
             config: self.config.clone(),
             plugins: self.plugins.clone(),
             plugin_store: self.plugin_store.clone(),
             plugin_hub: self.plugin_hub.clone(),
+            instances: self.instances.clone(),
             admin_sessions: self.admin_sessions.clone(),
             hub: self.hub.clone(),
             event_tx: self.event_engine.sender(),
@@ -445,6 +462,8 @@ impl DamboRuntime {
             state_store: Some(self.state_store.clone()),
             scene_store: Some(self.scene_store.clone()),
             last_danmaku_sent_at: self.last_danmaku_sent_at.clone(),
+            started_at: self.started_at,
+            started_at_ms: self.started_at_ms,
             html_dir: self.html_dir.clone(),
             cancel: self.cancel.child_token(),
         });

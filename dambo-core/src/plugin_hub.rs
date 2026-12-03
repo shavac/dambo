@@ -1,6 +1,7 @@
 use crate::plugin::{
     PluginApiError, PluginInfo, PluginRegistry, is_valid_plugin_id, plugin_not_found_error,
 };
+use crate::presence::{ActiveInstancesSnapshot, InstanceRegistry};
 use chrono::Utc;
 use pekv_web::{TenantIdentity, TenantResolver, TypedEntry, WebEventHub};
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,44 @@ pub fn publish_active_scene_changed(hub: &WebEventHub, active_scene: u32) {
     })
     .to_string();
     hub.publish_admin_event("scene.active_changed", &data);
+}
+
+/// Broadcast an `instances.changed` frame carrying the latest [`ActiveInstancesSnapshot`]
+/// to active admin SSE subscribers on [`WebEventHub`].
+pub fn publish_instances_changed(hub: &WebEventHub, snapshot: &ActiveInstancesSnapshot) {
+    if let Ok(data) = serde_json::to_string(snapshot) {
+        hub.publish_admin_event("instances.changed", &data);
+    }
+}
+
+/// Background task watching [`InstanceRegistry`] changes and pushing coalesced
+/// `instances.changed` updates to admin SSE subscribers.
+pub fn spawn_instances_watcher(
+    hub: Arc<WebEventHub>,
+    instances: Arc<InstanceRegistry>,
+    cancel: CancellationToken,
+) {
+    let mut rx = instances.subscribe();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                changed = rx.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    // Coalesce burst connect/disconnect notifications over 60ms
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(60)) => {}
+                    }
+                    let _ = *rx.borrow_and_update();
+                    let snapshot = instances.snapshot();
+                    publish_instances_changed(&hub, &snapshot);
+                }
+            }
+        }
+    });
 }
 
 /// Notify plugin `Dambo.config.watch` subscribers of a custom Scene config mutation via the

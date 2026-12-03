@@ -1196,6 +1196,151 @@
         parentEl.appendChild(frag);
     }
 
+    const INSTANCE_ID_STORAGE_KEY = 'dambo_instance_id_v1';
+    let cachedInstanceId = '';
+    let presenceWsActive = false;
+    let presenceSse = null;
+    let presenceTimer = null;
+
+    function getOrCreateInstanceId() {
+        if (cachedInstanceId) return cachedInstanceId;
+        try {
+            if (typeof window !== 'undefined' && window.sessionStorage) {
+                const existing = window.sessionStorage.getItem(INSTANCE_ID_STORAGE_KEY);
+                if (existing && existing.trim()) {
+                    cachedInstanceId = existing.trim();
+                    return cachedInstanceId;
+                }
+            }
+        } catch (_) {
+            // sessionStorage unavailable
+        }
+        let generated = '';
+        try {
+            if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+                generated = crypto.randomUUID();
+            }
+        } catch (_) {}
+        if (!generated) {
+            generated =
+                'inst-' +
+                Date.now().toString(36) +
+                '-' +
+                Math.random().toString(36).slice(2, 10) +
+                Math.random().toString(36).slice(2, 10);
+        }
+        cachedInstanceId = generated;
+        try {
+            if (typeof window !== 'undefined' && window.sessionStorage) {
+                window.sessionStorage.setItem(INSTANCE_ID_STORAGE_KEY, generated);
+            }
+        } catch (_) {
+            // ignore storage quota / privacy mode errors
+        }
+        return cachedInstanceId;
+    }
+
+    function detectPresenceContext() {
+        const ctx = parsePluginContext();
+        const isDesktopOverlay = Boolean(
+            typeof window !== 'undefined' && window.__DAMBO_OVERLAY_CTRL__
+        );
+        const isObs = Boolean(typeof window !== 'undefined' && window.obsstudio);
+        return {
+            pluginName: ctx.pluginName,
+            mode: ctx.mode,
+            pageKind: ctx.mode === 'manage' ? 'manage' : 'display',
+            sceneId: ctx.sceneId,
+            instanceId: getOrCreateInstanceId(),
+            isDesktopOverlay: isDesktopOverlay,
+            isObs: isObs,
+        };
+    }
+
+    function stopFallbackPresenceStream() {
+        if (presenceTimer !== null) {
+            clearTimeout(presenceTimer);
+            presenceTimer = null;
+        }
+        if (presenceSse) {
+            try {
+                presenceSse.close();
+            } catch (_) {}
+            presenceSse = null;
+        }
+    }
+
+    function appendPresenceQueryToWsUrl(rawUrl) {
+        const str = String(rawUrl || '');
+        if (typeof window === 'undefined' || !window.location || !window.location.host) {
+            return str;
+        }
+        try {
+            const parsed = new URL(str, window.location.href);
+            if (parsed.host !== window.location.host) {
+                return str;
+            }
+            if (parsed.pathname !== '/ws' && parsed.pathname !== '/ws/event') {
+                return str;
+            }
+            const p = detectPresenceContext();
+            if (!p.pluginName) {
+                return str;
+            }
+            if (p.isDesktopOverlay) {
+                parsed.searchParams.set('desktop', '1');
+                return parsed.toString();
+            }
+            parsed.searchParams.set('plugin', p.pluginName);
+            parsed.searchParams.set('scene', String(p.sceneId));
+            parsed.searchParams.set('page_kind', p.pageKind);
+            parsed.searchParams.set('instance_id', p.instanceId);
+            if (p.isObs) {
+                parsed.searchParams.set('obs', '1');
+            }
+            return parsed.toString();
+        } catch (_) {
+            return str;
+        }
+    }
+
+    function scheduleFallbackPresenceStream() {
+        if (
+            typeof window === 'undefined' ||
+            typeof EventSource === 'undefined' ||
+            presenceWsActive ||
+            presenceSse ||
+            presenceTimer !== null
+        ) {
+            return;
+        }
+        presenceTimer = setTimeout(function () {
+            presenceTimer = null;
+            if (presenceWsActive || presenceSse) return;
+            const p = detectPresenceContext();
+            if (!p.pluginName || p.isDesktopOverlay) return;
+            const qs = new URLSearchParams();
+            qs.set('plugin', p.pluginName);
+            qs.set('scene', String(p.sceneId));
+            qs.set('page_kind', p.pageKind);
+            qs.set('instance_id', p.instanceId);
+            if (p.isObs) {
+                qs.set('obs', '1');
+            }
+            try {
+                presenceSse = new EventSource('/api/v1/system/presence?' + qs.toString());
+            } catch (_) {
+                presenceSse = null;
+            }
+        }, 250);
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pagehide', stopFallbackPresenceStream);
+        window.addEventListener('beforeunload', stopFallbackPresenceStream);
+        scheduleFallbackPresenceStream();
+    }
+
     /**
      * @param {'feed' | 'event'} channel
      * @param {string | undefined} customUrl
@@ -1604,7 +1749,12 @@
 
             this._setState(this._reconnectAttempt > 0 ? 'reconnecting' : 'connecting');
 
-            const socket = new WebSocket(this._url);
+            const socketUrl = appendPresenceQueryToWsUrl(this._url);
+            if (socketUrl !== this._url) {
+                presenceWsActive = true;
+                stopFallbackPresenceStream();
+            }
+            const socket = new WebSocket(socketUrl);
             this._ws = socket;
             const self = this;
 

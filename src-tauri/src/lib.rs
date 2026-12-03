@@ -513,6 +513,9 @@ pub fn run(config_path: &str) {
             tauri::WindowEvent::Destroyed if window.label().starts_with(overlay::PLUGIN_OVERLAY_PREFIX) => {
                 let destroyed_label = window.label().to_string();
                 overlays_win_event.remove_window(&destroyed_label);
+                if let Some(plugin_name) = overlay::overlay_plugin_name_from_label(&destroyed_label) {
+                    rt_win_event.instances.unregister_desktop(plugin_name);
+                }
                 let app_c = window.app_handle().clone();
                 let rt_c = rt_win_event.clone();
                 tauri::async_runtime::spawn(async move {
@@ -729,11 +732,24 @@ pub fn run(config_path: &str) {
 
             // 8. Notify main capsule UI whenever ACL records change
             let mut acl_rx = runtime.plugin_hub.subscribe_acl_changes();
+            let app_acl = app_handle.clone();
             tauri::async_runtime::spawn(async move {
                 while let Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
                     acl_rx.recv().await
                 {
-                    let _ = app_handle.emit_to("main", "acl-updated", ());
+                    let _ = app_acl.emit_to("main", "acl-updated", ());
+                }
+            });
+
+            // 9. Keep main Panel plugin tooltips in sync whenever active open instance counts change
+            let mut inst_rx = runtime.instances.subscribe();
+            let app_inst = app_handle.clone();
+            let rt_inst = runtime.clone();
+            tauri::async_runtime::spawn(async move {
+                while inst_rx.changed().await.is_ok() {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    let _ = *inst_rx.borrow_and_update();
+                    sync_plugin_ui_state(&app_inst, &rt_inst, None);
                 }
             });
 

@@ -349,10 +349,12 @@ body {
 }
 
 .plugin-trigger-btn {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 5px;
     flex: 0 0 auto;
+    white-space: nowrap;
 }
 
 .hub-trigger-icon {
@@ -360,22 +362,18 @@ body {
     pointer-events: none;
 }
 
-.console-pending-badge {
-    min-width: 15px;
-    height: 15px;
-    padding: 0 4px;
-    border-radius: 999px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 9px;
-    font-weight: 700;
-    line-height: 1;
-    background: rgba(239, 68, 68, 0.9);
-    color: #ffffff;
-    flex-shrink: 0;
+.hub-pending-dot {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #f59e0b;
+    box-shadow: 0 0 0 2px rgba(20, 22, 28, 0.96), 0 0 6px rgba(245, 158, 11, 0.65);
+    pointer-events: none;
 }
-.console-pending-badge.hidden {
+.hub-pending-dot.hidden {
     display: none;
 }
 
@@ -383,7 +381,7 @@ body {
     position: absolute;
     top: calc(100% + 12px);
     right: -116px;
-    width: min(384px, calc(100vw - 24px));
+    width: min(404px, calc(100vw - 24px));
     height: 364px;
     display: flex;
     flex-direction: column;
@@ -757,20 +755,28 @@ body {
 .plugin-row-top {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 6px 8px;
+    gap: 4px;
+    padding: 6px 7px;
 }
 
-.plugin-row-main {
-    display: flex;
+/* Col 1: Fixed 18px Scene Reference Check Slot */
+.plugin-scene-check-slot {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    display: inline-flex;
     align-items: center;
-    gap: 7px;
+    justify-content: center;
+    color: var(--accent-blue);
+}
+.plugin-scene-check-slot svg {
+    pointer-events: none;
+}
+
+/* Col 2: Pure Plugin Title Slot */
+.plugin-row-title {
     flex: 1 1 auto;
     min-width: 0;
-}
-
-.plugin-row-title {
     font-size: 11.5px;
     font-weight: 500;
     color: var(--text-main);
@@ -779,40 +785,67 @@ body {
     white-space: nowrap;
 }
 
-.plugin-override-badge {
-    flex: 0 0 auto;
-    font-size: 9px;
-    font-weight: 600;
-    padding: 1px 4px;
-    border-radius: 4px;
-    background: rgba(56, 189, 248, 0.16);
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    color: #7dd3fc;
-    line-height: 1.2;
-}
-
-.plugin-row-actions {
-    display: flex;
+/* Col 3 & Col 4: Fixed-Width Right-Aligned Display + Manage Counter Slots */
+.plugin-count-group {
+    display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     flex-shrink: 0;
 }
 
+.plugin-count-slot {
+    width: 34px;
+    flex-shrink: 0;
+    display: inline-flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 3px;
+    color: var(--text-main);
+    transition: opacity 0.15s ease;
+}
+.plugin-count-slot.is-zero {
+    opacity: 0.32;
+    color: var(--text-sub);
+}
+.plugin-count-slot svg {
+    flex-shrink: 0;
+    pointer-events: none;
+}
+
+.plugin-count-num {
+    min-width: 2ch;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1;
+}
+
+/* Col 5: Fixed-Width Desktop Overlay Toggle Chip */
 .plugin-desktop-chip {
+    width: 60px;
+    flex-shrink: 0;
     height: 22px;
-    padding: 0 8px;
+    padding: 0 4px;
     border-radius: 999px;
     border: 1px solid rgba(255, 255, 255, 0.14);
     background: rgba(255, 255, 255, 0.06);
     color: var(--text-sub);
     font-size: 10.5px;
     font-weight: 500;
+    text-align: center;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     transition: all 0.15s ease;
+}
+html[lang="ja"] .plugin-desktop-chip {
+    font-size: 9px;
+    padding: 0 2px;
 }
 .plugin-desktop-chip:hover {
     background: rgba(255, 255, 255, 0.13);
@@ -831,9 +864,41 @@ body {
     color: #fecaca;
 }
 
-.plugin-more-btn {
-    width: 22px;
+/* Col 6: External Copy Link Icon Button */
+.plugin-copy-btn {
+    width: 26px;
     height: 22px;
+    flex-shrink: 0;
+    padding: 0;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-sub);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+.plugin-copy-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-hover);
+    color: var(--text-main);
+}
+.plugin-copy-btn.copied {
+    border-color: rgba(34, 197, 94, 0.65);
+    background: rgba(34, 197, 94, 0.22);
+    color: #86efac;
+}
+.plugin-copy-btn svg {
+    pointer-events: none;
+}
+
+/* Col 7: More Actions Accordion Button */
+.plugin-more-btn {
+    width: 26px;
+    height: 22px;
+    flex-shrink: 0;
     padding: 0;
     border-radius: 5px;
     border: 1px solid rgba(255, 255, 255, 0.1);
@@ -859,10 +924,10 @@ body {
     pointer-events: none;
 }
 
-/* Inline Accordion Sub-Actions Bar */
+/* Inline Accordion Sub-Actions Bar (2 low-frequency actions: Scan QR + Plugin Params) */
 .plugin-subactions {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 5px;
     padding: 5px 8px 6px;
     border-top: 1px solid rgba(255, 255, 255, 0.07);

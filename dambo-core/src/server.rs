@@ -3,11 +3,12 @@ use crate::config::Config;
 use crate::hub::StateHub;
 use crate::model::{ChannelAMessage, ChannelBMessage};
 use crate::plugin::{PluginRegistry, is_valid_plugin_name};
+use crate::presence::{InstanceGuard, InstanceRegistry, PresenceQuery, classify_web_client};
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -68,6 +69,7 @@ pub struct AppState {
     pub plugins: Arc<PluginRegistry>,
     pub plugin_store: Arc<WebStateStore>,
     pub plugin_hub: Arc<WebEventHub>,
+    pub instances: Arc<InstanceRegistry>,
     pub admin_sessions: Arc<AdminSessionStore>,
     pub hub: Arc<StateHub>,
     pub event_tx: broadcast::Sender<ChannelBMessage>,
@@ -78,6 +80,8 @@ pub struct AppState {
     pub state_store: Option<Arc<crate::state::StateStore>>,
     pub scene_store: Option<Arc<crate::scene::SceneStore>>,
     pub last_danmaku_sent_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    pub started_at: std::time::Instant,
+    pub started_at_ms: u64,
     pub html_dir: PathBuf,
     pub cancel: CancellationToken,
 }
@@ -443,11 +447,51 @@ async fn serve_plugin_asset(
     }
 }
 
+pub(crate) fn register_web_presence(
+    state: &AppState,
+    query: &PresenceQuery,
+    headers: &HeaderMap,
+    peer_ip: Option<IpAddr>,
+) -> Option<InstanceGuard> {
+    if query.is_desktop_overlay() {
+        return None;
+    }
+    let raw_plugin = query
+        .plugin
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let info = state
+        .plugins
+        .get(raw_plugin)
+        .or_else(|| state.plugins.resolve_target(None, raw_plugin))?;
+    let scene_id = crate::scene::parse_scene_query(query.scene.as_deref())
+        .unwrap_or(crate::scene::DEFAULT_SCENE_ID);
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok());
+    let client_type = classify_web_client(ua, query.is_obs_injected(), peer_ip);
+    Some(state.instances.connect_web(
+        query.instance_id.as_deref(),
+        &info.name,
+        &info.plugin_id,
+        scene_id,
+        query.page_kind(),
+        client_type,
+    ))
+}
+
 async fn ws_channel_a(
     ws: WebSocketUpgrade,
+    api::OptionalPeerIp(peer_ip): api::OptionalPeerIp,
+    headers: HeaderMap,
+    Query(query): Query<PresenceQuery>,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_ws_a(socket, state))
+    ws.on_upgrade(move |socket| async move {
+        let _presence = register_web_presence(&state, &query, &headers, peer_ip);
+        handle_ws_a(socket, state).await;
+    })
 }
 
 async fn send_ws_json<T: serde::Serialize>(socket: &mut WebSocket, payload: &T) -> bool {
@@ -466,11 +510,20 @@ async fn run_ws_broadcast_loop<T, F>(
     T: Clone + serde::Serialize,
     F: FnMut(u64) -> Option<T>,
 {
+    let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(15));
+    ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ping_interval.tick().await;
+
     loop {
         tokio::select! {
             _ = cancel.cancelled() => {
                 let _ = socket.send(Message::Close(None)).await;
                 break;
+            }
+            _ = ping_interval.tick() => {
+                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
             }
             recv = rx.recv() => match recv {
                 Ok(msg) => {
@@ -516,9 +569,15 @@ async fn handle_ws_a(mut socket: WebSocket, state: Arc<AppState>) {
 
 async fn ws_channel_b(
     ws: WebSocketUpgrade,
+    api::OptionalPeerIp(peer_ip): api::OptionalPeerIp,
+    headers: HeaderMap,
+    Query(query): Query<PresenceQuery>,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_ws_b(socket, state))
+    ws.on_upgrade(move |socket| async move {
+        let _presence = register_web_presence(&state, &query, &headers, peer_ip);
+        handle_ws_b(socket, state).await;
+    })
 }
 
 async fn handle_ws_b(mut socket: WebSocket, state: Arc<AppState>) {
@@ -855,6 +914,7 @@ mod tests {
             plugins,
             plugin_store,
             plugin_hub,
+            instances: Arc::new(InstanceRegistry::new()),
             admin_sessions,
             hub: hub.clone(),
             event_tx: event_tx.clone(),
@@ -865,6 +925,8 @@ mod tests {
             state_store: None,
             scene_store: None,
             last_danmaku_sent_at: Arc::new(std::sync::Mutex::new(None)),
+            started_at: std::time::Instant::now(),
+            started_at_ms: 0,
             html_dir: temp_dir.clone(),
             cancel: cancel.clone(),
         });
@@ -1211,6 +1273,19 @@ mod tests {
         assert!(ADMIN_CONSOLE_HTML.contains("id=\"dambo-admin-root\""));
         assert!(ADMIN_CONSOLE_HTML.contains("popstate"));
         assert!(ADMIN_CONSOLE_HTML.contains("module-index-grid"));
+        assert!(ADMIN_CONSOLE_HTML.contains("ov-instances-card"));
+        assert!(ADMIN_CONSOLE_HTML.contains("topbar-locale-select"));
+        assert!(ADMIN_CONSOLE_HTML.contains("instances.changed"));
+        assert!(ADMIN_CONSOLE_HTML.contains("btn-jump-plugins-acl"));
+        assert!(ADMIN_CONSOLE_HTML.contains("source_desktop"));
+        assert!(ADMIN_CONSOLE_HTML.contains("source_livehime"));
+        assert!(ADMIN_CONSOLE_HTML.contains("source_obs"));
+        assert!(ADMIN_CONSOLE_HTML.contains("source_lan"));
+        assert!(ADMIN_CONSOLE_HTML.contains("source_browser"));
+        assert!(ADMIN_CONSOLE_HTML.contains("role_display"));
+        assert!(ADMIN_CONSOLE_HTML.contains("role_manage"));
+        assert!(ADMIN_CONSOLE_HTML.contains("display_by_type"));
+        assert!(ADMIN_CONSOLE_HTML.contains("manage_by_type"));
         assert!(ADMIN_CONSOLE_HTML.contains("/admin/plugins"));
         assert!(ADMIN_CONSOLE_HTML.contains("/admin/scene/"));
         assert!(ADMIN_CONSOLE_HTML.contains("/admin/scene/new"));
@@ -1220,7 +1295,6 @@ mod tests {
         assert!(ADMIN_CONSOLE_HTML.contains("embed=1"));
         assert!(ADMIN_CONSOLE_HTML.contains("__TAURI_INTERNALS__"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/events?mode=admin"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/ws/event"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/status"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/scenes"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/active-scene"));
@@ -1229,14 +1303,12 @@ mod tests {
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/skills/"));
         assert!(ADMIN_CONSOLE_HTML.contains("btn-copy-skill-new"));
         assert!(ADMIN_CONSOLE_HTML.contains("btn-copy-skill-edit"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/lan-urls?path=%2F"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/room/connect"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/record-raw"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/auth/qr"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/acl"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/admin/acl"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/admin/data/"));
         assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/admin/topics/"));
+        assert!(!ADMIN_CONSOLE_HTML.contains("room-switch-form"));
+        assert!(!ADMIN_CONSOLE_HTML.contains("danmaku-form"));
         assert!(!ADMIN_CONSOLE_HTML.contains("/admin/scenes"));
         assert!(!ADMIN_CONSOLE_HTML.contains("id=\"link-portal\""));
         assert!(!ADMIN_CONSOLE_HTML.contains("drawer-preview-link"));

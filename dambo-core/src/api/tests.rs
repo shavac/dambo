@@ -79,6 +79,7 @@ impl TestServer {
             plugins,
             plugin_store,
             plugin_hub,
+            instances: Arc::new(crate::presence::InstanceRegistry::new()),
             admin_sessions,
             hub,
             event_tx,
@@ -89,6 +90,8 @@ impl TestServer {
             state_store: Some(state_store),
             scene_store: Some(scene_store),
             last_danmaku_sent_at: Arc::new(std::sync::Mutex::new(None)),
+            started_at: std::time::Instant::now(),
+            started_at_ms: 0,
             html_dir,
             cancel: cancel.clone(),
         });
@@ -2426,6 +2429,7 @@ async fn test_system_controls_require_admin_and_update_runtime_state() {
         plugins,
         plugin_store,
         plugin_hub,
+        instances: Arc::new(crate::presence::InstanceRegistry::new()),
         admin_sessions,
         hub: hub.clone(),
         event_tx,
@@ -2436,6 +2440,8 @@ async fn test_system_controls_require_admin_and_update_runtime_state() {
         state_store: Some(state_store.clone()),
         scene_store: None,
         last_danmaku_sent_at: Arc::new(std::sync::Mutex::new(None)),
+        started_at: std::time::Instant::now(),
+        started_at_ms: 0,
         html_dir,
         cancel: cancel.clone(),
     });
@@ -3265,6 +3271,250 @@ async fn test_plugin_exports_preregister_override_and_ai_contract_api() {
     );
     let text_body = text_res.text().await.unwrap();
     assert_eq!(text_body, md);
+
+    srv.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_active_instances_cross_client_counting_dedup_and_release() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let srv = TestServer::start_with_config(
+        |html_dir, cfg| {
+            cfg.server.host = "127.0.0.1".to_string();
+            cfg.server.security_mode = SecurityMode::Open;
+            fs::create_dir_all(html_dir.join("default")).unwrap();
+            fs::write(html_dir.join("default/plugin.html"), "<html>default</html>").unwrap();
+            fs::create_dir_all(html_dir.join("scoreboard")).unwrap();
+            fs::write(
+                html_dir.join("scoreboard/plugin.html"),
+                "<html>scoreboard</html>",
+            )
+            .unwrap();
+        },
+        "127.0.0.1:0",
+    )
+    .await;
+
+    let ws_base = format!("ws://127.0.0.1:{}", srv.addr.port());
+
+    // 1. OBS display client via `obs=1` & `page_kind=display` on /ws
+    let (mut ws_obs_1, _) = tokio_tungstenite::connect_async(format!(
+        "{}/ws?plugin=default&scene=0&page_kind=display&instance_id=obs-inst-1&obs=1",
+        ws_base
+    ))
+    .await
+    .unwrap();
+
+    // 2. Overlapping reconnect with same instance_id must NOT double-count
+    let (mut ws_obs_1_dup, _) = tokio_tungstenite::connect_async(format!(
+        "{}/ws?plugin=default&scene=0&page_kind=display&instance_id=obs-inst-1&obs=1",
+        ws_base
+    ))
+    .await
+    .unwrap();
+
+    // 3. LiveHime display client via User-Agent (beats obs=1 precedence) on scene 2
+    let mut lh_req = format!(
+        "{}/ws?plugin=default&scene=2&page_kind=display&instance_id=lh-inst-1&obs=1",
+        ws_base
+    )
+    .into_client_request()
+    .unwrap();
+    lh_req.headers_mut().insert(
+        header::USER_AGENT,
+        header::HeaderValue::from_static("Mozilla/5.0 LiveHime/4.52.0 Chrome/110.0"),
+    );
+    let (mut ws_lh, _) = tokio_tungstenite::connect_async(lh_req).await.unwrap();
+
+    // 4. Desktop overlay registered directly by dambo-ui + overlay WebView passing desktop=1 (no double-count)
+    srv.state
+        .instances
+        .register_desktop("default", "default", 0);
+    let (mut ws_desktop_webview, _) = tokio_tungstenite::connect_async(format!(
+        "{}/ws?plugin=default&scene=0&page_kind=display&desktop=1",
+        ws_base
+    ))
+    .await
+    .unwrap();
+
+    // 5. Fallback Presence SSE for `default` /m manage page from loopback browser
+    let mut sse_default_manage = srv
+        .client
+        .get(format!(
+            "{}/api/v1/system/presence?plugin=default&scene=0&page_kind=manage&instance_id=def-manage-1",
+            srv.base_url
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_default_manage.status(), StatusCode::OK);
+    let def_chunk = tokio::time::timeout(Duration::from_secs(3), sse_default_manage.chunk())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let def_chunk_str = String::from_utf8_lossy(&def_chunk);
+    assert!(def_chunk_str.contains("event: connected"));
+    assert!(def_chunk_str.contains("\"page_kind\":\"manage\""));
+    assert!(def_chunk_str.contains("\"client_type\":\"browser\""));
+
+    // 6. Fallback Presence SSE for non-WS plugin (`scoreboard`) /m manage page from loopback browser
+    let mut sse_browser = srv
+        .client
+        .get(format!(
+            "{}/api/v1/system/presence?plugin=scoreboard&scene=1&page_kind=manage&instance_id=sb-manage-1",
+            srv.base_url
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_browser.status(), StatusCode::OK);
+    // Read initial `connected` SSE chunk so server stream is established
+    let first_chunk = tokio::time::timeout(Duration::from_secs(3), sse_browser.chunk())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let chunk_str = String::from_utf8_lossy(&first_chunk);
+    assert!(chunk_str.contains("event: connected"));
+    assert!(chunk_str.contains("\"page_kind\":\"manage\""));
+    assert!(chunk_str.contains("\"client_type\":\"browser\""));
+
+    // Allow WS upgrade tasks a brief moment to register
+    let mut status_json: Value = Value::Null;
+    for _ in 0..20 {
+        let res = srv
+            .client
+            .get(format!("{}/api/v1/system/status", srv.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        status_json = res.json().await.unwrap();
+        if status_json["active_instances"]["total"].as_u64() == Some(5) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+
+    assert!(status_json["uptime_secs"].is_number());
+    assert!(status_json["pending_acl_count"].is_number());
+    assert_eq!(status_json["active_instances"]["total"], 5);
+    assert_eq!(status_json["active_instances"]["desktop_count"], 1);
+    assert_eq!(status_json["active_instances"]["display_web_count"], 2);
+    assert_eq!(status_json["active_instances"]["manage_count"], 2);
+    assert_eq!(status_json["active_instances"]["by_type"]["desktop"], 1);
+    assert_eq!(status_json["active_instances"]["by_type"]["livehime"], 1);
+    assert_eq!(status_json["active_instances"]["by_type"]["obs"], 1);
+    assert_eq!(status_json["active_instances"]["by_type"]["lan"], 0);
+    assert_eq!(status_json["active_instances"]["by_type"]["browser"], 2);
+    assert_eq!(
+        status_json["active_instances"]["display_by_type"]["desktop"],
+        1
+    );
+    assert_eq!(
+        status_json["active_instances"]["display_by_type"]["livehime"],
+        1
+    );
+    assert_eq!(status_json["active_instances"]["display_by_type"]["obs"], 1);
+    assert_eq!(
+        status_json["active_instances"]["display_by_type"]["browser"],
+        0
+    );
+    assert_eq!(
+        status_json["active_instances"]["manage_by_type"]["browser"],
+        2
+    );
+
+    let plugins = status_json["active_instances"]["plugins"]
+        .as_array()
+        .unwrap();
+    assert_eq!(plugins.len(), 2);
+    let default_entry = plugins
+        .iter()
+        .find(|p| p["plugin_name"] == "default")
+        .unwrap();
+    assert_eq!(default_entry["total"], 4);
+    assert_eq!(default_entry["desktop_running"], true);
+    assert_eq!(default_entry["display_web_count"], 2);
+    assert_eq!(default_entry["manage_count"], 1);
+    assert_eq!(default_entry["by_type"]["desktop"], 1);
+    assert_eq!(default_entry["by_type"]["livehime"], 1);
+    assert_eq!(default_entry["by_type"]["obs"], 1);
+    assert_eq!(default_entry["by_type"]["browser"], 1);
+    assert_eq!(default_entry["display_by_type"]["desktop"], 1);
+    assert_eq!(default_entry["display_by_type"]["livehime"], 1);
+    assert_eq!(default_entry["display_by_type"]["obs"], 1);
+    assert_eq!(default_entry["display_by_type"]["browser"], 0);
+    assert_eq!(default_entry["manage_by_type"]["browser"], 1);
+
+    let default_breakdown = default_entry["breakdown"].as_array().unwrap();
+    assert!(default_breakdown.iter().any(|b| {
+        b["scene"] == 2 && b["page_kind"] == "display" && b["client_type"] == "livehime"
+    }));
+    assert!(default_breakdown.iter().any(|b| {
+        b["scene"] == 0 && b["page_kind"] == "manage" && b["client_type"] == "browser"
+    }));
+
+    let scoreboard_entry = plugins
+        .iter()
+        .find(|p| p["plugin_name"] == "scoreboard")
+        .unwrap();
+    assert_eq!(scoreboard_entry["total"], 1);
+    assert_eq!(scoreboard_entry["desktop_running"], false);
+    assert_eq!(scoreboard_entry["display_web_count"], 0);
+    assert_eq!(scoreboard_entry["manage_count"], 1);
+
+    // Close first overlapping OBS socket -> count must STAY 5 because ws_obs_1_dup is still open
+    let _ = ws_obs_1.close(None).await;
+    drop(ws_obs_1);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let mid_status: Value = srv
+        .client
+        .get(format!("{}/api/v1/system/status", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(mid_status["active_instances"]["total"], 5);
+    assert_eq!(mid_status["active_instances"]["display_web_count"], 2);
+    assert_eq!(mid_status["active_instances"]["by_type"]["obs"], 1);
+
+    // Close remaining connections and unregister desktop -> total MUST drop cleanly back to 0
+    let _ = ws_obs_1_dup.close(None).await;
+    let _ = ws_lh.close(None).await;
+    let _ = ws_desktop_webview.close(None).await;
+    drop(ws_obs_1_dup);
+    drop(ws_lh);
+    drop(ws_desktop_webview);
+    drop(sse_default_manage);
+    drop(sse_browser);
+    srv.state.instances.unregister_desktop("default");
+
+    let mut final_total = 999u64;
+    for _ in 0..30 {
+        let res: Value = srv
+            .client
+            .get(format!("{}/api/v1/system/status", srv.base_url))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        final_total = res["active_instances"]["total"].as_u64().unwrap_or(999);
+        if final_total == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    assert_eq!(
+        final_total, 0,
+        "all active instances must release to 0 on disconnect"
+    );
 
     srv.shutdown().await;
 }

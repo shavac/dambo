@@ -654,66 +654,6 @@
       border-color: rgba(148, 163, 184, 0.5);
       color: #f8fafc;
     }
-    .room-chip-group {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .room-chip-label {
-      font-size: 12px;
-      color: var(--muted);
-      font-weight: 600;
-    }
-    .room-chip-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      align-items: center;
-    }
-    .room-chip-wrap {
-      display: inline-flex;
-      align-items: stretch;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      overflow: hidden;
-      background: var(--panel-alt);
-      max-width: 100%;
-    }
-    .room-chip-wrap.active {
-      border-color: rgba(148, 163, 184, 0.65);
-      background: rgba(148, 163, 184, 0.16);
-    }
-    .room-chip-wrap button {
-      border: none;
-      border-radius: 0;
-      background: transparent;
-    }
-    .room-chip-wrap button.chip-main {
-      max-width: 280px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      justify-content: flex-start;
-    }
-    .room-chip-wrap button.chip-del {
-      border-left: 1px solid var(--border);
-      color: var(--muted);
-      padding: 4px 8px;
-    }
-    .room-chip-wrap button.chip-del:hover {
-      color: #fca5a5;
-      background: rgba(239, 68, 68, 0.16);
-    }
-    .bili-qr-center {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 12px;
-    }
-    #bili-qr-box {
-      width: 196px;
-      height: 196px;
-    }
     .scene-usage-list {
       display: flex;
       flex-wrap: wrap;
@@ -792,6 +732,178 @@
       background: var(--panel-alt);
       border: 1px solid var(--border);
     }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 12px;
+    }
+    .locale-select-top {
+      padding: 4px 8px;
+      font-size: 12px;
+      min-width: 96px;
+    }
+    .metric-value {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+      font-variant-numeric: tabular-nums;
+    }
+    .source-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .source-chip.source-desktop {
+      border-color: rgba(56, 189, 248, 0.48);
+      background: rgba(56, 189, 248, 0.13);
+      color: #7dd3fc;
+    }
+    .source-chip.source-livehime {
+      border-color: rgba(244, 114, 182, 0.48);
+      background: rgba(244, 114, 182, 0.13);
+      color: #f9a8d4;
+    }
+    .source-chip.source-obs {
+      border-color: rgba(167, 139, 250, 0.5);
+      background: rgba(167, 139, 250, 0.14);
+      color: #c4b5fd;
+    }
+    .source-chip.source-lan {
+      border-color: rgba(52, 211, 153, 0.48);
+      background: rgba(52, 211, 153, 0.13);
+      color: #6ee7b7;
+    }
+    .source-chip.source-browser {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(251, 191, 36, 0.12);
+      color: #fde68a;
+    }
+    .instances-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 12px;
+    }
+    .instance-plugin-card {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      transition: border-color 0.15s ease;
+    }
+    .instance-plugin-card:hover {
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+    .scene-mount-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px dashed rgba(148, 163, 184, 0.22);
+    }
+    .scene-mount-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+    }
+    .scene-mount-name {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--text);
+      font-weight: 600;
+      font-size: 11px;
+    }
+    .role-summary-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      border: 1px solid rgba(148, 163, 184, 0.34);
+      background: rgba(15, 23, 42, 0.55);
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .role-summary-pill.role-desktop {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.14);
+      color: #bae6fd;
+    }
+    .role-summary-pill.role-display {
+      border-color: rgba(74, 222, 128, 0.42);
+      background: rgba(74, 222, 128, 0.12);
+      color: #bbf7d0;
+    }
+    .role-summary-pill.role-manage {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(251, 191, 36, 0.12);
+      color: #fde68a;
+    }
+    .instance-role-block {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.45);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    .instance-role-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .instance-role-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .instance-role-tag.role-display {
+      background: rgba(56, 189, 248, 0.16);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.32);
+    }
+    .instance-role-tag.role-manage {
+      background: rgba(251, 191, 36, 0.15);
+      color: #fde68a;
+      border: 1px solid rgba(251, 191, 36, 0.34);
+    }
+    .instances-empty {
+      padding: 28px 18px;
+      border-radius: 12px;
+      border: 1px dashed rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.35);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
   </style>
 </head>
 <body>
@@ -799,32 +911,31 @@
     <aside class="sidebar" aria-label="主导航">
       <div class="brand">
         <h1>Dambo</h1>
-        <span class="muted">直播状态与管理后台</span>
+        <span id="brand-subtitle" class="muted">实时状态与管理后台</span>
       </div>
       <nav class="nav-list" id="desktop-nav">
         <button type="button" class="nav-btn active" data-view="overview" data-path="/">
-          <span>状态与索引</span>
+          <span id="nav-label-overview">状态仪表盘</span>
         </button>
         <button type="button" class="nav-btn" data-view="plugins" data-path="/admin/plugins">
-          <span>插件管理</span>
+          <span id="nav-label-plugins">插件管理</span>
           <span id="nav-plugin-count" class="badge">0</span>
         </button>
         <button type="button" class="nav-btn" data-view="scenes" data-path="/admin/scene/">
-          <span>场景管理</span>
+          <span id="nav-label-scenes">场景管理</span>
           <span id="nav-scene-count" class="badge">1</span>
         </button>
         <button type="button" class="nav-btn" data-view="acl" data-path="/admin/acl">
-          <span>权限中心</span>
+          <span id="nav-label-acl">权限中心</span>
           <span id="desktop-pending-pill" class="count-pill hidden">0</span>
         </button>
         <button type="button" class="nav-btn" data-view="data" data-path="/admin/data">
-          <span>数据检视器</span>
+          <span id="nav-label-data">数据检视器</span>
         </button>
       </nav>
       <div class="sidebar-foot">
         <div class="row">
           <span id="sse-badge-side" class="badge">SSE: 初始化</span>
-          <span id="ws-badge-side" class="badge">WS: 初始化</span>
         </div>
         <div class="row desktop-only-block" aria-label="桌面端快捷目录">
           <button type="button" id="btn-folder-config" class="sm" style="flex: 1;">配置</button>
@@ -837,13 +948,18 @@
     <div class="main-shell">
       <header class="topbar">
         <div class="row">
-          <strong id="topbar-view-title">状态与索引</strong>
+          <strong id="topbar-view-title">状态仪表盘</strong>
           <span id="topbar-room-pill" class="badge">房间状态未知</span>
           <span id="topbar-mode-pill" class="badge">模式: -</span>
           <span id="topbar-auth-pill" class="badge">管理员未解锁</span>
         </div>
         <div class="row">
           <select id="topbar-scene-select" class="scene-select-top" aria-label="切换当前激活 Scene" title="切换当前激活场景 (Scene)"></select>
+          <select id="topbar-locale-select" class="locale-select-top" aria-label="Language" title="Language / 语言 / 言語">
+            <option value="zh-CN">简体中文</option>
+            <option value="en">English</option>
+            <option value="ja">日本語</option>
+          </select>
           <button type="button" id="btn-desktop-pin" class="sm desktop-only">窗口置顶</button>
           <button type="button" id="btn-open-auth" class="sm">解锁口令</button>
           <button type="button" id="btn-refresh-all" class="sm">刷新全部</button>
@@ -855,180 +971,115 @@
           <div class="between">
             <div>
               <strong id="global-pending-text">有待审批的跨插件权限请求</strong>
-              <div class="muted">跨插件写权限（<code>Write</code>）始终需管理员明确批准后才会放行。</div>
+              <div id="global-pending-desc" class="muted">跨插件变量读写与受控 Topic 订阅须经管理员明确批准后生效。</div>
             </div>
-            <button type="button" id="btn-jump-acl" class="warn sm">前往权限中心处理</button>
+            <div class="row">
+              <button type="button" id="btn-jump-plugins-acl" class="warn sm">前往插件管理审批</button>
+              <button type="button" id="btn-jump-acl" class="sm">权限中心</button>
+            </div>
           </div>
         </div>
 
-        <!-- 1. 首页：当前状态页与功能模块索引页 (/) -->
+        <!-- 1. 首页：实时状态仪表盘与功能模块索引页 (/) -->
         <section id="view-overview" class="view-panel active">
-          <div class="grid-3">
+          <!-- 1.1 直播间与引擎状态概览 -->
+          <div class="grid-4">
             <div class="card stack">
               <div class="between">
-                <h3>直播间连接</h3>
+                <h3 id="ov-card-room-title">直播间状态</h3>
                 <span id="ov-live-badge" class="badge">未知</span>
               </div>
               <div id="ov-room-title" style="font-weight: 600;">等待读取房间信息…</div>
               <div id="ov-room-meta" class="muted">-</div>
+              <div id="ov-auth-summary" class="muted">-</div>
             </div>
+
             <div class="card stack">
               <div class="between">
-                <h3>当前激活场景</h3>
+                <h3 id="ov-card-engine-title">引擎运行时长</h3>
+                <span id="ov-mode-badge" class="badge">-</span>
+              </div>
+              <div id="ov-uptime-value" class="metric-value mono">00:00:00</div>
+              <div id="ov-rec-summary" class="muted">-</div>
+            </div>
+
+            <div class="card stack">
+              <div class="between">
+                <h3 id="ov-card-scene-title">当前激活场景</h3>
                 <span id="ov-scene-id-badge" class="badge accent mono">#0</span>
               </div>
               <div id="ov-scene-name" style="font-weight: 600;">通用</div>
               <div id="ov-scene-meta" class="muted">正在同步场景状态…</div>
               <div class="row">
-                <button type="button" id="btn-ov-scene-detail" class="sm">当前场景设置</button>
+                <button type="button" id="btn-ov-scene-detail" class="sm">场景配置</button>
                 <button type="button" id="btn-ov-scene-list" class="sm">全部场景</button>
               </div>
             </div>
+
             <div class="card stack">
               <div class="between">
-                <h3>运行环境与账号</h3>
-                <span id="ov-mode-badge" class="badge">-</span>
+                <h3 id="ov-card-clients-title">实时活跃实例</h3>
+                <span id="ov-total-instances-badge" class="badge accent mono">0</span>
               </div>
-              <div id="ov-plugin-summary">活跃插件数：-</div>
-              <div id="ov-auth-summary" class="muted">B站账号：未检测</div>
-              <div class="row">
-                <button type="button" id="btn-bili-login" class="sm">扫码登录</button>
-                <button type="button" id="btn-bili-logout" class="danger sm" style="display: none;">退出登录</button>
-              </div>
+              <div id="ov-plugin-summary" style="font-weight: 600;">-</div>
+              <div id="ov-source-mini-bar" class="row" style="gap: 6px;"></div>
             </div>
           </div>
 
-          <!-- 功能模块快捷导航索引 -->
+          <!-- 1.2 插件运行与打开计数面板（核心监控区） -->
+          <div id="ov-instances-card" class="card stack">
+            <div class="between">
+              <div>
+                <h3 id="ov-instances-heading">插件运行与打开计数</h3>
+                <div id="ov-instances-subtitle" class="muted">实时汇总桌面悬浮窗、直播姬、OBS、局域网/扫码及本机网页的活跃打开实例与挂载场景。</div>
+              </div>
+              <span id="ov-instances-total-pill" class="badge accent">0 个活跃实例</span>
+            </div>
+            <div id="ov-instances-summary-bar" class="row" style="gap: 8px;"></div>
+            <div id="ov-instances-list"></div>
+          </div>
+
+          <!-- 1.3 后台管理功能模块索引卡片 -->
           <div class="card stack">
             <div class="between">
               <div>
-                <h3>功能模块导航</h3>
-                <div class="muted">所有管理后台统一收拢至 <code>/admin/</code> 路径下，点击卡片直达对应模块。</div>
+                <h3 id="ov-modules-heading">后台管理功能模块</h3>
+                <div id="ov-modules-subtitle" class="muted">所有配置与管理能力统一收拢至 /admin/ 路由，点击卡片直达对应功能模块。</div>
               </div>
             </div>
             <div id="module-index-grid" class="module-index-grid">
-              <button type="button" class="module-index-card" data-nav-path="/admin/plugins">
-                <div class="between">
-                  <strong>插件管理</strong>
-                  <span id="idx-plugins-badge" class="badge">0 个插件</span>
-                </div>
-                <div class="muted">管理已安装插件、复制直播挂件链接、配置插件参数与 AI 契约。</div>
-                <div class="module-path">/admin/plugins</div>
-              </button>
               <button type="button" class="module-index-card" data-nav-path="/admin/scene/">
                 <div class="between">
-                  <strong>场景管理</strong>
+                  <strong id="idx-scenes-title">场景管理与配置</strong>
                   <span id="idx-scenes-badge" class="badge">1 个场景</span>
                 </div>
-                <div class="muted">切换激活场景、管理各场景独立插件配置、新建或清理自定义场景。</div>
+                <div id="idx-scenes-desc" class="muted">切换激活场景、为各场景独立覆盖插件参数、创建或清理自定义场景。</div>
                 <div class="module-path">/admin/scene/</div>
+              </button>
+              <button type="button" class="module-index-card" data-nav-path="/admin/plugins">
+                <div class="between">
+                  <strong id="idx-plugins-title">插件管理与契约</strong>
+                  <span id="idx-plugins-badge" class="badge">0 个插件</span>
+                </div>
+                <div id="idx-plugins-desc" class="muted">管理已安装插件、复制挂件链接、查看 ACL 变量/Topic 契约与 AI Skill 开发向导。</div>
+                <div class="module-path">/admin/plugins</div>
               </button>
               <button type="button" class="module-index-card" data-nav-path="/admin/acl">
                 <div class="between">
-                  <strong>权限中心</strong>
+                  <strong id="idx-acl-title">跨插件权限中心</strong>
                   <span id="idx-acl-badge" class="badge">0 待审批</span>
                 </div>
-                <div class="muted">审批跨插件数据读写与受控 Topic 订阅授权规则。</div>
+                <div id="idx-acl-desc" class="muted">集中审批或撤销跨插件数据读写与受控 Topic 订阅授权规则。</div>
                 <div class="module-path">/admin/acl</div>
               </button>
               <button type="button" class="module-index-card" data-nav-path="/admin/data">
                 <div class="between">
-                  <strong>数据检视器</strong>
+                  <strong id="idx-data-title">数据与 Topic 检视器</strong>
                   <span class="badge">KV / Topic</span>
                 </div>
-                <div class="muted">按插件域检视与编辑持久化/内存数据，或发送测试 Topic 消息。</div>
+                <div id="idx-data-desc" class="muted">按插件域检视与编辑持久化/内存 KV 数据，或发布测试 Topic 消息。</div>
                 <div class="module-path">/admin/data</div>
               </button>
-            </div>
-          </div>
-
-          <div class="card stack">
-            <div class="between">
-              <div>
-                <h3>录制状态</h3>
-                <div id="ov-rec-detail" class="muted">等待状态同步…</div>
-              </div>
-              <div class="row">
-                <span id="ov-rec-badge" class="badge">未启用</span>
-                <button type="button" id="btn-toggle-record-raw" class="sm">原始包录制: 未开启</button>
-              </div>
-            </div>
-            <div id="ov-rec-file" class="muted mono">-</div>
-          </div>
-
-          <div class="card stack">
-            <div class="between">
-              <div>
-                <h3>直播间切换与快速进入</h3>
-                <div class="muted">输入房间号或 <code>live.bilibili.com</code> 链接进入直播间，或从下方列表一键切换。</div>
-              </div>
-              <button type="button" id="btn-room-options-refresh" class="sm">刷新列表</button>
-            </div>
-            <form id="room-switch-form" class="row" style="align-items: stretch;">
-              <input id="room-target-input" type="text" placeholder="输入房间号或 live.bilibili.com 链接…" style="flex: 1; min-width: 220px;" />
-              <button type="submit" id="btn-room-enter" class="sm">进入</button>
-              <button type="button" id="btn-room-leave" class="danger sm" disabled>离开房间</button>
-            </form>
-            <div id="room-quick-area" class="stack" style="gap: 8px;"></div>
-          </div>
-
-          <div class="card stack">
-            <div class="between">
-              <div>
-                <h3>发送弹幕到当前直播间</h3>
-                <div class="muted">通过服务端登录态直接发送；受直播间冷却限制。</div>
-              </div>
-              <span id="danmaku-login-hint" class="badge">等待账号状态</span>
-            </div>
-            <form id="danmaku-form" class="row" style="align-items: stretch;">
-              <input id="danmaku-input" type="text" maxlength="40" placeholder="输入弹幕内容，回车发送…" style="flex: 1; min-width: 220px;" />
-              <button type="submit" id="danmaku-submit" class="primary">发送弹幕</button>
-            </form>
-            <div id="danmaku-status" class="muted"></div>
-          </div>
-
-          <div class="grid-2">
-            <div class="card stack">
-              <div class="between">
-                <div>
-                  <h3>Channel B 实时弹幕 / SC / 礼物观察流</h3>
-                  <div class="muted">仅使用单一 WebSocket (<code>/ws/event</code>) 观察实时广播事件</div>
-                </div>
-                <div class="row">
-                  <select id="feed-filter" aria-label="事件过滤">
-                    <option value="all">全部事件</option>
-                    <option value="danmaku">仅弹幕</option>
-                    <option value="paid">SC 与大航海</option>
-                    <option value="gift">礼物与互动</option>
-                  </select>
-                  <button type="button" id="btn-feed-pause" class="sm">暂停滚动</button>
-                  <button type="button" id="btn-feed-clear" class="sm">清空</button>
-                </div>
-              </div>
-              <div id="feed-list" class="feed-box">
-                <div class="empty-state">等待实时事件流连接…</div>
-              </div>
-            </div>
-
-            <div class="card stack">
-              <div class="between">
-                <div>
-                  <h3>控制面板局域网链接与二维码</h3>
-                  <div id="lan-hint" class="muted">正在读取局域网地址…</div>
-                </div>
-                <button type="button" id="btn-copy-lan" class="sm">复制当前链接</button>
-              </div>
-              <div id="lan-ip-tabs" class="row"></div>
-              <div class="row" style="align-items: flex-start; gap: 14px;">
-                <div id="lan-qr-box" class="qr-box">
-                  <span class="muted">暂无</span>
-                </div>
-                <div class="stack" style="flex: 1; min-width: 180px;">
-                  <div class="muted">当前目标地址</div>
-                  <div id="lan-url-text" class="url-chip">-</div>
-                  <div id="lan-strict-note" class="muted"></div>
-                </div>
-              </div>
             </div>
           </div>
         </section>
@@ -1316,20 +1367,20 @@
 
     <nav class="mobile-nav" id="mobile-nav" aria-label="移动端底部导航">
       <button type="button" class="nav-btn active" data-view="overview" data-path="/">
-        <span>索引</span>
+        <span id="mnav-label-overview">仪表盘</span>
       </button>
       <button type="button" class="nav-btn" data-view="plugins" data-path="/admin/plugins">
-        <span>插件</span>
+        <span id="mnav-label-plugins">插件</span>
       </button>
       <button type="button" class="nav-btn" data-view="scenes" data-path="/admin/scene/">
-        <span>场景</span>
+        <span id="mnav-label-scenes">场景</span>
       </button>
       <button type="button" class="nav-btn" data-view="acl" data-path="/admin/acl">
-        <span>权限</span>
+        <span id="mnav-label-acl">权限</span>
         <span id="mobile-pending-pill" class="count-pill hidden">0</span>
       </button>
       <button type="button" class="nav-btn" data-view="data" data-path="/admin/data">
-        <span>数据</span>
+        <span id="mnav-label-data">数据</span>
       </button>
     </nav>
   </div>
@@ -1390,25 +1441,6 @@
     </div>
   </div>
 
-  <!-- B站扫码登录弹窗 -->
-  <div id="bili-qr-modal" class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="bili-qr-title">
-    <div class="auth-card">
-      <div class="between">
-        <h3 id="bili-qr-title">B站扫码登录</h3>
-        <button type="button" id="btn-close-bili-qr" class="sm">关闭</button>
-      </div>
-      <div class="bili-qr-center">
-        <div id="bili-qr-box" class="qr-box">
-          <span class="muted">等待加载…</span>
-        </div>
-        <div id="bili-qr-status" class="muted" style="text-align: center;">请使用哔哩哔哩手机客户端扫码登录</div>
-      </div>
-      <div class="row" style="justify-content: flex-end;">
-        <button type="button" id="btn-bili-qr-refresh" class="sm">刷新二维码</button>
-      </div>
-    </div>
-  </div>
-
   <div id="toast-bar" class="toast-bar" aria-live="polite"></div>
 
   <script>
@@ -1439,7 +1471,319 @@
         return Promise.resolve();
       }
 
+      var LOCALE_STORAGE_KEY = 'dambo_admin_locale';
+
+      var I18N = {
+        'zh-CN': {
+          brand_subtitle: '实时状态与管理后台',
+          nav_overview: '状态仪表盘',
+          nav_plugins: '插件管理',
+          nav_scenes: '场景管理',
+          nav_acl: '权限中心',
+          nav_data: '数据检视器',
+          mnav_overview: '仪表盘',
+          mnav_plugins: '插件',
+          mnav_scenes: '场景',
+          mnav_acl: '权限',
+          mnav_data: '数据',
+          view_overview: '状态仪表盘',
+          view_plugins: '插件管理',
+          view_scenes: '场景管理',
+          view_scene_new: '生成新场景',
+          view_scene_detail: '场景设置',
+          view_acl: '权限中心',
+          view_data: '数据检视器',
+          btn_unlock: '解锁口令',
+          btn_refresh: '刷新全部',
+          sse_init: 'SSE: 初始化',
+          sse_connected: 'SSE: 已连接',
+          sse_disconnected: 'SSE: 断开',
+          auth_ready: '管理会话已就绪',
+          auth_locked: '需管理员解锁',
+          mode_label: '模式: {mode}',
+          mode_badge: '{mode} 模式',
+          room_disconnected: '未连接',
+          room_disconnected_pill: '房间未连接',
+          room_live: '直播中',
+          room_live_pill: '直播中 · {id}',
+          room_standby: '未开播',
+          room_standby_pill: '已连接(未开播) · {id}',
+          room_no_title: '暂无直播间标题',
+          room_unknown_streamer: '未知主播',
+          room_meta: '主播：{uname} · 房间号：{id}',
+          room_meta_area: ' · 分区：{area}',
+          auth_logged_in: 'B站已登录：{uname} (UID {mid})',
+          auth_guest: 'B站未登录（只读监听模式）',
+          card_room_title: '直播间状态',
+          card_engine_title: '引擎运行时长',
+          card_scene_title: '当前激活场景',
+          card_clients_title: '实时活跃实例',
+          rec_active: '录制中{raw}',
+          rec_raw_tag: '（含原始包）',
+          rec_standby: '录制待命',
+          rec_disabled: '录制未启用',
+          scene_general: '通用',
+          scene_chat: '杂谈',
+          scene_game: '游戏',
+          scene_singing: '歌回',
+          scene_watch: '一起看',
+          scene_fallback: '场景 {id}',
+          scene_overrides: '{count} 个插件已独立配置',
+          scene_no_overrides: '当前场景暂无独立插件配置',
+          btn_scene_detail: '场景配置',
+          btn_scene_list: '全部场景',
+          pending_title: '共有 {count} 条跨插件权限请求等待审批',
+          pending_desc: '跨插件变量读写与受控 Topic 订阅须经管理员明确批准后生效。',
+          pending_btn_plugins: '前往插件管理审批',
+          pending_btn_acl: '权限中心',
+          clients_summary: '活跃插件 {active} / {total} 个',
+          clients_none_short: '当前无活跃客户端连接',
+          instances_heading: '插件运行与打开计数',
+          instances_subtitle: '实时汇总桌面悬浮窗、直播姬、OBS、局域网/扫码及本机网页的活跃打开实例与挂载场景。',
+          instances_total_pill: '{count} 个活跃实例',
+          instances_empty_title: '暂无运行中的插件实例',
+          instances_empty_desc: '可在主控面板打开桌面悬浮窗，或在直播姬 / OBS 浏览器源 / 局域网手机 / 本机浏览器中加载插件链接，连接后将在此实时显示。',
+          instances_manage_btn: '插件管理',
+          instances_open_drawer: '配置抽屉',
+          source_desktop: 'Desktop 悬浮窗',
+          source_livehime: '直播姬',
+          source_obs: 'OBS',
+          source_lan: '局域网/扫码',
+          source_browser: '本机网页',
+          role_display: '展示端',
+          role_manage: '管理端 (/m)',
+          summary_desktop: 'Desktop 悬浮窗 ×{count}',
+          summary_display_web: '展示页网页 ×{count}',
+          summary_manage: '管理页 (/m) ×{count}',
+          modules_heading: '后台管理功能模块',
+          modules_subtitle: '所有配置与管理能力统一收拢至 /admin/ 路由，点击卡片直达对应功能模块。',
+          idx_scenes_title: '场景管理与配置',
+          idx_scenes_badge: '{count} 个场景',
+          idx_scenes_desc: '切换激活场景、为各场景独立覆盖插件参数、创建或清理自定义场景。',
+          idx_plugins_title: '插件管理与契约',
+          idx_plugins_badge: '{count} 个插件',
+          idx_plugins_desc: '管理已安装插件、复制挂件链接、查看 ACL 变量/Topic 契约与 AI Skill 开发向导。',
+          idx_acl_title: '跨插件权限中心',
+          idx_acl_badge: '{count} 待审批',
+          idx_acl_desc: '集中审批或撤销跨插件数据读写与受控 Topic 订阅授权规则。',
+          idx_data_title: '数据与 Topic 检视器',
+          idx_data_desc: '按插件域检视与编辑持久化/内存 KV 数据，或发布测试 Topic 消息。',
+          uptime_day: '{d}天 {hms}'
+        },
+        'en': {
+          brand_subtitle: 'Live Status & Admin Console',
+          nav_overview: 'Dashboard',
+          nav_plugins: 'Plugins',
+          nav_scenes: 'Scenes',
+          nav_acl: 'Permissions',
+          nav_data: 'Data Inspector',
+          mnav_overview: 'Status',
+          mnav_plugins: 'Plugins',
+          mnav_scenes: 'Scenes',
+          mnav_acl: 'ACL',
+          mnav_data: 'Data',
+          view_overview: 'Status Dashboard',
+          view_plugins: 'Plugin Management',
+          view_scenes: 'Scene Management',
+          view_scene_new: 'Create Scene',
+          view_scene_detail: 'Scene Settings',
+          view_acl: 'Permission Center',
+          view_data: 'Data Inspector',
+          btn_unlock: 'Unlock',
+          btn_refresh: 'Refresh',
+          sse_init: 'SSE: Init',
+          sse_connected: 'SSE: Connected',
+          sse_disconnected: 'SSE: Disconnected',
+          auth_ready: 'Session Ready',
+          auth_locked: 'Unlock Required',
+          mode_label: 'Mode: {mode}',
+          mode_badge: '{mode} Mode',
+          room_disconnected: 'Disconnected',
+          room_disconnected_pill: 'Room Offline',
+          room_live: 'Live',
+          room_live_pill: 'Live · {id}',
+          room_standby: 'Standby',
+          room_standby_pill: 'Connected · {id}',
+          room_no_title: 'No room title',
+          room_unknown_streamer: 'Unknown streamer',
+          room_meta: 'Streamer: {uname} · Room: {id}',
+          room_meta_area: ' · Area: {area}',
+          auth_logged_in: 'Bilibili: {uname} (UID {mid})',
+          auth_guest: 'Bilibili: Not signed in (read-only)',
+          card_room_title: 'Live Room',
+          card_engine_title: 'Engine Uptime',
+          card_scene_title: 'Active Scene',
+          card_clients_title: 'Active Instances',
+          rec_active: 'Recording{raw}',
+          rec_raw_tag: ' (raw capture)',
+          rec_standby: 'Recording standby',
+          rec_disabled: 'Recording disabled',
+          scene_general: 'General',
+          scene_chat: 'Chat',
+          scene_game: 'Gaming',
+          scene_singing: 'Singing',
+          scene_watch: 'Watch Party',
+          scene_fallback: 'Scene {id}',
+          scene_overrides: '{count} plugin(s) customized',
+          scene_no_overrides: 'No scene-specific overrides',
+          btn_scene_detail: 'Scene Config',
+          btn_scene_list: 'All Scenes',
+          pending_title: '{count} cross-plugin permission request(s) pending approval',
+          pending_desc: 'Cross-plugin variable access and private Topic subscriptions require explicit admin approval.',
+          pending_btn_plugins: 'Review in Plugins',
+          pending_btn_acl: 'Permission Center',
+          clients_summary: '{active} / {total} plugin(s) active',
+          clients_none_short: 'No active client connections',
+          instances_heading: 'Active Plugins & Open Counts',
+          instances_subtitle: 'Real-time open counts across Desktop Overlays, LiveHime, OBS, LAN/QR, and Local Browser tabs with mounted Scene details.',
+          instances_total_pill: '{count} active instance(s)',
+          instances_empty_title: 'No running plugin instances',
+          instances_empty_desc: 'Open a Desktop Overlay from the control panel, or load any plugin URL in LiveHime, OBS Browser Source, LAN device, or local browser to monitor live counts here.',
+          instances_manage_btn: 'Manage',
+          instances_open_drawer: 'Settings',
+          source_desktop: 'Desktop Overlay',
+          source_livehime: 'LiveHime',
+          source_obs: 'OBS',
+          source_lan: 'LAN / QR',
+          source_browser: 'Local Web',
+          role_display: 'Display',
+          role_manage: 'Manage (/m)',
+          summary_desktop: 'Desktop ×{count}',
+          summary_display_web: 'Display Web ×{count}',
+          summary_manage: 'Manage (/m) ×{count}',
+          modules_heading: 'Admin Console Modules',
+          modules_subtitle: 'All management and configuration workflows are organized under unified /admin/ routes.',
+          idx_scenes_title: 'Scene Management',
+          idx_scenes_badge: '{count} scene(s)',
+          idx_scenes_desc: 'Switch active scenes, manage per-scene plugin overrides, and create or clean up custom scenes.',
+          idx_plugins_title: 'Plugins, Contracts & AI Skills',
+          idx_plugins_badge: '{count} plugin(s)',
+          idx_plugins_desc: 'Manage installed plugins, copy overlay URLs, inspect ACL variable/Topic contracts, and copy AI Skill wizards.',
+          idx_acl_title: 'Permission Center (ACL)',
+          idx_acl_badge: '{count} pending',
+          idx_acl_desc: 'Approve, deny, or revoke cross-plugin KV read/write and controlled Topic subscription rules.',
+          idx_data_title: 'Data & Topic Inspector',
+          idx_data_desc: 'Inspect or edit persisted and in-memory KV entries per plugin domain, or publish test Topic payloads.',
+          uptime_day: '{d}d {hms}'
+        },
+        'ja': {
+          brand_subtitle: 'リアルタイム状態・管理コンソール',
+          nav_overview: 'ダッシュボード',
+          nav_plugins: 'プラグイン管理',
+          nav_scenes: 'シーン管理',
+          nav_acl: '権限センター',
+          nav_data: 'データ検証',
+          mnav_overview: '状態',
+          mnav_plugins: 'プラグイン',
+          mnav_scenes: 'シーン',
+          mnav_acl: '権限',
+          mnav_data: 'データ',
+          view_overview: 'ステータスダッシュボード',
+          view_plugins: 'プラグイン管理',
+          view_scenes: 'シーン管理',
+          view_scene_new: '新規シーン作成',
+          view_scene_detail: 'シーン設定',
+          view_acl: '権限センター',
+          view_data: 'データ検証',
+          btn_unlock: 'ロック解除',
+          btn_refresh: 'すべて更新',
+          sse_init: 'SSE: 初期化中',
+          sse_connected: 'SSE: 接続済み',
+          sse_disconnected: 'SSE: 切断',
+          auth_ready: '管理セッション有効',
+          auth_locked: '管理者認証が必要',
+          mode_label: 'モード: {mode}',
+          mode_badge: '{mode} モード',
+          room_disconnected: '未接続',
+          room_disconnected_pill: 'ルーム未接続',
+          room_live: '配信中',
+          room_live_pill: '配信中 · {id}',
+          room_standby: '待機中',
+          room_standby_pill: '接続済み · {id}',
+          room_no_title: '配信タイトルなし',
+          room_unknown_streamer: '不明な配信者',
+          room_meta: '配信者：{uname} · ルーム：{id}',
+          room_meta_area: ' · カテゴリ：{area}',
+          auth_logged_in: 'Bilibiliログイン済み：{uname} (UID {mid})',
+          auth_guest: 'Bilibili未ログイン（読み取り専用）',
+          card_room_title: '配信ルーム状態',
+          card_engine_title: 'エンジン稼働時間',
+          card_scene_title: '現在のシーン',
+          card_clients_title: 'アクティブ接続',
+          rec_active: '録画中{raw}',
+          rec_raw_tag: '（生パケット含む）',
+          rec_standby: '録画待機中',
+          rec_disabled: '録画無効',
+          scene_general: '汎用',
+          scene_chat: '雑談',
+          scene_game: 'ゲーム',
+          scene_singing: '歌枠',
+          scene_watch: '同時視聴',
+          scene_fallback: 'シーン {id}',
+          scene_overrides: '{count} 個のプラグインに個別設定あり',
+          scene_no_overrides: 'このシーンに個別設定はありません',
+          btn_scene_detail: 'シーン設定',
+          btn_scene_list: 'シーン一覧',
+          pending_title: '{count} 件のプラグイン間権限リクエストが承認待ちです',
+          pending_desc: 'プラグイン間の変数アクセスと保護Topic購読には管理者の明示的な承認が必要です。',
+          pending_btn_plugins: 'プラグイン管理で承認',
+          pending_btn_acl: '権限センター',
+          clients_summary: '稼働プラグイン {active} / {total}',
+          clients_none_short: '現在アクティブな接続はありません',
+          instances_heading: 'プラグイン稼働・表示カウント',
+          instances_subtitle: 'Desktop オーバーレイ、LiveHime、OBS、LAN/QR、ローカルWebの接続数とマウント中のシーンをリアルタイム表示します。',
+          instances_total_pill: '{count} 件のアクティブ接続',
+          instances_empty_title: '実行中のプラグインインスタンスはありません',
+          instances_empty_desc: 'コントロールパネルからデスクトップオーバーレイを開くか、LiveHime・OBS・LAN端末・ブラウザでプラグインURLを開くとここに表示されます。',
+          instances_manage_btn: '管理へ',
+          instances_open_drawer: '設定',
+          source_desktop: 'Desktop オーバーレイ',
+          source_livehime: 'LiveHime',
+          source_obs: 'OBS',
+          source_lan: 'LAN / QR',
+          source_browser: 'ローカルWeb',
+          role_display: '表示ページ',
+          role_manage: '設定ページ (/m)',
+          summary_desktop: 'Desktop ×{count}',
+          summary_display_web: '表示Web ×{count}',
+          summary_manage: '設定 (/m) ×{count}',
+          modules_heading: '管理機能モジュール',
+          modules_subtitle: '各種設定と管理機能は統一された /admin/ ルートに集約されています。',
+          idx_scenes_title: 'シーン管理・設定',
+          idx_scenes_badge: '{count} シーン',
+          idx_scenes_desc: 'シーン切替、シーン別プラグイン設定の上書き、カスタムシーンの作成・削除を行います。',
+          idx_plugins_title: 'プラグイン管理・契約・AI Skill',
+          idx_plugins_badge: '{count} プラグイン',
+          idx_plugins_desc: 'プラグイン一覧、URLコピー、ACL変数/Topic契約の確認、AI Skillガイドのコピーができます。',
+          idx_acl_title: 'プラグイン間権限センター',
+          idx_acl_badge: '{count} 承認待ち',
+          idx_acl_desc: 'プラグイン間のKV読み書き・保護Topic購読リクエストを承認または取り消します。',
+          idx_data_title: 'データ・Topic 検証',
+          idx_data_desc: 'プラグインごとの永続/メモリKVデータの参照・編集やテストTopic配信を行います。',
+          uptime_day: '{d}日 {hms}'
+        }
+      };
+
+      function normalizeLocale(raw) {
+        var s = String(raw || '').trim().toLowerCase();
+        if (s.indexOf('en') === 0) return 'en';
+        if (s.indexOf('ja') === 0) return 'ja';
+        return 'zh-CN';
+      }
+
+      function detectInitialLocale() {
+        try {
+          var saved = window.localStorage && window.localStorage.getItem(LOCALE_STORAGE_KEY);
+          if (saved) return { locale: normalizeLocale(saved), manual: true };
+        } catch (_) {}
+        return { locale: normalizeLocale(navigator.language || 'zh-CN'), manual: false };
+      }
+
+      var initLocaleInfo = detectInitialLocale();
+
       var state = {
+        locale: initLocaleInfo.locale,
+        localeManual: initLocaleInfo.manual,
         activeView: 'overview',
         activeScene: 0,
         detailSceneId: null,
@@ -1450,8 +1794,19 @@
         scenesLoaded: false,
         deletingScene: null,
         status: null,
-        roomOptions: { my_room: null, following_live: [], history_rooms: null },
-        roomBusy: false,
+        uptimeAnchorMs: Date.now(),
+        uptimeBaseSecs: 0,
+        activeInstances: {
+          total: 0,
+          desktop_count: 0,
+          display_web_count: 0,
+          manage_count: 0,
+          by_type: { desktop: 0, livehime: 0, obs: 0, lan: 0, browser: 0 },
+          display_by_type: { desktop: 0, livehime: 0, obs: 0, lan: 0, browser: 0 },
+          manage_by_type: { desktop: 0, livehime: 0, obs: 0, lan: 0, browser: 0 },
+          plugins: []
+        },
+        pendingAclCount: 0,
         plugins: [],
         desktopOpenMap: Object.create(null),
         alwaysOnTop: false,
@@ -1459,28 +1814,97 @@
         drawerPlugin: null,
         drawerSceneId: 0,
         aclRecords: [],
+        aclLoaded: false,
         securityMode: 'open',
         adminUnlocked: false,
-        lanInfo: null,
-        selectedLanIndex: 0,
         sse: null,
         sseConnected: false,
-        ws: null,
-        wsConnected: false,
-        wsRetryMs: 1500,
-        wsTimer: null,
-        feedPaused: false,
-        feedFilter: 'all',
-        feedItems: [],
         dataNamespaces: [],
         dataEntries: {},
         selectedOwner: '',
         selectedStore: 'persist',
-        selectedNamespace: '',
-        qrKey: '',
-        qrPollTimer: null,
-        qrSessionToken: 0
+        selectedNamespace: ''
       };
+
+      function t(key, vars) {
+        var dict = I18N[state.locale] || I18N['zh-CN'];
+        var tpl = Object.prototype.hasOwnProperty.call(dict, key)
+          ? dict[key]
+          : (I18N['zh-CN'][key] || key);
+        if (!vars) return tpl;
+        return tpl.replace(/\{(\w+)\}/g, function (_, k) {
+          return Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : '{' + k + '}';
+        });
+      }
+
+      function setText(id, text) {
+        var el = $(id);
+        if (el) el.textContent = text;
+      }
+
+      function applyLocale(nextLocale, persist) {
+        state.locale = normalizeLocale(nextLocale);
+        if (persist) {
+          state.localeManual = true;
+          try {
+            if (window.localStorage) {
+              window.localStorage.setItem(LOCALE_STORAGE_KEY, state.locale);
+            }
+          } catch (_) {}
+        }
+        document.documentElement.lang = state.locale;
+        var sel = $('topbar-locale-select');
+        if (sel && sel.value !== state.locale) {
+          sel.value = state.locale;
+        }
+        setText('brand-subtitle', t('brand_subtitle'));
+        setText('nav-label-overview', t('nav_overview'));
+        setText('nav-label-plugins', t('nav_plugins'));
+        setText('nav-label-scenes', t('nav_scenes'));
+        setText('nav-label-acl', t('nav_acl'));
+        setText('nav-label-data', t('nav_data'));
+        setText('mnav-label-overview', t('mnav_overview'));
+        setText('mnav-label-plugins', t('mnav_plugins'));
+        setText('mnav-label-scenes', t('mnav_scenes'));
+        setText('mnav-label-acl', t('mnav_acl'));
+        setText('mnav-label-data', t('mnav_data'));
+        setText('btn-open-auth', t('btn_unlock'));
+        setText('btn-refresh-all', t('btn_refresh'));
+        setText('global-pending-desc', t('pending_desc'));
+        setText('btn-jump-plugins-acl', t('pending_btn_plugins'));
+        setText('btn-jump-acl', t('pending_btn_acl'));
+        setText('ov-card-room-title', t('card_room_title'));
+        setText('ov-card-engine-title', t('card_engine_title'));
+        setText('ov-card-scene-title', t('card_scene_title'));
+        setText('ov-card-clients-title', t('card_clients_title'));
+        setText('btn-ov-scene-detail', t('btn_scene_detail'));
+        setText('btn-ov-scene-list', t('btn_scene_list'));
+        setText('ov-instances-heading', t('instances_heading'));
+        setText('ov-instances-subtitle', t('instances_subtitle'));
+        setText('ov-modules-heading', t('modules_heading'));
+        setText('ov-modules-subtitle', t('modules_subtitle'));
+        setText('idx-scenes-title', t('idx_scenes_title'));
+        setText('idx-scenes-desc', t('idx_scenes_desc'));
+        setText('idx-plugins-title', t('idx_plugins_title'));
+        setText('idx-plugins-desc', t('idx_plugins_desc'));
+        setText('idx-acl-title', t('idx_acl_title'));
+        setText('idx-acl-desc', t('idx_acl_desc'));
+        setText('idx-data-title', t('idx_data_title'));
+        setText('idx-data-desc', t('idx_data_desc'));
+
+        var viewTitleKey = 'view_' + (state.activeView || 'overview');
+        setText('topbar-view-title', t(viewTitleKey));
+        updateConnSummary();
+        if (state.adminUnlocked) {
+          setBadge($('topbar-auth-pill'), t('auth_ready'), 'ok');
+        } else {
+          setBadge($('topbar-auth-pill'), t('auth_locked'), 'warn');
+        }
+        renderTopbarSceneSelect();
+        renderStatus();
+        renderActiveInstances();
+        renderPendingBanner();
+      }
 
       function $(id) {
         return document.getElementById(id);
@@ -1545,10 +1969,10 @@
       function setAuthLocked(locked) {
         state.adminUnlocked = !locked;
         if (locked) {
-          setBadge($('topbar-auth-pill'), '需管理员解锁', 'warn');
+          setBadge($('topbar-auth-pill'), t('auth_locked'), 'warn');
           openAuthModal();
         } else {
-          setBadge($('topbar-auth-pill'), '管理会话已就绪', 'ok');
+          setBadge($('topbar-auth-pill'), t('auth_ready'), 'ok');
         }
         syncAuthControls();
       }
@@ -1681,16 +2105,7 @@
       function activateView(viewName) {
         var nextView = viewName || 'overview';
         state.activeView = nextView;
-        var titleMap = {
-          overview: '状态与索引',
-          plugins: '插件管理',
-          scenes: '场景管理',
-          scene_new: '生成新场景',
-          scene_detail: '场景设置',
-          acl: '权限中心',
-          data: '数据检视器'
-        };
-        $('topbar-view-title').textContent = titleMap[nextView] || '管理后台';
+        setText('topbar-view-title', t('view_' + nextView));
         var navActiveView = (nextView === 'scene_detail' || nextView === 'scene_new') ? 'scenes' : nextView;
         document.querySelectorAll('.view-panel').forEach(function (el) {
           el.classList.toggle('active', el.id === 'view-' + nextView.replace('_', '-'));
@@ -1698,6 +2113,7 @@
         document.querySelectorAll('.nav-btn').forEach(function (btn) {
           btn.classList.toggle('active', btn.getAttribute('data-view') === navActiveView);
         });
+        renderPendingBanner();
         if (nextView === 'scenes') {
           refreshScenes();
         } else if (nextView === 'scene_detail') {
@@ -1714,6 +2130,310 @@
         navigateToPath(pathForView(viewName, state.detailSceneId));
       }
 
+      function formatUptime(totalSecs) {
+        var secs = Math.max(0, Math.floor(Number(totalSecs || 0)));
+        var days = Math.floor(secs / 86400);
+        var rem = secs % 86400;
+        var h = Math.floor(rem / 3600);
+        var m = Math.floor((rem % 3600) / 60);
+        var s = rem % 60;
+        var pad = function (n) { return n < 10 ? ('0' + n) : String(n); };
+        var hms = pad(h) + ':' + pad(m) + ':' + pad(s);
+        if (days > 0) {
+          return t('uptime_day', { d: days, hms: hms });
+        }
+        return hms;
+      }
+
+      function renderUptimeTick() {
+        var el = $('ov-uptime-value');
+        if (!el) return;
+        var elapsed = Math.floor((Date.now() - state.uptimeAnchorMs) / 1000);
+        el.textContent = formatUptime(state.uptimeBaseSecs + Math.max(0, elapsed));
+      }
+
+      var SOURCE_META = [
+        { key: 'desktop', i18nKey: 'source_desktop', cls: 'source-desktop' },
+        { key: 'livehime', i18nKey: 'source_livehime', cls: 'source-livehime' },
+        { key: 'obs', i18nKey: 'source_obs', cls: 'source-obs' },
+        { key: 'lan', i18nKey: 'source_lan', cls: 'source-lan' },
+        { key: 'browser', i18nKey: 'source_browser', cls: 'source-browser' }
+      ];
+
+      function buildSourceChip(sourceKey, count) {
+        var meta = SOURCE_META.find(function (m) { return m.key === sourceKey; }) || {
+          i18nKey: 'source_browser',
+          cls: 'source-browser'
+        };
+        var chip = document.createElement('span');
+        chip.className = 'source-chip ' + meta.cls;
+        chip.textContent = t(meta.i18nKey) + ' ×' + Number(count || 0);
+        return chip;
+      }
+
+      function findSceneById(sceneId) {
+        var sid = Number(sceneId || 0);
+        var list = Array.isArray(state.scenes) ? state.scenes : [];
+        return list.find(function (s) { return Number(s.id) === sid; }) || { id: sid, name: sid === 0 ? 'general' : '' };
+      }
+
+      function findPluginInfo(pluginName) {
+        var list = Array.isArray(state.plugins) ? state.plugins : [];
+        return list.find(function (p) { return p && (p.plugin_name === pluginName || p.name === pluginName); }) || null;
+      }
+
+      function buildRoleSummaryPill(cls, text) {
+        var pill = document.createElement('span');
+        pill.className = 'role-summary-pill ' + cls;
+        pill.textContent = text;
+        return pill;
+      }
+
+      function buildRoleInstanceBlock(roleKind, byType, breakdownEntries) {
+        var isManage = roleKind === 'manage';
+        var roleTotal = 0;
+        var countsObj = byType || {};
+        SOURCE_META.forEach(function (m) {
+          roleTotal += Number(countsObj[m.key] || 0);
+        });
+        if (roleTotal === 0 && (!breakdownEntries || breakdownEntries.length === 0)) {
+          return null;
+        }
+
+        var block = document.createElement('div');
+        block.className = 'instance-role-block';
+
+        var head = document.createElement('div');
+        head.className = 'instance-role-head';
+
+        var tag = document.createElement('span');
+        tag.className = 'instance-role-tag ' + (isManage ? 'role-manage' : 'role-display');
+        tag.textContent = t(isManage ? 'role_manage' : 'role_display') + ' ×' + roleTotal;
+        head.appendChild(tag);
+
+        var srcRow = document.createElement('div');
+        srcRow.className = 'row';
+        srcRow.style.gap = '6px';
+        SOURCE_META.forEach(function (m) {
+          var n = Number(countsObj[m.key] || 0);
+          if (n > 0) {
+            srcRow.appendChild(buildSourceChip(m.key, n));
+          }
+        });
+        head.appendChild(srcRow);
+        block.appendChild(head);
+
+        if (Array.isArray(breakdownEntries) && breakdownEntries.length > 0) {
+          var sceneMap = new Map();
+          breakdownEntries.forEach(function (b) {
+            var sid = Number(b.scene || 0);
+            if (!sceneMap.has(sid)) sceneMap.set(sid, []);
+            sceneMap.get(sid).push(b);
+          });
+          var mountList = document.createElement('div');
+          mountList.className = 'scene-mount-list';
+          sceneMap.forEach(function (entries, sid) {
+            var row = document.createElement('div');
+            row.className = 'scene-mount-row';
+            var sceneTag = document.createElement('span');
+            sceneTag.className = 'scene-mount-name';
+            sceneTag.textContent = formatSceneLabel(findSceneById(sid));
+            row.appendChild(sceneTag);
+            entries.forEach(function (b) {
+              if (Number(b.count || 0) > 0) {
+                row.appendChild(buildSourceChip(b.client_type, b.count));
+              }
+            });
+            mountList.appendChild(row);
+          });
+          block.appendChild(mountList);
+        }
+
+        return block;
+      }
+
+      function renderActiveInstances() {
+        var snap = state.activeInstances || { total: 0, by_type: {}, plugins: [] };
+        var total = Number(snap.total || 0);
+        var byType = snap.by_type || {};
+        var desktopTotal = Number(snap.desktop_count != null ? snap.desktop_count : (byType.desktop || 0));
+        var displayWebTotal = Number(snap.display_web_count != null ? snap.display_web_count : 0);
+        var manageTotal = Number(snap.manage_count != null ? snap.manage_count : 0);
+        var activePlugins = Array.isArray(snap.plugins) ? snap.plugins : [];
+        var installedTotal = Array.isArray(state.plugins) && state.plugins.length > 0
+          ? state.plugins.length
+          : Number((state.status && state.status.plugin_count) || 0);
+
+        setBadge($('ov-total-instances-badge'), String(total), total > 0 ? 'ok' : '');
+        setText('ov-plugin-summary', t('clients_summary', { active: activePlugins.length, total: installedTotal }));
+
+        var miniBar = $('ov-source-mini-bar');
+        if (miniBar) {
+          miniBar.replaceChildren();
+          if (total === 0) {
+            var noneEl = document.createElement('span');
+            noneEl.className = 'muted';
+            noneEl.textContent = t('clients_none_short');
+            miniBar.appendChild(noneEl);
+          } else {
+            SOURCE_META.forEach(function (m) {
+              var n = Number(byType[m.key] || 0);
+              if (n > 0) {
+                miniBar.appendChild(buildSourceChip(m.key, n));
+              }
+            });
+          }
+        }
+
+        setBadge($('ov-instances-total-pill'), t('instances_total_pill', { count: total }), total > 0 ? 'ok' : 'accent');
+
+        var summaryBar = $('ov-instances-summary-bar');
+        if (summaryBar) {
+          summaryBar.replaceChildren();
+          if (total > 0) {
+            if (desktopTotal > 0) {
+              summaryBar.appendChild(buildRoleSummaryPill('role-desktop', t('summary_desktop', { count: desktopTotal })));
+            }
+            if (displayWebTotal > 0) {
+              summaryBar.appendChild(buildRoleSummaryPill('role-display', t('summary_display_web', { count: displayWebTotal })));
+            }
+            if (manageTotal > 0) {
+              summaryBar.appendChild(buildRoleSummaryPill('role-manage', t('summary_manage', { count: manageTotal })));
+            }
+            SOURCE_META.forEach(function (m) {
+              var n = Number(byType[m.key] || 0);
+              if (n > 0) {
+                summaryBar.appendChild(buildSourceChip(m.key, n));
+              }
+            });
+            summaryBar.style.display = 'flex';
+          } else {
+            summaryBar.style.display = 'none';
+          }
+        }
+
+        var listBox = $('ov-instances-list');
+        if (!listBox) return;
+        listBox.replaceChildren();
+
+        if (activePlugins.length === 0 || total === 0) {
+          var empty = document.createElement('div');
+          empty.className = 'instances-empty';
+          var et = document.createElement('strong');
+          et.textContent = t('instances_empty_title');
+          var ed = document.createElement('div');
+          ed.className = 'muted';
+          ed.style.maxWidth = '560px';
+          ed.textContent = t('instances_empty_desc');
+          empty.appendChild(et);
+          empty.appendChild(ed);
+          listBox.appendChild(empty);
+          return;
+        }
+
+        var grid = document.createElement('div');
+        grid.className = 'instances-grid';
+
+        activePlugins.forEach(function (item) {
+          var card = document.createElement('div');
+          card.className = 'instance-plugin-card';
+
+          var info = findPluginInfo(item.plugin_name);
+          var displayName = (info && (info.name || info.title)) || item.plugin_name;
+
+          var head = document.createElement('div');
+          head.className = 'between';
+
+          var titleWrap = document.createElement('div');
+          titleWrap.className = 'row';
+          var titleEl = document.createElement('strong');
+          titleEl.textContent = displayName;
+          titleWrap.appendChild(titleEl);
+          if (displayName !== item.plugin_name) {
+            var slug = document.createElement('span');
+            slug.className = 'muted mono';
+            slug.textContent = item.plugin_name;
+            titleWrap.appendChild(slug);
+          }
+
+          var headRight = document.createElement('div');
+          headRight.className = 'row';
+          var totalBadge = document.createElement('span');
+          totalBadge.className = 'badge ok mono';
+          totalBadge.textContent = '×' + Number(item.total || 0);
+          headRight.appendChild(totalBadge);
+
+          var actionBtn = document.createElement('button');
+          actionBtn.type = 'button';
+          actionBtn.className = 'sm';
+          actionBtn.textContent = info ? t('instances_open_drawer') : t('instances_manage_btn');
+          actionBtn.addEventListener('click', function () {
+            if (info) {
+              openPluginDrawer(info, state.activeScene);
+            } else {
+              navigateToPath('/admin/plugins');
+            }
+          });
+          headRight.appendChild(actionBtn);
+
+          head.appendChild(titleWrap);
+          head.appendChild(headRight);
+          card.appendChild(head);
+
+          // Split Display vs Manage (/m) instances clearly with mounted Scene details
+          var breakdown = Array.isArray(item.breakdown) ? item.breakdown : [];
+          var displayEntries = breakdown.filter(function (b) { return b.page_kind !== 'manage'; });
+          var manageEntries = breakdown.filter(function (b) { return b.page_kind === 'manage'; });
+          var displayByType = item.display_by_type || item.by_type || {};
+          var manageByType = item.manage_by_type || {};
+
+          var displayBlock = buildRoleInstanceBlock('display', displayByType, displayEntries);
+          if (displayBlock) {
+            card.appendChild(displayBlock);
+          }
+          var manageBlock = buildRoleInstanceBlock('manage', manageByType, manageEntries);
+          if (manageBlock) {
+            card.appendChild(manageBlock);
+          }
+
+          grid.appendChild(card);
+        });
+
+        listBox.appendChild(grid);
+      }
+
+      function currentPendingAclCount() {
+        if (state.aclLoaded) {
+          return (state.aclRecords || []).filter(function (r) {
+            return String(r.status || '').toLowerCase() === 'pending';
+          }).length;
+        }
+        return Number(state.pendingAclCount || 0);
+      }
+
+      function renderPendingBanner() {
+        var count = currentPendingAclCount();
+        ['desktop-pending-pill', 'mobile-pending-pill'].forEach(function (id) {
+          var pill = $(id);
+          if (!pill) return;
+          pill.textContent = String(count);
+          pill.classList.toggle('hidden', count === 0);
+        });
+        var banner = $('global-pending-banner');
+        if (banner) {
+          if (count > 0 && state.activeView !== 'acl') {
+            setText('global-pending-text', t('pending_title', { count: count }));
+            banner.style.display = 'block';
+          } else {
+            banner.style.display = 'none';
+          }
+        }
+        var idxAcl = $('idx-acl-badge');
+        if (idxAcl) {
+          setBadge(idxAcl, t('idx_acl_badge', { count: count }), count > 0 ? 'warn' : '');
+        }
+      }
+
       function renderStatus() {
         var st = state.status;
         if (!st) return;
@@ -1721,8 +2441,8 @@
         state.securityMode = mode;
         var modeLabel = mode === 'strict' ? 'Strict' : 'Open';
         var modeTone = mode === 'strict' ? 'warn' : 'ok';
-        setBadge($('topbar-mode-pill'), '模式: ' + modeLabel, modeTone);
-        setBadge($('ov-mode-badge'), modeLabel + ' 模式', modeTone);
+        setBadge($('topbar-mode-pill'), t('mode_label', { mode: modeLabel }), modeTone);
+        setBadge($('ov-mode-badge'), t('mode_badge', { mode: modeLabel }), modeTone);
         syncAuthControls();
 
         var rs = st.room_state || {};
@@ -1730,62 +2450,43 @@
         var isConnected = Boolean(rs.connected);
         var isLive = Boolean(rs.is_live) || Number(ri.live_status) === 1;
         var roomId = rs.room_id || ri.room_id || '-';
-        var title = rs.room_title || ri.title || '暂无直播间标题';
-        var uname = rs.room_uname || ri.uname || '未知主播';
+        var title = rs.room_title || ri.title || t('room_no_title');
+        var uname = rs.room_uname || ri.uname || t('room_unknown_streamer');
 
         if (!isConnected) {
-          setBadge($('topbar-room-pill'), '房间未连接', 'danger');
-          setBadge($('ov-live-badge'), '未连接', 'danger');
+          setBadge($('topbar-room-pill'), t('room_disconnected_pill'), 'danger');
+          setBadge($('ov-live-badge'), t('room_disconnected'), 'danger');
         } else if (isLive) {
-          setBadge($('topbar-room-pill'), '直播中 · ' + roomId, 'ok');
-          setBadge($('ov-live-badge'), '直播中', 'ok');
+          setBadge($('topbar-room-pill'), t('room_live_pill', { id: roomId }), 'ok');
+          setBadge($('ov-live-badge'), t('room_live'), 'ok');
         } else {
-          setBadge($('topbar-room-pill'), '已连接(未开播) · ' + roomId, 'accent');
-          setBadge($('ov-live-badge'), '未开播', 'accent');
+          setBadge($('topbar-room-pill'), t('room_standby_pill', { id: roomId }), 'accent');
+          setBadge($('ov-live-badge'), t('room_standby'), 'accent');
         }
-        $('ov-room-title').textContent = title;
+        setText('ov-room-title', title);
         var areaText = [ri.parent_area_name, ri.area_name].filter(Boolean).join(' / ');
-        $('ov-room-meta').textContent = '主播：' + uname + ' · 房间号：' + roomId + (areaText ? ' · 分区：' + areaText : '');
+        setText(
+          'ov-room-meta',
+          t('room_meta', { uname: uname, id: roomId }) + (areaText ? t('room_meta_area', { area: areaText }) : '')
+        );
 
         var rec = st.recording || {};
-        if (rec.active) {
-          setBadge($('ov-rec-badge'), '录制中', 'ok');
-          $('ov-rec-detail').textContent = rec.record_raw ? '开启原始数据包落盘 (record_raw)' : '录制已激活';
-        } else if (rec.enabled) {
-          setBadge($('ov-rec-badge'), '待命', 'accent');
-          $('ov-rec-detail').textContent = '已启用录制等待数据写入';
-        } else {
-          setBadge($('ov-rec-badge'), '未启用', '');
-          $('ov-rec-detail').textContent = '配置未开启录制功能';
-        }
-        $('ov-rec-file').textContent = rec.current_file || '无活跃录制文件';
-        var rawBtn = $('btn-toggle-record-raw');
-        if (rawBtn) {
-          var rawOn = Boolean(rec.record_raw);
-          rawBtn.textContent = rawOn ? '原始包录制: 已开启' : '原始包录制: 未开启';
-        }
+        var recText = rec.active
+          ? t('rec_active', { raw: rec.record_raw ? t('rec_raw_tag') : '' })
+          : (rec.enabled ? t('rec_standby') : t('rec_disabled'));
+        setText('ov-rec-summary', recText);
+        renderUptimeTick();
 
-        $('ov-plugin-summary').textContent = '已发现活跃插件：' + Number(st.plugin_count || 0) + ' 个';
         var auth = st.auth || {};
         if (auth.is_login) {
-          $('ov-auth-summary').textContent = 'B站已登录：' + (auth.uname || '-') + ' (UID ' + (auth.mid || '-') + ')';
-          setBadge($('danmaku-login-hint'), '已登录可发送', 'ok');
-          $('danmaku-submit').disabled = false;
-          $('danmaku-input').placeholder = '输入弹幕内容，回车发送…';
-          $('btn-bili-login').textContent = '重新登录';
-          $('btn-bili-logout').style.display = '';
+          setText('ov-auth-summary', t('auth_logged_in', { uname: auth.uname || '-', mid: auth.mid || '-' }));
         } else {
-          $('ov-auth-summary').textContent = 'B站未登录（只读监听模式）';
-          setBadge($('danmaku-login-hint'), '未登录', 'warn');
-          $('danmaku-submit').disabled = true;
-          $('danmaku-input').placeholder = '请先登录 B 站账号后再发送弹幕';
-          $('btn-bili-login').textContent = '扫码登录';
-          $('btn-bili-logout').style.display = 'none';
+          setText('ov-auth-summary', t('auth_guest'));
         }
 
-        syncRoomButtons();
-        renderRoomQuickArea();
+        renderActiveInstances();
         renderOverviewIndex();
+        renderPendingBanner();
       }
 
       function renderOverviewIndex() {
@@ -1795,269 +2496,20 @@
         var active = list.find(function (s) {
           return Number(s.id) === Number(state.activeScene || 0);
         }) || list[0];
-        var sceneIdEl = $('ov-scene-id-badge');
-        if (sceneIdEl) {
-          sceneIdEl.textContent = '#' + active.id;
-        }
-        var sceneNameEl = $('ov-scene-name');
-        if (sceneNameEl) {
-          sceneNameEl.textContent = formatSceneName(active);
-        }
-        var sceneMetaEl = $('ov-scene-meta');
-        if (sceneMetaEl) {
-          var pCount = Number(active.plugin_count || 0);
-          var descPart = active.description ? (' · ' + active.description) : '';
-          sceneMetaEl.textContent = (pCount > 0 ? (pCount + ' 个插件已独立配置') : '当前场景暂无独立插件配置') + descPart;
-        }
-        var idxPlugins = $('idx-plugins-badge');
-        if (idxPlugins) {
-          var pluginTotal = Array.isArray(state.plugins) && state.plugins.length > 0
-            ? state.plugins.length
-            : Number((state.status && state.status.plugin_count) || 0);
-          idxPlugins.textContent = pluginTotal + ' 个插件';
-        }
-        var idxScenes = $('idx-scenes-badge');
-        if (idxScenes) {
-          idxScenes.textContent = list.length + ' 个场景';
-        }
-        var pendingCount = (state.aclRecords || []).filter(function (r) {
-          return String(r.status || '').toLowerCase() === 'pending';
-        }).length;
-        var idxAcl = $('idx-acl-badge');
-        if (idxAcl) {
-          setBadge(idxAcl, pendingCount + ' 待审批', pendingCount > 0 ? 'warn' : '');
-        }
-      }
-
-      function syncRoomButtons() {
-        var st = state.status || {};
-        var rs = st.room_state || {};
-        var isConnected = Boolean(rs.connected) && Number(rs.room_id || 0) > 0;
-        var enterBtn = $('btn-room-enter');
-        var leaveBtn = $('btn-room-leave');
-        var inputEl = $('room-target-input');
-        if (!enterBtn || !leaveBtn) return;
-
-        if (state.roomBusy) {
-          enterBtn.textContent = '处理中…';
-          enterBtn.disabled = true;
-          leaveBtn.disabled = true;
-          return;
-        }
-        var draft = String(inputEl ? inputEl.value : '').trim();
-        enterBtn.disabled = false;
-        if (!isConnected) {
-          enterBtn.textContent = '进入';
-        } else if (draft && draft !== String(rs.room_id || '')) {
-          enterBtn.textContent = '切换';
-        } else {
-          enterBtn.textContent = '进入';
-        }
-        leaveBtn.disabled = !isConnected;
-      }
-
-      function formatQuickRoomLabel(roomId, uname, title) {
-        var head = uname ? (roomId + ' (' + uname + ')') : String(roomId);
-        return title ? (head + ' · ' + title) : head;
-      }
-
-      function buildRoomChipNode(roomId, label, allowDelete) {
-        var st = state.status || {};
-        var rs = st.room_state || {};
-        var isCurrent = Boolean(rs.connected) && Number(rs.room_id) === Number(roomId);
-
-        var wrap = document.createElement('div');
-        wrap.className = 'room-chip-wrap' + (isCurrent ? ' active' : '');
-
-        var mainBtn = document.createElement('button');
-        mainBtn.type = 'button';
-        mainBtn.className = 'sm chip-main';
-        mainBtn.textContent = label;
-        mainBtn.title = label;
-        mainBtn.addEventListener('click', function () {
-          $('room-target-input').value = String(roomId);
-          connectRoomTarget(String(roomId));
-        });
-        wrap.appendChild(mainBtn);
-
-        if (allowDelete) {
-          var delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'sm chip-del';
-          delBtn.textContent = '×';
-          delBtn.title = '移除历史记录';
-          delBtn.setAttribute('aria-label', '移除历史记录');
-          delBtn.addEventListener('click', function () {
-            removeRoomHistory(roomId);
-          });
-          wrap.appendChild(delBtn);
-        }
-        return wrap;
-      }
-
-      function populateQuickRoomContainer(container, allowHistoryDelete, showEmptyPlaceholder) {
-        if (!container) return 0;
-        container.replaceChildren();
-
-        var opts = state.roomOptions || {};
-        var st = state.status || {};
-        var myRoom = opts.my_room || null;
-        var following = Array.isArray(opts.following_live) ? opts.following_live : [];
-        var history = Array.isArray(opts.history_rooms)
-          ? opts.history_rooms
-          : (Array.isArray(st.history_rooms) ? st.history_rooms : []);
-        var groupCount = 0;
-
-        if (myRoom && myRoom.room_id) {
-          groupCount += 1;
-          var gMy = document.createElement('div');
-          gMy.className = 'room-chip-group';
-          var lMy = document.createElement('div');
-          lMy.className = 'room-chip-label';
-          lMy.textContent = '我的直播间';
-          var rMy = document.createElement('div');
-          rMy.className = 'room-chip-row';
-          rMy.appendChild(
-            buildRoomChipNode(
-              myRoom.room_id,
-              formatQuickRoomLabel(myRoom.room_id, myRoom.room_uname, myRoom.title),
-              false
-            )
-          );
-          gMy.appendChild(lMy);
-          gMy.appendChild(rMy);
-          container.appendChild(gMy);
-        }
-
-        if (following.length > 0) {
-          groupCount += 1;
-          var gFol = document.createElement('div');
-          gFol.className = 'room-chip-group';
-          var lFol = document.createElement('div');
-          lFol.className = 'room-chip-label';
-          lFol.textContent = '关注开播中 (' + following.length + ')';
-          var rFol = document.createElement('div');
-          rFol.className = 'room-chip-row';
-          following.forEach(function (item) {
-            if (!item || !item.room_id) return;
-            rFol.appendChild(
-              buildRoomChipNode(
-                item.room_id,
-                formatQuickRoomLabel(item.room_id, item.room_uname, item.title),
-                false
-              )
-            );
-          });
-          gFol.appendChild(lFol);
-          gFol.appendChild(rFol);
-          container.appendChild(gFol);
-        }
-
-        if (history.length > 0 || showEmptyPlaceholder) {
-          if (history.length > 0) groupCount += 1;
-          var gHist = document.createElement('div');
-          gHist.className = 'room-chip-group';
-          var lHist = document.createElement('div');
-          lHist.className = 'room-chip-label';
-          lHist.textContent = '最近进入';
-          var rHist = document.createElement('div');
-          rHist.className = 'room-chip-row';
-          if (history.length === 0) {
-            var emptyHist = document.createElement('span');
-            emptyHist.className = 'muted';
-            emptyHist.textContent = '暂无历史房间记录';
-            rHist.appendChild(emptyHist);
-          } else {
-            history.forEach(function (entry) {
-              var rid = typeof entry === 'number' ? entry : (entry && entry.room_id);
-              if (!rid) return;
-              var uname = (typeof entry === 'object' && entry.uname) ? entry.uname : '';
-              var title = (typeof entry === 'object' && entry.title) ? entry.title : '';
-              rHist.appendChild(
-                buildRoomChipNode(rid, formatQuickRoomLabel(rid, uname, title), allowHistoryDelete)
-              );
-            });
-          }
-          gHist.appendChild(lHist);
-          gHist.appendChild(rHist);
-          container.appendChild(gHist);
-        }
-        return groupCount;
-      }
-
-      function renderRoomQuickArea() {
-        populateQuickRoomContainer($('room-quick-area'), true, true);
-      }
-
-      function renderQrSvg(container, svgMarkup) {
-        container.replaceChildren();
-        if (!svgMarkup) {
-          var empty = document.createElement('span');
-          empty.className = 'muted';
-          empty.textContent = '无二维码';
-          container.appendChild(empty);
-          return;
-        }
-        try {
-          var parser = new window.DOMParser();
-          var doc = parser.parseFromString(svgMarkup, 'image/svg+xml');
-          var svgEl = doc && doc.documentElement;
-          if (svgEl && svgEl.tagName && svgEl.tagName.toLowerCase() === 'svg') {
-            container.appendChild(document.importNode(svgEl, true));
-            return;
-          }
-        } catch (_) {}
-        var fallback = document.createElement('span');
-        fallback.className = 'muted';
-        fallback.textContent = 'SVG 渲染失败';
-        container.appendChild(fallback);
-      }
-
-      function renderLanPanel() {
-        var info = state.lanInfo;
-        var tabs = $('lan-ip-tabs');
-        tabs.replaceChildren();
-        if (!info) return;
-        var list = Array.isArray(info.urls) ? info.urls : [];
-        if (list.length === 0) {
-          tabs.style.display = 'none';
-          $('lan-hint').textContent = info.local_only
-            ? '当前监听仅限本机访问，未检测到可用私网 IPv4 地址。'
-            : '未检测到局域网私网 IP，使用本机回环地址。';
-          $('lan-url-text').textContent = info.local_url || window.location.origin + '/';
-          $('lan-strict-note').textContent = info.security_mode === 'strict'
-            ? 'Strict 模式下可手动附加 #t=<admin_token>'
-            : 'Open 模式下局域网私网 IP 可直接访问。';
-          renderQrSvg($('lan-qr-box'), '');
-          return;
-        }
-        if (state.selectedLanIndex >= list.length) {
-          state.selectedLanIndex = 0;
-        }
-        if (list.length > 1) {
-          tabs.style.display = '';
-          $('lan-hint').textContent = '检测到 ' + list.length + ' 个可用局域网私网入口，点击切换：';
-          list.forEach(function (item, idx) {
-            var btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'sm lan-ip-btn' + (idx === state.selectedLanIndex ? ' active' : '');
-            btn.textContent = item.ip;
-            btn.addEventListener('click', function () {
-              state.selectedLanIndex = idx;
-              renderLanPanel();
-            });
-            tabs.appendChild(btn);
-          });
-        } else {
-          tabs.style.display = 'none';
-          $('lan-hint').textContent = '检测到局域网私网入口，手机扫码或复制下方地址：';
-        }
-        var active = list[state.selectedLanIndex];
-        $('lan-url-text').textContent = active.url;
-        $('lan-strict-note').textContent = info.security_mode === 'strict'
-          ? 'Strict 模式：扫码链接已自动附带 #t= 口令，请勿公开截图。'
-          : 'Open 模式：局域网设备扫码即可直接免密管理。';
-        renderQrSvg($('lan-qr-box'), active.qr_svg);
+        setText('ov-scene-id-badge', '#' + active.id);
+        setText('ov-scene-name', formatSceneName(active));
+        var pCount = Number(active.plugin_count || 0);
+        var descPart = active.description ? (' · ' + active.description) : '';
+        setText(
+          'ov-scene-meta',
+          (pCount > 0 ? t('scene_overrides', { count: pCount }) : t('scene_no_overrides')) + descPart
+        );
+        var pluginTotal = Array.isArray(state.plugins) && state.plugins.length > 0
+          ? state.plugins.length
+          : Number((state.status && state.status.plugin_count) || 0);
+        setText('idx-plugins-badge', t('idx_plugins_badge', { count: pluginTotal }));
+        setText('idx-scenes-badge', t('idx_scenes_badge', { count: list.length }));
+        renderPendingBanner();
       }
 
       function appendSceneParam(urlStr, sceneId) {
@@ -2075,21 +2527,21 @@
       }
 
       function formatSceneName(scene) {
-        if (!scene || Number(scene.id) === 0) return '通用';
-        var presetMap = {
-          chat: '杂谈',
-          game: '游戏',
-          singing: '歌回',
-          watch: '一起看'
+        if (!scene || Number(scene.id) === 0) return t('scene_general');
+        var presetKeyMap = {
+          chat: 'scene_chat',
+          game: 'scene_game',
+          singing: 'scene_singing',
+          watch: 'scene_watch'
         };
-        if (scene.preset_key && presetMap[scene.preset_key]) {
-          return presetMap[scene.preset_key];
+        if (scene.preset_key && presetKeyMap[scene.preset_key]) {
+          return t(presetKeyMap[scene.preset_key]);
         }
-        return scene.name || ('场景 ' + scene.id);
+        return scene.name || t('scene_fallback', { id: scene.id });
       }
 
       function formatSceneLabel(scene) {
-        if (!scene) return '通用 (#0)';
+        if (!scene) return t('scene_general') + ' (#0)';
         return formatSceneName(scene) + ' (#' + scene.id + ')';
       }
 
@@ -2589,6 +3041,7 @@
             renderScenes();
             renderSceneDetail();
             renderPlugins();
+            renderActiveInstances();
           }
         }).catch(function (err) {
           showToast('读取场景列表失败: ' + err.message, 'danger');
@@ -3145,20 +3598,7 @@
           return r.status === filter;
         });
 
-        ['desktop-pending-pill', 'mobile-pending-pill'].forEach(function (id) {
-          var pill = $(id);
-          if (!pill) return;
-          pill.textContent = String(pending.length);
-          pill.classList.toggle('hidden', pending.length === 0);
-        });
-
-        var banner = $('global-pending-banner');
-        if (pending.length > 0 && state.activeView !== 'acl') {
-          $('global-pending-text').textContent = '共有 ' + pending.length + ' 条跨插件权限请求等待审批';
-          banner.style.display = 'block';
-        } else {
-          banner.style.display = 'none';
-        }
+        renderPendingBanner();
 
         $('acl-pending-count-badge').textContent = pending.length + ' 条待处理';
         var pendingList = $('acl-pending-list');
@@ -3372,112 +3812,9 @@
         });
       }
 
-      function pushFeedItem(ev, tsMs) {
-        state.feedItems.unshift({
-          ev: ev || {},
-          ts: tsMs || Date.now()
-        });
-        if (state.feedItems.length > 140) {
-          state.feedItems.length = 140;
-        }
-        if (!state.feedPaused) {
-          renderFeed();
-        }
-      }
-
-      function matchFeedFilter(kind, filter) {
-        if (filter === 'all') return true;
-        if (filter === 'danmaku') return kind === 'chat' || kind === 'danmaku';
-        if (filter === 'paid') return kind === 'superchat' || kind === 'guard';
-        if (filter === 'gift') return kind === 'gift' || kind === 'enter' || kind === 'interact' || kind === 'like';
-        return true;
-      }
-
-      function renderFeedToBox(box, items, emptyText) {
-        if (!box) return;
-        box.replaceChildren();
-        if (items.length === 0) {
-          var empty = document.createElement('div');
-          empty.className = 'empty-state';
-          empty.textContent = emptyText;
-          box.appendChild(empty);
-          return;
-        }
-        items.forEach(function (item) {
-          var ev = item.ev;
-          var kind = String(ev.kind || 'event').toLowerCase();
-          var row = document.createElement('div');
-          row.className = 'feed-item kind-' + kind;
-
-          var top = document.createElement('div');
-          top.className = 'between';
-          var left = document.createElement('div');
-          left.className = 'row';
-          var kBadge = document.createElement('span');
-          kBadge.className = 'badge';
-          kBadge.textContent = kind.toUpperCase();
-          var uname = document.createElement('strong');
-          uname.textContent = ev.uname || (Array.isArray(ev.sample_users) ? ev.sample_users.join('、') : '系统');
-          left.appendChild(kBadge);
-          left.appendChild(uname);
-
-          if (ev.price && Number(ev.price) > 0) {
-            var pBadge = document.createElement('span');
-            pBadge.className = 'badge warn';
-            var yuan = Number(ev.price) / 1000;
-            var yuanStr = yuan % 1 === 0
-              ? yuan.toFixed(0)
-              : yuan.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
-            pBadge.textContent = '¥' + yuanStr;
-            left.appendChild(pBadge);
-          }
-          if (ev.guard_level) {
-            var gBadge = document.createElement('span');
-            gBadge.className = 'badge accent';
-            gBadge.textContent = '舰长Lv.' + ev.guard_level;
-            left.appendChild(gBadge);
-          }
-          if (ev.count && Number(ev.count) > 1) {
-            var cBadge = document.createElement('span');
-            cBadge.className = 'badge';
-            cBadge.textContent = '×' + ev.count;
-            left.appendChild(cBadge);
-          }
-
-          var ts = document.createElement('span');
-          ts.className = 'muted';
-          ts.textContent = new Date(item.ts).toLocaleTimeString();
-
-          top.appendChild(left);
-          top.appendChild(ts);
-          row.appendChild(top);
-
-          var bodyText = ev.content || (ev.num ? ('数量 ×' + ev.num) : '');
-          if (bodyText) {
-            var contentEl = document.createElement('div');
-            contentEl.textContent = bodyText;
-            row.appendChild(contentEl);
-          }
-          box.appendChild(row);
-        });
-      }
-
-      function renderFeed() {
-        var devItems = state.feedItems.filter(function (item) {
-          return matchFeedFilter(String(item.ev.kind || '').toLowerCase(), state.feedFilter);
-        });
-        renderFeedToBox(
-          $('feed-list'),
-          devItems,
-          state.wsConnected ? '已连接实时流，等待直播间事件…' : '等待 WebSocket 事件…'
-        );
-      }
-
       function updateConnSummary() {
-        var sseText = state.sseConnected ? 'SSE: 已连接' : 'SSE: 断开';
-        var wsText = state.wsConnected ? 'WS: 已连接' : 'WS: 断开';
+        var sseText = state.sseConnected ? t('sse_connected') : t('sse_disconnected');
         setBadge($('sse-badge-side'), sseText, state.sseConnected ? 'ok' : 'warn');
-        setBadge($('ws-badge-side'), wsText, state.wsConnected ? 'ok' : 'warn');
       }
 
       function connectAdminSse() {
@@ -3540,248 +3877,45 @@
           refreshStatus();
         });
 
+        es.addEventListener('instances.changed', function (evt) {
+          try {
+            var snap = JSON.parse(evt.data || '{}');
+            if (snap && typeof snap === 'object') {
+              state.activeInstances = snap;
+              renderActiveInstances();
+            }
+          } catch (_) {}
+        });
+
         es.onerror = function () {
           state.sseConnected = false;
           updateConnSummary();
         };
       }
 
-      function scheduleWsReconnect() {
-        if (state.wsTimer) return;
-        var wait = state.wsRetryMs;
-        state.wsRetryMs = Math.min(10000, Math.round(state.wsRetryMs * 1.6));
-        state.wsTimer = window.setTimeout(function () {
-          state.wsTimer = null;
-          connectLiveWs();
-        }, wait);
-      }
-
-      function connectLiveWs() {
-        if (state.ws) {
-          try { state.ws.close(); } catch (_) {}
-          state.ws = null;
-        }
-        var proto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
-        var ws = new window.WebSocket(proto + window.location.host + '/ws/event');
-        state.ws = ws;
-
-        ws.onopen = function () {
-          state.wsConnected = true;
-          state.wsRetryMs = 1500;
-          updateConnSummary();
-          renderFeed();
-        };
-
-        ws.onmessage = function (evt) {
-          var frame = null;
-          try { frame = JSON.parse(evt.data || '{}'); } catch (_) { return; }
-          if (!frame || !frame.type) return;
-          if (frame.type === 'RoomInfo') {
-            refreshStatus();
-            return;
-          }
-          if (frame.type === 'EventBatch' && frame.data && Array.isArray(frame.data.events)) {
-            var ts = frame.data.timestamp || Date.now();
-            frame.data.events.forEach(function (ev) {
-              pushFeedItem(ev, ts);
-            });
-          }
-        };
-
-        ws.onerror = function () {
-          state.wsConnected = false;
-          updateConnSummary();
-        };
-
-        ws.onclose = function () {
-          state.wsConnected = false;
-          updateConnSummary();
-          scheduleWsReconnect();
-        };
-      }
-
       function refreshStatus() {
         return apiFetch('/api/v1/system/status').then(function (data) {
           state.status = data;
+          if (data && typeof data.uptime_secs === 'number') {
+            state.uptimeBaseSecs = Math.max(0, Math.floor(data.uptime_secs));
+            state.uptimeAnchorMs = Date.now();
+          }
+          if (data && data.active_instances && typeof data.active_instances === 'object') {
+            state.activeInstances = data.active_instances;
+          }
+          if (data && typeof data.pending_acl_count === 'number') {
+            state.pendingAclCount = data.pending_acl_count;
+          }
+          if (!state.localeManual && data && data.locale) {
+            var serverLocale = normalizeLocale(data.locale);
+            if (serverLocale !== state.locale) {
+              applyLocale(serverLocale, false);
+              return;
+            }
+          }
           renderStatus();
         }).catch(function (err) {
           showToast('读取系统状态失败: ' + err.message, 'danger');
-        });
-      }
-
-      function refreshRoomOptions() {
-        return apiFetch('/api/v1/system/room/options').then(function (data) {
-          if (data && typeof data === 'object') {
-            state.roomOptions = {
-              my_room: data.my_room || null,
-              following_live: Array.isArray(data.following_live) ? data.following_live : [],
-              history_rooms: Array.isArray(data.history_rooms) ? data.history_rooms : []
-            };
-            renderRoomQuickArea();
-          }
-        }).catch(function (err) {
-          if (err && err.status !== 401) {
-            showToast('读取直播间列表失败: ' + err.message, 'warn');
-          }
-        });
-      }
-
-      function connectRoomTarget(target) {
-        var clean = String(target || '').trim();
-        if (!clean || state.roomBusy) return;
-        state.roomBusy = true;
-        syncRoomButtons();
-        return apiFetch('/api/v1/system/room/connect', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ target: clean })
-        }).then(function (res) {
-          showToast('正在连接直播间 ' + (res && res.room_id ? res.room_id : clean), 'ok');
-          return Promise.all([refreshStatus(), refreshRoomOptions()]);
-        }).catch(function (err) {
-          showToast('切换直播间失败: ' + err.message, 'danger');
-        }).finally(function () {
-          state.roomBusy = false;
-          syncRoomButtons();
-        });
-      }
-
-      function disconnectCurrentRoom() {
-        if (state.roomBusy) return;
-        state.roomBusy = true;
-        syncRoomButtons();
-        return apiFetch('/api/v1/system/room/disconnect', {
-          method: 'POST'
-        }).then(function () {
-          state.streamerSwitchOpen = false;
-          $('room-target-input').value = '';
-          if ($('st-room-input')) $('st-room-input').value = '';
-          showToast('已离开直播间', 'ok');
-          return Promise.all([refreshStatus(), refreshRoomOptions()]);
-        }).catch(function (err) {
-          showToast('离开直播间失败: ' + err.message, 'danger');
-        }).finally(function () {
-          state.roomBusy = false;
-          syncRoomButtons();
-        });
-      }
-
-      function removeRoomHistory(roomId) {
-        return apiFetch('/api/v1/system/room/history/' + encodeURIComponent(String(roomId)), {
-          method: 'DELETE'
-        }).then(function (res) {
-          if (res && Array.isArray(res.history_rooms)) {
-            state.roomOptions.history_rooms = res.history_rooms;
-            if (state.status) {
-              state.status.history_rooms = res.history_rooms;
-            }
-            renderRoomQuickArea();
-          }
-          showToast('已移除历史房间 ' + roomId, 'ok');
-        }).catch(function (err) {
-          showToast('移除历史失败: ' + err.message, 'danger');
-        });
-      }
-
-      function toggleRecordRaw() {
-        var cur = Boolean(state.status && state.status.recording && state.status.recording.record_raw);
-        return apiFetch('/api/v1/system/record-raw', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: !cur })
-        }).then(function (res) {
-          var nextOn = Boolean(res && res.record_raw);
-          showToast(nextOn ? '已开启原始包录制 (*_raw.jsonl)' : '已关闭原始包录制', 'ok');
-          return refreshStatus();
-        }).catch(function (err) {
-          showToast('切换录制设置失败: ' + err.message, 'danger');
-        });
-      }
-
-      function clearBiliQrPoll() {
-        state.qrSessionToken += 1;
-        state.qrKey = '';
-        if (state.qrPollTimer) {
-          window.clearTimeout(state.qrPollTimer);
-          state.qrPollTimer = null;
-        }
-      }
-
-      function openBiliQrModal() {
-        $('bili-qr-modal').classList.add('open');
-        loadNewBiliQr();
-      }
-
-      function closeBiliQrModal() {
-        clearBiliQrPoll();
-        $('bili-qr-modal').classList.remove('open');
-      }
-
-      function loadNewBiliQr() {
-        clearBiliQrPoll();
-        var token = state.qrSessionToken;
-        renderQrSvg($('bili-qr-box'), '');
-        $('bili-qr-status').textContent = '正在获取登录二维码…';
-        return apiFetch('/api/v1/system/auth/qr', { method: 'POST' }).then(function (data) {
-          if (token !== state.qrSessionToken || !$('bili-qr-modal').classList.contains('open')) return;
-          state.qrKey = (data && data.qrcode_key) ? String(data.qrcode_key) : '';
-          renderQrSvg($('bili-qr-box'), data && data.svg ? data.svg : '');
-          $('bili-qr-status').textContent = '请使用哔哩哔哩手机客户端扫码登录';
-          scheduleBiliQrPoll(token);
-        }).catch(function (err) {
-          if (token !== state.qrSessionToken) return;
-          $('bili-qr-status').textContent = '获取二维码失败：' + err.message;
-        });
-      }
-
-      function scheduleBiliQrPoll(token) {
-        if (token !== state.qrSessionToken || !state.qrKey || !$('bili-qr-modal').classList.contains('open')) {
-          return;
-        }
-        state.qrPollTimer = window.setTimeout(function () {
-          state.qrPollTimer = null;
-          if (token !== state.qrSessionToken || !state.qrKey || !$('bili-qr-modal').classList.contains('open')) {
-            return;
-          }
-          apiFetch('/api/v1/system/auth/qr/poll', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ qrcode_key: state.qrKey })
-          }).then(function (res) {
-            if (token !== state.qrSessionToken || !$('bili-qr-modal').classList.contains('open')) return;
-            var status = res && res.status;
-            if (status === 'waiting') {
-              scheduleBiliQrPoll(token);
-            } else if (status === 'scanned') {
-              $('bili-qr-status').textContent = '已扫码，请在手机端确认登录…';
-              scheduleBiliQrPoll(token);
-            } else if (status === 'expired') {
-              $('bili-qr-status').textContent = '二维码已过期，正在自动刷新…';
-              loadNewBiliQr();
-            } else if (status === 'success') {
-              closeBiliQrModal();
-              showToast('B站扫码登录成功', 'ok');
-              refreshStatus();
-              refreshRoomOptions();
-            } else {
-              clearBiliQrPoll();
-              $('bili-qr-status').textContent = '登录失败：' + ((res && res.message) || '未知状态');
-            }
-          }).catch(function (err) {
-            if (token !== state.qrSessionToken) return;
-            $('bili-qr-status').textContent = '轮询登录状态失败：' + err.message;
-          });
-        }, 2000);
-      }
-
-      function logoutBiliAccount() {
-        return apiFetch('/api/v1/system/auth/logout', {
-          method: 'POST'
-        }).then(function () {
-          showToast('已退出 B 站账号', 'ok');
-          return Promise.all([refreshStatus(), refreshRoomOptions()]);
-        }).catch(function (err) {
-          showToast('退出登录失败: ' + err.message, 'danger');
         });
       }
 
@@ -3829,16 +3963,8 @@
         });
         tauriListen('auth_state_changed', function () {
           refreshStatus();
-          if (state.adminUnlocked) {
-            refreshRoomOptions();
-          }
         });
-        tauriListen('app_state_changed', function (ev) {
-          var p = ev && ev.payload;
-          if (p && Array.isArray(p.room_history)) {
-            state.roomOptions.history_rooms = p.room_history;
-            renderRoomQuickArea();
-          }
+        tauriListen('app_state_changed', function () {
           refreshStatus();
         });
         tauriListen('acl-updated', function () {
@@ -3846,17 +3972,11 @@
         });
       }
 
-      function refreshLanUrls() {
-        return apiFetch('/api/v1/system/lan-urls?path=%2F').then(function (data) {
-          state.lanInfo = data;
-          renderLanPanel();
-        }).catch(function () {});
-      }
-
       function refreshPlugins() {
         return apiFetch('/api/v1/plugins').then(function (data) {
           state.plugins = Array.isArray(data && data.plugins) ? data.plugins : [];
           renderPlugins();
+          renderActiveInstances();
           syncDataOwnerOptions();
         }).catch(function (err) {
           showToast('读取插件列表失败: ' + err.message, 'danger');
@@ -3870,6 +3990,7 @@
             connectAdminSse();
           }
           state.aclRecords = Array.isArray(data && data.records) ? data.records : [];
+          state.aclLoaded = true;
           if (data && data.security_mode) {
             state.securityMode = data.security_mode;
           }
@@ -3886,10 +4007,8 @@
         return Promise.all([
           refreshStatus(),
           refreshScenes(),
-          refreshLanUrls(),
           refreshPlugins(),
-          refreshAcl(),
-          refreshRoomOptions()
+          refreshAcl()
         ]).then(function () {
           if (state.adminUnlocked && state.selectedOwner) {
             return loadNamespaces();
@@ -3930,30 +4049,12 @@
         return parsed;
       }
 
-      function submitDanmakuForm(inputEl, submitBtn, statusEl) {
-        var msg = String(inputEl ? inputEl.value : '').trim();
-        if (!msg) return;
-        submitBtn.disabled = true;
-        if (statusEl) statusEl.textContent = '发送中…';
-        apiFetch('/api/v1/system/danmaku', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ msg: msg })
-        }).then(function () {
-          inputEl.value = '';
-          if (statusEl) statusEl.textContent = '弹幕已发送：' + msg;
-          showToast('弹幕发送成功', 'ok');
-        }).catch(function (err) {
-          if (statusEl) statusEl.textContent = '发送失败：' + err.message;
-          showToast('发送失败: ' + err.message, 'danger');
-        }).finally(function () {
-          submitBtn.disabled = false;
-        });
-      }
-
       function bindUiEvents() {
         $('topbar-scene-select').addEventListener('change', function () {
           switchActiveScene($('topbar-scene-select').value);
+        });
+        $('topbar-locale-select').addEventListener('change', function () {
+          applyLocale($('topbar-locale-select').value, true);
         });
 
         $('btn-ov-scene-detail').addEventListener('click', function () {
@@ -4060,6 +4161,9 @@
           });
         });
 
+        $('btn-jump-plugins-acl').addEventListener('click', function () {
+          navigateToPath('/admin/plugins');
+        });
         $('btn-jump-acl').addEventListener('click', function () {
           navigateToPath('/admin/acl');
         });
@@ -4067,28 +4171,6 @@
         $('btn-refresh-all').addEventListener('click', function () {
           refreshProtectedData();
         });
-
-        $('btn-toggle-record-raw').addEventListener('click', toggleRecordRaw);
-        $('btn-bili-login').addEventListener('click', openBiliQrModal);
-        $('btn-bili-logout').addEventListener('click', logoutBiliAccount);
-        $('btn-close-bili-qr').addEventListener('click', closeBiliQrModal);
-        $('btn-bili-qr-refresh').addEventListener('click', loadNewBiliQr);
-        $('bili-qr-modal').addEventListener('click', function (e) {
-          if (e.target === $('bili-qr-modal')) closeBiliQrModal();
-        });
-
-        $('room-target-input').addEventListener('input', syncRoomButtons);
-        $('room-switch-form').addEventListener('submit', function (e) {
-          e.preventDefault();
-          var target = $('room-target-input').value.trim();
-          if (!target) {
-            showToast('请输入房间号或直播间链接', 'warn');
-            return;
-          }
-          connectRoomTarget(target);
-        });
-        $('btn-room-leave').addEventListener('click', disconnectCurrentRoom);
-        $('btn-room-options-refresh').addEventListener('click', refreshRoomOptions);
 
         $('btn-desktop-pin').addEventListener('click', function () {
           var nextPin = !state.alwaysOnTop;
@@ -4157,31 +4239,6 @@
           unlockWithToken(tok, false);
         });
 
-        $('danmaku-form').addEventListener('submit', function (e) {
-          e.preventDefault();
-          submitDanmakuForm($('danmaku-input'), $('danmaku-submit'), $('danmaku-status'));
-        });
-
-        $('feed-filter').addEventListener('change', function () {
-          state.feedFilter = $('feed-filter').value;
-          renderFeed();
-        });
-
-        $('btn-feed-pause').addEventListener('click', function () {
-          state.feedPaused = !state.feedPaused;
-          $('btn-feed-pause').textContent = state.feedPaused ? '恢复滚动' : '暂停滚动';
-          if (!state.feedPaused) renderFeed();
-        });
-
-        $('btn-feed-clear').addEventListener('click', function () {
-          state.feedItems = [];
-          renderFeed();
-        });
-
-        $('btn-copy-lan').addEventListener('click', function () {
-          copyText($('lan-url-text').textContent, '局域网管理链接');
-        });
-
         $('plugin-search').addEventListener('input', renderPlugins);
         document.querySelectorAll('#plugin-origin-filter .seg-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
@@ -4221,12 +4278,6 @@
           if (e.key === 'Escape') {
             if ($('plugin-drawer').classList.contains('open')) {
               closePluginDrawer();
-            }
-            if ($('bili-qr-modal').classList.contains('open')) {
-              closeBiliQrModal();
-            }
-            if ($('scene-edit-modal').classList.contains('open')) {
-              closeSceneEditModal();
             }
             if ($('scene-delete-modal').classList.contains('open')) {
               closeSceneDeleteModal();
@@ -4373,15 +4424,16 @@
       }
 
       bindUiEvents();
+      applyLocale(state.locale, false);
       initDesktopBridge();
       window.addEventListener('popstate', applyRouteFromLocation);
-      connectLiveWs();
       consumeHashTokenIfPresent().then(function (unlockedByHash) {
         applyRouteFromLocation();
         if (!unlockedByHash) {
           refreshProtectedData();
         }
       });
+      window.setInterval(renderUptimeTick, 1000);
       window.setInterval(function () {
         refreshStatus();
       }, 10000);

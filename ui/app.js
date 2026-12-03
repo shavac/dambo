@@ -450,11 +450,15 @@ function renderScenes(payload) {
 
     const triggerLabel = document.getElementById('plugin-trigger-label');
     if (triggerLabel) {
-        triggerLabel.textContent = activeName;
+        triggerLabel.textContent = t('hub.trigger_label', { scene: activeName });
     }
     const triggerBtn = document.getElementById('plugin-dropdown-btn');
     if (triggerBtn) {
-        triggerBtn.title = `${t('plugin.trigger_title')} · ${activeName} (#${activeScene.id})`;
+        const pendingPart =
+            pendingAclCount > 0
+                ? ` · ${t('hub.acl_pending_banner', { count: pendingAclCount })}`
+                : '';
+        triggerBtn.title = `${t('plugin.trigger_title')} · ${activeName} (#${activeScene.id})${pendingPart}`;
     }
     const currentLabel = document.getElementById('scene-current-label');
     if (currentLabel) {
@@ -619,6 +623,68 @@ function createMoreDotsSvgIcon(size = 12) {
     return svg;
 }
 
+function createCheckSvgIcon(size = 12) {
+    return createSvgIcon(size, [
+        ['polyline', { points: '20 6 9 17 4 12', 'stroke-width': '2.4' }],
+    ]);
+}
+
+function createGlobeSvgIcon(size = 12) {
+    return createSvgIcon(size, [
+        ['circle', { cx: '12', cy: '12', r: '10' }],
+        ['line', { x1: '2', y1: '12', x2: '22', y2: '12' }],
+        ['path', { d: 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z' }],
+    ]);
+}
+
+function formatCompactCount(raw) {
+    const n = Math.max(0, Math.floor(Number(raw || 0)));
+    return n > 99 ? '99+' : String(n);
+}
+
+function formatSourceCountsLine(byType, includeDesktop) {
+    if (!byType) return '';
+    const order = includeDesktop
+        ? [
+              ['desktop', 'hub.source_desktop'],
+              ['livehime', 'hub.source_livehime'],
+              ['obs', 'hub.source_obs'],
+              ['lan', 'hub.source_lan'],
+              ['browser', 'hub.source_browser'],
+          ]
+        : [
+              ['livehime', 'hub.source_livehime'],
+              ['obs', 'hub.source_obs'],
+              ['lan', 'hub.source_lan'],
+              ['browser', 'hub.source_browser'],
+          ];
+    const parts = [];
+    order.forEach(([key, labelKey]) => {
+        const n = Number(byType[key] || 0);
+        if (n > 0) {
+            parts.push(`${t(labelKey)} ×${n}`);
+        }
+    });
+    return parts.join(' · ');
+}
+
+function formatCountsBreakdownTooltip(summary) {
+    if (!summary) return t('hub.tooltip_no_web_clients');
+    const segments = [];
+    const displayLine = formatSourceCountsLine(summary.display_by_type, false);
+    if (displayLine) {
+        segments.push(`${t('hub.tooltip_display_prefix')}${displayLine}`);
+    }
+    const manageLine = formatSourceCountsLine(summary.manage_by_type, false);
+    if (manageLine) {
+        segments.push(`${t('hub.tooltip_manage_prefix')}${manageLine}`);
+    }
+    if (segments.length === 0) {
+        return t('hub.tooltip_no_web_clients');
+    }
+    return segments.join(t('hub.tooltip_separator'));
+}
+
 function renderPlugins(plugins) {
     pluginList = Array.isArray(plugins) ? plugins : [];
     if (expandedPluginName && !pluginList.some((p) => p.name === expandedPluginName)) {
@@ -639,45 +705,69 @@ function renderPlugins(plugins) {
             const isDesktopOpen = Boolean(p.is_desktop_open);
             const isExpanded = expandedPluginName === p.name;
             const overrideCount = Number(p.scene_override_count || 0);
+            const isReferencedInScene = Number(activeSceneId) > 0 && overrideCount > 0;
             const displayName = p.title || p.name;
+            const summary = p.open_instances || null;
+            const displayWebCount = summary ? Number(summary.display_web_count || 0) : 0;
+            const manageCount = summary ? Number(summary.manage_count || 0) : 0;
 
             const card = document.createElement('div');
             card.className = `plugin-row-card${isDesktopOpen ? ' desktop-open' : ''}${isExpanded ? ' expanded' : ''}`;
 
             const topRow = document.createElement('div');
             topRow.className = 'plugin-row-top';
-            const tooltipParts = [
-                p.description || '',
-                overrideCount > 0 ? t('hub.plugin_override_title', { count: overrideCount }) : '',
-                p.url || '',
-            ].filter(Boolean);
-            if (tooltipParts.length > 0) {
-                topRow.title = tooltipParts.join('\n');
+
+            // Col 1: Fixed 18px Scene Reference Check Slot (always rendered to prevent horizontal shift)
+            const checkSlot = document.createElement('span');
+            checkSlot.className = 'plugin-scene-check-slot';
+            if (isReferencedInScene) {
+                checkSlot.appendChild(createCheckSvgIcon(12));
+                checkSlot.title = t('hub.plugin_override_title', { count: overrideCount });
+            } else {
+                checkSlot.setAttribute('aria-hidden', 'true');
             }
+            topRow.appendChild(checkSlot);
 
-            const main = document.createElement('div');
-            main.className = 'plugin-row-main';
-
-            const dot = document.createElement('span');
-            dot.className = `status-dot ${isDesktopOpen ? 'dot-green' : 'dot-gray'}`;
-            main.appendChild(dot);
-
+            // Col 2: Pure Plugin Title Slot
             const title = document.createElement('span');
             title.className = 'plugin-row-title';
             title.textContent = displayName;
-            main.appendChild(title);
-
-            if (overrideCount > 0) {
-                const ovBadge = document.createElement('span');
-                ovBadge.className = 'plugin-override-badge';
-                ovBadge.textContent = t('hub.plugin_override_badge');
-                ovBadge.title = t('hub.plugin_override_title', { count: overrideCount });
-                main.appendChild(ovBadge);
+            const titleTooltipParts = [
+                p.description || '',
+                isReferencedInScene ? t('hub.plugin_override_title', { count: overrideCount }) : '',
+                p.url || '',
+            ].filter(Boolean);
+            if (titleTooltipParts.length > 0) {
+                title.title = titleTooltipParts.join('\n');
             }
+            topRow.appendChild(title);
 
-            const actions = document.createElement('div');
-            actions.className = 'plugin-row-actions';
+            // Col 3 & Col 4: Fixed-Width Display Web & Manage Counters
+            const countGroup = document.createElement('div');
+            countGroup.className = 'plugin-count-group';
+            countGroup.title = formatCountsBreakdownTooltip(summary);
 
+            const displaySlot = document.createElement('span');
+            displaySlot.className = `plugin-count-slot${displayWebCount === 0 ? ' is-zero' : ''}`;
+            const displayNum = document.createElement('span');
+            displayNum.className = 'plugin-count-num';
+            displayNum.textContent = formatCompactCount(displayWebCount);
+            displaySlot.appendChild(displayNum);
+            displaySlot.appendChild(createGlobeSvgIcon(12));
+
+            const manageSlot = document.createElement('span');
+            manageSlot.className = `plugin-count-slot${manageCount === 0 ? ' is-zero' : ''}`;
+            const manageNum = document.createElement('span');
+            manageNum.className = 'plugin-count-num';
+            manageNum.textContent = formatCompactCount(manageCount);
+            manageSlot.appendChild(manageNum);
+            manageSlot.appendChild(createGearSvgIcon(12));
+
+            countGroup.appendChild(displaySlot);
+            countGroup.appendChild(manageSlot);
+            topRow.appendChild(countGroup);
+
+            // Col 5: Fixed-Width Desktop Overlay Toggle Chip
             const desktopChip = document.createElement('button');
             desktopChip.type = 'button';
             desktopChip.className = `plugin-desktop-chip${isDesktopOpen ? ' active' : ''}`;
@@ -708,7 +798,38 @@ function renderPlugins(plugins) {
                     showToast(t('toast.error_prefix', { error: String(err) }));
                 }
             };
+            topRow.appendChild(desktopChip);
 
+            // Col 6: External Copy Link Icon Button (1.5s green check feedback)
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'plugin-copy-btn';
+            copyBtn.title = t('plugin.copy_url');
+            copyBtn.setAttribute('aria-label', `${t('plugin.copy_url')} · ${displayName}`);
+            copyBtn.appendChild(createLinkSvgIcon(12));
+            let copyResetTimer = null;
+            copyBtn.onclick = async (e) => {
+                e.stopPropagation();
+                try {
+                    await navigator.clipboard.writeText(p.url);
+                    if (copyResetTimer !== null) {
+                        clearTimeout(copyResetTimer);
+                    }
+                    copyBtn.classList.add('copied');
+                    copyBtn.replaceChildren(createCheckSvgIcon(12));
+                    copyResetTimer = setTimeout(() => {
+                        copyResetTimer = null;
+                        copyBtn.classList.remove('copied');
+                        copyBtn.replaceChildren(createLinkSvgIcon(12));
+                    }, 1500);
+                } catch (err) {
+                    console.error('Failed to copy plugin url:', err);
+                    showToast(t('toast.error_prefix', { error: String(err) }));
+                }
+            };
+            topRow.appendChild(copyBtn);
+
+            // Col 7: More Actions Accordion Button
             const moreBtn = document.createElement('button');
             moreBtn.type = 'button';
             moreBtn.className = 'plugin-more-btn';
@@ -721,14 +842,11 @@ function renderPlugins(plugins) {
                 expandedPluginName = isExpanded ? null : p.name;
                 renderPlugins(pluginList);
             };
+            topRow.appendChild(moreBtn);
 
-            actions.appendChild(desktopChip);
-            actions.appendChild(moreBtn);
-
-            topRow.appendChild(main);
-            topRow.appendChild(actions);
             card.appendChild(topRow);
 
+            // Secondary collapsible bar: only Scan QR + Plugin Params
             const subBar = document.createElement('div');
             subBar.className = `plugin-subactions${isExpanded ? '' : ' hidden'}`;
 
@@ -746,30 +864,6 @@ function renderPlugins(plugins) {
                     setQrDrawerOpen(false);
                 } else {
                     openPluginQrView(p.name, 'view');
-                }
-            };
-
-            const copyBtn = document.createElement('button');
-            copyBtn.type = 'button';
-            copyBtn.className = 'plugin-sub-btn';
-            copyBtn.title = t('plugin.copy_url');
-            copyBtn.appendChild(createLinkSvgIcon(11));
-            const copyLabel = document.createElement('span');
-            copyLabel.textContent = t('hub.plugin_action_copy');
-            copyBtn.appendChild(copyLabel);
-            copyBtn.onclick = async (e) => {
-                e.stopPropagation();
-                try {
-                    await navigator.clipboard.writeText(p.url);
-                    copyBtn.classList.add('copied');
-                    copyLabel.textContent = t('plugin.copied');
-                    setTimeout(() => {
-                        copyBtn.classList.remove('copied');
-                        copyLabel.textContent = t('hub.plugin_action_copy');
-                    }, 1500);
-                } catch (err) {
-                    console.error('Failed to copy plugin url:', err);
-                    showToast(t('toast.error_prefix', { error: String(err) }));
                 }
             };
 
@@ -794,7 +888,6 @@ function renderPlugins(plugins) {
             };
 
             subBar.appendChild(qrBtn);
-            subBar.appendChild(copyBtn);
             subBar.appendChild(manageBtn);
             card.appendChild(subBar);
 
@@ -988,10 +1081,23 @@ async function fetchPluginQrUrls() {
 
 function renderPendingAclBadge(count) {
     pendingAclCount = Number.isFinite(Number(count)) ? Math.max(0, Number(count)) : 0;
-    const triggerBadge = document.getElementById('console-pending-badge');
-    if (triggerBadge) {
-        triggerBadge.innerText = String(pendingAclCount);
-        triggerBadge.classList.toggle('hidden', pendingAclCount === 0);
+    const triggerDot = document.getElementById('console-pending-badge');
+    if (triggerDot) {
+        triggerDot.classList.toggle('hidden', pendingAclCount === 0);
+    }
+    const triggerBtn = document.getElementById('plugin-dropdown-btn');
+    if (triggerBtn) {
+        const activeScene =
+            sceneList.find((s) => Number(s.id) === Number(activeSceneId)) || {
+                id: 0,
+                name: 'general',
+            };
+        const activeName = formatSceneDisplayName(activeScene);
+        const pendingPart =
+            pendingAclCount > 0
+                ? ` · ${t('hub.acl_pending_banner', { count: pendingAclCount })}`
+                : '';
+        triggerBtn.title = `${t('plugin.trigger_title')} · ${activeName} (#${activeScene.id})${pendingPart}`;
     }
     const banner = document.getElementById('hub-acl-banner');
     const bannerText = document.getElementById('hub-acl-banner-text');
@@ -1001,7 +1107,6 @@ function renderPendingAclBadge(count) {
     if (bannerText && pendingAclCount > 0) {
         bannerText.textContent = t('hub.acl_pending_banner', { count: pendingAclCount });
     }
-    scheduleSyncPanelMinWidth();
 }
 
 async function fetchPendingAclCount() {

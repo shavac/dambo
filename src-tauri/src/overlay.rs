@@ -2,6 +2,7 @@ use crate::os::{open_dir_in_os, open_in_os};
 use crate::{AppContext, active_locale, i18n, sync_plugin_ui_state};
 use dambo_core::DamboRuntime;
 use dambo_core::plugin::PluginInfo;
+use dambo_core::presence::PluginOpenSummary;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -34,6 +35,8 @@ pub(crate) struct PluginDto {
     pub(crate) obs_height: Option<u32>,
     pub(crate) active_scene: u32,
     pub(crate) scene_override_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) open_instances: Option<PluginOpenSummary>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -167,7 +170,7 @@ pub(crate) fn is_point_in_overlay_hotzone(
     false
 }
 
-fn overlay_plugin_name_from_label(label: &str) -> Option<&str> {
+pub(crate) fn overlay_plugin_name_from_label(label: &str) -> Option<&str> {
     label
         .strip_prefix(PLUGIN_OVERLAY_PREFIX)
         .filter(|name| !name.is_empty())
@@ -555,6 +558,14 @@ pub(crate) fn build_plugin_dtos(
         })
         .unwrap_or_default();
 
+    let mut open_map: HashMap<String, PluginOpenSummary> = runtime
+        .instances
+        .snapshot()
+        .plugins
+        .into_iter()
+        .map(|s| (s.plugin_name.clone(), s))
+        .collect();
+
     list.iter()
         .map(|p| PluginDto {
             name: p.name.clone(),
@@ -570,6 +581,7 @@ pub(crate) fn build_plugin_dtos(
             obs_height: p.obs_height,
             active_scene,
             scene_override_count: override_map.get(&p.namedomain).copied().unwrap_or(0),
+            open_instances: open_map.remove(&p.name),
         })
         .collect()
 }
@@ -626,6 +638,9 @@ pub(crate) fn open_plugin_desktop_window(
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+        runtime
+            .instances
+            .register_desktop(&plugin.name, &plugin.plugin_id, active_scene);
         sync_plugin_ui_state(app, runtime, None);
         return Ok(());
     }
@@ -652,6 +667,9 @@ pub(crate) fn open_plugin_desktop_window(
     if let Some(ctx) = app.try_state::<AppContext>() {
         ctx.overlays.register_window(&label);
     }
+    runtime
+        .instances
+        .register_desktop(&plugin.name, &plugin.plugin_id, active_scene);
 
     sync_plugin_ui_state(app, runtime, None);
     Ok(())
@@ -666,6 +684,7 @@ pub(crate) fn close_plugin_desktop_window(
     if let Some(ctx) = app.try_state::<AppContext>() {
         ctx.overlays.remove_window(&label);
     }
+    runtime.instances.unregister_desktop(plugin_name);
     if let Some(win) = app.get_webview_window(&label)
         && win.close().is_err()
     {
@@ -681,6 +700,13 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
         let Some(plugin_name) = overlay_plugin_name_from_label(&label) else {
             continue;
         };
+        let plugin_id = runtime
+            .plugins
+            .get(plugin_name)
+            .map_or_else(|| plugin_name.to_string(), |p| p.plugin_id);
+        runtime
+            .instances
+            .register_desktop(plugin_name, &plugin_id, scene_id);
         let raw_url = desktop_overlay_url(runtime, plugin_name, scene_id);
         match raw_url.parse::<tauri::Url>() {
             Ok(parsed) => {
