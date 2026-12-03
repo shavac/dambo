@@ -48,7 +48,7 @@
   "mini.expand_title": "クリックでパネルを展開・ドラッグで移動",
 
   "plugin.trigger_label": "プラグイン ({count})",
-  "scene.general_name": "全般",
+  "scene.general_name": "デフォルト",
   "scene.preset_chat": "雑談",
   "scene.preset_game": "ゲーム",
   "scene.preset_singing": "歌枠",
@@ -102,6 +102,8 @@
   "hub.plugin_action_settings": "プラグイン設定",
   "hub.plugin_override_badge": "設定済",
   "hub.plugin_override_title": "このシーンで参照中（{count} 件の個別設定）",
+  "hub.plugin_canvas_ref_title": "このシーンのキャンバスで参照中",
+  "hub.plugin_canvas_and_override_title": "キャンバス参照中（{count} 件の個別設定）",
   "hub.qr_mode_view": "表示ページ",
   "hub.qr_mode_manage": "管理ページ",
   "hub.qr_close_title": "QRを閉じる",

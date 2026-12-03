@@ -48,7 +48,7 @@
   "mini.expand_title": "单击展开主控面板，按住拖动位置",
 
   "plugin.trigger_label": "插件 ({count})",
-  "scene.general_name": "通用",
+  "scene.general_name": "默认",
   "scene.preset_chat": "杂谈",
   "scene.preset_game": "游戏",
   "scene.preset_singing": "歌回",
@@ -102,6 +102,8 @@
   "hub.plugin_action_settings": "插件参数",
   "hub.plugin_override_badge": "已配",
   "hub.plugin_override_title": "当前场景已引用（{count} 项独立配置）",
+  "hub.plugin_canvas_ref_title": "当前场景画布已引用",
+  "hub.plugin_canvas_and_override_title": "当前场景画布已引用（含 {count} 项独立配置）",
   "hub.qr_mode_view": "展示页",
   "hub.qr_mode_manage": "管理页",
   "hub.qr_close_title": "收起二维码",

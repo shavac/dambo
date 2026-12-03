@@ -48,7 +48,7 @@
   "mini.expand_title": "Click to expand panel, drag to move",
 
   "plugin.trigger_label": "Plugins ({count})",
-  "scene.general_name": "General",
+  "scene.general_name": "Default",
   "scene.preset_chat": "Chatting",
   "scene.preset_game": "Gaming",
   "scene.preset_singing": "Singing",
@@ -102,6 +102,8 @@
   "hub.plugin_action_settings": "Plugin Params",
   "hub.plugin_override_badge": "Custom",
   "hub.plugin_override_title": "Referenced in scene ({count} override(s))",
+  "hub.plugin_canvas_ref_title": "Referenced in scene canvas",
+  "hub.plugin_canvas_and_override_title": "In scene canvas ({count} override(s))",
   "hub.qr_mode_view": "View",
   "hub.qr_mode_manage": "Manage",
   "hub.qr_close_title": "Close QR drawer",

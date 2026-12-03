@@ -720,6 +720,16 @@ pub fn run(config_path: &str) {
                 }
             });
 
+            // 6c. Push `scenes-updated` & `plugins-updated` whenever Scene configs or canvas layouts change
+            let mut scene_cfg_rx = runtime.scene_store.subscribe_config_rev();
+            let app_cfg_sync = app_handle.clone();
+            let rt_cfg_sync = runtime.clone();
+            tauri::async_runtime::spawn(async move {
+                while scene_cfg_rx.changed().await.is_ok() {
+                    sync_scene_ui_state(&app_cfg_sync, &rt_cfg_sync);
+                }
+            });
+
             // 7. Hot-reload tray Plugin submenu and push `plugins-updated` / `scenes-updated` to UI on static/html/ changes
             let mut plugins_rx = runtime.plugins_rx();
             let app_plugins_sync = app_handle.clone();

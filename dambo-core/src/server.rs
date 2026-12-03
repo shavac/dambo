@@ -1286,6 +1286,9 @@ mod tests {
         assert!(ADMIN_CONSOLE_HTML.contains("role_manage"));
         assert!(ADMIN_CONSOLE_HTML.contains("display_by_type"));
         assert!(ADMIN_CONSOLE_HTML.contains("manage_by_type"));
+        assert!(ADMIN_CONSOLE_HTML.contains("scene-detail-canvas-card"));
+        assert!(ADMIN_CONSOLE_HTML.contains("btn-scene-detail-copy-canvas-locked"));
+        assert!(ADMIN_CONSOLE_HTML.contains("btn-scene-detail-copy-canvas-follow"));
         assert!(ADMIN_CONSOLE_HTML.contains("/admin/plugins"));
         assert!(ADMIN_CONSOLE_HTML.contains("/admin/scene/"));
         assert!(ADMIN_CONSOLE_HTML.contains("/admin/scene/new"));

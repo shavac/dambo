@@ -3518,3 +3518,212 @@ async fn test_active_instances_cross_client_counting_dedup_and_release() {
 
     srv.shutdown().await;
 }
+
+#[tokio::test]
+async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
+    let repo_canvas_json = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/canvas/plugin.json"),
+    )
+    .unwrap();
+
+    let srv = TestServer::start_with_config(
+        move |html_dir, cfg| {
+            cfg.server.host = "127.0.0.1".to_string();
+            cfg.server.security_mode = SecurityMode::Open;
+            fs::create_dir_all(html_dir.join("canvas")).unwrap();
+            fs::write(html_dir.join("canvas/plugin.html"), "<html>canvas</html>").unwrap();
+            fs::write(html_dir.join("canvas/plugin.json"), &repo_canvas_json).unwrap();
+            fs::create_dir_all(html_dir.join("default")).unwrap();
+            fs::write(html_dir.join("default/plugin.html"), "<html>default</html>").unwrap();
+            fs::create_dir_all(html_dir.join("scoreboard")).unwrap();
+            fs::write(
+                html_dir.join("scoreboard/plugin.html"),
+                "<html>scoreboard</html>",
+            )
+            .unwrap();
+        },
+        "127.0.0.1:0",
+    )
+    .await;
+
+    // 1. Connect public read-only `/api/v1/system/scene-events` SSE -> initial active_scene=0
+    let scene_sse_res = srv
+        .client
+        .get(format!("{}/api/v1/system/scene-events", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(scene_sse_res.status(), StatusCode::OK);
+    let mut scene_sse = SseReader::new(scene_sse_res);
+    let (ev_name, ev_data) = scene_sse.next_event().await.unwrap();
+    assert_eq!(ev_name, "active_scene");
+    assert_eq!(ev_data["active_scene"], 0);
+
+    // 2. Switch global active scene to 1 -> `/api/v1/system/scene-events` pushes immediately
+    let switch_res = srv
+        .client
+        .put(format!("{}/api/v1/system/active-scene", srv.base_url))
+        .header(header::REFERER, format!("{}/", srv.base_url))
+        .json(&json!({ "scene_id": 1 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(switch_res.status(), StatusCode::OK);
+    let (ev_name2, ev_data2) = scene_sse.next_event().await.unwrap();
+    assert_eq!(ev_name2, "active_scene");
+    assert_eq!(ev_data2["active_scene"], 1);
+
+    // 3. Subscribe canvas SSE client to `dambo-scene-cfg` self-topic for live layout hot-reload
+    let topics_query = json!([{ "owner": "@self", "topic": "dambo-scene-cfg" }]).to_string();
+    let canvas_sse_res = srv
+        .client
+        .get(format!("{}/api/v1/events", srv.base_url))
+        .query(&[
+            ("plugin", "canvas"),
+            ("mode", "view"),
+            ("topics", topics_query.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(canvas_sse_res.status(), StatusCode::OK);
+    let mut canvas_sse = SseReader::new(canvas_sse_res);
+    assert_eq!(canvas_sse.next_event().await.unwrap().0, "connected");
+
+    // 4. Save canvas layout for business Scene 1 with `use_default_params`
+    let put_layout = srv
+        .client
+        .put(format!(
+            "{}/api/v1/plugins/@self/config/layout?scene=1",
+            srv.base_url
+        ))
+        .header("X-Dambo-Plugin", "canvas")
+        .header(header::REFERER, format!("{}/canvas/m", srv.base_url))
+        .json(&json!({
+            "value": {
+                "resolution": { "width": 1920, "height": 1080 },
+                "layers": [
+                    {
+                        "id": "layer-def",
+                        "plugin_id": "default",
+                        "name": "Danmaku",
+                        "x": 40,
+                        "y": 60,
+                        "width": 420,
+                        "height": 720,
+                        "z_index": 1,
+                        "scale": 1.0,
+                        "opacity": 0.95,
+                        "visible": true,
+                        "use_default_params": false
+                    },
+                    {
+                        "id": "layer-sb",
+                        "plugin_id": "scoreboard",
+                        "name": "Board",
+                        "x": 1440,
+                        "y": 60,
+                        "width": 420,
+                        "height": 640,
+                        "z_index": 2,
+                        "scale": 1.0,
+                        "opacity": 1.0,
+                        "visible": true,
+                        "use_default_params": true
+                    }
+                ]
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_layout.status(), StatusCode::OK);
+
+    // 5. Verify live `topic.message` hot-update arrives for Scene 1
+    let (topic_ev, topic_data) = canvas_sse.next_event().await.unwrap();
+    assert_eq!(topic_ev, "topic.message");
+    assert_eq!(topic_data["topic"], "dambo-scene-cfg");
+    assert_eq!(topic_data["payload"]["scene"], 1);
+
+    // 6. Verify Scene 1 has `source: "scene_override"` while Scene 2 has `source: "plugin_default"` (no Scene 0 fallback)
+    let meta_s1: Value = srv
+        .client
+        .get(format!("{}/api/v1/plugins/@self?scene=1", srv.base_url))
+        .header("X-Dambo-Plugin", "canvas")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(meta_s1["config"]["layout"]["source"], "scene_override");
+    assert_eq!(
+        meta_s1["config"]["layout"]["value"]["layers"][1]["use_default_params"],
+        true
+    );
+
+    let meta_s2: Value = srv
+        .client
+        .get(format!("{}/api/v1/plugins/@self?scene=2", srv.base_url))
+        .header("X-Dambo-Plugin", "canvas")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(meta_s2["config"]["layout"]["source"], "plugin_default");
+
+    // 7. Verify `GET /api/v1/scenes` marks `default` & `scoreboard` as `referenced_by_canvas: true` in Scene 1 ONLY
+    let scenes_json: Value = srv
+        .client
+        .get(format!("{}/api/v1/scenes", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let scenes_arr = scenes_json["scenes"].as_array().unwrap();
+    let s1 = scenes_arr.iter().find(|s| s["id"] == 1).unwrap();
+    let s1_plugins = s1["plugins"].as_array().unwrap();
+    assert!(
+        s1_plugins
+            .iter()
+            .any(|p| p["plugin_name"] == "default" && p["referenced_by_canvas"] == true)
+    );
+    assert!(
+        s1_plugins
+            .iter()
+            .any(|p| p["plugin_name"] == "scoreboard" && p["referenced_by_canvas"] == true)
+    );
+    assert!(
+        !s1_plugins
+            .iter()
+            .any(|p| p["plugin_name"] == "canvas" && p["referenced_by_canvas"] == true)
+    );
+
+    // 8. Verify `/api/v1/plugins` exposes trilingual `title_i18n` for `canvas`
+    let plugins_json: Value = srv
+        .client
+        .get(format!("{}/api/v1/plugins", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let canvas_dto = plugins_json["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["plugin_name"] == "canvas")
+        .unwrap();
+    assert_eq!(canvas_dto["title_i18n"]["zh-CN"], "场景画布");
+    assert_eq!(canvas_dto["title_i18n"]["en"], "Scene Canvas");
+    assert_eq!(canvas_dto["title_i18n"]["ja"], "シーンキャンバス");
+
+    drop(scene_sse);
+    drop(canvas_sse);
+    srv.shutdown().await;
+}

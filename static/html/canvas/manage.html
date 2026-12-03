@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <base href="/canvas/" />
+  <title>场景画布 · 可视化编排台</title>
+  <link rel="stylesheet" href="./manage.css" />
+</head>
+<body>
+  <div id="canvas-editor-app">
+    <!-- Top Toolbar -->
+    <header class="editor-toolbar">
+      <div class="toolbar-row toolbar-row-primary">
+        <div class="toolbar-brand">
+          <svg class="brand-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="12 2 2 7 12 12 22 7 12 2" fill="currentColor" fill-opacity="0.18"></polygon>
+            <polyline points="2 12 12 17 22 12"></polyline>
+            <polyline points="2 17 12 22 22 17"></polyline>
+          </svg>
+          <span class="brand-title" id="ui-brand-title">场景画布</span>
+        </div>
+
+        <div class="toolbar-group">
+          <label class="toolbar-label" for="scene-select" id="ui-scene-label">业务场景</label>
+          <select id="scene-select" class="tb-select"></select>
+        </div>
+
+        <div class="toolbar-group" id="copy-scene-group">
+          <select id="copy-source-select" class="tb-select tb-select-sm"></select>
+          <button type="button" id="btn-copy-from-scene" class="tb-btn">从其他场景复制</button>
+        </div>
+
+        <div class="toolbar-spacer"></div>
+
+        <div class="toolbar-group">
+          <select id="locale-select" class="tb-select tb-select-sm" aria-label="Language">
+            <option value="zh-CN">中文</option>
+            <option value="en">EN</option>
+            <option value="ja">日本語</option>
+          </select>
+          <button type="button" id="btn-save-sync" class="tb-btn tb-btn-primary">
+            <span class="dirty-dot hidden" id="save-dirty-dot" aria-hidden="true"></span>
+            <span id="ui-save-btn-text">保存并同步</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="toolbar-row toolbar-row-secondary">
+        <div class="toolbar-group">
+          <span class="toolbar-label" id="ui-res-label">分辨率</span>
+          <div class="segmented" role="group">
+            <button type="button" class="seg-btn active" id="btn-res-landscape" data-res="landscape">16:9 (1920×1080)</button>
+            <button type="button" class="seg-btn" id="btn-res-portrait" data-res="portrait">9:16 (1080×1920)</button>
+          </div>
+        </div>
+
+        <div class="toolbar-group">
+          <label class="toggle-chip" id="snap-toggle-label">
+            <input type="checkbox" id="chk-grid-snap" checked />
+            <span id="ui-snap-text">网格吸附 (10px)</span>
+          </label>
+        </div>
+
+        <div class="toolbar-group">
+          <span class="toolbar-label" id="ui-bg-label">预览底色</span>
+          <div class="segmented" role="group">
+            <button type="button" class="seg-btn active" id="btn-bg-checker" data-bg="checker">棋盘格</button>
+            <button type="button" class="seg-btn" id="btn-bg-dark" data-bg="dark">深色底</button>
+            <button type="button" class="seg-btn" id="btn-bg-light" data-bg="light">浅色底</button>
+          </div>
+        </div>
+
+        <div class="toolbar-spacer"></div>
+
+        <div class="toolbar-group toolbar-copy-group">
+          <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent">复制本场景锁定画布链接</button>
+          <button type="button" id="btn-copy-follow-url" class="tb-btn">复制主控动态跟随画布链接</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 3-Column Workspace -->
+    <main class="editor-workspace">
+      <!-- Left Column: Plugin Library + Layer Stack -->
+      <aside class="panel-left">
+        <section class="panel-section panel-plugins">
+          <div class="panel-header">
+            <h2 class="panel-title" id="ui-plugins-title">插件库</h2>
+            <span class="panel-badge" id="plugin-lib-count">0</span>
+          </div>
+          <div class="panel-hint" id="ui-plugins-hint">点击插件添加到画布（支持多实例，已自动排除 canvas）</div>
+          <div id="plugin-library-list" class="plugin-lib-list"></div>
+        </section>
+
+        <section class="panel-section panel-layers">
+          <div class="panel-header">
+            <h2 class="panel-title" id="ui-layers-title">图层列表</h2>
+            <span class="panel-badge" id="layer-list-count">0</span>
+          </div>
+          <div class="panel-hint" id="ui-layers-hint">拖拽行调整上下层级（顶部图层在最前）</div>
+          <div id="layer-stack-list" class="layer-stack-list"></div>
+        </section>
+      </aside>
+
+      <!-- Center Visual Stage -->
+      <section class="panel-stage-wrap">
+        <div class="stage-status-bar">
+          <span id="stage-scene-pill" class="stage-pill">-</span>
+          <span id="stage-res-pill" class="stage-pill">1920 × 1080</span>
+          <span id="stage-zoom-pill" class="stage-pill">50%</span>
+          <span id="stage-kbd-hint" class="stage-kbd-hint">方向键 1px · Shift+方向键 10px · Ctrl+S 保存</span>
+        </div>
+
+        <div id="stage-viewport" class="stage-viewport">
+          <div id="stage-no-scenes" class="stage-empty-card hidden"></div>
+          <div id="stage-frame" class="stage-frame bg-checker">
+            <div id="stage-grid-overlay" class="stage-grid-overlay"></div>
+            <div id="stage-layers-host" class="stage-layers-host"></div>
+            <div id="guide-v" class="snap-guide snap-guide-v hidden"></div>
+            <div id="guide-h" class="snap-guide snap-guide-h hidden"></div>
+            <div id="stage-drag-shield" class="stage-drag-shield hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Property Inspector -->
+      <aside class="panel-right">
+        <div class="panel-header">
+          <h2 class="panel-title" id="ui-inspector-title">属性检查器</h2>
+        </div>
+
+        <div id="inspector-empty" class="inspector-empty">
+          <div class="inspector-empty-title" id="ui-insp-empty-title">未选中图层</div>
+          <div class="inspector-empty-desc" id="ui-insp-empty-desc">在左侧插件库点击添加图层，或在舞台中选中已有图层进行精确调整。</div>
+        </div>
+
+        <div id="inspector-form" class="inspector-form hidden">
+          <div class="insp-field">
+            <label class="insp-label" for="insp-name" id="ui-lbl-name">图层名称</label>
+            <input type="text" id="insp-name" class="insp-input" maxlength="64" />
+          </div>
+
+          <div class="insp-meta-row">
+            <span class="insp-label" id="ui-lbl-plugin">来源插件</span>
+            <code id="insp-plugin-id" class="insp-code">-</code>
+          </div>
+
+          <div class="insp-switch-box">
+            <label class="insp-checkbox-row" for="insp-use-default">
+              <input type="checkbox" id="insp-use-default" />
+              <span id="ui-lbl-use-default">使用插件默认参数</span>
+            </label>
+            <div class="insp-subhint" id="insp-effective-url">/-</div>
+          </div>
+
+          <div class="insp-grid-2">
+            <div class="insp-field">
+              <label class="insp-label" for="insp-x">X (px)</label>
+              <input type="number" id="insp-x" class="insp-input mono" step="1" />
+            </div>
+            <div class="insp-field">
+              <label class="insp-label" for="insp-y">Y (px)</label>
+              <input type="number" id="insp-y" class="insp-input mono" step="1" />
+            </div>
+            <div class="insp-field">
+              <label class="insp-label" for="insp-w" id="ui-lbl-w">宽度 (W)</label>
+              <input type="number" id="insp-w" class="insp-input mono" min="40" max="7680" step="1" />
+            </div>
+            <div class="insp-field">
+              <label class="insp-label" for="insp-h" id="ui-lbl-h">高度 (H)</label>
+              <input type="number" id="insp-h" class="insp-input mono" min="40" max="7680" step="1" />
+            </div>
+            <div class="insp-field">
+              <label class="insp-label" for="insp-scale" id="ui-lbl-scale">缩放 (Scale)</label>
+              <input type="number" id="insp-scale" class="insp-input mono" min="0.1" max="4" step="0.05" />
+            </div>
+            <div class="insp-field">
+              <label class="insp-label" for="insp-z">Z-Index</label>
+              <input type="number" id="insp-z" class="insp-input mono" min="0" max="9999" step="1" />
+            </div>
+          </div>
+
+          <div class="insp-field">
+            <div class="insp-label-row">
+              <label class="insp-label" for="insp-opacity" id="ui-lbl-opacity">不透明度</label>
+              <span id="insp-opacity-val" class="mono muted-sm">100%</span>
+            </div>
+            <div class="insp-slider-row">
+              <input type="range" id="insp-opacity-range" min="0" max="1" step="0.01" value="1" />
+              <input type="number" id="insp-opacity" class="insp-input mono insp-num-sm" min="0" max="1" step="0.05" />
+            </div>
+          </div>
+
+          <div class="insp-toggles-row">
+            <label class="insp-checkbox-row" for="insp-visible">
+              <input type="checkbox" id="insp-visible" />
+              <span id="ui-lbl-visible">显示图层</span>
+            </label>
+            <label class="insp-checkbox-row" for="insp-locked">
+              <input type="checkbox" id="insp-locked" />
+              <span id="ui-lbl-locked">锁定位置</span>
+            </label>
+          </div>
+
+          <div class="insp-divider"></div>
+
+          <div class="insp-field">
+            <div class="insp-label" id="ui-lbl-align">一键对齐</div>
+            <div class="align-grid">
+              <button type="button" class="align-btn" data-align="left" id="btn-align-left">左对齐</button>
+              <button type="button" class="align-btn" data-align="center-x" id="btn-align-cx">水平居中</button>
+              <button type="button" class="align-btn" data-align="right" id="btn-align-right">右对齐</button>
+              <button type="button" class="align-btn" data-align="top" id="btn-align-top">顶对齐</button>
+              <button type="button" class="align-btn" data-align="center-y" id="btn-align-cy">垂直居中</button>
+              <button type="button" class="align-btn" data-align="bottom" id="btn-align-bottom">底对齐</button>
+            </div>
+          </div>
+
+          <div class="insp-divider"></div>
+
+          <div class="insp-actions-grid">
+            <button type="button" class="tb-btn" id="btn-layer-duplicate">复制图层</button>
+            <button type="button" class="tb-btn" id="btn-layer-front">置顶</button>
+            <button type="button" class="tb-btn" id="btn-layer-back">置底</button>
+            <button type="button" class="tb-btn tb-btn-danger" id="btn-layer-delete">删除图层</button>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Strict Mode Auth Modal -->
+  <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <form id="auth-form" class="modal-card">
+      <h3 id="ui-auth-title">管理员解锁</h3>
+      <p class="modal-desc" id="ui-auth-desc">当前处于 Strict 安全模式，请输入管理令牌以保存画布布局。</p>
+      <input type="password" id="auth-token-input" class="insp-input" autocomplete="off" required />
+      <div id="auth-error-text" class="modal-error hidden"></div>
+      <div class="modal-actions">
+        <button type="button" id="btn-auth-cancel" class="tb-btn">取消</button>
+        <button type="submit" id="btn-auth-submit" class="tb-btn tb-btn-primary">解锁并重试</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/sdk/dambo.js"></script>
+  <script src="./manage.js"></script>
+</body>
+</html>

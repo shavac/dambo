@@ -1242,16 +1242,27 @@
 
     function detectPresenceContext() {
         const ctx = parsePluginContext();
+        const isCanvasPreview = getQueryBool('canvas_preview', false);
         const isDesktopOverlay = Boolean(
             typeof window !== 'undefined' && window.__DAMBO_OVERLAY_CTRL__
         );
-        const isObs = Boolean(typeof window !== 'undefined' && window.obsstudio);
+        let isObs = Boolean(typeof window !== 'undefined' && window.obsstudio);
+        if (!isObs && typeof window !== 'undefined') {
+            try {
+                if (window.parent && window.parent !== window && window.parent.obsstudio) {
+                    isObs = true;
+                }
+            } catch (_) {
+                // cross-origin parent frame
+            }
+        }
         return {
             pluginName: ctx.pluginName,
             mode: ctx.mode,
             pageKind: ctx.mode === 'manage' ? 'manage' : 'display',
             sceneId: ctx.sceneId,
             instanceId: getOrCreateInstanceId(),
+            isCanvasPreview: isCanvasPreview,
             isDesktopOverlay: isDesktopOverlay,
             isObs: isObs,
         };
@@ -1284,7 +1295,7 @@
                 return str;
             }
             const p = detectPresenceContext();
-            if (!p.pluginName) {
+            if (!p.pluginName || p.isCanvasPreview) {
                 return str;
             }
             if (p.isDesktopOverlay) {
@@ -1318,7 +1329,7 @@
             presenceTimer = null;
             if (presenceWsActive || presenceSse) return;
             const p = detectPresenceContext();
-            if (!p.pluginName || p.isDesktopOverlay) return;
+            if (!p.pluginName || p.isDesktopOverlay || p.isCanvasPreview) return;
             const qs = new URLSearchParams();
             qs.set('plugin', p.pluginName);
             qs.set('scene', String(p.sceneId));
@@ -2143,15 +2154,65 @@
                 skipPluginHeader: true,
             });
         },
-        appendToUrl: function (urlStr) {
-            const sid = parsePluginContext().sceneId;
+        active: function () {
+            return apiFetch('GET', '/api/v1/scenes', undefined, {
+                skipPluginHeader: true,
+            }).then(function (d) {
+                return Number((d && d.active_scene) || 0);
+            });
+        },
+        onActiveChange: function (cb) {
+            if (typeof cb !== 'function') {
+                throw new TypeError('Dambo.scene.onActiveChange callback must be a function');
+            }
+            if (typeof EventSource === 'undefined') {
+                return function () {};
+            }
+            const es = new EventSource('/api/v1/system/scene-events');
+            let closed = false;
+            const onScene = function (ev) {
+                if (closed) return;
+                try {
+                    const data = JSON.parse(ev.data || '{}');
+                    const nextId = Number(data.active_scene || 0);
+                    if (Number.isFinite(nextId) && nextId >= 0) {
+                        cb(nextId);
+                    }
+                } catch (_) {
+                    // ignore malformed SSE frame
+                }
+            };
+            es.addEventListener('active_scene', onScene);
+            const cleanup = function () {
+                if (closed) return;
+                closed = true;
+                try {
+                    es.removeEventListener('active_scene', onScene);
+                    es.close();
+                } catch (_) {}
+            };
+            if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+                window.addEventListener('pagehide', cleanup);
+            }
+            return function () {
+                if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+                    window.removeEventListener('pagehide', cleanup);
+                }
+                cleanup();
+            };
+        },
+        appendToUrl: function (urlStr, overrideSceneId) {
+            const sid =
+                overrideSceneId !== undefined && overrideSceneId !== null
+                    ? Number(overrideSceneId)
+                    : parsePluginContext().sceneId;
             const str = String(urlStr || '');
-            if (!sid) return str;
+            if (!Number.isFinite(sid) || sid <= 0) return str;
             const hashIdx = str.indexOf('#');
             const base = hashIdx === -1 ? str : str.slice(0, hashIdx);
             const hash = hashIdx === -1 ? '' : str.slice(hashIdx);
             const sep = base.indexOf('?') === -1 ? '?' : '&';
-            return base + sep + 'scene=' + encodeURIComponent(String(sid)) + hash;
+            return base + sep + 'scene=' + encodeURIComponent(String(Math.floor(sid))) + hash;
         },
     };
 
@@ -2276,6 +2337,101 @@
             return pluginApi.meta().then(function (meta) {
                 return (meta && meta.config) || {};
             });
+        },
+        getEntryForScene: function (sceneId, key) {
+            const sid = Math.max(0, Math.floor(Number(sceneId || 0)));
+            const qs = sid > 0 ? ('?scene=' + encodeURIComponent(String(sid))) : '';
+            return apiFetch('GET', '/api/v1/plugins/' + encodeURIComponent('@self') + qs).then(
+                function (meta) {
+                    const cfg = (meta && meta.config) || {};
+                    if (key !== undefined && key !== null) {
+                        const k = String(key);
+                        return Object.prototype.hasOwnProperty.call(cfg, k) ? cfg[k] : null;
+                    }
+                    return cfg;
+                }
+            );
+        },
+        getForScene: function (sceneId, key) {
+            return configApi.getEntryForScene(sceneId, key).then(function (res) {
+                if (key !== undefined && key !== null) {
+                    return res ? res.value : undefined;
+                }
+                const out = {};
+                const cfg = res || {};
+                const ks = Object.keys(cfg);
+                for (let i = 0; i < ks.length; i++) {
+                    out[ks[i]] = cfg[ks[i]].value;
+                }
+                return out;
+            });
+        },
+        setForScene: function (sceneId, keyOrMap, val) {
+            const sid = Math.max(0, Math.floor(Number(sceneId || 0)));
+            if (sid === 0) {
+                if (keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)) {
+                    return storageSelf.mset('config', keyOrMap);
+                }
+                return storageSelf.set('config', String(keyOrMap), val);
+            }
+            const qs = '?scene=' + encodeURIComponent(String(sid));
+            if (keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)) {
+                const entries = {};
+                const ks = Object.keys(keyOrMap);
+                for (let i = 0; i < ks.length; i++) {
+                    entries[ks[i]] = { value: keyOrMap[ks[i]] };
+                }
+                return apiFetch(
+                    'PUT',
+                    '/api/v1/plugins/' + encodeURIComponent('@self') + '/config' + qs,
+                    { entries: entries }
+                ).then(function (res) {
+                    metaCache = null;
+                    return res && res.entries ? res.entries : res;
+                });
+            }
+            const k = String(keyOrMap);
+            return apiFetch(
+                'PUT',
+                '/api/v1/plugins/' +
+                    encodeURIComponent('@self') +
+                    '/config/' +
+                    encodeURIComponent(k) +
+                    qs,
+                { value: val }
+            ).then(function (res) {
+                metaCache = null;
+                return res && res.entry ? res.entry : res;
+            });
+        },
+        watchAllScenes: function (cb, opts) {
+            const offBase = storageSelf.watch(
+                'config',
+                function (ev) {
+                    metaCache = null;
+                    cb(
+                        Object.assign({ scene: 0, store: 'persist', namespace: 'config' }, ev || {})
+                    );
+                },
+                opts
+            );
+            let offScene = null;
+            if (platform) {
+                offScene = platform.subscribeTopic('@self', SCENE_CONFIG_WATCH_TOPIC, function (payload) {
+                    metaCache = null;
+                    cb(
+                        payload || {
+                            store: 'persist',
+                            namespace: 'config',
+                            scene: 0,
+                        }
+                    );
+                });
+            }
+            return function () {
+                if (typeof offBase === 'function') offBase();
+                if (typeof offScene === 'function') offScene();
+            };
         },
         watch: function (cb, opts) {
             const offBase = storageSelf.watch(

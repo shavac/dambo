@@ -74,8 +74,12 @@ struct PluginSummaryDto {
     major_version: u64,
     namedomain: String,
     name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    title_i18n: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    description_i18n: BTreeMap<String, String>,
     route: String,
     manage_route: String,
     has_custom_manage: bool,
@@ -112,7 +116,9 @@ fn build_plugin_dto(
         major_version: info.major_version,
         namedomain: info.namedomain.clone(),
         name: info.display_title().to_string(),
+        title_i18n: info.title_i18n.clone(),
         description: info.description.clone(),
+        description_i18n: info.description_i18n.clone(),
         route: append_scene_query(&info.route, scene_id),
         manage_route: append_scene_query(&info.manage_route, scene_id),
         has_custom_manage: info.has_custom_manage,
@@ -396,6 +402,64 @@ async fn get_system_presence(
                 .text("ping"),
         )
         .into_response())
+}
+
+struct SceneEventsStreamState {
+    initial: Option<u32>,
+    last_sent: u32,
+    state_rx: Option<tokio::sync::watch::Receiver<crate::state::AppPersistedState>>,
+    state: Arc<AppState>,
+    cancel: tokio_util::sync::CancellationToken,
+}
+
+async fn get_system_scene_events(State(state): State<Arc<AppState>>) -> Response {
+    let initial_scene = current_active_scene(&state);
+    let state_rx = state.state_store.as_ref().map(|s| s.subscribe());
+    let st = SceneEventsStreamState {
+        initial: Some(initial_scene),
+        last_sent: initial_scene,
+        state_rx,
+        cancel: state.cancel.child_token(),
+        state,
+    };
+
+    let event_stream = stream::unfold(st, |mut s| async move {
+        if let Some(first) = s.initial.take() {
+            let payload = serde_json::json!({ "active_scene": first }).to_string();
+            let ev = Event::default().event("active_scene").data(payload);
+            return Some((Ok::<Event, Infallible>(ev), s));
+        }
+        loop {
+            let Some(ref mut rx) = s.state_rx else {
+                s.cancel.cancelled().await;
+                return None;
+            };
+            tokio::select! {
+                _ = s.cancel.cancelled() => return None,
+                changed = rx.changed() => {
+                    if changed.is_err() {
+                        return None;
+                    }
+                    let _ = rx.borrow_and_update();
+                    let next_scene = current_active_scene(&s.state);
+                    if next_scene != s.last_sent {
+                        s.last_sent = next_scene;
+                        let payload = serde_json::json!({ "active_scene": next_scene }).to_string();
+                        let ev = Event::default().event("active_scene").data(payload);
+                        return Some((Ok::<Event, Infallible>(ev), s));
+                    }
+                }
+            }
+        }
+    });
+
+    Sse::new(event_stream)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("ping"),
+        )
+        .into_response()
 }
 
 async fn post_system_danmaku(
@@ -944,6 +1008,9 @@ async fn put_plugin_config_key(
             )
             .await?;
         state.plugin_hub.publish_data_changed(&res.mutation, actor);
+        if let Some(ref sc) = state.scene_store {
+            sc.notify_config_changed();
+        }
         publish_scenes_changed(&state.plugin_hub);
         return Ok(Json(serde_json::json!({
             "scene": DEFAULT_SCENE_ID,
@@ -1004,6 +1071,9 @@ async fn put_plugin_config_batch(
         if let Some(ref mutation) = res.mutation {
             state.plugin_hub.publish_data_changed(mutation, actor);
         }
+        if let Some(ref sc) = state.scene_store {
+            sc.notify_config_changed();
+        }
         publish_scenes_changed(&state.plugin_hub);
         return Ok(Json(serde_json::json!({
             "scene": DEFAULT_SCENE_ID,
@@ -1060,6 +1130,9 @@ async fn delete_plugin_config_key(
         if let Some(ref mutation) = res.mutation {
             state.plugin_hub.publish_data_changed(mutation, actor);
         }
+        if let Some(ref sc) = state.scene_store {
+            sc.notify_config_changed();
+        }
         publish_scenes_changed(&state.plugin_hub);
         return Ok(Json(serde_json::json!({
             "scene": DEFAULT_SCENE_ID,
@@ -1111,6 +1184,9 @@ async fn clear_plugin_config(
         if let Some(ref mutation) = res.mutation {
             state.plugin_hub.publish_data_changed(mutation, actor);
         }
+        if let Some(ref sc) = state.scene_store {
+            sc.notify_config_changed();
+        }
         publish_scenes_changed(&state.plugin_hub);
         return Ok(Json(serde_json::json!({
             "scene": DEFAULT_SCENE_ID,
@@ -1155,6 +1231,7 @@ pub fn api_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/system/status", get(get_system_status))
         .route("/system/presence", get(get_system_presence))
+        .route("/system/scene-events", get(get_system_scene_events))
         .route("/system/skills/{kind}", get(get_system_skill_wizard))
         .route("/system/danmaku", post(post_system_danmaku))
         .route("/system/lan-urls", get(get_system_lan_urls))

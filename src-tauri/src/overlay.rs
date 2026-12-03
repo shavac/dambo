@@ -4,7 +4,7 @@ use dambo_core::DamboRuntime;
 use dambo_core::plugin::PluginInfo;
 use dambo_core::presence::PluginOpenSummary;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -30,11 +30,14 @@ pub(crate) struct PluginDto {
     pub(crate) is_builtin: bool,
     pub(crate) is_desktop_open: bool,
     pub(crate) title: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) title_i18n: BTreeMap<String, String>,
     pub(crate) description: Option<String>,
     pub(crate) obs_width: Option<u32>,
     pub(crate) obs_height: Option<u32>,
     pub(crate) active_scene: u32,
     pub(crate) scene_override_count: usize,
+    pub(crate) canvas_referenced: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) open_instances: Option<PluginOpenSummary>,
 }
@@ -520,12 +523,19 @@ pub(crate) fn is_plugin_desktop_open(
 }
 
 fn desktop_overlay_url(runtime: &DamboRuntime, name: &str, scene_id: u32) -> String {
+    // Canvas Desktop overlay always opens parameterless `/canvas/` so it dynamically follows
+    // the active Scene with zero-flicker in-place diff updates instead of static URL lock.
+    let effective_scene = if name.eq_ignore_ascii_case("canvas") {
+        dambo_core::scene::DEFAULT_SCENE_ID
+    } else {
+        scene_id
+    };
     if let Some(loopback) = runtime.local_loopback_host() {
         let port = runtime.config.server.port;
         let base = format!("http://{}:{}/{}/", loopback, port, name);
-        dambo_core::scene::append_scene_query(&base, scene_id)
+        dambo_core::scene::append_scene_query(&base, effective_scene)
     } else {
-        let fallback = runtime.plugin_url_for_scene(name, scene_id);
+        let fallback = runtime.plugin_url_for_scene(name, effective_scene);
         log::warn!(
             "Companion loopback listener unavailable for '{}'; opening overlay via {} (window controls require localhost/127.0.0.1 capability)",
             name,
@@ -547,13 +557,13 @@ pub(crate) fn build_plugin_dtos(
         &runtime.plugins,
         &runtime.plugin_store,
     );
-    let override_map: HashMap<String, usize> = summaries
+    let usage_map: HashMap<String, (usize, bool)> = summaries
         .into_iter()
         .find(|s| s.id == active_scene)
         .map(|s| {
             s.plugins
                 .into_iter()
-                .map(|u| (u.namedomain, u.override_count))
+                .map(|u| (u.namedomain, (u.override_count, u.referenced_by_canvas)))
                 .collect()
         })
         .unwrap_or_default();
@@ -567,21 +577,27 @@ pub(crate) fn build_plugin_dtos(
         .collect();
 
     list.iter()
-        .map(|p| PluginDto {
-            name: p.name.clone(),
-            route: dambo_core::scene::append_scene_query(&p.route, active_scene),
-            url: runtime.plugin_url_for_scene(&p.name, active_scene),
-            manage_route: dambo_core::scene::append_scene_query(&p.manage_route, active_scene),
-            manage_url: runtime.plugin_manage_url_for_scene(&p.name, active_scene),
-            is_builtin: p.is_builtin,
-            is_desktop_open: is_plugin_desktop_open(app, &p.name, excluding_label),
-            title: p.title.clone(),
-            description: p.description.clone(),
-            obs_width: p.obs_width,
-            obs_height: p.obs_height,
-            active_scene,
-            scene_override_count: override_map.get(&p.namedomain).copied().unwrap_or(0),
-            open_instances: open_map.remove(&p.name),
+        .map(|p| {
+            let (override_count, canvas_ref) =
+                usage_map.get(&p.namedomain).copied().unwrap_or((0, false));
+            PluginDto {
+                name: p.name.clone(),
+                route: dambo_core::scene::append_scene_query(&p.route, active_scene),
+                url: runtime.plugin_url_for_scene(&p.name, active_scene),
+                manage_route: dambo_core::scene::append_scene_query(&p.manage_route, active_scene),
+                manage_url: runtime.plugin_manage_url_for_scene(&p.name, active_scene),
+                is_builtin: p.is_builtin,
+                is_desktop_open: is_plugin_desktop_open(app, &p.name, excluding_label),
+                title: p.title.clone(),
+                title_i18n: p.title_i18n.clone(),
+                description: p.description.clone(),
+                obs_width: p.obs_width,
+                obs_height: p.obs_height,
+                active_scene,
+                scene_override_count: override_count,
+                canvas_referenced: active_scene > dambo_core::scene::DEFAULT_SCENE_ID && canvas_ref,
+                open_instances: open_map.remove(&p.name),
+            }
         })
         .collect()
 }
@@ -650,7 +666,7 @@ pub(crate) fn open_plugin_desktop_window(
     let locale = active_locale(runtime);
 
     let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed_url))
-        .title(plugin.display_title())
+        .title(plugin.display_title_for_locale(locale))
         .inner_size(width, height)
         .min_inner_size(OVERLAY_MIN_WIDTH, OVERLAY_MIN_HEIGHT)
         .resizable(true)
@@ -707,6 +723,10 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
         runtime
             .instances
             .register_desktop(plugin_name, &plugin_id, scene_id);
+        // Canvas handles active Scene switches in-place via SSE diff updates with zero flicker.
+        if plugin_name.eq_ignore_ascii_case("canvas") {
+            continue;
+        }
         let raw_url = desktop_overlay_url(runtime, plugin_name, scene_id);
         match raw_url.parse::<tauri::Url>() {
             Ok(parsed) => {

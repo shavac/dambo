@@ -61,10 +61,11 @@ fn append_plugin_submenus<'a>(
 ) -> tauri::Result<SubmenuBuilder<'a, tauri::Wry, AppHandle>> {
     for p in plugins {
         let is_open = is_plugin_desktop_open(app, &p.name, excluding_label);
+        let title = p.display_title_for_locale(locale);
         let sub_label = if is_open {
-            format!("● {} ({})", p.display_title(), p.route)
+            format!("● {} ({})", title, p.route)
         } else {
-            format!("{} ({})", p.display_title(), p.route)
+            format!("{} ({})", title, p.route)
         };
         let (toggle_id, toggle_label) = if is_open {
             (

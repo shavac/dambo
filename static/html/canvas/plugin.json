@@ -1,0 +1,153 @@
+{
+  "plugin_id": "canvas",
+  "version": "1.0.0",
+  "name": "场景画布",
+  "title_i18n": {
+    "zh-CN": "场景画布",
+    "en": "Scene Canvas",
+    "ja": "シーンキャンバス"
+  },
+  "description": "多插件同屏透明合成画布，支持按业务 Scene 隔离编排、16:9 / 9:16 自适应缩放与无闪烁 Diff 热更新。",
+  "description_i18n": {
+    "zh-CN": "多插件同屏透明合成画布，支持按业务 Scene 隔离编排、16:9 / 9:16 自适应缩放与无闪烁 Diff 热更新。",
+    "en": "Multi-plugin transparent composite canvas with per-Scene visual layout editing, 16:9 / 9:16 scaling, and flicker-free live diff updates.",
+    "ja": "複数プラグインを同一画面に透過合成できるシーンキャンバス。シーン別レイアウト編集・16:9 / 9:16 自動スケーリング・無ちらつき差分更新に対応。"
+  },
+  "obs": {
+    "width": 960,
+    "height": 540
+  },
+  "defaults": {
+    "layout": {
+      "type": "struct",
+      "value": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "layers": []
+      },
+      "meta": {
+        "label": "画布布局配置",
+        "description": "按业务 Scene 隔离存储的画布逻辑分辨率与图层列表",
+        "fields": {
+          "resolution": {
+            "type": "struct",
+            "meta": {
+              "fields": {
+                "width": {
+                  "type": "number",
+                  "meta": {
+                    "min": 320,
+                    "max": 7680,
+                    "format": "integer"
+                  }
+                },
+                "height": {
+                  "type": "number",
+                  "meta": {
+                    "min": 320,
+                    "max": 7680,
+                    "format": "integer"
+                  }
+                }
+              }
+            }
+          },
+          "layers": {
+            "type": "list",
+            "meta": {
+              "max_items": 64,
+              "item": {
+                "type": "struct",
+                "meta": {
+                  "fields": {
+                    "id": {
+                      "type": "string",
+                      "meta": {
+                        "max_length": 64
+                      }
+                    },
+                    "plugin_id": {
+                      "type": "string",
+                      "meta": {
+                        "max_length": 64
+                      }
+                    },
+                    "name": {
+                      "type": "string",
+                      "meta": {
+                        "max_length": 64
+                      }
+                    },
+                    "x": {
+                      "type": "number",
+                      "meta": {
+                        "min": -7680,
+                        "max": 7680
+                      }
+                    },
+                    "y": {
+                      "type": "number",
+                      "meta": {
+                        "min": -7680,
+                        "max": 7680
+                      }
+                    },
+                    "width": {
+                      "type": "number",
+                      "meta": {
+                        "min": 40,
+                        "max": 7680
+                      }
+                    },
+                    "height": {
+                      "type": "number",
+                      "meta": {
+                        "min": 40,
+                        "max": 7680
+                      }
+                    },
+                    "z_index": {
+                      "type": "number",
+                      "meta": {
+                        "min": 0,
+                        "max": 9999,
+                        "format": "integer"
+                      }
+                    },
+                    "scale": {
+                      "type": "number",
+                      "meta": {
+                        "min": 0.1,
+                        "max": 4
+                      }
+                    },
+                    "opacity": {
+                      "type": "number",
+                      "meta": {
+                        "min": 0,
+                        "max": 1
+                      }
+                    },
+                    "visible": {
+                      "type": "bool"
+                    },
+                    "use_default_params": {
+                      "type": "bool",
+                      "optional": true
+                    },
+                    "locked": {
+                      "type": "bool",
+                      "optional": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

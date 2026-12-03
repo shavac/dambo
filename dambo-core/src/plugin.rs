@@ -148,8 +148,12 @@ pub struct PluginInfo {
     pub is_builtin: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub title_i18n: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub description_i18n: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub obs_width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -172,6 +176,34 @@ impl PluginInfo {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(&self.name)
     }
+
+    /// Locale-aware display title resolving `title_i18n[locale]` -> prefix match -> `display_title()`.
+    pub fn display_title_for_locale(&self, locale: &str) -> &str {
+        let trimmed = locale.trim();
+        if let Some(exact) = self
+            .title_i18n
+            .get(trimmed)
+            .map(String::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            return exact;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let primary = lower.split(['-', '_']).next().unwrap_or("");
+        if !primary.is_empty()
+            && let Some((_, val)) = self.title_i18n.iter().find(|(k, v)| {
+                !v.trim().is_empty()
+                    && (k.eq_ignore_ascii_case(trimmed)
+                        || k.to_ascii_lowercase()
+                            .split(['-', '_'])
+                            .next()
+                            .is_some_and(|p| p == primary))
+            })
+        {
+            return val.as_str();
+        }
+        self.display_title()
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -193,7 +225,11 @@ struct PluginManifest {
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
+    title_i18n: Option<BTreeMap<String, String>>,
+    #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
+    description_i18n: Option<BTreeMap<String, String>>,
     #[serde(default)]
     obs: Option<PluginManifestObs>,
     #[serde(default)]
@@ -228,6 +264,21 @@ fn non_empty_trimmed(raw: Option<String>) -> Option<String> {
             Some(clean.to_string())
         }
     })
+}
+
+fn clean_i18n_map(raw: Option<BTreeMap<String, String>>) -> BTreeMap<String, String> {
+    let Some(map) = raw else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for (k, v) in map {
+        let key = k.trim();
+        let val = v.trim();
+        if !key.is_empty() && !val.is_empty() {
+            out.insert(key.to_string(), val.to_string());
+        }
+    }
+    out
 }
 
 /// Parse a raw version string into canonical numeric segments (trailing zeros stripped).
@@ -614,8 +665,10 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
         let (version, major_version) = normalize_version_value(manifest.version.as_ref(), name);
         let namedomain = format!("{}@{}", plugin_id, major_version);
         let title = non_empty_trimmed(manifest.name).or_else(|| non_empty_trimmed(manifest.title));
+        let title_i18n = clean_i18n_map(manifest.title_i18n);
+        let description_i18n = clean_i18n_map(manifest.description_i18n);
         let has_custom_manage = path.join("manage.html").is_file();
-        let is_builtin = matches!(name, "default" | "list");
+        let is_builtin = matches!(name, "default" | "list" | "canvas");
         let obs = manifest.obs.unwrap_or_default();
         let defaults = parse_defaults_map(manifest.defaults, name);
         let exports = parse_exports_block(manifest.exports, name);
@@ -632,7 +685,9 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
             has_custom_manage,
             is_builtin,
             title,
+            title_i18n,
             description: non_empty_trimmed(manifest.description),
+            description_i18n,
             obs_width: obs.width.filter(|&w| w > 0),
             obs_height: obs.height.filter(|&h| h > 0),
             defaults,
@@ -644,9 +699,10 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
     plugins.sort_by(|a, b| {
         fn rank(name: &str) -> u8 {
             match name {
-                "default" => 0,
-                "list" => 1,
-                _ => 2,
+                "canvas" => 0,
+                "default" => 1,
+                "list" => 2,
+                _ => 3,
             }
         }
         rank(&a.name)
@@ -1159,6 +1215,7 @@ mod tests {
         let plugins = scan_plugins(&html_dir);
         let names: BTreeSet<&str> = plugins.iter().map(|p| p.name.as_str()).collect();
         for required in [
+            "canvas",
             "default",
             "list",
             "sc-ticker",
@@ -1178,7 +1235,13 @@ mod tests {
         for p in &plugins {
             assert!(matches!(
                 p.name.as_str(),
-                "default" | "list" | "sc-ticker" | "game24" | "scoreboard" | "us-stock-hud"
+                "canvas"
+                    | "default"
+                    | "list"
+                    | "sc-ticker"
+                    | "game24"
+                    | "scoreboard"
+                    | "us-stock-hud"
             ));
             assert!(
                 !p.plugin_id.is_empty(),
@@ -1210,6 +1273,99 @@ mod tests {
                 assert!(is_valid_key(k), "Invalid key '{}' in '{}'", k, p.name);
                 assert_ne!(parsed.value, serde_json::Value::Null);
             }
+        }
+    }
+
+    #[test]
+    fn test_canvas_plugin_assets_and_security_contract() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/canvas");
+        for file in [
+            "plugin.json",
+            "plugin.html",
+            "plugin.css",
+            "plugin.js",
+            "manage.html",
+            "manage.css",
+            "manage.js",
+        ] {
+            assert!(
+                dir.join(file).is_file(),
+                "Missing canvas asset file '{}'",
+                file
+            );
+        }
+
+        let html_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
+        let plugins = scan_plugins(&html_dir);
+        let canvas = plugins
+            .iter()
+            .find(|p| p.name == "canvas")
+            .expect("canvas plugin should be discovered by scan_plugins");
+        assert_eq!(canvas.plugin_id, "canvas");
+        assert_eq!(canvas.version, "1");
+        assert_eq!(canvas.namedomain, "canvas@1");
+        assert!(canvas.is_builtin);
+        assert!(canvas.has_custom_manage);
+        assert_eq!(canvas.obs_width, Some(960));
+        assert_eq!(canvas.obs_height, Some(540));
+        assert_eq!(canvas.display_title_for_locale("zh-CN"), "场景画布");
+        assert_eq!(canvas.display_title_for_locale("en"), "Scene Canvas");
+        assert_eq!(canvas.display_title_for_locale("ja"), "シーンキャンバス");
+        assert!(canvas.defaults.contains_key("layout"));
+        let default_layout = &canvas.parsed_defaults["layout"].value;
+        assert_eq!(default_layout["resolution"]["width"], json!(1920));
+        assert_eq!(default_layout["resolution"]["height"], json!(1080));
+        assert!(default_layout.get("scene_mode").is_none());
+        assert!(default_layout.get("locked_scene").is_none());
+
+        let plugin_html = fs::read_to_string(dir.join("plugin.html")).unwrap();
+        let plugin_js = fs::read_to_string(dir.join("plugin.js")).unwrap();
+        let manage_html = fs::read_to_string(dir.join("manage.html")).unwrap();
+        let manage_js = fs::read_to_string(dir.join("manage.js")).unwrap();
+
+        assert!(plugin_html.contains("no-referrer"));
+        assert!(plugin_html.contains("<base href=\"/canvas/\""));
+        assert!(plugin_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
+        assert!(plugin_html.contains("./plugin.js"));
+
+        assert!(!manage_html.contains("no-referrer"));
+        assert!(!manage_html.contains("<a "));
+        assert!(manage_html.contains("<base href=\"/canvas/\""));
+        assert!(manage_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
+        assert!(manage_html.contains("./manage.js"));
+
+        assert!(plugin_js.contains("isSelfCanvasId"));
+        assert!(plugin_js.contains("use_default_params"));
+        assert!(plugin_js.contains("Dambo.scene.onActiveChange"));
+        assert!(plugin_js.contains("Dambo.config.watchAllScenes"));
+
+        assert!(manage_js.contains("isSelfCanvasId"));
+        assert!(manage_js.contains("use_default_params"));
+        assert!(manage_js.contains("canvas_preview"));
+        assert!(manage_js.contains("Dambo.plugin.unlockManage"));
+        assert!(manage_js.contains("setForScene"));
+
+        for (name, content) in [
+            ("plugin.html", &plugin_html),
+            ("plugin.js", &plugin_js),
+            ("manage.html", &manage_html),
+            ("manage.js", &manage_js),
+        ] {
+            assert!(
+                !content.contains("innerHTML"),
+                "{} must never use innerHTML",
+                name
+            );
+            assert!(
+                !content.contains("fetch("),
+                "{} must use Dambo SDK rather than raw fetch()",
+                name
+            );
+            assert!(
+                !content.contains("localhost") && !content.contains("127.0.0.1"),
+                "{} must not hardcode hostnames",
+                name
+            );
         }
     }
 

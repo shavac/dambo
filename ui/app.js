@@ -685,6 +685,17 @@ function formatCountsBreakdownTooltip(summary) {
     return segments.join(t('hub.tooltip_separator'));
 }
 
+function formatPluginDisplayName(p) {
+    if (!p) return '';
+    const map = p.title_i18n;
+    if (map && typeof map === 'object') {
+        if (map[currentLocale]) return map[currentLocale];
+        const primary = String(currentLocale || '').split('-')[0];
+        if (primary && map[primary]) return map[primary];
+    }
+    return p.title || p.name || '';
+}
+
 function renderPlugins(plugins) {
     pluginList = Array.isArray(plugins) ? plugins : [];
     if (expandedPluginName && !pluginList.some((p) => p.name === expandedPluginName)) {
@@ -705,8 +716,17 @@ function renderPlugins(plugins) {
             const isDesktopOpen = Boolean(p.is_desktop_open);
             const isExpanded = expandedPluginName === p.name;
             const overrideCount = Number(p.scene_override_count || 0);
-            const isReferencedInScene = Number(activeSceneId) > 0 && overrideCount > 0;
-            const displayName = p.title || p.name;
+            const isCanvasReferenced = Number(activeSceneId) > 0 && Boolean(p.canvas_referenced);
+            const isOverridden = Number(activeSceneId) > 0 && overrideCount > 0;
+            const isReferencedInScene = isCanvasReferenced || isOverridden;
+            const refTooltip = isCanvasReferenced && isOverridden
+                ? t('hub.plugin_canvas_and_override_title', { count: overrideCount })
+                : isCanvasReferenced
+                    ? t('hub.plugin_canvas_ref_title')
+                    : isOverridden
+                        ? t('hub.plugin_override_title', { count: overrideCount })
+                        : '';
+            const displayName = formatPluginDisplayName(p);
             const summary = p.open_instances || null;
             const displayWebCount = summary ? Number(summary.display_web_count || 0) : 0;
             const manageCount = summary ? Number(summary.manage_count || 0) : 0;
@@ -722,7 +742,7 @@ function renderPlugins(plugins) {
             checkSlot.className = 'plugin-scene-check-slot';
             if (isReferencedInScene) {
                 checkSlot.appendChild(createCheckSvgIcon(12));
-                checkSlot.title = t('hub.plugin_override_title', { count: overrideCount });
+                checkSlot.title = refTooltip;
             } else {
                 checkSlot.setAttribute('aria-hidden', 'true');
             }
@@ -734,7 +754,7 @@ function renderPlugins(plugins) {
             title.textContent = displayName;
             const titleTooltipParts = [
                 p.description || '',
-                isReferencedInScene ? t('hub.plugin_override_title', { count: overrideCount }) : '',
+                refTooltip,
                 p.url || '',
             ].filter(Boolean);
             if (titleTooltipParts.length > 0) {
@@ -916,7 +936,7 @@ function resolveQrRequest() {
     if (qrTarget !== '__admin__') {
         const matched = pluginList.find((p) => p.name === qrTarget);
         if (matched) {
-            const title = matched.title || matched.name;
+            const title = formatPluginDisplayName(matched);
             if (qrPluginPage === 'manage') {
                 return {
                     path: appendSceneQueryParam(`/${matched.name}/m`, activeSceneId),
