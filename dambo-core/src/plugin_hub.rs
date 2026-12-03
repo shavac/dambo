@@ -41,10 +41,12 @@ pub fn publish_active_scene_changed(
     hub: &WebEventHub,
     plugins: &PluginRegistry,
     active_scene: u32,
+    active_scene_slug: Option<&str>,
 ) {
     let ts = Utc::now().timestamp_millis();
     let payload = serde_json::json!({
         "active_scene": active_scene,
+        "active_scene_slug": active_scene_slug,
         "ts": ts,
     });
     hub.publish_admin_event("scene.active_changed", &payload.to_string());
@@ -105,11 +107,13 @@ pub fn publish_scene_config_changed(
     hub: &WebEventHub,
     owner_domain: &str,
     scene_id: u32,
+    scene_slug: Option<&str>,
     op: &str,
     keys: &[String],
 ) {
     let payload = serde_json::json!({
         "scene": scene_id,
+        "scene_slug": scene_slug,
         "op": op,
         "keys": keys,
         "ts": Utc::now().timestamp_millis(),
@@ -327,9 +331,13 @@ fn is_admin_console_referer_path(referer_path: &str) -> bool {
         return true;
     }
     if let Some(scene_seg) = trimmed.strip_prefix("/admin/scene/") {
-        return !scene_seg.is_empty()
-            && !scene_seg.contains('/')
-            && (scene_seg.eq_ignore_ascii_case("general") || scene_seg.parse::<u32>().is_ok());
+        if scene_seg.is_empty() || scene_seg.contains('/') {
+            return false;
+        }
+        if let Ok(id) = scene_seg.parse::<u32>() {
+            return id > crate::scene::DEFAULT_SCENE_ID;
+        }
+        return crate::scene::is_valid_scene_slug_syntax(scene_seg);
     }
     false
 }

@@ -200,7 +200,7 @@ async fn run_headless(
     log::info!("🚀 dambo-cli headless node started:");
     log::info!("   • Listen Address  : {}:{}", listen_host, cfg.server.port);
     log::info!("   • Control Panel   : {}/", base_http);
-    log::info!("   • OBS Overlay     : {}/default/", base_http);
+    log::info!("   • OBS Overlay     : {}/transparent-danmu/", base_http);
     log::info!("   • Danmaku Monitor : {}/list/", base_http);
     log::info!("   • Plugin Manage   : {}/<plugin>/m", base_http);
     log::info!("   • Channel A       : {}/ws", base_ws);

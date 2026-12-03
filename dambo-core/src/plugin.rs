@@ -669,7 +669,7 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
         let title_i18n = clean_i18n_map(manifest.title_i18n);
         let description_i18n = clean_i18n_map(manifest.description_i18n);
         let has_custom_manage = path.join("manage.html").is_file();
-        let is_builtin = matches!(name, "default" | "list" | "canvas" | "background");
+        let is_builtin = matches!(name, "canvas" | "background");
         let obs = manifest.obs.unwrap_or_default();
         let defaults = parse_defaults_map(manifest.defaults, name);
         let exports = parse_exports_block(manifest.exports, name);
@@ -702,7 +702,7 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
             match name {
                 "canvas" => 0,
                 "background" => 1,
-                "default" => 2,
+                "transparent-danmu" => 2,
                 "list" => 3,
                 _ => 4,
             }
@@ -981,16 +981,27 @@ mod tests {
     fn test_scan_plugins_discovery_reserved_filtering_manifest_fallback_and_sorting() {
         let dir = temp_html_dir("scan");
 
-        // Builtin: default (valid plugin.json with name/version/defaults) & list (missing plugin.json)
+        // Builtin (canvas) & external (transparent-danmu with plugin.json, list without plugin.json)
+        fs::create_dir_all(dir.join("canvas")).unwrap();
+        fs::write(dir.join("canvas/plugin.html"), "<html>canvas</html>").unwrap();
+
         fs::create_dir_all(dir.join("list")).unwrap();
         fs::write(dir.join("list/plugin.html"), "<html>list</html>").unwrap();
 
-        fs::create_dir_all(dir.join("default")).unwrap();
-        fs::write(dir.join("default/plugin.html"), "<html>default</html>").unwrap();
-        fs::write(dir.join("default/manage.html"), "<html>manage</html>").unwrap();
+        fs::create_dir_all(dir.join("transparent-danmu")).unwrap();
         fs::write(
-            dir.join("default/plugin.json"),
-            r#"{"name":"OBS 弹幕","version":"1.2.0","description":"默认挂件","obs":{"width":420,"height":720},"defaults":{"timeout":300}}"#,
+            dir.join("transparent-danmu/plugin.html"),
+            "<html>transparent-danmu</html>",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("transparent-danmu/manage.html"),
+            "<html>manage</html>",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("transparent-danmu/plugin.json"),
+            r#"{"name":"透明弹幕","version":"1.2.0","description":"主力透明挂件","obs":{"width":420,"height":720},"defaults":{"timeout":300}}"#,
         )
         .unwrap();
 
@@ -1036,34 +1047,44 @@ mod tests {
         let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(
             names,
-            vec!["default", "list", "alpha_widget", "assets", "beta-widget"]
+            vec![
+                "canvas",
+                "transparent-danmu",
+                "list",
+                "alpha_widget",
+                "assets",
+                "beta-widget"
+            ]
         );
 
         assert!(list[0].is_builtin);
-        assert_eq!(list[0].route, "/default/");
-        assert_eq!(list[0].manage_route, "/default/m");
-        assert!(list[0].has_custom_manage);
-        assert_eq!(list[0].plugin_id, "default");
-        assert_eq!(list[0].version, "1.2");
-        assert_eq!(list[0].major_version, 1);
-        assert_eq!(list[0].namedomain, "default@1");
-        assert_eq!(list[0].display_title(), "OBS 弹幕");
-        assert_eq!(list[0].obs_width, Some(420));
-        assert_eq!(list[0].obs_height, Some(720));
+        assert_eq!(list[0].name, "canvas");
+
+        assert!(!list[1].is_builtin);
+        assert_eq!(list[1].route, "/transparent-danmu/");
+        assert_eq!(list[1].manage_route, "/transparent-danmu/m");
+        assert!(list[1].has_custom_manage);
+        assert_eq!(list[1].plugin_id, "transparent-danmu");
+        assert_eq!(list[1].version, "1.2");
+        assert_eq!(list[1].major_version, 1);
+        assert_eq!(list[1].namedomain, "transparent-danmu@1");
+        assert_eq!(list[1].display_title(), "透明弹幕");
+        assert_eq!(list[1].obs_width, Some(420));
+        assert_eq!(list[1].obs_height, Some(720));
         assert_eq!(
-            list[0].defaults.get("timeout"),
+            list[1].defaults.get("timeout"),
             Some(&serde_json::json!(300))
         );
 
-        assert!(list[1].is_builtin);
-        assert!(!list[1].has_custom_manage);
-        assert_eq!(list[1].version, "0");
-        assert_eq!(list[1].namedomain, "list@0");
-        assert_eq!(list[1].display_title(), "list");
+        assert!(!list[2].is_builtin);
+        assert!(!list[2].has_custom_manage);
+        assert_eq!(list[2].version, "0");
+        assert_eq!(list[2].namedomain, "list@0");
+        assert_eq!(list[2].display_title(), "list");
 
-        assert_eq!(list[4].plugin_id, "beta");
-        assert_eq!(list[4].namedomain, "beta@0");
-        assert_eq!(list[4].display_title(), "Beta Widget");
+        assert_eq!(list[5].plugin_id, "beta");
+        assert_eq!(list[5].namedomain, "beta@0");
+        assert_eq!(list[5].display_title(), "Beta Widget");
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1144,8 +1165,12 @@ mod tests {
     #[tokio::test]
     async fn test_plugin_registry_notify_hot_reload() {
         let dir = temp_html_dir("watch");
-        fs::create_dir_all(dir.join("default")).unwrap();
-        fs::write(dir.join("default/plugin.html"), "<html>default</html>").unwrap();
+        fs::create_dir_all(dir.join("transparent-danmu")).unwrap();
+        fs::write(
+            dir.join("transparent-danmu/plugin.html"),
+            "<html>transparent-danmu</html>",
+        )
+        .unwrap();
 
         let registry = Arc::new(PluginRegistry::new(dir.clone()));
         assert_eq!(registry.list().len(), 1);
@@ -1219,7 +1244,7 @@ mod tests {
         for required in [
             "canvas",
             "background",
-            "default",
+            "transparent-danmu",
             "list",
             "sc-ticker",
             "game24",
@@ -1228,25 +1253,36 @@ mod tests {
         ] {
             assert!(
                 names.contains(required),
-                "Expected built-in plugin '{}' in {:?}, got {:?}",
+                "Expected shipped plugin '{}' in {:?}, got {:?}",
                 required,
                 html_dir,
                 names
             );
         }
+        assert!(
+            !names.contains("default"),
+            "Legacy 'default' plugin directory must no longer exist"
+        );
 
         for p in &plugins {
             assert!(matches!(
                 p.name.as_str(),
                 "canvas"
                     | "background"
-                    | "default"
+                    | "transparent-danmu"
                     | "list"
                     | "sc-ticker"
                     | "game24"
                     | "scoreboard"
                     | "us-stock-hud"
             ));
+            // Strictly only `canvas` and `background` are classified as built-in plugins
+            let expected_builtin = matches!(p.name.as_str(), "canvas" | "background");
+            assert_eq!(
+                p.is_builtin, expected_builtin,
+                "Plugin '{}' is_builtin mismatch",
+                p.name
+            );
             assert!(
                 !p.plugin_id.is_empty(),
                 "Plugin '{}' should declare plugin_id",

@@ -312,35 +312,44 @@ async fn redirect_admin_scene_new_slash(uri: Uri) -> Response {
     redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scene/new", &uri)
 }
 
+fn resolve_admin_scene_path_canonical(state: &AppState, raw_seg: &str) -> Option<String> {
+    let seg = raw_seg.trim();
+    if seg.is_empty() || seg == "0" || seg.eq_ignore_ascii_case("general") {
+        return None;
+    }
+    if let Some(ref sc) = state.scene_store {
+        return sc.resolve_scene_ref(seg).map(|r| r.url_key());
+    }
+    // Fallback when running minimal router without a SceneStore (e.g. static router unit test)
+    if let Ok(id) = seg.parse::<u32>() {
+        return (id > crate::scene::DEFAULT_SCENE_ID).then(|| id.to_string());
+    }
+    crate::scene::is_valid_scene_slug_syntax(seg).then(|| seg.to_ascii_lowercase())
+}
+
 async fn serve_admin_scene_detail(
-    AxumPath(scene_id): AxumPath<String>,
-    uri: Uri,
+    AxumPath(scene_ref): AxumPath<String>,
     peer_ip: api::OptionalPeerIp,
     headers: HeaderMap,
     state: State<Arc<AppState>>,
 ) -> Response {
-    if scene_id.eq_ignore_ascii_case("general") {
-        return redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scene/0", &uri);
-    }
-    if scene_id.parse::<u32>().is_err() {
+    if resolve_admin_scene_path_canonical(&state, &scene_ref).is_none() {
         return (StatusCode::NOT_FOUND, "Scene not found").into_response();
     }
     serve_admin_page(peer_ip, headers, state).await
 }
 
 async fn redirect_admin_scene_detail_slash(
-    AxumPath(scene_id): AxumPath<String>,
+    AxumPath(scene_ref): AxumPath<String>,
     uri: Uri,
+    State(state): State<Arc<AppState>>,
 ) -> Response {
-    if scene_id.eq_ignore_ascii_case("general") {
-        return redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scene/0", &uri);
-    }
-    let Ok(parsed) = scene_id.parse::<u32>() else {
+    let Some(canonical_key) = resolve_admin_scene_path_canonical(&state, &scene_ref) else {
         return (StatusCode::NOT_FOUND, "Scene not found").into_response();
     };
     redirect_with_query(
         StatusCode::MOVED_PERMANENTLY,
-        &format!("/admin/scene/{}", parsed),
+        &format!("/admin/scene/{}", canonical_key),
         &uri,
     )
 }
@@ -528,8 +537,13 @@ pub(crate) fn register_web_presence(
         .plugins
         .get(raw_plugin)
         .or_else(|| state.plugins.resolve_target(None, raw_plugin))?;
-    let scene_id = crate::scene::parse_scene_query(query.scene.as_deref())
-        .unwrap_or(crate::scene::DEFAULT_SCENE_ID);
+    let scene_id = state.scene_store.as_ref().map_or_else(
+        || {
+            crate::scene::parse_scene_query(query.scene.as_deref())
+                .unwrap_or(crate::scene::DEFAULT_SCENE_ID)
+        },
+        |sc| sc.resolve_effective_read_scene_ref(query.scene.as_deref()),
+    );
     let ua = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok());
@@ -672,11 +686,22 @@ async fn ws_heartbeat(
     })
 }
 
+fn resolve_server_active_scene_slug(state: &AppState, scene_id: u32) -> Option<String> {
+    if scene_id == crate::scene::DEFAULT_SCENE_ID {
+        return None;
+    }
+    state
+        .scene_store
+        .as_ref()
+        .and_then(|sc| sc.slug_for_id(scene_id))
+}
+
 async fn handle_ws_heartbeat(mut socket: WebSocket, state: Arc<AppState>) {
     let mut last_scene = resolve_server_active_scene(&state);
     let initial = serde_json::json!({
         "type": "connected",
         "active_scene": last_scene,
+        "active_scene_slug": resolve_server_active_scene_slug(&state, last_scene),
     });
     if !send_ws_json(&mut socket, &initial).await {
         return;
@@ -716,6 +741,7 @@ async fn handle_ws_heartbeat(mut socket: WebSocket, state: Arc<AppState>) {
                     let msg = serde_json::json!({
                         "type": "active_scene",
                         "active_scene": next_scene,
+                        "active_scene_slug": resolve_server_active_scene_slug(&state, next_scene),
                     });
                     if !send_ws_json(&mut socket, &msg).await {
                         break;
@@ -994,16 +1020,20 @@ mod tests {
         let temp_dir =
             std::env::temp_dir().join(format!("dambo_srv_test_{}_{}", std::process::id(), id));
         let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(temp_dir.join("default")).unwrap();
+        fs::create_dir_all(temp_dir.join("transparent-danmu")).unwrap();
         fs::create_dir_all(temp_dir.join("list")).unwrap();
         fs::create_dir_all(temp_dir.join("custom")).unwrap();
         fs::create_dir_all(temp_dir.join("legacy-index")).unwrap();
         fs::write(
-            temp_dir.join("default/plugin.html"),
-            "<html>OBS Default</html>",
+            temp_dir.join("transparent-danmu/plugin.html"),
+            "<html>OBS Transparent Danmu</html>",
         )
         .unwrap();
-        fs::write(temp_dir.join("default/style.css"), "body { color: white; }").unwrap();
+        fs::write(
+            temp_dir.join("transparent-danmu/style.css"),
+            "body { color: white; }",
+        )
+        .unwrap();
         fs::write(temp_dir.join("list/plugin.html"), "<html>Feed List</html>").unwrap();
         fs::write(temp_dir.join("list/feed.js"), "console.log('feed');").unwrap();
         fs::write(
@@ -1154,17 +1184,26 @@ mod tests {
         assert!(admin_scene_new.contains("200 OK"));
 
         let admin_scene_0 = http_get_raw(addr, "/admin/scene/0").await;
-        assert!(admin_scene_0.contains("200 OK"));
+        assert!(admin_scene_0.contains("404 Not Found"));
+        assert!(!admin_scene_0.to_lowercase().contains("set-cookie:"));
 
         let admin_scene_general = http_get_raw(addr, "/admin/scene/general").await;
-        assert!(admin_scene_general.contains("301 Moved Permanently"));
+        assert!(admin_scene_general.contains("404 Not Found"));
+        assert!(!admin_scene_general.to_lowercase().contains("set-cookie:"));
+
+        let admin_scene_slug = http_get_raw(addr, "/admin/scene/chat").await;
+        assert!(admin_scene_slug.contains("200 OK"));
+        let admin_scene_id = http_get_raw(addr, "/admin/scene/1").await;
+        assert!(admin_scene_id.contains("200 OK"));
+        let admin_scene_slash = http_get_raw(addr, "/admin/scene/CHAT/").await;
+        assert!(admin_scene_slash.contains("301 Moved Permanently"));
         assert!(
-            admin_scene_general
+            admin_scene_slash
                 .to_lowercase()
-                .contains("location: /admin/scene/0\r\n")
+                .contains("location: /admin/scene/chat\r\n")
         );
 
-        let admin_scene_bad = http_get_raw(addr, "/admin/scene/abc").await;
+        let admin_scene_bad = http_get_raw(addr, "/admin/scene/bad!slug").await;
         assert!(admin_scene_bad.contains("404 Not Found"));
         assert!(!admin_scene_bad.to_lowercase().contains("set-cookie:"));
 
@@ -1177,10 +1216,10 @@ mod tests {
         let admin_plugin_html = http_get_raw(addr, "/admin/plugin.html").await;
         assert!(admin_plugin_html.contains("404 Not Found"));
 
-        // Verify explicit /default/plugin.html OBS Browser Source URL works
-        let default_plugin_html = http_get_raw(addr, "/default/plugin.html").await;
-        assert!(default_plugin_html.contains("200 OK"));
-        assert!(default_plugin_html.contains("OBS Default"));
+        // Verify explicit /transparent-danmu/plugin.html OBS Browser Source URL works
+        let td_plugin_html = http_get_raw(addr, "/transparent-danmu/plugin.html").await;
+        assert!(td_plugin_html.contains("200 OK"));
+        assert!(td_plugin_html.contains("OBS Transparent Danmu"));
 
         // 2. Verify GET /{plugin} -> 301 /{plugin}/ preserving Query String
         let list_redir = http_get_raw(addr, "/list?timeout=60&solvable=true").await;
@@ -1192,18 +1231,18 @@ mod tests {
         );
 
         // 3. Verify GET /{plugin}/ serves plugin.html with no-cache
-        let default_res = http_get_raw(addr, "/default/").await;
-        assert!(default_res.contains("200 OK"));
+        let td_res = http_get_raw(addr, "/transparent-danmu/").await;
+        assert!(td_res.contains("200 OK"));
         assert!(
-            default_res
+            td_res
                 .to_lowercase()
                 .contains("cache-control: no-store, no-cache, must-revalidate")
         );
-        assert!(default_res.contains("OBS Default"));
+        assert!(td_res.contains("OBS Transparent Danmu"));
 
-        let default_css = http_get_raw(addr, "/default/style.css").await;
-        assert!(default_css.contains("200 OK"));
-        assert!(default_css.contains("body { color: white; }"));
+        let td_css = http_get_raw(addr, "/transparent-danmu/style.css").await;
+        assert!(td_css.contains("200 OK"));
+        assert!(td_css.contains("body { color: white; }"));
 
         // 4. Verify /{plugin}/m (custom manage.html + built-in fallback + security headers) and /{plugin}/m/ -> 301
         let custom_manage = http_get_raw(addr, "/custom/m").await;
@@ -1278,7 +1317,7 @@ mod tests {
         let legacy_res = http_get_raw(addr, "/legacy-index/").await;
         assert!(legacy_res.contains("404 Not Found"));
 
-        let traversal_res = http_get_raw(addr, "/default/..%2F..%2Fetc%2Fpasswd").await;
+        let traversal_res = http_get_raw(addr, "/transparent-danmu/..%2F..%2Fetc%2Fpasswd").await;
         assert!(traversal_res.contains("404 Not Found"));
 
         let sdk_res = http_get_raw(addr, "/sdk/dambo.js").await;

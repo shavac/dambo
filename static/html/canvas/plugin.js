@@ -9,10 +9,15 @@
     const debugBannerEl = document.getElementById('canvas-debug-banner');
 
     // URL determines behavior strictly:
-    // - `/canvas/` (no `?scene=` or `?scene=0`): dynamically follows Dambo's active Scene
-    // - `/canvas/?scene=<id>` (`id > 0`): statically locked to Scene `<id>`, never changes on panel switches
-    const explicitSceneId = Dambo.scene.id;
-    const isStaticLocked = explicitSceneId > 0;
+    // - `/canvas/` (no `?scene=`): dynamically follows Dambo's active Scene
+    // - `/canvas/?scene=<slug_or_id>`: statically bound to that business Scene
+    const explicitSceneKey =
+        Dambo.scene && typeof Dambo.scene.key === 'string' && Dambo.scene.key.trim()
+            ? Dambo.scene.key.trim()
+            : Dambo.scene.id > 0
+              ? String(Dambo.scene.id)
+              : '';
+    const isStaticLocked = Boolean(explicitSceneKey);
     const isDebugMode = Dambo.utils.getQueryBool('debug', false);
 
     if (isDebugMode) {
@@ -22,12 +27,45 @@
     let logicalWidth = DEFAULT_WIDTH;
     let logicalHeight = DEFAULT_HEIGHT;
     let currentStageScale = 1;
-    let targetSceneId = isStaticLocked ? explicitSceneId : 0;
+    let targetSceneId = 0;
+    let targetSceneUrlKey = '';
+    let sceneDirectory = [];
     let renderSeq = 0;
     let reloadTimer = null;
 
     /** @type {Map<string, string>} plugin_id / plugin_name -> directory route name */
     const pluginRouteMap = new Map();
+
+    function sceneUrlKey(sc) {
+        if (!sc) return '';
+        const key = String(sc.url_key || sc.slug || '').trim();
+        if (key) return key;
+        const id = Number(sc.id || 0);
+        return id > 0 ? String(id) : '';
+    }
+
+    function findSceneInDir(ref) {
+        if (ref === null || ref === undefined) return null;
+        const raw = String(ref).trim();
+        if (!raw) return null;
+        if (/^\d+$/.test(raw)) {
+            const num = Number(raw);
+            if (num <= 0) return null;
+            return (
+                sceneDirectory.find(function (s) {
+                    return Number(s.id) === num;
+                }) || null
+            );
+        }
+        const lower = raw.toLowerCase();
+        return (
+            sceneDirectory.find(function (s) {
+                const slug = String(s.slug || '').trim().toLowerCase();
+                const uk = String(s.url_key || '').trim().toLowerCase();
+                return slug === lower || uk === lower;
+            }) || null
+        );
+    }
 
     /**
      * Active mounted layer DOM nodes keyed by `layer.id` for zero-flicker diff patching.
@@ -150,14 +188,15 @@
         return clean;
     }
 
-    function buildChildIframeSrc(layer, sceneId) {
+    function buildChildIframeSrc(layer, sceneRef) {
         const routeName = resolvePluginRouteName(layer.plugin_id);
         if (!routeName || isSelfCanvasId(routeName)) return '';
         const base = '/' + encodeURIComponent(routeName) + '/';
-        if (layer.use_default_params || sceneId <= 0) {
+        const refStr = String(sceneRef || '').trim();
+        if (layer.use_default_params || !refStr || refStr === '0') {
             return base;
         }
-        return Dambo.scene.appendToUrl(base, sceneId);
+        return Dambo.scene.appendToUrl(base, refStr);
     }
 
     function patchChildIframeCompositing(iframeEl) {
@@ -192,7 +231,7 @@
         iframeEl.style.transform = totalScale === 1 ? '' : 'scale(' + totalScale + ')';
     }
 
-    function reconcileStage(layout, sceneId) {
+    function reconcileStage(layout, sceneRef, debugSceneLabel) {
         logicalWidth = layout.resolution.width;
         logicalHeight = layout.resolution.height;
         updateStageTransform();
@@ -201,7 +240,7 @@
 
         for (let i = 0; i < layout.layers.length; i++) {
             const layer = layout.layers[i];
-            const src = buildChildIframeSrc(layer, sceneId);
+            const src = buildChildIframeSrc(layer, sceneRef);
             if (!src) continue;
             nextIds.add(layer.id);
 
@@ -255,13 +294,27 @@
             }
         });
 
-        if (sceneId <= 0) {
+        if (!sceneRef || String(sceneRef) === '0') {
             setDebugHint(debugMessage('no_scene', 0));
         } else if (nextIds.size === 0) {
-            setDebugHint(debugMessage('empty', sceneId));
+            setDebugHint(debugMessage('empty', debugSceneLabel || sceneRef));
         } else {
             setDebugHint('');
         }
+    }
+
+    function refreshSceneDirectory() {
+        return Dambo.scene.list().then(
+            function (resp) {
+                const list = resp && Array.isArray(resp.scenes) ? resp.scenes : [];
+                sceneDirectory = list.filter(function (s) {
+                    return s && Number(s.id) > 0;
+                });
+            },
+            function (err) {
+                console.warn('[canvas] failed to refresh scene directory:', err);
+            }
+        );
     }
 
     function refreshPluginRoutes() {
@@ -285,33 +338,50 @@
         );
     }
 
-    function loadAndRenderScene(sceneId) {
-        const sid = Math.max(0, Math.floor(Number(sceneId || 0)));
+    function loadAndRenderScene(sceneRef) {
+        const rawRef = sceneRef === null || sceneRef === undefined ? '' : String(sceneRef).trim();
+        const matched = findSceneInDir(rawRef);
+        const sid = matched
+            ? Number(matched.id)
+            : /^\d+$/.test(rawRef)
+              ? Math.max(0, Math.floor(Number(rawRef)))
+              : 0;
+        const urlKey = matched
+            ? sceneUrlKey(matched)
+            : rawRef && rawRef !== '0'
+              ? rawRef
+              : sid > 0
+                ? String(sid)
+                : '';
+
         targetSceneId = sid;
+        targetSceneUrlKey = urlKey;
         const seq = ++renderSeq;
 
-        // Scene 0 (Default / no-scene state) always renders a completely empty transparent canvas
-        if (sid === 0) {
+        // No business scene selected: render an empty transparent canvas
+        if (!urlKey && sid === 0) {
             reconcileStage(
                 { resolution: { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }, layers: [] },
+                '',
                 0
             );
             return Promise.resolve();
         }
 
-        return Dambo.config.getEntryForScene(sid, 'layout').then(
+        const queryRef = urlKey || sid;
+        return Dambo.config.getEntryForScene(queryRef, 'layout').then(
             function (entry) {
                 if (seq !== renderSeq) return;
-                // Strictly NO fallback to Scene 0 (`general_scene`): only render layouts saved for this business Scene
                 if (!entry || entry.source !== 'scene_override' || !entry.value) {
                     reconcileStage(
                         { resolution: { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }, layers: [] },
-                        sid
+                        urlKey,
+                        urlKey || sid
                     );
                     return;
                 }
                 const layout = normalizeLayout(entry.value);
-                reconcileStage(layout, sid);
+                reconcileStage(layout, urlKey, urlKey || sid);
             },
             function (err) {
                 console.error('[canvas] failed to load scene layout:', err);
@@ -319,13 +389,20 @@
         );
     }
 
-    function scheduleReload(sceneId) {
+    function scheduleReload(sceneRef) {
         if (reloadTimer !== null) {
             clearTimeout(reloadTimer);
         }
         reloadTimer = setTimeout(function () {
             reloadTimer = null;
-            loadAndRenderScene(sceneId);
+            const matched = findSceneInDir(sceneRef);
+            if (!matched && sceneRef && String(sceneRef) !== '0') {
+                refreshSceneDirectory().then(function () {
+                    loadAndRenderScene(sceneRef);
+                });
+                return;
+            }
+            loadAndRenderScene(sceneRef);
         }, 40);
     }
 
@@ -341,8 +418,12 @@
         try {
             Dambo.config.watchAllScenes(function (ev) {
                 const evScene = ev && ev.scene !== undefined ? Number(ev.scene) : null;
-                if (targetSceneId > 0 && (evScene === null || evScene === targetSceneId)) {
-                    scheduleReload(targetSceneId);
+                const evSlug = ev && typeof ev.scene_slug === 'string' ? ev.scene_slug.trim().toLowerCase() : '';
+                const curKey = targetSceneUrlKey.toLowerCase();
+                const matchesId = targetSceneId > 0 && evScene === targetSceneId;
+                const matchesSlug = Boolean(evSlug && curKey && evSlug === curKey);
+                if ((targetSceneId > 0 || targetSceneUrlKey) && (evScene === null || matchesId || matchesSlug)) {
+                    scheduleReload(targetSceneUrlKey || targetSceneId);
                 }
             });
         } catch (err) {
@@ -353,7 +434,7 @@
         if (!isStaticLocked) {
             try {
                 Dambo.scene.onActiveChange(function (nextSceneId) {
-                    if (nextSceneId !== targetSceneId) {
+                    if (Number(nextSceneId || 0) !== targetSceneId) {
                         scheduleReload(nextSceneId);
                     }
                 });
@@ -364,7 +445,7 @@
                 if (document.visibilityState === 'visible') {
                     Dambo.scene.active().then(
                         function (activeId) {
-                            if (activeId !== targetSceneId) {
+                            if (Number(activeId || 0) !== targetSceneId) {
                                 scheduleReload(activeId);
                             }
                         },
@@ -374,9 +455,9 @@
             });
         }
 
-        refreshPluginRoutes().then(function () {
+        Promise.all([refreshPluginRoutes(), refreshSceneDirectory()]).then(function () {
             if (isStaticLocked) {
-                return loadAndRenderScene(explicitSceneId);
+                return loadAndRenderScene(explicitSceneKey);
             }
             return Dambo.scene.active().then(
                 function (activeId) {

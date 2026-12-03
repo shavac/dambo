@@ -603,7 +603,7 @@ Dambo.acl.onChange((ev) => {
 Full SDK surface summary:
 - `Dambo.plugin`: `.name`, `.mode` (`'view'|'manage'`), `.scene`, `.meta({ force? })`, `.contract()`, `.unlockManage(token)`
 - `Dambo.plugins`: `.list()`, `.get(target)`, `.contract(target)`
-- `Dambo.scene`: `.id`, `.isGeneral`, `.list()`, `.appendToUrl(url)`
+- `Dambo.scene`: `.id`, `.key` *(URL slug or numeric ID)*, `.isGeneral`, `.list()` *(business Scenes only, with `slug` & `url_key`)*, `.active()`, `.onActiveChange(cb)`, `.appendToUrl(url, sceneOrId?)` *(prefers English `slug` over numeric ID)*
 - `Dambo.config`: `.get(key?)`, `.set(key, val) | .set(map)`, `.reset(key?)`, `.schema()`, `.watch(cb, opts?)`
 - `Dambo.storage` / `Dambo.memory`: `.namespaces()`, `.get(ns, key)`, `.getEntry(ns, key)`, `.set(ns, key, val, schema?)`, `.delete(ns, key)`, `.list(ns, opts?)`, `.mset(ns, map)`, `.clearNamespace(ns)`, `.watch(ns, cb, opts?)`, `.of(target)`
 - `Dambo.topics`: `.publish(name, payload, opts?)`, `.configure(name, opts)`, `.remove(name)`, `.list(target?)`, `.subscribe(target, name, cb)`

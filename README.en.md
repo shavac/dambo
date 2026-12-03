@@ -103,7 +103,7 @@ Dambo includes four ready-to-use web plugins out of the box:
 
 | Plugin | Route | Use Case |
 | --- | --- | --- |
-| **`default`** | `/default/` | **Primary OBS Transparent Overlay**: pinned SuperChat/Guard bar, ephemeral enter dock, 4s sliding gift combo merging with pulse feedback, and auto-follow bottom scroll (OBS Browser Source example: `http://localhost:3838/default/`) |
+| **`transparent-danmu`** | `/transparent-danmu/` | **Primary OBS Transparent Overlay**: pinned SuperChat/Guard bar, ephemeral enter dock, 4s sliding gift combo merging with pulse feedback, and auto-follow bottom scroll (OBS Browser Source example: `http://localhost:3838/transparent-danmu/`) |
 | **`list`** | `/list/` | **Streamer / Moderator Monitor**: category filters (All / Chat / Gift & SC / Medal), manual scroll-up pause with unread counter, and sticky SC header |
 | **`sc-ticker`** | `/sc-ticker/` | **SC & Guard Countdown Cards**: compact corner widget focused purely on SuperChats and Guard subscriptions |
 | **`game24`** | `/game24/` | **24-Point Poker Chat Game**: deals 4 cards (A–K) each round for viewers to solve via danmaku math expressions (e.g. `(3+3)*(8-4)`), with live scoring & leaderboard; defaults to `300s` per round and supports `?timeout=300&solvable_only=false&settle_time=3.5&skip_time=2.5` |
@@ -144,7 +144,7 @@ No coding required—turn an idea into a working plugin in two simple steps with
 | --- | --- |
 | `GET /` | Open the unified control panel (default Streamer Mode for live room controls, OBS link copy, and plugin settings drawer; toggle `Developer View` for live overview, LAN QR codes, ACL approvals, and KV/Topic data inspector) |
 | `GET /admin` | Compatibility alias (`301` permanent redirect to `/`, preserving query parameters) |
-| `GET /{plugin}/` | Open any built-in or custom plugin view page in a browser / OBS Browser Source (e.g. `http://localhost:3838/default/`) |
+| `GET /{plugin}/` | Open any built-in or custom plugin view page in a browser / OBS Browser Source (e.g. `http://localhost:3838/transparent-danmu/`) |
 | `GET /{plugin}/m` | Open the plugin configuration, storage & ACL management page in a browser or inside the `/` drawer |
 | `GET /sdk/dambo.js` | Embedded zero-dependency Pure-Web Plugin SDK |
 | `GET /api/v1/*` | Layer 1 Plugin Platform HTTP REST + SSE APIs |

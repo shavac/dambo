@@ -125,18 +125,17 @@ pub(crate) fn build_tray_menu_excluding(
     let scenes = runtime.scene_store.list();
     let mut scene_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.scene_menu"));
     for s in &scenes {
-        let display_name = if s.id == dambo_core::scene::DEFAULT_SCENE_ID {
-            i18n::t(locale, "scene.general_name")
-        } else {
-            match s.preset_key.as_deref() {
-                Some("chat") => i18n::t(locale, "scene.preset_chat"),
-                Some("game") => i18n::t(locale, "scene.preset_game"),
-                Some("singing") => i18n::t(locale, "scene.preset_singing"),
-                Some("watch") => i18n::t(locale, "scene.preset_watch"),
-                _ => s.name.as_str(),
-            }
+        let display_name = match s.preset_key.as_deref() {
+            Some("chat") => i18n::t(locale, "scene.preset_chat"),
+            Some("game") => i18n::t(locale, "scene.preset_game"),
+            Some("singing") => i18n::t(locale, "scene.preset_singing"),
+            Some("watch") => i18n::t(locale, "scene.preset_watch"),
+            _ => s.name.as_str(),
         };
-        let label = format!("{} (#{})", display_name, s.id);
+        let label = match s.slug.as_deref() {
+            Some(slug) if !slug.is_empty() => format!("{} ({})", display_name, slug),
+            _ => format!("{} (#{})", display_name, s.id),
+        };
         let item = CheckMenuItemBuilder::with_id(format!("scene:select:{}", s.id), label)
             .checked(s.id == active_scene)
             .build(app)?;
@@ -591,16 +590,20 @@ mod tests {
     fn test_macos_dock_policy_tracks_main_visibility_and_plugin_overlays() {
         assert!(!has_open_overlay_labels(["main", "bili-qr-login"], None));
         assert!(has_open_overlay_labels(
-            ["main", "plugin-overlay-default"],
+            ["main", "plugin-overlay-transparent-danmu"],
             None
         ));
         assert!(!has_open_overlay_labels(
-            ["main", "plugin-overlay-default"],
-            Some("plugin-overlay-default")
+            ["main", "plugin-overlay-transparent-danmu"],
+            Some("plugin-overlay-transparent-danmu")
         ));
         assert!(has_open_overlay_labels(
-            ["main", "plugin-overlay-default", "plugin-overlay-list"],
-            Some("plugin-overlay-default")
+            [
+                "main",
+                "plugin-overlay-transparent-danmu",
+                "plugin-overlay-list"
+            ],
+            Some("plugin-overlay-transparent-danmu")
         ));
 
         assert!(!should_show_macos_dock(false, false));

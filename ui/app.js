@@ -20,7 +20,7 @@ let currentLocale = "en";
 let i18nMessages = {};
 let pluginList = [];
 let activeSceneId = 0;
-let sceneList = [{ id: 0, name: "general", is_builtin: true, plugin_count: 0 }];
+let sceneList = [];
 let sceneListExpanded = false;
 let currentHistoryRooms = [];
 let lastRoomOptions = null;
@@ -386,8 +386,8 @@ function createSvgIcon(size, specs) {
 }
 
 function formatSceneDisplayName(scene) {
-    if (!scene || Number(scene.id) === 0) {
-        return t('scene.general_name');
+    if (!scene || Number(scene.id) <= 0) {
+        return t('scene.unselected');
     }
     if (
         scene.preset_key === 'chat' ||
@@ -398,6 +398,79 @@ function formatSceneDisplayName(scene) {
         return t(`scene.preset_${scene.preset_key}`);
     }
     return scene.name || `#${scene.id}`;
+}
+
+function getActiveBusinessScene() {
+    const sid = Number(activeSceneId || 0);
+    if (!Number.isFinite(sid) || sid <= 0) return null;
+    return sceneList.find((s) => Number(s.id) === sid) || null;
+}
+
+function computeActiveExternalPluginCount(activeScene) {
+    if (!activeScene) return 0;
+    const externalPlugins = pluginList.filter((p) => p && !p.is_builtin);
+    if (externalPlugins.length > 0) {
+        return externalPlugins.filter(
+            (p) => Boolean(p.canvas_referenced) || Number(p.scene_override_count || 0) > 0
+        ).length;
+    }
+    return Math.max(0, Math.floor(Number(activeScene.plugin_count || 0)));
+}
+
+function updateTopbarTrigger() {
+    const activeScene = getActiveBusinessScene();
+    const activeName = activeScene ? formatSceneDisplayName(activeScene) : t('scene.unselected');
+    const activeCount = computeActiveExternalPluginCount(activeScene);
+
+    const triggerSceneEl = document.getElementById('plugin-trigger-scene');
+    if (triggerSceneEl) {
+        triggerSceneEl.textContent = activeName;
+    }
+    const triggerCountEl = document.getElementById('plugin-trigger-count');
+    if (triggerCountEl) {
+        triggerCountEl.textContent = `(${activeCount})`;
+        triggerCountEl.classList.toggle('is-zero', activeCount === 0);
+    }
+
+    const triggerBtn = document.getElementById('plugin-dropdown-btn');
+    if (triggerBtn) {
+        const sceneSuffix = activeScene
+            ? activeScene.slug
+                ? ` (${activeScene.slug})`
+                : ` (#${activeScene.id})`
+            : '';
+        const pendingPart =
+            pendingAclCount > 0
+                ? ` · ${t('hub.acl_pending_banner', { count: pendingAclCount })}`
+                : '';
+        triggerBtn.title = `${t('plugin.trigger_title')} · ${activeName}${sceneSuffix}${pendingPart}`;
+    }
+
+    const canvasBtn = document.getElementById('scene-canvas-btn');
+    if (canvasBtn) {
+        const enabled = Boolean(activeScene);
+        canvasBtn.disabled = !enabled;
+        const tip = enabled ? t('hub.open_scene_canvas') : t('hub.open_scene_canvas_disabled');
+        canvasBtn.title = tip;
+        canvasBtn.setAttribute('aria-label', tip);
+    }
+
+    const desktopCanvasBtn = document.getElementById('scene-canvas-desktop-btn');
+    if (desktopCanvasBtn) {
+        const canvasPlugin = pluginList.find((p) => p && p.name === 'canvas') || null;
+        const isDesktopOpen = Boolean(canvasPlugin && canvasPlugin.is_desktop_open);
+        const canToggle = Boolean(canvasPlugin) && (Boolean(activeScene) || isDesktopOpen);
+        desktopCanvasBtn.disabled = !canToggle;
+        desktopCanvasBtn.classList.toggle('active', isDesktopOpen);
+        desktopCanvasBtn.setAttribute('aria-pressed', String(isDesktopOpen));
+        const tip = isDesktopOpen
+            ? t('hub.close_desktop_canvas')
+            : activeScene
+              ? t('hub.open_desktop_canvas')
+              : t('hub.open_scene_canvas_disabled');
+        desktopCanvasBtn.title = tip;
+        desktopCanvasBtn.setAttribute('aria-label', tip);
+    }
 }
 
 function createGearSvgIcon(size = 11) {
@@ -427,8 +500,11 @@ function setSceneListExpanded(expanded) {
 function appendSceneQueryParam(path, sceneId) {
     const sid = Number(sceneId || 0);
     if (!Number.isFinite(sid) || sid <= 0) return path;
+    const matched = sceneList.find((s) => Number(s.id) === sid);
+    const key = String((matched && (matched.url_key || matched.slug)) || sid).trim();
+    if (!key) return path;
     const sep = path.includes('?') ? '&' : '?';
-    return `${path}${sep}scene=${encodeURIComponent(String(sid))}`;
+    return `${path}${sep}scene=${encodeURIComponent(key)}`;
 }
 
 function renderScenes(payload) {
@@ -436,30 +512,17 @@ function renderScenes(payload) {
         if (typeof payload.active_scene === 'number') {
             activeSceneId = payload.active_scene;
         }
-        if (Array.isArray(payload.scenes) && payload.scenes.length > 0) {
-            sceneList = payload.scenes;
+        if (Array.isArray(payload.scenes)) {
+            sceneList = payload.scenes.filter((s) => s && Number(s.id) > 0);
         }
     }
-    const ordered = sceneList.slice().sort((a, b) => {
-        if (Number(a.id) === 0) return -1;
-        if (Number(b.id) === 0) return 1;
-        return Number(a.id) - Number(b.id);
-    });
-    const activeScene = ordered.find((s) => Number(s.id) === Number(activeSceneId)) || ordered[0] || { id: 0, name: 'general' };
-    const activeName = formatSceneDisplayName(activeScene);
+    const ordered = sceneList
+        .filter((s) => s && Number(s.id) > 0)
+        .sort((a, b) => Number(a.id) - Number(b.id));
+    const activeScene = ordered.find((s) => Number(s.id) === Number(activeSceneId)) || null;
+    const activeName = activeScene ? formatSceneDisplayName(activeScene) : t('scene.unselected');
 
-    const triggerLabel = document.getElementById('plugin-trigger-label');
-    if (triggerLabel) {
-        triggerLabel.textContent = t('hub.trigger_label', { scene: activeName });
-    }
-    const triggerBtn = document.getElementById('plugin-dropdown-btn');
-    if (triggerBtn) {
-        const pendingPart =
-            pendingAclCount > 0
-                ? ` · ${t('hub.acl_pending_banner', { count: pendingAclCount })}`
-                : '';
-        triggerBtn.title = `${t('plugin.trigger_title')} · ${activeName} (#${activeScene.id})${pendingPart}`;
-    }
+    updateTopbarTrigger();
     const currentLabel = document.getElementById('scene-current-label');
     if (currentLabel) {
         currentLabel.textContent = activeName;
@@ -473,11 +536,7 @@ function renderScenes(payload) {
     ordered.forEach((s) => {
         const isActive = Number(s.id) === Number(activeSceneId);
         const rowName = formatSceneDisplayName(s);
-        const isGeneral = Number(s.id) === 0;
-        const rawCount = Number(s.plugin_count || 0);
-        const cnt = isGeneral
-            ? (rawCount > 0 ? rawCount : pluginList.length)
-            : rawCount;
+        const cnt = Math.max(0, Math.floor(Number(s.plugin_count || 0)));
 
         const row = document.createElement('div');
         row.className = `hub-scene-row${isActive ? ' active' : ''}`;
@@ -504,7 +563,7 @@ function renderScenes(payload) {
 
         mainBtn.appendChild(left);
 
-        if (isGeneral || cnt > 0) {
+        if (cnt > 0) {
             const countEl = document.createElement('span');
             countEl.className = 'hub-scene-row-count';
             countEl.textContent = t('scene.plugins_count', { count: cnt });
@@ -698,7 +757,8 @@ function formatPluginDisplayName(p) {
 
 function renderPlugins(plugins) {
     pluginList = Array.isArray(plugins) ? plugins : [];
-    if (expandedPluginName && !pluginList.some((p) => p.name === expandedPluginName)) {
+    const externalPlugins = pluginList.filter((p) => p && !p.is_builtin);
+    if (expandedPluginName && !externalPlugins.some((p) => p.name === expandedPluginName)) {
         expandedPluginName = null;
     }
 
@@ -706,13 +766,13 @@ function renderPlugins(plugins) {
     if (!listEl) return;
     listEl.replaceChildren();
 
-    if (pluginList.length === 0) {
+    if (externalPlugins.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'plugin-empty';
         empty.textContent = t('plugin.empty');
         listEl.appendChild(empty);
     } else {
-        pluginList.forEach((p) => {
+        externalPlugins.forEach((p) => {
             const isDesktopOpen = Boolean(p.is_desktop_open);
             const isExpanded = expandedPluginName === p.name;
             const overrideCount = Number(p.scene_override_count || 0);
@@ -918,17 +978,13 @@ function renderPlugins(plugins) {
     if (
         qrDrawerOpen &&
         qrTarget !== '__admin__' &&
-        !pluginList.some((p) => p.name === qrTarget)
+        !externalPlugins.some((p) => p.name === qrTarget)
     ) {
         setQrDrawerOpen(false);
     } else {
         syncQrViewControls();
     }
-    const generalScene = sceneList.find((s) => Number(s.id) === 0);
-    if (generalScene && Number(generalScene.plugin_count || 0) !== pluginList.length) {
-        generalScene.plugin_count = pluginList.length;
-        renderScenes({ active_scene: activeSceneId, scenes: sceneList });
-    }
+    updateTopbarTrigger();
     scheduleSyncPanelMinWidth();
 }
 
@@ -1105,20 +1161,7 @@ function renderPendingAclBadge(count) {
     if (triggerDot) {
         triggerDot.classList.toggle('hidden', pendingAclCount === 0);
     }
-    const triggerBtn = document.getElementById('plugin-dropdown-btn');
-    if (triggerBtn) {
-        const activeScene =
-            sceneList.find((s) => Number(s.id) === Number(activeSceneId)) || {
-                id: 0,
-                name: 'general',
-            };
-        const activeName = formatSceneDisplayName(activeScene);
-        const pendingPart =
-            pendingAclCount > 0
-                ? ` · ${t('hub.acl_pending_banner', { count: pendingAclCount })}`
-                : '';
-        triggerBtn.title = `${t('plugin.trigger_title')} · ${activeName} (#${activeScene.id})${pendingPart}`;
-    }
+    updateTopbarTrigger();
     const banner = document.getElementById('hub-acl-banner');
     const bannerText = document.getElementById('hub-acl-banner-text');
     if (banner) {
@@ -2360,6 +2403,47 @@ document.getElementById('console-qr-btn')?.addEventListener('click', (e) => {
 document.getElementById('scene-accordion-toggle')?.addEventListener('click', (e) => {
     e.stopPropagation();
     setSceneListExpanded(!sceneListExpanded);
+});
+
+document.getElementById('scene-canvas-desktop-btn')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (!invoke) return;
+    const canvasPlugin = pluginList.find((p) => p && p.name === 'canvas') || null;
+    if (!canvasPlugin) return;
+    const isDesktopOpen = Boolean(canvasPlugin.is_desktop_open);
+    const activeScene = getActiveBusinessScene();
+    if (!isDesktopOpen && !activeScene) return;
+    const displayName = formatPluginDisplayName(canvasPlugin);
+    try {
+        if (isDesktopOpen) {
+            await invoke('close_plugin_desktop', { pluginName: 'canvas' });
+            showToast(t('toast.closed_desktop', { name: displayName }));
+        } else {
+            await invoke('open_plugin_desktop', { pluginName: 'canvas' });
+            showToast(t('toast.opened_desktop', { name: displayName }));
+        }
+        const fresh = await invoke('get_plugins');
+        if (Array.isArray(fresh)) {
+            renderPlugins(fresh);
+        }
+    } catch (err) {
+        console.error('toggle desktop canvas overlay failed:', err);
+        showToast(t('toast.error_prefix', { error: String(err) }));
+    }
+});
+
+document.getElementById('scene-canvas-btn')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const activeScene = getActiveBusinessScene();
+    if (!activeScene || !invoke) return;
+    setPluginMenuOpen(false);
+    try {
+        await invoke('open_plugin_manage', { pluginName: 'canvas' });
+        showToast(t('toast.opened_scene_canvas', { name: formatSceneDisplayName(activeScene) }));
+    } catch (err) {
+        console.error('open_plugin_manage(canvas) failed:', err);
+        showToast(t('toast.error_prefix', { error: String(err) }));
+    }
 });
 
 document.getElementById('scene-manage-btn')?.addEventListener('click', async (e) => {

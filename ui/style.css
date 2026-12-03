@@ -355,11 +355,38 @@ body {
     gap: 5px;
     flex: 0 0 auto;
     white-space: nowrap;
+    color: var(--text-main);
+    background: var(--bg-card);
+    border-color: var(--border-color);
+}
+.plugin-trigger-btn:hover,
+.plugin-trigger-btn.active,
+.plugin-trigger-btn[aria-expanded="true"] {
+    color: var(--accent-blue);
+    background: var(--bg-hover);
+    border-color: var(--accent-blue);
 }
 
 .hub-trigger-icon {
     flex-shrink: 0;
     pointer-events: none;
+}
+
+.hub-trigger-scene {
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hub-trigger-count {
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    opacity: 0.9;
+}
+.hub-trigger-count.is-zero {
+    opacity: 0.48;
 }
 
 .hub-pending-dot {
@@ -463,7 +490,7 @@ body {
 .hub-scene-bar {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 5px;
 }
 
 .hub-scene-label {
@@ -504,17 +531,7 @@ body {
 .hub-scene-select-left {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
     min-width: 0;
-}
-
-.hub-scene-select-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    background: #38bdf8;
-    box-shadow: 0 0 6px rgba(56, 189, 248, 0.7);
 }
 
 .hub-scene-current-label {
@@ -534,6 +551,7 @@ body {
     color: #7dd3fc;
 }
 
+.hub-scene-icon-btn,
 .hub-scene-gear-btn {
     flex: 0 0 auto;
     width: 26px;
@@ -549,11 +567,33 @@ body {
     cursor: pointer;
     transition: all 0.15s ease;
 }
-.hub-scene-gear-btn:hover {
+.hub-scene-icon-btn:hover:not(:disabled),
+.hub-scene-gear-btn:hover:not(:disabled) {
     background: var(--bg-hover);
     border-color: var(--border-hover);
     color: var(--text-main);
 }
+.hub-scene-canvas-btn:hover:not(:disabled),
+.hub-scene-desktop-btn:hover:not(:disabled) {
+    border-color: rgba(56, 189, 248, 0.45);
+    color: #7dd3fc;
+}
+.hub-scene-desktop-btn.active {
+    border-color: rgba(34, 197, 94, 0.58);
+    background: rgba(34, 197, 94, 0.2);
+    color: #86efac;
+}
+.hub-scene-desktop-btn.active:hover:not(:disabled) {
+    border-color: rgba(239, 68, 68, 0.65);
+    background: rgba(239, 68, 68, 0.22);
+    color: #fecaca;
+}
+.hub-scene-icon-btn:disabled,
+.hub-scene-gear-btn:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
+}
+.hub-scene-icon-btn svg,
 .hub-scene-gear-btn svg {
     pointer-events: none;
 }

@@ -2664,20 +2664,27 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         Some("/admin/scene/")
     );
 
-    let scene_general_redir = srv
-        .client
-        .get(format!("{}/admin/scene/general", srv.base_url))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(scene_general_redir.status(), StatusCode::MOVED_PERMANENTLY);
-    assert_eq!(
-        scene_general_redir
-            .headers()
-            .get(header::LOCATION)
-            .and_then(|v| v.to_str().ok()),
-        Some("/admin/scene/0")
-    );
+    // Default scene (0 / general) does NOT exist as a live scene and must return 404 without minting cookies
+    for forbidden_path in [
+        "/admin/scene/0",
+        "/admin/scene/0/",
+        "/admin/scene/general",
+        "/admin/scene/general/",
+    ] {
+        let res = srv
+            .client
+            .get(format!("{}{}", srv.base_url, forbidden_path))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::NOT_FOUND,
+            "path {} must be 404",
+            forbidden_path
+        );
+        assert!(res.headers().get(header::SET_COOKIE).is_none());
+    }
 
     let scene_new_page = srv
         .client
@@ -2688,18 +2695,46 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         .unwrap();
     assert_eq!(scene_new_page.status(), StatusCode::OK);
 
-    let scene_detail_page = srv
+    // Business scene detail pages work with BOTH English slug (case-insensitive) and numeric ID
+    let scene_detail_by_slug = srv
         .client
-        .get(format!("{}/admin/scene/0", srv.base_url))
+        .get(format!("{}/admin/scene/chat", srv.base_url))
         .header("Sec-Fetch-Dest", "document")
         .send()
         .await
         .unwrap();
-    assert_eq!(scene_detail_page.status(), StatusCode::OK);
+    assert_eq!(scene_detail_by_slug.status(), StatusCode::OK);
+
+    let scene_detail_by_id = srv
+        .client
+        .get(format!("{}/admin/scene/1", srv.base_url))
+        .header("Sec-Fetch-Dest", "document")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(scene_detail_by_id.status(), StatusCode::OK);
+
+    let scene_detail_slash_redir = srv
+        .client
+        .get(format!("{}/admin/scene/CHAT/", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        scene_detail_slash_redir.status(),
+        StatusCode::MOVED_PERMANENTLY
+    );
+    assert_eq!(
+        scene_detail_slash_redir
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok()),
+        Some("/admin/scene/chat")
+    );
 
     let scene_invalid_page = srv
         .client
-        .get(format!("{}/admin/scene/notanumber", srv.base_url))
+        .get(format!("{}/admin/scene/notascene", srv.base_url))
         .send()
         .await
         .unwrap();
@@ -2724,7 +2759,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     let scene_new_referer = format!("{}/admin/scene/new", srv.base_url);
     let manage_referer = format!("{}/hud/m", srv.base_url);
 
-    // 2. Initial GET /api/v1/scenes lists built-in general (id=0) + 4 starter presets (#1 chat, #2 game, #3 singing, #4 watch)
+    // 2. Initial GET /api/v1/scenes lists ONLY real business scenes (#1 chat, #2 game, #3 singing, #4 watch) — NO id=0 / general!
     let init_scenes: Value = srv
         .client
         .get(format!("{}/api/v1/scenes", srv.base_url))
@@ -2735,26 +2770,22 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         .await
         .unwrap();
     assert_eq!(init_scenes["active_scene"], 0);
-    assert_eq!(init_scenes["scenes"].as_array().unwrap().len(), 5);
-    assert_eq!(init_scenes["scenes"][0]["id"], 0);
-    assert_eq!(init_scenes["scenes"][0]["name"], "general");
-    assert_eq!(init_scenes["scenes"][0]["is_builtin"], true);
-    let installed_plugin_total = srv.state.plugins.list().len();
-    assert!(installed_plugin_total >= 1);
-    assert_eq!(
-        init_scenes["scenes"][0]["plugin_count"],
-        installed_plugin_total
-    );
-    assert_eq!(init_scenes["scenes"][0]["override_count"], 0);
-    assert_eq!(init_scenes["scenes"][1]["id"], 1);
-    assert_eq!(init_scenes["scenes"][1]["preset_key"], "chat");
-    assert_eq!(init_scenes["scenes"][1]["plugin_count"], 0);
-    assert_eq!(init_scenes["scenes"][2]["id"], 2);
-    assert_eq!(init_scenes["scenes"][2]["preset_key"], "game");
-    assert_eq!(init_scenes["scenes"][3]["id"], 3);
-    assert_eq!(init_scenes["scenes"][3]["preset_key"], "singing");
-    assert_eq!(init_scenes["scenes"][4]["id"], 4);
-    assert_eq!(init_scenes["scenes"][4]["preset_key"], "watch");
+    assert!(init_scenes["active_scene_slug"].is_null());
+    assert_eq!(init_scenes["scenes"].as_array().unwrap().len(), 4);
+    assert_eq!(init_scenes["scenes"][0]["id"], 1);
+    assert_eq!(init_scenes["scenes"][0]["preset_key"], "chat");
+    assert_eq!(init_scenes["scenes"][0]["slug"], "chat");
+    assert_eq!(init_scenes["scenes"][0]["url_key"], "chat");
+    assert_eq!(init_scenes["scenes"][0]["plugin_count"], 0);
+    assert_eq!(init_scenes["scenes"][1]["id"], 2);
+    assert_eq!(init_scenes["scenes"][1]["preset_key"], "game");
+    assert_eq!(init_scenes["scenes"][1]["slug"], "game");
+    assert_eq!(init_scenes["scenes"][2]["id"], 3);
+    assert_eq!(init_scenes["scenes"][2]["preset_key"], "singing");
+    assert_eq!(init_scenes["scenes"][2]["slug"], "singing");
+    assert_eq!(init_scenes["scenes"][3]["id"], 4);
+    assert_eq!(init_scenes["scenes"][3]["preset_key"], "watch");
+    assert_eq!(init_scenes["scenes"][3]["slug"], "watch");
 
     // 3. Create custom Scene #5 via /admin/scene/new referer with blank name (auto-allocated smallest positive integer)
     let create_5 = srv
@@ -2772,34 +2803,51 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     assert_eq!(created_5["scene"]["id"], 5);
     assert_eq!(created_5["scene"]["name"], "场景 5");
 
-    // Built-in general scene (id=0) cannot be updated or deleted
-    let edit_default = srv
+    // Duplicate slug conflict returns 409 SLUG_CONFLICT
+    let conflict_slug = srv
         .client
-        .put(format!("{}/api/v1/scenes/0", srv.base_url))
+        .post(format!("{}/api/v1/scenes", srv.base_url))
         .header(header::COOKIE, &cookie_pair)
-        .header(header::REFERER, &scenes_referer)
+        .header(header::REFERER, &scene_new_referer)
         .header(header::ORIGIN, &srv.base_url)
-        .json(&json!({ "name": "hack" }))
+        .json(&json!({ "name": "Dup", "slug": "CHAT" }))
         .send()
         .await
         .unwrap();
-    assert_eq!(edit_default.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(conflict_slug.status(), StatusCode::CONFLICT);
+    let conflict_body: Value = conflict_slug.json().await.unwrap();
+    assert_eq!(conflict_body["error"]["code"], "SLUG_CONFLICT");
 
-    let delete_default = srv
-        .client
-        .delete(format!("{}/api/v1/scenes/0", srv.base_url))
-        .header(header::COOKIE, &cookie_pair)
-        .header(header::REFERER, &scenes_referer)
-        .header(header::ORIGIN, &srv.base_url)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(delete_default.status(), StatusCode::BAD_REQUEST);
+    // Non-existent virtual default scene (id=0 / general) returns 404 on update/delete
+    for ref_key in ["0", "general"] {
+        let edit_default = srv
+            .client
+            .put(format!("{}/api/v1/scenes/{}", srv.base_url, ref_key))
+            .header(header::COOKIE, &cookie_pair)
+            .header(header::REFERER, &scenes_referer)
+            .header(header::ORIGIN, &srv.base_url)
+            .json(&json!({ "name": "hack" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(edit_default.status(), StatusCode::NOT_FOUND);
 
-    // Edit preset Scene #1 name & description (clears preset_key)
+        let delete_default = srv
+            .client
+            .delete(format!("{}/api/v1/scenes/{}", srv.base_url, ref_key))
+            .header(header::COOKIE, &cookie_pair)
+            .header(header::REFERER, &scenes_referer)
+            .header(header::ORIGIN, &srv.base_url)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(delete_default.status(), StatusCode::NOT_FOUND);
+    }
+
+    // Edit preset Scene #1 via its English slug (`chat`) — keeps slug `chat`, updates name & description
     let edit_1 = srv
         .client
-        .put(format!("{}/api/v1/scenes/1", srv.base_url))
+        .put(format!("{}/api/v1/scenes/chat", srv.base_url))
         .header(header::COOKIE, &cookie_pair)
         .header(header::REFERER, &scenes_referer)
         .header(header::ORIGIN, &srv.base_url)
@@ -2811,9 +2859,10 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     let edited_1: Value = edit_1.json().await.unwrap();
     assert_eq!(edited_1["scene"]["name"], "游戏主场景");
     assert_eq!(edited_1["scene"]["description"], "Updated FPS");
+    assert_eq!(edited_1["scene"]["slug"], "chat");
     assert!(edited_1["scene"].get("preset_key").is_none());
 
-    // 4. Switch active_scene to #1 (and verify invalid id returns 404)
+    // 4. Switch active_scene using English slug (`CHAT` case-insensitive) and verify invalid ref returns 404
     let bad_active = srv
         .client
         .put(format!("{}/api/v1/system/active-scene", srv.base_url))
@@ -2832,13 +2881,14 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         .header(header::COOKIE, &cookie_pair)
         .header(header::REFERER, &scenes_referer)
         .header(header::ORIGIN, &srv.base_url)
-        .json(&json!({ "scene_id": 1 }))
+        .json(&json!({ "scene": "CHAT" }))
         .send()
         .await
         .unwrap();
     assert_eq!(set_active.status(), StatusCode::OK);
     let active_body: Value = set_active.json().await.unwrap();
     assert_eq!(active_body["active_scene"], 1);
+    assert_eq!(active_body["active_scene_slug"], "chat");
 
     // Open SSE stream subscribed to self-topic `dambo-scene-cfg` for plugin `hud`
     let topics = json!([{ "owner": "@self", "topic": crate::scene::SCENE_CONFIG_WATCH_TOPIC }]);
@@ -2898,12 +2948,25 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     assert_eq!(cfg_ev_data["payload"]["op"], "mset");
     assert_eq!(cfg_ev_data["payload"]["keys"], json!(["font_size"]));
 
-    // Inspect Scene #1 merged config:
-    // - `theme` inherited from default_scene (`is_overridden: false`)
+    // Inspect Scene #1 merged config (readable via BOTH `?scene=chat` and `?scene=1`; routes prefer `?scene=chat`):
+    // - `theme` inherited from default fallback (`is_overridden: false`)
     // - `font_size` overridden in Scene #1 (`is_overridden: true`, `source: "scene_override"`)
     // - `badge` inherited from plugin.json default (`source: "plugin_default"`)
-    // - `route` carries `?scene=1`
     let meta_s1: Value = srv
+        .client
+        .get(format!("{}/api/v1/plugins/@self?scene=CHAT", srv.base_url))
+        .header("X-Dambo-Plugin", "hud")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(meta_s1["scene"], 1);
+    assert_eq!(meta_s1["scene_slug"], "chat");
+    assert_eq!(meta_s1["route"], "/hud/?scene=chat");
+    assert_eq!(meta_s1["manage_route"], "/hud/m?scene=chat");
+    let meta_s1_by_id: Value = srv
         .client
         .get(format!("{}/api/v1/plugins/@self?scene=1", srv.base_url))
         .header("X-Dambo-Plugin", "hud")
@@ -2913,9 +2976,8 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         .json()
         .await
         .unwrap();
-    assert_eq!(meta_s1["scene"], 1);
-    assert_eq!(meta_s1["route"], "/hud/?scene=1");
-    assert_eq!(meta_s1["manage_route"], "/hud/m?scene=1");
+    assert_eq!(meta_s1_by_id["scene"], 1);
+    assert_eq!(meta_s1_by_id["route"], "/hud/?scene=chat");
     assert_eq!(meta_s1["config"]["theme"]["value"], "ocean");
     assert_eq!(meta_s1["config"]["theme"]["is_overridden"], false);
     assert_eq!(meta_s1["config"]["theme"]["source"], "general_scene");
@@ -3538,8 +3600,12 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
             fs::create_dir_all(html_dir.join("canvas")).unwrap();
             fs::write(html_dir.join("canvas/plugin.html"), "<html>canvas</html>").unwrap();
             fs::write(html_dir.join("canvas/plugin.json"), &repo_canvas_json).unwrap();
-            fs::create_dir_all(html_dir.join("default")).unwrap();
-            fs::write(html_dir.join("default/plugin.html"), "<html>default</html>").unwrap();
+            fs::create_dir_all(html_dir.join("transparent-danmu")).unwrap();
+            fs::write(
+                html_dir.join("transparent-danmu/plugin.html"),
+                "<html>transparent-danmu</html>",
+            )
+            .unwrap();
             fs::create_dir_all(html_dir.join("scoreboard")).unwrap();
             fs::write(
                 html_dir.join("scoreboard/plugin.html"),
@@ -3629,7 +3695,7 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
                 "layers": [
                     {
                         "id": "layer-def",
-                        "plugin_id": "default",
+                        "plugin_id": "transparent-danmu",
                         "name": "Danmaku",
                         "x": 40,
                         "y": 60,
@@ -3698,7 +3764,7 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
         .unwrap();
     assert_eq!(meta_s2["config"]["layout"]["source"], "plugin_default");
 
-    // 7. Verify `GET /api/v1/scenes` marks `default` & `scoreboard` as `referenced_by_canvas: true` in Scene 1 ONLY
+    // 7. Verify `GET /api/v1/scenes` marks `transparent-danmu` & `scoreboard` as `referenced_by_canvas: true` in Scene 1 ONLY
     let scenes_json: Value = srv
         .client
         .get(format!("{}/api/v1/scenes", srv.base_url))
@@ -3714,7 +3780,7 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     assert!(
         s1_plugins
             .iter()
-            .any(|p| p["plugin_name"] == "default" && p["referenced_by_canvas"] == true)
+            .any(|p| p["plugin_name"] == "transparent-danmu" && p["referenced_by_canvas"] == true)
     );
     assert!(
         s1_plugins
@@ -3726,6 +3792,8 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
             .iter()
             .any(|p| p["plugin_name"] == "canvas" && p["referenced_by_canvas"] == true)
     );
+    // Built-in plugins (`canvas`, `background`) are excluded from external `plugin_count`
+    assert_eq!(s1["plugin_count"], 2);
 
     // 8. Verify `/api/v1/plugins` exposes trilingual `title_i18n` for `canvas`
     let plugins_json: Value = srv

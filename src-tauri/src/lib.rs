@@ -92,11 +92,13 @@ async fn get_initial_state(ctx: State<'_, AppContext>) -> Result<InitialUiState,
 #[derive(Clone, Serialize)]
 pub(crate) struct ScenesStateDto {
     pub(crate) active_scene: u32,
+    pub(crate) active_scene_slug: Option<String>,
     pub(crate) scenes: Vec<SceneSummaryDto>,
 }
 
 pub(crate) fn build_scenes_state(runtime: &DamboRuntime) -> ScenesStateDto {
     let active_scene = runtime.active_scene();
+    let active_scene_slug = runtime.scene_store.slug_for_id(active_scene);
     let scenes = runtime.scene_store.list_summaries_sync(
         active_scene,
         &runtime.plugins,
@@ -104,6 +106,7 @@ pub(crate) fn build_scenes_state(runtime: &DamboRuntime) -> ScenesStateDto {
     );
     ScenesStateDto {
         active_scene,
+        active_scene_slug,
         scenes,
     }
 }

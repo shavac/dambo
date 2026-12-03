@@ -530,10 +530,11 @@ fn desktop_overlay_url(runtime: &DamboRuntime, name: &str, scene_id: u32) -> Str
     } else {
         scene_id
     };
+    let scene_ref = runtime.scene_store.url_key_for_id(effective_scene);
     if let Some(loopback) = runtime.local_loopback_host() {
         let port = runtime.config.server.port;
         let base = format!("http://{}:{}/{}/", loopback, port, name);
-        dambo_core::scene::append_scene_query(&base, effective_scene)
+        dambo_core::scene::append_scene_query_ref(&base, scene_ref.as_deref())
     } else {
         let fallback = runtime.plugin_url_for_scene(name, effective_scene);
         log::warn!(
@@ -552,6 +553,7 @@ pub(crate) fn build_plugin_dtos(
     excluding_label: Option<&str>,
 ) -> Vec<PluginDto> {
     let active_scene = runtime.active_scene();
+    let active_scene_ref = runtime.scene_store.url_key_for_id(active_scene);
     let summaries = runtime.scene_store.list_summaries_sync(
         active_scene,
         &runtime.plugins,
@@ -582,9 +584,15 @@ pub(crate) fn build_plugin_dtos(
                 usage_map.get(&p.namedomain).copied().unwrap_or((0, false));
             PluginDto {
                 name: p.name.clone(),
-                route: dambo_core::scene::append_scene_query(&p.route, active_scene),
+                route: dambo_core::scene::append_scene_query_ref(
+                    &p.route,
+                    active_scene_ref.as_deref(),
+                ),
                 url: runtime.plugin_url_for_scene(&p.name, active_scene),
-                manage_route: dambo_core::scene::append_scene_query(&p.manage_route, active_scene),
+                manage_route: dambo_core::scene::append_scene_query_ref(
+                    &p.manage_route,
+                    active_scene_ref.as_deref(),
+                ),
                 manage_url: runtime.plugin_manage_url_for_scene(&p.name, active_scene),
                 is_builtin: p.is_builtin,
                 is_desktop_open: is_plugin_desktop_open(app, &p.name, excluding_label),
@@ -803,7 +811,10 @@ mod tests {
 
     #[test]
     fn test_plugin_overlay_label_and_injected_control_script() {
-        assert_eq!(plugin_overlay_label("default"), "plugin-overlay-default");
+        assert_eq!(
+            plugin_overlay_label("transparent-danmu"),
+            "plugin-overlay-transparent-danmu"
+        );
         assert_eq!(
             overlay_plugin_name_from_label("plugin-overlay-scoreboard"),
             Some("scoreboard")
@@ -916,20 +927,30 @@ mod tests {
     #[test]
     fn test_scene_url_query_omitted_for_default_and_appended_for_custom() {
         assert_eq!(
-            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/default/", 0),
-            "http://127.0.0.1:3838/default/"
+            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/transparent-danmu/", 0),
+            "http://127.0.0.1:3838/transparent-danmu/"
         );
         assert_eq!(
-            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/default/", 2),
-            "http://127.0.0.1:3838/default/?scene=2"
+            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/transparent-danmu/", 2),
+            "http://127.0.0.1:3838/transparent-danmu/?scene=2"
         );
         assert_eq!(
-            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/default/m", 0),
-            "http://127.0.0.1:3838/default/m"
+            dambo_core::scene::append_scene_query_ref(
+                "http://127.0.0.1:3838/transparent-danmu/",
+                Some("chat")
+            ),
+            "http://127.0.0.1:3838/transparent-danmu/?scene=chat"
         );
         assert_eq!(
-            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/default/m", 3),
-            "http://127.0.0.1:3838/default/m?scene=3"
+            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/transparent-danmu/m", 0),
+            "http://127.0.0.1:3838/transparent-danmu/m"
+        );
+        assert_eq!(
+            dambo_core::scene::append_scene_query_ref(
+                "http://127.0.0.1:3838/transparent-danmu/m",
+                Some("game")
+            ),
+            "http://127.0.0.1:3838/transparent-danmu/m?scene=game"
         );
     }
 }

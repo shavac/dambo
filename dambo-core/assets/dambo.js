@@ -1281,6 +1281,7 @@
             mode: ctx.mode,
             pageKind: ctx.mode === 'manage' ? 'manage' : 'display',
             sceneId: ctx.sceneId,
+            sceneParam: ctx.sceneParam,
             instanceId: getOrCreateInstanceId(),
             isCanvasPreview: isCanvasPreview,
             isDesktopOverlay: isDesktopOverlay,
@@ -1330,7 +1331,7 @@
         const qs = new URLSearchParams();
         if (needPresence) {
             qs.set('plugin', p.pluginName);
-            qs.set('scene', String(p.sceneId));
+            qs.set('scene', p.sceneParam || String(p.sceneId));
             qs.set('page_kind', p.pageKind);
             qs.set('instance_id', p.instanceId);
             if (p.isObs) {
@@ -1402,7 +1403,7 @@
                 return parsed.toString();
             }
             parsed.searchParams.set('plugin', p.pluginName);
-            parsed.searchParams.set('scene', String(p.sceneId));
+            parsed.searchParams.set('scene', p.sceneParam || String(p.sceneId));
             parsed.searchParams.set('page_kind', p.pageKind);
             parsed.searchParams.set('instance_id', p.instanceId);
             if (p.isObs) {
@@ -1977,42 +1978,71 @@
     const SCENE_CONFIG_WATCH_TOPIC = 'dambo-scene-cfg';
     const ACTIVE_SCENE_WATCH_TOPIC = 'dambo-active-scene';
 
-    function parseSceneIdFromSearch(search) {
+    let resolvedSceneMap = Object.create(null);
+
+    function normalizeSceneRefParam(raw) {
+        if (raw === undefined || raw === null) return '';
+        if (typeof raw === 'object') {
+            if (typeof raw.url_key === 'string' && raw.url_key.trim()) {
+                return normalizeSceneRefParam(raw.url_key);
+            }
+            if (typeof raw.slug === 'string' && raw.slug.trim()) {
+                return normalizeSceneRefParam(raw.slug);
+            }
+            if (raw.id !== undefined && raw.id !== null) {
+                return normalizeSceneRefParam(raw.id);
+            }
+            return '';
+        }
+        const trimmed = String(raw).trim();
+        if (!trimmed || trimmed === '0' || trimmed.toLowerCase() === 'general') {
+            return '';
+        }
+        if (/^\d+$/.test(trimmed)) {
+            const n = Number(trimmed);
+            if (Number.isSafeInteger(n) && n > 0 && n <= 4294967295) {
+                return String(n);
+            }
+            return '';
+        }
+        return trimmed;
+    }
+
+    function parseSceneParamFromSearch(search) {
         try {
             const params = new URLSearchParams(search || '');
-            const raw = params.get('scene');
-            if (raw === null) return 0;
-            const trimmed = raw.trim();
-            if (!trimmed || trimmed.toLowerCase() === 'general' || trimmed === '0') {
-                return 0;
-            }
-            if (/^\d+$/.test(trimmed)) {
-                const n = Number(trimmed);
-                if (Number.isSafeInteger(n) && n >= 0 && n <= 4294967295) {
-                    return n;
-                }
-            }
+            return normalizeSceneRefParam(params.get('scene'));
         } catch (_) {
-            // fallback to default scene 0
+            return '';
         }
-        return 0;
+    }
+
+    function resolveNumericSceneIdFromParam(sceneParam) {
+        if (!sceneParam) return 0;
+        if (/^\d+$/.test(sceneParam)) {
+            const n = Number(sceneParam);
+            return Number.isSafeInteger(n) && n > 0 && n <= 4294967295 ? n : 0;
+        }
+        const cached = resolvedSceneMap[sceneParam.toLowerCase()];
+        return typeof cached === 'number' && cached > 0 ? cached : 0;
     }
 
     function parsePluginContext() {
         if (typeof window === 'undefined' || !window.location || !window.location.pathname) {
-            return { pluginName: '', mode: 'view', sceneId: 0 };
+            return { pluginName: '', mode: 'view', sceneId: 0, sceneParam: '' };
         }
-        const sceneId = parseSceneIdFromSearch(window.location.search || '');
+        const sceneParam = parseSceneParamFromSearch(window.location.search || '');
+        const sceneId = resolveNumericSceneIdFromParam(sceneParam);
         const segments = window.location.pathname.split('/').filter(Boolean);
         if (segments.length === 0) {
-            return { pluginName: '', mode: 'view', sceneId: sceneId };
+            return { pluginName: '', mode: 'view', sceneId: sceneId, sceneParam: sceneParam };
         }
         const first = decodePluginSegment(segments[0]);
         if (!first) {
-            return { pluginName: '', mode: 'view', sceneId: sceneId };
+            return { pluginName: '', mode: 'view', sceneId: sceneId, sceneParam: sceneParam };
         }
         const mode = (segments.length >= 2 && segments[1] === 'm') ? 'manage' : 'view';
-        return { pluginName: first, mode: mode, sceneId: sceneId };
+        return { pluginName: first, mode: mode, sceneId: sceneId, sceneParam: sceneParam };
     }
 
     let metaCache = null;
@@ -2192,21 +2222,30 @@
             return parsePluginContext().sceneId;
         },
         meta: function (opts) {
-            const sid = parsePluginContext().sceneId;
+            const ctx = parsePluginContext();
+            const sKey = ctx.sceneParam || '';
             if (!(opts && opts.force)) {
-                if (metaCache !== null && metaCacheScene === sid) {
+                if (metaCache !== null && metaCacheScene === sKey) {
                     return Promise.resolve(metaCache);
                 }
-                if (metaInflight !== null && metaCacheScene === sid) {
+                if (metaInflight !== null && metaCacheScene === sKey) {
                     return metaInflight;
                 }
             }
-            metaCacheScene = sid;
-            const query = sid > 0 ? ('?scene=' + encodeURIComponent(String(sid))) : '';
+            metaCacheScene = sKey;
+            const query = sKey ? ('?scene=' + encodeURIComponent(sKey)) : '';
             const p = apiFetch('GET', '/api/v1/plugins/' + encodeURIComponent('@self') + query).then(
                 function (meta) {
+                    if (meta && typeof meta.scene === 'number' && meta.scene > 0) {
+                        if (sKey && !/^\d+$/.test(sKey)) {
+                            resolvedSceneMap[sKey.toLowerCase()] = meta.scene;
+                        }
+                        if (typeof meta.scene_slug === 'string' && meta.scene_slug.trim()) {
+                            resolvedSceneMap[meta.scene_slug.trim().toLowerCase()] = meta.scene;
+                        }
+                    }
                     metaCache = meta;
-                    metaCacheScene = sid;
+                    metaCacheScene = sKey;
                     metaInflight = null;
                     return meta;
                 },
@@ -2235,12 +2274,25 @@
         get id() {
             return parsePluginContext().sceneId;
         },
+        get key() {
+            return parsePluginContext().sceneParam;
+        },
         get isGeneral() {
-            return parsePluginContext().sceneId === 0;
+            return !parsePluginContext().sceneParam;
         },
         list: function () {
             return apiFetch('GET', '/api/v1/scenes', undefined, {
                 skipPluginHeader: true,
+            }).then(function (data) {
+                if (data && Array.isArray(data.scenes)) {
+                    for (let i = 0; i < data.scenes.length; i++) {
+                        const sc = data.scenes[i];
+                        if (sc && sc.id > 0 && typeof sc.slug === 'string' && sc.slug.trim()) {
+                            resolvedSceneMap[sc.slug.trim().toLowerCase()] = Number(sc.id);
+                        }
+                    }
+                }
+                return data;
             });
         },
         active: function () {
@@ -2311,18 +2363,18 @@
                 }
             };
         },
-        appendToUrl: function (urlStr, overrideSceneId) {
-            const sid =
-                overrideSceneId !== undefined && overrideSceneId !== null
-                    ? Number(overrideSceneId)
-                    : parsePluginContext().sceneId;
+        appendToUrl: function (urlStr, overrideSceneRef) {
+            const ref =
+                overrideSceneRef !== undefined && overrideSceneRef !== null
+                    ? normalizeSceneRefParam(overrideSceneRef)
+                    : parsePluginContext().sceneParam;
             const str = String(urlStr || '');
-            if (!Number.isFinite(sid) || sid <= 0) return str;
+            if (!ref) return str;
             const hashIdx = str.indexOf('#');
             const base = hashIdx === -1 ? str : str.slice(0, hashIdx);
             const hash = hashIdx === -1 ? '' : str.slice(hashIdx);
             const sep = base.indexOf('?') === -1 ? '?' : '&';
-            return base + sep + 'scene=' + encodeURIComponent(String(Math.floor(sid))) + hash;
+            return base + sep + 'scene=' + encodeURIComponent(ref) + hash;
         },
     };
 
@@ -2375,14 +2427,14 @@
             });
         },
         set: function (keyOrMap, val) {
-            const sid = parsePluginContext().sceneId;
-            if (sid === 0) {
+            const ref = parsePluginContext().sceneParam;
+            if (!ref) {
                 if (keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)) {
                     return storageSelf.mset('config', keyOrMap);
                 }
                 return storageSelf.set('config', String(keyOrMap), val);
             }
-            const qs = '?scene=' + encodeURIComponent(String(sid));
+            const qs = '?scene=' + encodeURIComponent(ref);
             if (keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)) {
                 const entries = {};
                 const ks = Object.keys(keyOrMap);
@@ -2413,14 +2465,14 @@
             });
         },
         reset: function (key) {
-            const sid = parsePluginContext().sceneId;
-            if (sid === 0) {
+            const ref = parsePluginContext().sceneParam;
+            if (!ref) {
                 if (key !== undefined && key !== null) {
                     return storageSelf.delete('config', String(key));
                 }
                 return storageSelf.clearNamespace('config');
             }
-            const qs = '?scene=' + encodeURIComponent(String(sid));
+            const qs = '?scene=' + encodeURIComponent(ref);
             if (key !== undefined && key !== null) {
                 const k = String(key);
                 return apiFetch(
@@ -2448,9 +2500,9 @@
                 return (meta && meta.config) || {};
             });
         },
-        getEntryForScene: function (sceneId, key) {
-            const sid = Math.max(0, Math.floor(Number(sceneId || 0)));
-            const qs = sid > 0 ? ('?scene=' + encodeURIComponent(String(sid))) : '';
+        getEntryForScene: function (sceneRef, key) {
+            const ref = normalizeSceneRefParam(sceneRef);
+            const qs = ref ? ('?scene=' + encodeURIComponent(ref)) : '';
             return apiFetch('GET', '/api/v1/plugins/' + encodeURIComponent('@self') + qs).then(
                 function (meta) {
                     const cfg = (meta && meta.config) || {};
@@ -2462,8 +2514,8 @@
                 }
             );
         },
-        getForScene: function (sceneId, key) {
-            return configApi.getEntryForScene(sceneId, key).then(function (res) {
+        getForScene: function (sceneRef, key) {
+            return configApi.getEntryForScene(sceneRef, key).then(function (res) {
                 if (key !== undefined && key !== null) {
                     return res ? res.value : undefined;
                 }
@@ -2476,15 +2528,15 @@
                 return out;
             });
         },
-        setForScene: function (sceneId, keyOrMap, val) {
-            const sid = Math.max(0, Math.floor(Number(sceneId || 0)));
-            if (sid === 0) {
+        setForScene: function (sceneRef, keyOrMap, val) {
+            const ref = normalizeSceneRefParam(sceneRef);
+            if (!ref) {
                 if (keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)) {
                     return storageSelf.mset('config', keyOrMap);
                 }
                 return storageSelf.set('config', String(keyOrMap), val);
             }
-            const qs = '?scene=' + encodeURIComponent(String(sid));
+            const qs = '?scene=' + encodeURIComponent(ref);
             if (keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)) {
                 const entries = {};
                 const ks = Object.keys(keyOrMap);
@@ -2558,19 +2610,31 @@
                 },
                 opts
             );
-            const sid = parsePluginContext().sceneId;
+            const initialCtx = parsePluginContext();
             let offScene = null;
-            if (sid > 0 && platform) {
+            if (initialCtx.sceneParam && platform) {
                 offScene = platform.subscribeTopic('@self', SCENE_CONFIG_WATCH_TOPIC, function (payload) {
+                    const liveCtx = parsePluginContext();
+                    const curParam = liveCtx.sceneParam;
+                    const curId = liveCtx.sceneId;
                     const evScene =
-                        payload && payload.scene !== undefined ? Number(payload.scene) : sid;
-                    if (evScene === sid || evScene === 0) {
+                        payload && payload.scene !== undefined ? Number(payload.scene) : curId;
+                    const evSlug =
+                        payload && typeof payload.scene_slug === 'string'
+                            ? payload.scene_slug.trim().toLowerCase()
+                            : '';
+                    const slugMatches =
+                        Boolean(curParam) &&
+                        Boolean(evSlug) &&
+                        curParam.toLowerCase() === evSlug;
+                    const idMatches = curId > 0 && evScene === curId;
+                    if (evScene === 0 || idMatches || slugMatches || curId === 0) {
                         metaCache = null;
                         cb(
                             payload || {
                                 store: 'persist',
                                 namespace: 'config',
-                                scene: sid,
+                                scene: curId,
                             }
                         );
                     }

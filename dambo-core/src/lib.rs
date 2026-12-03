@@ -30,7 +30,7 @@ use crate::model::{
 use crate::plugin::{PluginInfo, PluginRegistry};
 use crate::presence::InstanceRegistry;
 use crate::recorder::Recorder;
-use crate::scene::{SceneRecord, SceneStore, append_scene_query};
+use crate::scene::{SceneRecord, SceneStore, append_scene_query_ref};
 use crate::server::AppState;
 use crate::state::{AppPersistedState, RoomHistoryEntry, StateStore};
 use anyhow::{Context, Result, anyhow};
@@ -252,14 +252,15 @@ impl DamboRuntime {
         None
     }
 
-    /// Build the canonical view URL (`http://{host}:{port}/{plugin}/[?scene=N]`) for a plugin.
+    /// Build the canonical view URL (`http://{host}:{port}/{plugin}/[?scene=<slug_or_id>]`) for a plugin.
     pub fn plugin_url_for_scene(&self, name: &str, scene_id: u32) -> String {
         let host = server::format_url_host(server::connect_host(&self.config.server.host));
         let base = format!("http://{}:{}/{}/", host, self.config.server.port, name);
-        append_scene_query(&base, scene_id)
+        let url_key = self.scene_store.url_key_for_id(scene_id);
+        append_scene_query_ref(&base, url_key.as_deref())
     }
 
-    /// Build the canonical view URL (`http://{host}:{port}/{plugin}/`) for a plugin under `default` Scene.
+    /// Build the canonical view URL (`http://{host}:{port}/{plugin}/`) for a plugin without scene params.
     pub fn plugin_url(&self, name: &str) -> String {
         self.plugin_url_for_scene(name, scene::DEFAULT_SCENE_ID)
     }
@@ -272,14 +273,15 @@ impl DamboRuntime {
         format!("http://{}:{}", host, self.config.server.port)
     }
 
-    /// Build the canonical management URL (`http://{host}:{port}/{plugin}/m[?scene=N]`) for a plugin,
+    /// Build the canonical management URL (`http://{host}:{port}/{plugin}/m[?scene=<slug_or_id>]`) for a plugin,
     /// preferring a local loopback host when accessible so local admin cookies auto-mint.
     pub fn plugin_manage_url_for_scene(&self, name: &str, scene_id: u32) -> String {
         let base = format!("{}/{}/m", self.local_http_origin(), name);
-        append_scene_query(&base, scene_id)
+        let url_key = self.scene_store.url_key_for_id(scene_id);
+        append_scene_query_ref(&base, url_key.as_deref())
     }
 
-    /// Build the canonical management URL (`http://{host}:{port}/{plugin}/m`) for a plugin under `default` Scene.
+    /// Build the canonical management URL (`http://{host}:{port}/{plugin}/m`) for a plugin.
     pub fn plugin_manage_url(&self, name: &str) -> String {
         self.plugin_manage_url_for_scene(name, scene::DEFAULT_SCENE_ID)
     }
@@ -289,9 +291,13 @@ impl DamboRuntime {
         format!("{}/admin/scene/", self.local_http_origin())
     }
 
-    /// Build the direct URL to an individual Scene detail page (`http://{host}:{port}/admin/scene/{id}`).
+    /// Build the direct URL to an individual business Scene detail page (`http://{host}:{port}/admin/scene/{slug_or_id}`).
+    /// Falls back to `/admin/scene/` if `scene_id == 0`.
     pub fn scene_detail_url(&self, scene_id: u32) -> String {
-        format!("{}/admin/scene/{}", self.local_http_origin(), scene_id)
+        match self.scene_store.url_key_for_id(scene_id) {
+            Some(key) => format!("{}/admin/scene/{}", self.local_http_origin(), key),
+            None => self.scenes_url(),
+        }
     }
 
     /// Build the direct URL to create a new Scene (`http://{host}:{port}/admin/scene/new`).
@@ -683,19 +689,25 @@ impl DamboRuntime {
         self.scene_store.subscribe()
     }
 
-    /// Returns the currently active Scene ID (`0` = built-in `default`), falling back to `0` if deleted.
+    /// Returns the currently active business Scene ID (`0` = none selected), falling back to `0` if deleted.
     pub fn active_scene(&self) -> u32 {
         self.scene_store
             .resolve_effective_read_scene(Some(self.state_store.active_scene()))
     }
 
-    /// Validate, persist, and broadcast a global active Scene change.
+    /// Validate, persist, and broadcast a global active Scene change (`0` clears active selection).
     pub fn set_active_scene(&self, scene_id: u32) -> Result<u32> {
-        if !self.scene_store.contains(scene_id) {
+        if scene_id != scene::DEFAULT_SCENE_ID && !self.scene_store.contains(scene_id) {
             return Err(anyhow!("Scene #{} not found", scene_id));
         }
         self.state_store.set_active_scene(scene_id)?;
-        crate::plugin_hub::publish_active_scene_changed(&self.plugin_hub, &self.plugins, scene_id);
+        let slug = self.scene_store.slug_for_id(scene_id);
+        crate::plugin_hub::publish_active_scene_changed(
+            &self.plugin_hub,
+            &self.plugins,
+            scene_id,
+            slug.as_deref(),
+        );
         Ok(scene_id)
     }
 
@@ -789,11 +801,11 @@ mod tests {
             std::env::temp_dir().join(format!("dambo_rt_test_{}_{}", std::process::id(), id));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/default")).unwrap();
+        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
         fs::create_dir_all(temp_dir.join("static/html/sc-ticker")).unwrap();
         fs::create_dir_all(temp_dir.join("static/html/list")).unwrap();
         fs::write(
-            temp_dir.join("static/html/default/plugin.html"),
+            temp_dir.join("static/html/transparent-danmu/plugin.html"),
             "<html>d</html>",
         )
         .unwrap();
@@ -815,7 +827,7 @@ mod tests {
         let rt = DamboRuntime::from_config_path(&cfg_path).unwrap();
         assert_eq!(rt.base_dir, temp_dir);
         let plugin_names: Vec<String> = rt.list_plugins().into_iter().map(|p| p.name).collect();
-        assert_eq!(plugin_names, vec!["default", "list", "sc-ticker"]);
+        assert_eq!(plugin_names, vec!["transparent-danmu", "list", "sc-ticker"]);
         rt.start().await.unwrap();
 
         let room_id = rt
@@ -983,9 +995,9 @@ mod tests {
             std::env::temp_dir().join(format!("dambo_rt_combo_{}_{}", std::process::id(), id));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/default")).unwrap();
+        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
         fs::write(
-            temp_dir.join("static/html/default/plugin.html"),
+            temp_dir.join("static/html/transparent-danmu/plugin.html"),
             "<html>d</html>",
         )
         .unwrap();
@@ -1083,7 +1095,7 @@ mod tests {
             std::env::temp_dir().join(format!("dambo_rt_init_conn_{}_{}", std::process::id(), id));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/default")).unwrap();
+        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
 
         let cfg_path = temp_dir.join("etc/config.toml");
         fs::write(&cfg_path, "[bilibili]\nroom_id = 0\n").unwrap();
@@ -1121,7 +1133,7 @@ mod tests {
             std::env::temp_dir().join(format!("dambo_rt_shutdown_{}_{}", std::process::id(), id));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/default")).unwrap();
+        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
 
         let cfg_path = temp_dir.join("etc/config.toml");
         fs::write(&cfg_path, "[bilibili]\nroom_id = 0\n").unwrap();
@@ -1150,7 +1162,7 @@ mod tests {
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(temp_dir.join("etc")).unwrap();
         fs::create_dir_all(temp_dir.join("var")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/default")).unwrap();
+        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
 
         // Seed legacy var/plugins.redb with one persisted KV entry
         let legacy_plugin_db = temp_dir.join("var/plugins.redb");
@@ -1264,9 +1276,9 @@ mod tests {
             std::env::temp_dir().join(format!("dambo_rt_port_busy_{}_{}", std::process::id(), id));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/default")).unwrap();
+        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
         fs::write(
-            temp_dir.join("static/html/default/plugin.html"),
+            temp_dir.join("static/html/transparent-danmu/plugin.html"),
             "<html>d</html>",
         )
         .unwrap();
@@ -1304,9 +1316,9 @@ mod tests {
             std::env::temp_dir().join(format!("dambo_rt_urls_{}_{}", std::process::id(), id));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/default")).unwrap();
+        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
         fs::write(
-            temp_dir.join("static/html/default/plugin.html"),
+            temp_dir.join("static/html/transparent-danmu/plugin.html"),
             "<html>d</html>",
         )
         .unwrap();
@@ -1319,10 +1331,22 @@ mod tests {
         .unwrap();
 
         let rt = DamboRuntime::from_config_path(&cfg_path).unwrap();
-        assert_eq!(rt.plugin_url("default"), "http://localhost:3948/default/");
         assert_eq!(
-            rt.plugin_manage_url("default"),
-            "http://localhost:3948/default/m"
+            rt.plugin_url("transparent-danmu"),
+            "http://localhost:3948/transparent-danmu/"
+        );
+        assert_eq!(
+            rt.plugin_manage_url("transparent-danmu"),
+            "http://localhost:3948/transparent-danmu/m"
+        );
+        // Preset Scene #1 has slug `chat`, so generated URLs prefer `?scene=chat` & `/admin/scene/chat`
+        assert_eq!(
+            rt.plugin_url_for_scene("transparent-danmu", 1),
+            "http://localhost:3948/transparent-danmu/?scene=chat"
+        );
+        assert_eq!(
+            rt.plugin_manage_url_for_scene("transparent-danmu", 1),
+            "http://localhost:3948/transparent-danmu/m?scene=chat"
         );
         assert_eq!(rt.admin_url(None), "http://localhost:3948/");
         assert_eq!(
@@ -1335,13 +1359,17 @@ mod tests {
             "http://localhost:3948/admin/data"
         );
         assert_eq!(rt.scenes_url(), "http://localhost:3948/admin/scene/");
-        assert_eq!(
-            rt.scene_detail_url(0),
-            "http://localhost:3948/admin/scene/0"
-        );
+        // Scene 0 is not a business scene -> falls back to `/admin/scene/`
+        assert_eq!(rt.scene_detail_url(0), "http://localhost:3948/admin/scene/");
         assert_eq!(
             rt.scene_detail_url(3),
-            "http://localhost:3948/admin/scene/3"
+            "http://localhost:3948/admin/scene/singing"
+        );
+        // Custom scene without slug falls back to numeric ID
+        let custom_scene = rt.scene_store.create_scene("Custom No Slug", "").unwrap();
+        assert_eq!(
+            rt.scene_detail_url(custom_scene.id),
+            format!("http://localhost:3948/admin/scene/{}", custom_scene.id)
         );
         assert_eq!(rt.scene_new_url(), "http://localhost:3948/admin/scene/new");
         assert_eq!(rt.admin_url(Some("invalid")), "http://localhost:3948/");

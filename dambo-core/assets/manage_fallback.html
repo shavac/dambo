@@ -400,7 +400,7 @@
         <div class="obs-url-wrap">
           <span class="muted">当前场景 (Scene)</span>
           <select id="scene-select" aria-label="选择配置场景"></select>
-          <span class="badge accent" id="scene-context-badge">general (#0)</span>
+          <span class="badge accent" id="scene-context-badge">-</span>
         </div>
         <div class="row">
           <button type="button" class="small" id="open-scenes-btn">管理 Scene</button>
@@ -864,31 +864,81 @@
         return new URL(rel, window.location.origin).toString();
       }
 
+      let sceneListCache = [];
+
+      function sceneUrlKey(s) {
+        if (!s) return '';
+        if (typeof s.url_key === 'string' && s.url_key.trim()) return s.url_key.trim();
+        if (typeof s.slug === 'string' && s.slug.trim()) return s.slug.trim();
+        return Number(s.id) > 0 ? String(s.id) : '';
+      }
+
+      function updateFallbackUrlSceneParam(key) {
+        try {
+          const target = new URL(window.location.href);
+          if (key) {
+            target.searchParams.set('scene', key);
+          } else {
+            target.searchParams.delete('scene');
+          }
+          window.history.replaceState(null, '', target.pathname + target.search + target.hash);
+        } catch (_) {}
+      }
+
       async function loadScenesSelector() {
-        const curId = Dambo.scene.id;
+        const curKey = Dambo.scene.key || '';
+        const curId = Number(Dambo.scene.id || 0);
         try {
           const payload = await Dambo.scene.list();
-          const list = (payload && Array.isArray(payload.scenes)) ? payload.scenes : [{ id: 0, name: 'general' }];
+          const list = (payload && Array.isArray(payload.scenes))
+            ? payload.scenes.filter((s) => Number(s.id) > 0)
+            : [];
+          sceneListCache = list;
           clearChildren(sceneSelectEl);
+          if (list.length === 0) {
+            const emptyOpt = document.createElement('option');
+            emptyOpt.value = '';
+            emptyOpt.textContent = '暂无业务场景';
+            sceneSelectEl.appendChild(emptyOpt);
+            sceneSelectEl.disabled = true;
+            sceneContextBadgeEl.textContent = '暂无业务场景';
+            return;
+          }
+          sceneSelectEl.disabled = false;
           let matched = null;
+          if (curKey) {
+            matched = list.find((s) => {
+              const key = sceneUrlKey(s);
+              return (
+                (s.slug && s.slug.toLowerCase() === curKey.toLowerCase()) ||
+                key.toLowerCase() === curKey.toLowerCase() ||
+                (curId > 0 && Number(s.id) === curId)
+              );
+            }) || null;
+          }
+          if (!matched) {
+            const activeId = Number((payload && payload.active_scene) || 0);
+            matched = (activeId > 0 && list.find((s) => Number(s.id) === activeId)) || list[0];
+            if (matched) {
+              updateFallbackUrlSceneParam(sceneUrlKey(matched));
+            }
+          }
           for (const s of list) {
+            const key = sceneUrlKey(s);
             const opt = document.createElement('option');
-            opt.value = String(s.id);
-            opt.textContent = s.id === 0 ? 'general (#0)' : `${s.name} (#${s.id})`;
-            if (Number(s.id) === curId) {
+            opt.value = key;
+            const slugTag = s.slug ? ` · ${s.slug}` : '';
+            opt.textContent = `${s.name} (#${s.id}${slugTag})`;
+            if (matched && Number(s.id) === Number(matched.id)) {
               opt.selected = true;
-              matched = s;
             }
             sceneSelectEl.appendChild(opt);
           }
-          if (!matched) {
-            sceneSelectEl.value = '0';
-          }
           sceneContextBadgeEl.textContent = matched
-            ? (matched.id === 0 ? 'general (#0 · 兜底)' : `${matched.name} (#${matched.id})`)
-            : 'general (#0 · 回退)';
+            ? `${matched.name} (${sceneUrlKey(matched)})`
+            : '-';
         } catch (_) {
-          sceneContextBadgeEl.textContent = curId === 0 ? 'general (#0)' : `Scene #${curId}`;
+          sceneContextBadgeEl.textContent = curKey || '-';
         }
       }
 
@@ -1741,10 +1791,10 @@
       }
 
       sceneSelectEl.addEventListener('change', () => {
-        const nextId = Number(sceneSelectEl.value || 0);
+        const nextKey = String(sceneSelectEl.value || '').trim();
         const target = new URL(window.location.href);
-        if (nextId > 0) {
-          target.searchParams.set('scene', String(nextId));
+        if (nextKey) {
+          target.searchParams.set('scene', nextKey);
         } else {
           target.searchParams.delete('scene');
         }
@@ -1921,13 +1971,13 @@
       }
 
       async function initManagePage() {
+        await loadScenesSelector();
         if (!offCfgWatch) {
           offCfgWatch = Dambo.config.watch(() => loadConfigPanel(true));
         }
         if (!offAclWatch) {
           offAclWatch = Dambo.acl.onChange(() => loadAclPanel());
         }
-        await loadScenesSelector();
         await loadConfigPanel(true);
         try {
           installedPluginsCache = await Dambo.plugins.list();

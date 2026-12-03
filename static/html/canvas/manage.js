@@ -435,6 +435,44 @@
         return scene.name || ('#' + scene.id);
     }
 
+    function sceneUrlKey(scene) {
+        if (!scene) return '';
+        const key = String(scene.url_key || scene.slug || '').trim();
+        if (key) return key;
+        const id = Number(scene.id || 0);
+        return id > 0 ? String(id) : '';
+    }
+
+    function formatSceneLabelWithKey(scene) {
+        if (!scene) return '-';
+        const slug = String(scene.slug || '').trim();
+        const suffix = slug ? ' (' + slug + ')' : ' (#' + scene.id + ')';
+        return formatSceneName(scene) + suffix;
+    }
+
+    function findBusinessSceneByRef(ref) {
+        if (ref === null || ref === undefined) return null;
+        const raw = String(ref).trim();
+        if (!raw) return null;
+        if (/^\d+$/.test(raw)) {
+            const num = Number(raw);
+            if (num <= 0) return null;
+            return (
+                businessScenes.find(function (s) {
+                    return Number(s.id) === num;
+                }) || null
+            );
+        }
+        const lower = raw.toLowerCase();
+        return (
+            businessScenes.find(function (s) {
+                const slug = String(s.slug || '').trim().toLowerCase();
+                const uk = String(s.url_key || '').trim().toLowerCase();
+                return slug === lower || uk === lower;
+            }) || null
+        );
+    }
+
     function generateLayerId() {
         if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
             return 'l-' + crypto.randomUUID().slice(0, 12);
@@ -472,7 +510,9 @@
         const base = '/' + encodeURIComponent(routeName) + '/';
         const qs = new URLSearchParams();
         if (!layer.use_default_params && editingSceneId > 0) {
-            qs.set('scene', String(editingSceneId));
+            const activeScene = findBusinessSceneByRef(editingSceneId);
+            const key = sceneUrlKey(activeScene) || String(editingSceneId);
+            qs.set('scene', key);
         }
         if (forPreview) {
             qs.set('canvas_preview', '1');
@@ -487,7 +527,10 @@
                 ? window.location.origin
                 : '';
         const base = origin + '/canvas/';
-        return sceneId > 0 ? Dambo.scene.appendToUrl(base, sceneId) : base;
+        if (sceneId <= 0) return base;
+        const matched = findBusinessSceneByRef(sceneId);
+        const key = sceneUrlKey(matched) || String(sceneId);
+        return Dambo.scene.appendToUrl(base, key);
     }
 
     function copyTextToClipboard(text) {
@@ -771,7 +814,7 @@
         businessScenes.forEach(function (s) {
             const opt = document.createElement('option');
             opt.value = String(s.id);
-            opt.textContent = formatSceneName(s) + ' (#' + s.id + ')';
+            opt.textContent = formatSceneLabelWithKey(s);
             if (Number(s.id) === Number(editingSceneId)) {
                 opt.selected = true;
             }
@@ -789,7 +832,7 @@
         others.forEach(function (s) {
             const opt = document.createElement('option');
             opt.value = String(s.id);
-            opt.textContent = formatSceneName(s) + ' (#' + s.id + ')';
+            opt.textContent = formatSceneLabelWithKey(s);
             copySourceSelectEl.appendChild(opt);
         });
         copySourceSelectEl.disabled = others.length === 0;
@@ -823,7 +866,7 @@
         });
         if (stageScenePillEl) {
             stageScenePillEl.textContent = activeScene
-                ? formatSceneName(activeScene) + ' (#' + activeScene.id + ')'
+                ? formatSceneLabelWithKey(activeScene)
                 : '-';
         }
         if (stageResPillEl) {
@@ -1475,9 +1518,24 @@
         });
     }
 
+    function updateUrlSceneParam(sceneId) {
+        try {
+            const url = new URL(window.location.href);
+            const matched = findBusinessSceneByRef(sceneId);
+            const key = sceneUrlKey(matched) || (sceneId > 0 ? String(sceneId) : '');
+            if (key) {
+                url.searchParams.set('scene', key);
+            } else {
+                url.searchParams.delete('scene');
+            }
+            window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+        } catch (_) {}
+    }
+
     function loadEditingScene(sceneId) {
         editingSceneId = Number(sceneId || 0);
         selectedLayerId = null;
+        updateUrlSceneParam(editingSceneId);
         renderSceneSelectors();
         if (editingSceneId <= 0) {
             layout = { resolution: { width: 1920, height: 1080 }, layers: [] };
@@ -1894,17 +1952,15 @@
                     return s && Number(s.id) > 0;
                 });
 
-                const urlSceneId = Dambo.scene.id;
+                const urlSceneRef =
+                    (Dambo.scene && typeof Dambo.scene.key === 'string' && Dambo.scene.key) ||
+                    (Dambo.scene && Dambo.scene.id > 0 ? String(Dambo.scene.id) : '');
+                const urlMatched = findBusinessSceneByRef(urlSceneRef);
                 const activeSceneId = Number(sceneResp.active_scene || 0);
                 let initialSceneId = 0;
 
-                if (
-                    urlSceneId > 0 &&
-                    businessScenes.some(function (s) {
-                        return Number(s.id) === urlSceneId;
-                    })
-                ) {
-                    initialSceneId = urlSceneId;
+                if (urlMatched) {
+                    initialSceneId = Number(urlMatched.id);
                 } else if (
                     activeSceneId > 0 &&
                     businessScenes.some(function (s) {

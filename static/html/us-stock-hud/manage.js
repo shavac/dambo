@@ -197,36 +197,86 @@
         return url.toString();
     }
 
+    function sceneUrlKey(s) {
+        if (!s) return '';
+        const key = String(s.url_key || s.slug || '').trim();
+        if (key) return key;
+        const id = Number(s.id || 0);
+        return id > 0 ? String(id) : '';
+    }
+
+    function sceneDisplayLabel(s) {
+        if (!s) return '暂无业务场景';
+        const slug = String(s.slug || '').trim();
+        return slug ? (s.name + ' (' + slug + ')') : (s.name + ' (#' + s.id + ')');
+    }
+
+    function matchSceneByRef(list, ref) {
+        if (!ref) return null;
+        const raw = String(ref).trim();
+        if (!raw) return null;
+        if (/^\d+$/.test(raw)) {
+            const num = Number(raw);
+            if (num <= 0) return null;
+            return list.find(function (s) { return Number(s.id) === num; }) || null;
+        }
+        const lower = raw.toLowerCase();
+        return list.find(function (s) {
+            const slug = String(s.slug || '').trim().toLowerCase();
+            const uk = String(s.url_key || '').trim().toLowerCase();
+            return slug === lower || uk === lower;
+        }) || null;
+    }
+
     async function loadSceneSelector() {
         if (!sceneSelectEl || !Dambo.scene || typeof Dambo.scene.list !== 'function') return;
-        const curId = Number(Dambo.scene.id || 0);
+        const curRef = (Dambo.scene.key && String(Dambo.scene.key).trim()) ||
+            (Dambo.scene.id > 0 ? String(Dambo.scene.id) : '');
         try {
             const payload = await Dambo.scene.list();
-            const list = (payload && Array.isArray(payload.scenes))
-                ? payload.scenes
-                : [{ id: 0, name: 'general' }];
+            const rawList = (payload && Array.isArray(payload.scenes)) ? payload.scenes : [];
+            const list = rawList.filter(function (s) { return s && Number(s.id) > 0; });
             sceneSelectEl.replaceChildren();
-            let matched = null;
+            if (list.length === 0) {
+                sceneSelectEl.disabled = true;
+                const emptyOpt = document.createElement('option');
+                emptyOpt.value = '';
+                emptyOpt.textContent = '暂无业务场景';
+                sceneSelectEl.appendChild(emptyOpt);
+                if (sceneContextBadgeEl) sceneContextBadgeEl.textContent = '暂无业务场景';
+                return;
+            }
+            sceneSelectEl.disabled = false;
+            const activeId = Number((payload && payload.active_scene) || 0);
+            let matched = matchSceneByRef(list, curRef);
+            if (!matched && activeId > 0) {
+                matched = list.find(function (s) { return Number(s.id) === activeId; }) || null;
+            }
+            if (!matched) {
+                matched = list[0];
+            }
+            const targetKey = sceneUrlKey(matched);
+            if (targetKey && targetKey.toLowerCase() !== curRef.toLowerCase()) {
+                try {
+                    const nextUrl = new URL(window.location.href);
+                    nextUrl.searchParams.set('scene', targetKey);
+                    window.history.replaceState(null, '', nextUrl.pathname + nextUrl.search + nextUrl.hash);
+                } catch (_) {}
+            }
             list.forEach(function (s) {
-                const sid = Number(s.id || 0);
-                if (sid === curId) matched = s;
+                const key = sceneUrlKey(s);
                 const opt = document.createElement('option');
-                opt.value = String(sid);
-                opt.textContent = sid === 0 ? '通用 (#0)' : (s.name + ' (#' + sid + ')');
-                if (sid === curId) opt.selected = true;
+                opt.value = key;
+                opt.textContent = sceneDisplayLabel(s);
+                if (Number(s.id) === Number(matched.id)) opt.selected = true;
                 sceneSelectEl.appendChild(opt);
             });
-            if (!matched) {
-                sceneSelectEl.value = '0';
-            }
             if (sceneContextBadgeEl) {
-                sceneContextBadgeEl.textContent = matched
-                    ? (Number(matched.id) === 0 ? '通用 (#0)' : (matched.name + ' (#' + matched.id + ')'))
-                    : (curId === 0 ? '通用 (#0)' : ('Scene #' + curId));
+                sceneContextBadgeEl.textContent = sceneDisplayLabel(matched);
             }
         } catch (_) {
             if (sceneContextBadgeEl) {
-                sceneContextBadgeEl.textContent = curId === 0 ? '通用 (#0)' : ('Scene #' + curId);
+                sceneContextBadgeEl.textContent = curRef ? ('Scene ' + curRef) : '未选场景';
             }
         }
     }
@@ -539,13 +589,10 @@
     }
     if (sceneSelectEl) {
         sceneSelectEl.addEventListener('change', function () {
-            const nextId = Number(sceneSelectEl.value || 0);
+            const nextRef = String(sceneSelectEl.value || '').trim();
+            if (!nextRef) return;
             const target = new URL(window.location.href);
-            if (nextId > 0) {
-                target.searchParams.set('scene', String(nextId));
-            } else {
-                target.searchParams.delete('scene');
-            }
+            target.searchParams.set('scene', nextRef);
             window.location.assign(target.toString());
         });
     }
@@ -821,9 +868,17 @@
     // -------------------------------------------------------------------------
     // 7. Data Loading & Live Watches
     // -------------------------------------------------------------------------
+    let cfgWatchBound = false;
+
     async function loadAll() {
         try {
             await loadSceneSelector();
+            if (!cfgWatchBound) {
+                cfgWatchBound = true;
+                Dambo.config.watch(function () {
+                    Dambo.config.get().then(populateConfigForm).catch(function () {});
+                });
+            }
             const results = await Promise.all([
                 Dambo.plugin.meta({ force: true }),
                 Dambo.config.get(),
@@ -864,10 +919,6 @@
             handleApiError(err, '加载控制台数据失败');
         }
     }
-
-    Dambo.config.watch(function () {
-        Dambo.config.get().then(populateConfigForm).catch(function () {});
-    });
 
     Dambo.storage.watch('accounts', function (ev) {
         if (!ev) return;

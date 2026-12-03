@@ -12,8 +12,8 @@ use crate::plugin_hub::{
     publish_active_scene_changed, publish_scene_config_changed, publish_scenes_changed,
 };
 use crate::scene::{
-    DEFAULT_SCENE_ID, SceneConfigEntryView, SceneRecord, append_scene_query,
-    merge_config_for_scene, parse_scene_query,
+    DEFAULT_SCENE_ID, SceneConfigEntryView, SceneRecord, append_scene_query_ref,
+    merge_config_for_scene,
 };
 use crate::server::AppState;
 use axum::body::Bytes;
@@ -91,6 +91,8 @@ struct PluginSummaryDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     config: Option<BTreeMap<String, SceneConfigEntryView>>,
     scene: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scene_slug: Option<String>,
     topics: Vec<TopicMeta>,
 }
 
@@ -99,6 +101,8 @@ fn build_plugin_dto(
     topics: Vec<TopicMeta>,
     config: Option<BTreeMap<String, SceneConfigEntryView>>,
     scene_id: u32,
+    scene_url_key: Option<&str>,
+    scene_slug: Option<String>,
 ) -> PluginSummaryDto {
     let obs = if info.obs_width.is_some() || info.obs_height.is_some() {
         Some(ObsDimensions {
@@ -108,6 +112,8 @@ fn build_plugin_dto(
     } else {
         None
     };
+    let id_fallback = (scene_id > DEFAULT_SCENE_ID).then(|| scene_id.to_string());
+    let effective_ref = scene_url_key.or(id_fallback.as_deref());
     PluginSummaryDto {
         plugin_name: info.name.clone(),
         plugin_id: info.plugin_id.clone(),
@@ -118,8 +124,8 @@ fn build_plugin_dto(
         title_i18n: info.title_i18n.clone(),
         description: info.description.clone(),
         description_i18n: info.description_i18n.clone(),
-        route: append_scene_query(&info.route, scene_id),
-        manage_route: append_scene_query(&info.manage_route, scene_id),
+        route: append_scene_query_ref(&info.route, effective_ref),
+        manage_route: append_scene_query_ref(&info.manage_route, effective_ref),
         has_custom_manage: info.has_custom_manage,
         is_builtin: info.is_builtin,
         obs,
@@ -127,6 +133,7 @@ fn build_plugin_dto(
         exports: info.exports.clone(),
         config,
         scene: scene_id,
+        scene_slug,
         topics,
     }
 }
@@ -149,11 +156,23 @@ struct SceneUpsertBody {
     name: String,
     #[serde(default)]
     description: String,
+    #[serde(default)]
+    slug: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SceneRefInput {
+    Id(u32),
+    Key(String),
 }
 
 #[derive(Deserialize)]
 struct ActiveSceneBody {
-    scene_id: u32,
+    #[serde(default)]
+    scene_id: Option<u32>,
+    #[serde(default)]
+    scene: Option<SceneRefInput>,
 }
 
 #[derive(Deserialize)]
@@ -272,10 +291,14 @@ async fn get_system_status(State(state): State<Arc<AppState>>) -> impl IntoRespo
     });
 
     let active_scene = current_active_scene(&state);
+    let active_scene_slug = state
+        .scene_store
+        .as_ref()
+        .and_then(|s| s.slug_for_id(active_scene));
     let scenes: Vec<SceneRecord> = state
         .scene_store
         .as_ref()
-        .map_or_else(|| vec![SceneRecord::builtin_default()], |s| s.list());
+        .map_or_else(Vec::new, |s| s.list());
     let pending_acl_count = state.plugin_store.list_all_acl().map_or(0, |records| {
         records
             .into_iter()
@@ -305,6 +328,7 @@ async fn get_system_status(State(state): State<Arc<AppState>>) -> impl IntoRespo
         "security_mode": state.config.server.security_mode,
         "plugin_count": plugin_count,
         "active_scene": active_scene,
+        "active_scene_slug": active_scene_slug,
         "scenes": scenes,
         "started_at_ms": state.started_at_ms,
         "uptime_secs": state.started_at.elapsed().as_secs(),
@@ -578,13 +602,48 @@ fn require_scene_store(state: &AppState) -> Result<&Arc<crate::scene::SceneStore
     })
 }
 
-fn parse_write_scene_id(query: &SceneQuery) -> Result<u32, ApiError> {
-    parse_scene_query(query.scene.as_deref()).ok_or_else(|| {
+fn resolve_write_scene_id(state: &AppState, query: &SceneQuery) -> Result<u32, ApiError> {
+    let Some(raw) = query
+        .scene
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(DEFAULT_SCENE_ID);
+    };
+    if raw == "0" {
+        return Ok(DEFAULT_SCENE_ID);
+    }
+    if raw.eq_ignore_ascii_case("general") {
+        return Err(ApiError(PluginApiError::invalid_argument(
+            "'general' is not a valid scene",
+        )));
+    }
+    if let Some(sc) = state.scene_store.as_ref() {
+        return sc.resolve_write_scene_query(Some(raw)).map_err(ApiError);
+    }
+    raw.parse::<u32>().map_err(|_| {
         ApiError(PluginApiError::invalid_argument(format!(
             "Invalid scene parameter '{}'",
-            query.scene.as_deref().unwrap_or("")
+            raw
         )))
     })
+}
+
+fn resolve_scene_path_id(
+    scene_store: &crate::scene::SceneStore,
+    scene_ref: &str,
+) -> Result<u32, ApiError> {
+    scene_store
+        .resolve_scene_ref(scene_ref)
+        .map(|r| r.id)
+        .ok_or_else(|| {
+            ApiError(PluginApiError::new(
+                StatusCode::NOT_FOUND,
+                "SCENE_NOT_FOUND",
+                format!("Scene '{}' not found", scene_ref),
+            ))
+        })
 }
 
 fn resolve_config_write_target(
@@ -611,28 +670,21 @@ fn resolve_config_write_target(
 
 async fn list_scenes(State(state): State<Arc<AppState>>) -> Result<impl IntoResponse, ApiError> {
     let active_scene = current_active_scene(&state);
+    let active_scene_slug = state
+        .scene_store
+        .as_ref()
+        .and_then(|s| s.slug_for_id(active_scene));
     let scenes = match state.scene_store.as_ref() {
         Some(store) => {
             store
                 .list_summaries(active_scene, &state.plugins, &state.plugin_store)
                 .await?
         }
-        None => vec![crate::scene::SceneSummaryDto {
-            id: DEFAULT_SCENE_ID,
-            name: crate::scene::DEFAULT_SCENE_NAME.to_string(),
-            description: String::new(),
-            is_builtin: true,
-            preset_key: None,
-            created_at: 0,
-            updated_at: 0,
-            is_active: true,
-            plugin_count: state.plugins.len(),
-            override_count: 0,
-            plugins: Vec::new(),
-        }],
+        None => Vec::new(),
     };
     Ok(Json(serde_json::json!({
         "active_scene": active_scene,
+        "active_scene_slug": active_scene_slug,
         "scenes": scenes,
     })))
 }
@@ -643,7 +695,11 @@ async fn post_scene(
     Json(body): Json<SceneUpsertBody>,
 ) -> Result<impl IntoResponse, ApiError> {
     let scene_store = require_scene_store(&state)?;
-    let created = scene_store.create_scene_with_optional_name(&body.name, &body.description)?;
+    let created = scene_store.create_scene_with_options(
+        &body.name,
+        &body.description,
+        body.slug.as_deref(),
+    )?;
     publish_scenes_changed(&state.plugin_hub);
     Ok((
         StatusCode::CREATED,
@@ -653,22 +709,33 @@ async fn post_scene(
 
 async fn put_scene(
     _: AdminGuard,
-    AxumPath(scene_id): AxumPath<u32>,
+    AxumPath(scene_ref): AxumPath<String>,
     State(state): State<Arc<AppState>>,
     Json(body): Json<SceneUpsertBody>,
 ) -> Result<impl IntoResponse, ApiError> {
     let scene_store = require_scene_store(&state)?;
-    let updated = scene_store.update_scene(scene_id, &body.name, &body.description)?;
+    let scene_id = resolve_scene_path_id(scene_store, &scene_ref)?;
+    let slug_update = body.slug.as_deref().map(|s| {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
+    });
+    let updated =
+        scene_store.update_scene_with_slug(scene_id, &body.name, &body.description, slug_update)?;
     publish_scenes_changed(&state.plugin_hub);
     Ok(Json(serde_json::json!({ "scene": updated })))
 }
 
 async fn delete_scene(
     _: AdminGuard,
-    AxumPath(scene_id): AxumPath<u32>,
+    AxumPath(scene_ref): AxumPath<String>,
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, ApiError> {
     let scene_store = require_scene_store(&state)?;
+    let scene_id = resolve_scene_path_id(scene_store, &scene_ref)?;
     let deleted = scene_store.delete_scene_cascade(scene_id)?;
 
     let mut active_scene = current_active_scene(&state);
@@ -684,19 +751,21 @@ async fn delete_scene(
     }
 
     for domain in &deleted.affected_namedomains {
-        publish_scene_config_changed(&state.plugin_hub, domain, scene_id, "clear", &[]);
+        publish_scene_config_changed(&state.plugin_hub, domain, scene_id, None, "clear", &[]);
     }
     publish_scenes_changed(&state.plugin_hub);
     if fell_back_to_default {
-        publish_active_scene_changed(&state.plugin_hub, &state.plugins, active_scene);
+        publish_active_scene_changed(&state.plugin_hub, &state.plugins, active_scene, None);
     }
 
+    let active_scene_slug = scene_store.slug_for_id(active_scene);
     Ok(Json(serde_json::json!({
         "ok": true,
         "deleted_scene_id": deleted.scene_id,
         "deleted_entries": deleted.deleted_entries,
         "affected_namedomains": deleted.affected_namedomains,
         "active_scene": active_scene,
+        "active_scene_slug": active_scene_slug,
     })))
 }
 
@@ -706,25 +775,46 @@ async fn put_system_active_scene(
     Json(body): Json<ActiveSceneBody>,
 ) -> Result<impl IntoResponse, ApiError> {
     let scene_store = require_scene_store(&state)?;
-    if !scene_store.contains(body.scene_id) {
-        return Err(ApiError(PluginApiError::new(
-            StatusCode::NOT_FOUND,
-            "SCENE_NOT_FOUND",
-            format!("Scene #{} not found", body.scene_id),
-        )));
-    }
+    let target_scene_id = match (body.scene, body.scene_id) {
+        (Some(SceneRefInput::Id(0)), _) | (None, Some(0)) | (None, None) => DEFAULT_SCENE_ID,
+        (Some(SceneRefInput::Id(id)), _) | (None, Some(id)) => {
+            if !scene_store.contains(id) {
+                return Err(ApiError(PluginApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "SCENE_NOT_FOUND",
+                    format!("Scene #{} not found", id),
+                )));
+            }
+            id
+        }
+        (Some(SceneRefInput::Key(ref raw)), _) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed == "0" {
+                DEFAULT_SCENE_ID
+            } else {
+                resolve_scene_path_id(scene_store, trimmed)?
+            }
+        }
+    };
     let Some(state_store) = state.state_store.as_ref() else {
         return Err(ApiError(PluginApiError::internal(
             "State store is unavailable in this runtime context",
         )));
     };
     state_store
-        .set_active_scene(body.scene_id)
+        .set_active_scene(target_scene_id)
         .map_err(|e| ApiError(PluginApiError::internal(e.to_string())))?;
-    publish_active_scene_changed(&state.plugin_hub, &state.plugins, body.scene_id);
+    let active_scene_slug = scene_store.slug_for_id(target_scene_id);
+    publish_active_scene_changed(
+        &state.plugin_hub,
+        &state.plugins,
+        target_scene_id,
+        active_scene_slug.as_deref(),
+    );
     Ok(Json(serde_json::json!({
         "ok": true,
-        "active_scene": body.scene_id,
+        "active_scene": target_scene_id,
+        "active_scene_slug": active_scene_slug,
     })))
 }
 
@@ -734,7 +824,14 @@ async fn list_plugins(State(state): State<Arc<AppState>>) -> Result<impl IntoRes
     let mut out = Vec::with_capacity(list.len());
     for info in &list {
         let topics = topics_by_owner.remove(&info.namedomain).unwrap_or_default();
-        out.push(build_plugin_dto(info, topics, None, DEFAULT_SCENE_ID));
+        out.push(build_plugin_dto(
+            info,
+            topics,
+            None,
+            DEFAULT_SCENE_ID,
+            None,
+            None,
+        ));
     }
     Ok(Json(serde_json::json!({ "plugins": out })))
 }
@@ -749,10 +846,17 @@ async fn get_plugin(
     let target_info = resolve_target_plugin(&state.plugins, caller.as_ref(), &target)?;
     let topics = state.plugin_store.list_topics(&target_info.namedomain)?;
 
-    let requested_scene = parse_scene_query(query.scene.as_deref());
     let effective_scene = state.scene_store.as_ref().map_or(DEFAULT_SCENE_ID, |sc| {
-        sc.resolve_effective_read_scene(requested_scene)
+        sc.resolve_effective_read_scene_ref(query.scene.as_deref())
     });
+    let scene_url_key = state
+        .scene_store
+        .as_ref()
+        .and_then(|sc| sc.url_key_for_id(effective_scene));
+    let scene_slug = state
+        .scene_store
+        .as_ref()
+        .and_then(|sc| sc.slug_for_id(effective_scene));
 
     let mut config = None;
     if let Some(ref c) = caller {
@@ -796,6 +900,8 @@ async fn get_plugin(
         topics,
         config,
         effective_scene,
+        scene_url_key.as_deref(),
+        scene_slug,
     )))
 }
 
@@ -845,7 +951,7 @@ async fn put_plugin_config_key(
     State(state): State<Arc<AppState>>,
     Json(input): Json<WriteEntryInput>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let scene_id = parse_write_scene_id(&query)?;
+    let scene_id = resolve_write_scene_id(&state, &query)?;
     let (caller, target_info) = resolve_config_write_target(&headers, &state.plugins, &target)?;
     let actor = caller.as_ref().map_or("admin@0", |c| c.namedomain.as_str());
 
@@ -877,6 +983,7 @@ async fn put_plugin_config_key(
     }
 
     let scene_store = require_scene_store(&state)?;
+    let scene_slug = scene_store.slug_for_id(scene_id);
     let entry = scene_store.put_scene_entry(
         scene_id,
         &target_info.namedomain,
@@ -888,12 +995,14 @@ async fn put_plugin_config_key(
         &state.plugin_hub,
         &target_info.namedomain,
         scene_id,
+        scene_slug.as_deref(),
         "set",
         std::slice::from_ref(&key),
     );
     publish_scenes_changed(&state.plugin_hub);
     Ok(Json(serde_json::json!({
         "scene": scene_id,
+        "scene_slug": scene_slug,
         "key": key,
         "entry": entry,
     })))
@@ -907,7 +1016,7 @@ async fn put_plugin_config_batch(
     State(state): State<Arc<AppState>>,
     Json(body): Json<BatchSceneConfigBody>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let scene_id = parse_write_scene_id(&query)?;
+    let scene_id = resolve_write_scene_id(&state, &query)?;
     let (caller, target_info) = resolve_config_write_target(&headers, &state.plugins, &target)?;
     let actor = caller.as_ref().map_or("admin@0", |c| c.namedomain.as_str());
 
@@ -939,6 +1048,7 @@ async fn put_plugin_config_batch(
     }
 
     let scene_store = require_scene_store(&state)?;
+    let scene_slug = scene_store.slug_for_id(scene_id);
     let committed = scene_store.mset_scene_entries(
         scene_id,
         &target_info.namedomain,
@@ -950,12 +1060,14 @@ async fn put_plugin_config_batch(
         &state.plugin_hub,
         &target_info.namedomain,
         scene_id,
+        scene_slug.as_deref(),
         "mset",
         &keys,
     );
     publish_scenes_changed(&state.plugin_hub);
     Ok(Json(serde_json::json!({
         "scene": scene_id,
+        "scene_slug": scene_slug,
         "entries": committed,
     })))
 }
@@ -967,7 +1079,7 @@ async fn delete_plugin_config_key(
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let scene_id = parse_write_scene_id(&query)?;
+    let scene_id = resolve_write_scene_id(&state, &query)?;
     let (caller, target_info) = resolve_config_write_target(&headers, &state.plugins, &target)?;
     let actor = caller.as_ref().map_or("admin@0", |c| c.namedomain.as_str());
 
@@ -998,12 +1110,14 @@ async fn delete_plugin_config_key(
     }
 
     let scene_store = require_scene_store(&state)?;
+    let scene_slug = scene_store.slug_for_id(scene_id);
     let deleted = scene_store.delete_scene_entry(scene_id, &target_info.namedomain, &key)?;
     if deleted {
         publish_scene_config_changed(
             &state.plugin_hub,
             &target_info.namedomain,
             scene_id,
+            scene_slug.as_deref(),
             "delete",
             std::slice::from_ref(&key),
         );
@@ -1011,6 +1125,7 @@ async fn delete_plugin_config_key(
     }
     Ok(Json(serde_json::json!({
         "scene": scene_id,
+        "scene_slug": scene_slug,
         "deleted": deleted,
     })))
 }
@@ -1022,7 +1137,7 @@ async fn clear_plugin_config(
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let scene_id = parse_write_scene_id(&query)?;
+    let scene_id = resolve_write_scene_id(&state, &query)?;
     let (caller, target_info) = resolve_config_write_target(&headers, &state.plugins, &target)?;
     let actor = caller.as_ref().map_or("admin@0", |c| c.namedomain.as_str());
 
@@ -1052,12 +1167,14 @@ async fn clear_plugin_config(
     }
 
     let scene_store = require_scene_store(&state)?;
+    let scene_slug = scene_store.slug_for_id(scene_id);
     let deleted = scene_store.clear_scene_plugin_config(scene_id, &target_info.namedomain)?;
     if deleted > 0 {
         publish_scene_config_changed(
             &state.plugin_hub,
             &target_info.namedomain,
             scene_id,
+            scene_slug.as_deref(),
             "clear",
             &[],
         );
@@ -1065,6 +1182,7 @@ async fn clear_plugin_config(
     }
     Ok(Json(serde_json::json!({
         "scene": scene_id,
+        "scene_slug": scene_slug,
         "deleted": deleted,
     })))
 }

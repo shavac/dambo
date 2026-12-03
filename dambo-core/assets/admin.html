@@ -1006,9 +1006,9 @@
             <div class="card stack">
               <div class="between">
                 <h3 id="ov-card-scene-title">当前激活场景</h3>
-                <span id="ov-scene-id-badge" class="badge accent mono">#0</span>
+                <span id="ov-scene-id-badge" class="badge accent mono">-</span>
               </div>
-              <div id="ov-scene-name" style="font-weight: 600;">通用</div>
+              <div id="ov-scene-name" style="font-weight: 600;">未选场景</div>
               <div id="ov-scene-meta" class="muted">正在同步场景状态…</div>
               <div class="row">
                 <button type="button" id="btn-ov-scene-detail" class="sm">场景配置</button>
@@ -1127,7 +1127,7 @@
           <div class="card between">
             <div>
               <h3>场景管理</h3>
-              <div class="muted">内置不可删除的 <code>general (#0 · 通用)</code> 置顶；新建场景将自动分配最小未使用正整数 ID（1, 2, 3…），点击「场景设置」进入 <code>/admin/scene/&lt;id&gt;</code> 管理该场景下的独立插件配置。</div>
+              <div class="muted">仅展示真实业务场景；新建场景将自动分配最小未使用正整数 ID（1, 2, 3…），可自定义英文标识（如 <code>chat</code>、<code>game</code>）用于生成可读链接。</div>
             </div>
             <div class="row">
               <button type="button" id="btn-scene-new-entry" class="primary sm">+ 新建场景</button>
@@ -1185,9 +1185,10 @@
               <div id="scene-detail-builtin-note" class="muted" style="display: none;">
                 <code>default (#0 · 默认)</code> 为无场景默认状态（不可删除），仅用于单插件默认参数与临时单开兜底；组合画布仅归属具体业务场景。
               </div>
-              <form id="scene-detail-form" class="row" style="align-items: stretch;">
-                <input id="scene-detail-name-input" type="text" maxlength="64" placeholder="场景名称…" style="flex: 1; min-width: 180px;" required />
-                <input id="scene-detail-desc-input" type="text" maxlength="256" placeholder="可选说明…" style="flex: 1.4; min-width: 200px;" />
+              <form id="scene-detail-form" class="row" style="align-items: stretch; flex-wrap: wrap;">
+                <input id="scene-detail-name-input" type="text" maxlength="64" placeholder="场景名称…" style="flex: 1; min-width: 160px;" required />
+                <input id="scene-detail-slug-input" type="text" maxlength="32" placeholder="英文标识 (可选，如 chat)" class="mono" style="flex: 0.8; min-width: 150px;" />
+                <input id="scene-detail-desc-input" type="text" maxlength="256" placeholder="可选说明…" style="flex: 1.4; min-width: 180px;" />
                 <button type="submit" id="btn-scene-detail-save" class="primary sm">保存修改</button>
               </form>
             </div>
@@ -1537,7 +1538,7 @@
           rec_raw_tag: '（含原始包）',
           rec_standby: '录制待命',
           rec_disabled: '录制未启用',
-          scene_general: '默认',
+          scene_general: '未选场景',
           scene_chat: '杂谈',
           scene_game: '游戏',
           scene_singing: '歌回',
@@ -1641,7 +1642,7 @@
           rec_raw_tag: ' (raw capture)',
           rec_standby: 'Recording standby',
           rec_disabled: 'Recording disabled',
-          scene_general: 'Default',
+          scene_general: 'No Scene',
           scene_chat: 'Chat',
           scene_game: 'Gaming',
           scene_singing: 'Singing',
@@ -1745,7 +1746,7 @@
           rec_raw_tag: '（生パケット含む）',
           rec_standby: '録画待機中',
           rec_disabled: '録画無効',
-          scene_general: 'デフォルト',
+          scene_general: 'シーン未選択',
           scene_chat: '雑談',
           scene_game: 'ゲーム',
           scene_singing: '歌枠',
@@ -2054,21 +2055,21 @@
         }
         if (trimmed.indexOf('/admin/scene/') === 0) {
           var seg = trimmed.slice('/admin/scene/'.length);
-          if (seg.toLowerCase() === 'general') {
-            return { view: 'scene_detail', sceneId: 0, path: '/admin/scene/0' };
-          }
-          if (/^\d+$/.test(seg)) {
-            return { view: 'scene_detail', sceneId: Number(seg), path: '/admin/scene/' + Number(seg) };
+          var lowerSeg = seg.toLowerCase();
+          if (seg && seg.indexOf('/') === -1 && seg !== '0' && lowerSeg !== 'general') {
+            if (/^\d+$/.test(seg) || /^[a-z][a-z0-9_-]{0,31}$/.test(lowerSeg)) {
+              return { view: 'scene_detail', sceneRef: seg, path: '/admin/scene/' + seg };
+            }
           }
         }
         return { view: 'overview', path: '/' };
       }
 
-      function pathForView(viewName, sceneId) {
+      function pathForView(viewName, sceneRef) {
         if (viewName === 'plugins') return '/admin/plugins';
         if (viewName === 'scenes') return '/admin/scene/';
         if (viewName === 'scene_new') return '/admin/scene/new';
-        if (viewName === 'scene_detail') return '/admin/scene/' + Number(sceneId || 0);
+        if (viewName === 'scene_detail') return '/admin/scene/' + encodeURIComponent(String(sceneRef || ''));
         if (viewName === 'acl') return '/admin/acl';
         if (viewName === 'data') return '/admin/data';
         return '/';
@@ -2095,8 +2096,11 @@
       function applyRouteFromLocation() {
         var route = parseRouteFromPathname(window.location.pathname);
         if (route.view === 'scene_detail') {
-          state.detailSceneId = Number(route.sceneId);
+          state.detailSceneRef = String(route.sceneRef || '');
+          var matched = findSceneByRef(state.detailSceneRef);
+          state.detailSceneId = matched ? Number(matched.id) : (/^\d+$/.test(state.detailSceneRef) ? Number(state.detailSceneRef) : null);
         } else {
+          state.detailSceneRef = null;
           state.detailSceneId = null;
         }
         activateView(route.view);
@@ -2545,21 +2549,60 @@
         renderPendingBanner();
       }
 
+      function sceneUrlKey(sceneOrId) {
+        if (sceneOrId && typeof sceneOrId === 'object') {
+          if (typeof sceneOrId.url_key === 'string' && sceneOrId.url_key.trim()) {
+            return sceneOrId.url_key.trim();
+          }
+          if (typeof sceneOrId.slug === 'string' && sceneOrId.slug.trim()) {
+            return sceneOrId.slug.trim();
+          }
+          return Number(sceneOrId.id) > 0 ? String(sceneOrId.id) : '';
+        }
+        var sid = Number(sceneOrId || 0);
+        if (!Number.isFinite(sid) || sid <= 0) return '';
+        var found = (state.scenes || []).find(function (s) { return Number(s.id) === sid; });
+        return found ? sceneUrlKey(found) : String(sid);
+      }
+
+      function findSceneByRef(ref) {
+        var raw = String(ref || '').trim();
+        if (!raw || raw === '0' || raw.toLowerCase() === 'general') return null;
+        var list = Array.isArray(state.scenes) ? state.scenes : [];
+        if (/^\d+$/.test(raw)) {
+          var targetId = Number(raw);
+          return list.find(function (s) { return Number(s.id) === targetId; }) || null;
+        }
+        var lower = raw.toLowerCase();
+        return list.find(function (s) {
+          return s && typeof s.slug === 'string' && s.slug.toLowerCase() === lower;
+        }) || null;
+      }
+
       function renderOverviewIndex() {
-        var list = Array.isArray(state.scenes) && state.scenes.length > 0
-          ? state.scenes
-          : [{ id: 0, name: 'general', is_builtin: true, plugin_count: 0 }];
-        var active = list.find(function (s) {
-          return Number(s.id) === Number(state.activeScene || 0);
-        }) || list[0];
-        setText('ov-scene-id-badge', '#' + active.id);
-        setText('ov-scene-name', formatSceneName(active));
-        var pCount = Number(active.plugin_count || 0);
-        var descPart = active.description ? (' · ' + active.description) : '';
-        setText(
-          'ov-scene-meta',
-          (pCount > 0 ? t('scene_overrides', { count: pCount }) : t('scene_no_overrides')) + descPart
-        );
+        var list = (Array.isArray(state.scenes) ? state.scenes : []).filter(function (s) {
+          return Number(s.id) > 0;
+        });
+        var active = Number(state.activeScene || 0) > 0
+          ? list.find(function (s) { return Number(s.id) === Number(state.activeScene); }) || null
+          : null;
+        var detailBtn = $('btn-ov-scene-detail');
+        if (active) {
+          setText('ov-scene-id-badge', active.slug ? active.slug : ('#' + active.id));
+          setText('ov-scene-name', formatSceneName(active));
+          var pCount = Number(active.plugin_count || 0);
+          var descPart = active.description ? (' · ' + active.description) : '';
+          setText(
+            'ov-scene-meta',
+            (pCount > 0 ? t('scene_overrides', { count: pCount }) : t('scene_no_overrides')) + descPart
+          );
+          if (detailBtn) detailBtn.style.display = '';
+        } else {
+          setText('ov-scene-id-badge', '-');
+          setText('ov-scene-name', t('scene_general'));
+          setText('ov-scene-meta', t('scene_no_overrides'));
+          if (detailBtn) detailBtn.style.display = 'none';
+        }
         var pluginTotal = Array.isArray(state.plugins) && state.plugins.length > 0
           ? state.plugins.length
           : Number((state.status && state.status.plugin_count) || 0);
@@ -2568,18 +2611,20 @@
         renderPendingBanner();
       }
 
-      function appendSceneParam(urlStr, sceneId) {
-        var sid = Number(sceneId || 0);
-        if (!Number.isFinite(sid) || sid <= 0) return urlStr;
+      function appendSceneParam(urlStr, sceneOrId) {
+        var key = typeof sceneOrId === 'string'
+          ? (sceneOrId.trim() && sceneOrId.trim() !== '0' && sceneOrId.trim().toLowerCase() !== 'general' ? sceneOrId.trim() : '')
+          : sceneUrlKey(sceneOrId);
+        if (!key) return urlStr;
         var sep = urlStr.indexOf('?') === -1 ? '?' : '&';
-        return urlStr + sep + 'scene=' + encodeURIComponent(String(sid));
+        return urlStr + sep + 'scene=' + encodeURIComponent(key);
       }
 
-      function buildObsPluginUrl(plugin, overrideSceneId) {
+      function buildObsPluginUrl(plugin, overrideSceneOrId) {
         var routeName = plugin.plugin_name || plugin.plugin_id || '';
-        var sid = overrideSceneId !== undefined ? Number(overrideSceneId) : Number(state.activeScene || 0);
+        var ref = overrideSceneOrId !== undefined ? overrideSceneOrId : Number(state.activeScene || 0);
         var base = new URL('/' + encodeURIComponent(routeName) + '/', window.location.origin).href;
-        return appendSceneParam(base, sid);
+        return appendSceneParam(base, ref);
       }
 
       function formatSceneName(scene) {
@@ -2597,22 +2642,33 @@
       }
 
       function formatSceneLabel(scene) {
-        if (!scene) return t('scene_general') + ' (#0)';
-        return formatSceneName(scene) + ' (#' + scene.id + ')';
+        if (!scene || Number(scene.id) === 0) return t('scene_general');
+        var suffix = scene.slug ? (' (' + scene.slug + ' · #' + scene.id + ')') : (' (#' + scene.id + ')');
+        return formatSceneName(scene) + suffix;
       }
 
       function renderTopbarSceneSelect() {
         var sel = $('topbar-scene-select');
         if (!sel) return;
-        var list = Array.isArray(state.scenes) && state.scenes.length > 0
-          ? state.scenes
-          : [{ id: 0, name: 'general', is_builtin: true }];
+        var list = (Array.isArray(state.scenes) ? state.scenes : []).filter(function (s) {
+          return Number(s.id) > 0;
+        });
         sel.replaceChildren();
+        var activeId = Number(state.activeScene || 0);
+        var hasActive = activeId > 0 && list.some(function (s) { return Number(s.id) === activeId; });
+        if (!hasActive) {
+          var placeholder = document.createElement('option');
+          placeholder.value = '';
+          placeholder.textContent = '场景: ' + t('scene_general');
+          placeholder.selected = true;
+          placeholder.disabled = true;
+          sel.appendChild(placeholder);
+        }
         list.forEach(function (s) {
           var opt = document.createElement('option');
           opt.value = String(s.id);
           opt.textContent = '场景: ' + formatSceneLabel(s);
-          if (Number(s.id) === Number(state.activeScene || 0)) {
+          if (Number(s.id) === activeId) {
             opt.selected = true;
           }
           sel.appendChild(opt);
@@ -2639,7 +2695,7 @@
 
         var activeWarn = $('scene-delete-active-warn');
         if (Number(scene.id) === Number(state.activeScene || 0)) {
-          activeWarn.textContent = '提示：该场景为当前激活场景，删除后全局上下文将自动回退到通用场景 (#0)。';
+          activeWarn.textContent = '提示：该场景为当前激活场景，删除后全局上下文将变为未选场景状态。';
           activeWarn.style.display = '';
         } else {
           activeWarn.style.display = 'none';
@@ -2688,10 +2744,10 @@
       }
 
       function orderedScenesList() {
-        var list = Array.isArray(state.scenes) ? state.scenes.slice() : [];
+        var list = (Array.isArray(state.scenes) ? state.scenes : []).filter(function (s) {
+          return Number(s.id) > 0;
+        });
         list.sort(function (a, b) {
-          if (Number(a.id) === 0) return -1;
-          if (Number(b.id) === 0) return 1;
           return Number(a.id) - Number(b.id);
         });
         return list;
@@ -2732,7 +2788,7 @@
 
           var idBadge = document.createElement('span');
           idBadge.className = 'badge mono';
-          idBadge.textContent = '#' + scene.id;
+          idBadge.textContent = scene.slug ? (scene.slug + ' · #' + scene.id) : ('#' + scene.id);
           left.appendChild(idBadge);
 
           if (isActive) {
@@ -2768,7 +2824,7 @@
           btnDetail.className = 'sm';
           btnDetail.textContent = '场景设置';
           btnDetail.addEventListener('click', function () {
-            navigateToPath('/admin/scene/' + scene.id);
+            navigateToPath('/admin/scene/' + encodeURIComponent(sceneUrlKey(scene)));
           });
           actions.appendChild(btnDetail);
 
@@ -2854,11 +2910,9 @@
       }
 
       function renderSceneDetail() {
-        if (state.activeView !== 'scene_detail' || state.detailSceneId === null) return;
-        var targetId = Number(state.detailSceneId);
-        var scene = (state.scenes || []).find(function (s) {
-          return Number(s.id) === targetId;
-        });
+        if (state.activeView !== 'scene_detail' || !state.detailSceneRef) return;
+        var scene = findSceneByRef(state.detailSceneRef);
+        state.detailSceneId = scene ? Number(scene.id) : null;
 
         var notFoundEl = $('scene-detail-notfound');
         var bodyEl = $('scene-detail-body');
@@ -2866,17 +2920,19 @@
         var deleteBtn = $('btn-scene-detail-delete');
         var activeBadge = $('scene-detail-active-badge');
 
-        $('scene-detail-id-badge').textContent = '#' + targetId;
+        $('scene-detail-id-badge').textContent = scene
+          ? (scene.slug ? (scene.slug + ' · #' + scene.id) : ('#' + scene.id))
+          : state.detailSceneRef;
 
         if (!scene) {
           if (!state.scenesLoaded) {
-            $('scene-detail-title').textContent = '正在加载场景 #' + targetId + '…';
+            $('scene-detail-title').textContent = '正在加载场景 ' + state.detailSceneRef + '…';
             notFoundEl.style.display = 'none';
             bodyEl.style.display = 'none';
             return;
           }
-          $('scene-detail-title').textContent = '场景 #' + targetId + ' 不存在';
-          $('scene-detail-notfound-msg').textContent = '未找到 ID 为 #' + targetId + ' 的场景，可能已被删除。';
+          $('scene-detail-title').textContent = '场景 ' + state.detailSceneRef + ' 不存在';
+          $('scene-detail-notfound-msg').textContent = '未找到场景「' + state.detailSceneRef + '」，可能已被删除。';
           notFoundEl.style.display = 'flex';
           bodyEl.style.display = 'none';
           activateBtn.style.display = 'none';
@@ -2889,38 +2945,36 @@
         bodyEl.style.display = 'flex';
 
         var isActive = Number(scene.id) === Number(state.activeScene || 0);
+        var urlKey = sceneUrlKey(scene);
         $('scene-detail-title').textContent = formatSceneName(scene);
         activeBadge.style.display = isActive ? '' : 'none';
         activateBtn.style.display = '';
         activateBtn.disabled = isActive;
         activateBtn.textContent = isActive ? '当前激活' : '设为当前场景';
-        deleteBtn.style.display = scene.is_builtin ? 'none' : '';
+        deleteBtn.style.display = '';
 
-        $('scene-detail-url-hint').textContent = Number(scene.id) === 0
-          ? '插件链接参数：默认省略'
-          : ('插件链接参数：?scene=' + scene.id);
+        $('scene-detail-url-hint').textContent = '插件链接参数：?scene=' + urlKey + '（兼容数字 ID：?scene=' + scene.id + '）';
 
         var formEl = $('scene-detail-form');
         var builtinNote = $('scene-detail-builtin-note');
-        if (scene.is_builtin) {
-          formEl.style.display = 'none';
-          builtinNote.style.display = '';
-        } else {
-          formEl.style.display = 'flex';
-          builtinNote.style.display = 'none';
-          var nameInput = $('scene-detail-name-input');
-          var descInput = $('scene-detail-desc-input');
-          if (document.activeElement !== nameInput) {
-            nameInput.value = scene.name || '';
-          }
-          if (document.activeElement !== descInput) {
-            descInput.value = scene.description || '';
-          }
-          if (state.focusDetailNameOnce) {
-            state.focusDetailNameOnce = false;
-            nameInput.focus();
-            nameInput.select();
-          }
+        formEl.style.display = 'flex';
+        builtinNote.style.display = 'none';
+        var nameInput = $('scene-detail-name-input');
+        var slugInput = $('scene-detail-slug-input');
+        var descInput = $('scene-detail-desc-input');
+        if (document.activeElement !== nameInput) {
+          nameInput.value = scene.name || '';
+        }
+        if (slugInput && document.activeElement !== slugInput) {
+          slugInput.value = scene.slug || '';
+        }
+        if (document.activeElement !== descInput) {
+          descInput.value = scene.description || '';
+        }
+        if (state.focusDetailNameOnce) {
+          state.focusDetailNameOnce = false;
+          nameInput.focus();
+          nameInput.select();
         }
 
         var canvasCard = $('scene-detail-canvas-card');
@@ -3105,7 +3159,7 @@
           showToast('已生成新场景: ' + formatSceneLabel(created), 'ok');
           return refreshScenes().then(function () {
             state.creatingNewScene = false;
-            navigateToPath('/admin/scene/' + created.id, { replace: true, focusName: true });
+            navigateToPath('/admin/scene/' + encodeURIComponent(sceneUrlKey(created)), { replace: true, focusName: true });
           });
         }).catch(function (err) {
           state.creatingNewScene = false;
@@ -4143,14 +4197,20 @@
 
       function bindUiEvents() {
         $('topbar-scene-select').addEventListener('change', function () {
-          switchActiveScene($('topbar-scene-select').value);
+          var val = $('topbar-scene-select').value;
+          if (val) switchActiveScene(val);
         });
         $('topbar-locale-select').addEventListener('change', function () {
           applyLocale($('topbar-locale-select').value, true);
         });
 
         $('btn-ov-scene-detail').addEventListener('click', function () {
-          navigateToPath('/admin/scene/' + Number(state.activeScene || 0));
+          var key = sceneUrlKey(Number(state.activeScene || 0));
+          if (key) {
+            navigateToPath('/admin/scene/' + encodeURIComponent(key));
+          } else {
+            navigateToPath('/admin/scene/');
+          }
         });
         $('btn-ov-scene-list').addEventListener('click', function () {
           navigateToPath('/admin/scene/');
@@ -4217,6 +4277,7 @@
           e.preventDefault();
           if (state.detailSceneId === null || Number(state.detailSceneId) === 0) return;
           var name = $('scene-detail-name-input').value.trim();
+          var slug = $('scene-detail-slug-input') ? $('scene-detail-slug-input').value.trim() : '';
           var desc = $('scene-detail-desc-input').value.trim();
           if (!name) {
             showToast('场景名称不能为空', 'warn');
@@ -4226,10 +4287,18 @@
           apiFetch('/api/v1/scenes/' + encodeURIComponent(String(state.detailSceneId)), {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: name, description: desc })
-          }).then(function () {
+            body: JSON.stringify({ name: name, description: desc, slug: slug })
+          }).then(function (res) {
             showToast('场景设置已保存', 'ok');
-            return refreshScenes();
+            var updated = res && res.scene;
+            return refreshScenes().then(function () {
+              if (updated) {
+                var canonicalPath = '/admin/scene/' + encodeURIComponent(sceneUrlKey(updated));
+                if (window.location.pathname !== canonicalPath) {
+                  navigateToPath(canonicalPath, { replace: true });
+                }
+              }
+            });
           }).catch(function (err) {
             showToast('保存场景失败: ' + err.message, 'danger');
           }).finally(function () {

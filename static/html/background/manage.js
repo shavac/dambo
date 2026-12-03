@@ -73,7 +73,7 @@
             auth_cancel: '取消',
             auth_submit: '解锁并重试',
             auth_failed: '令牌验证失败：{error}',
-            scene_default: '默认',
+            scene_unselected: '暂无可用场景',
             scene_preset_chat: '杂谈',
             scene_preset_game: '游戏',
             scene_preset_singing: '歌回',
@@ -162,7 +162,7 @@
             auth_cancel: 'Cancel',
             auth_submit: 'Unlock & Retry',
             auth_failed: 'Unlock failed: {error}',
-            scene_default: 'Default',
+            scene_unselected: 'No Scenes',
             scene_preset_chat: 'Chatting',
             scene_preset_game: 'Gaming',
             scene_preset_singing: 'Singing',
@@ -251,7 +251,7 @@
             auth_cancel: 'キャンセル',
             auth_submit: '解除して再試行',
             auth_failed: '認証エラー：{error}',
-            scene_default: 'デフォルト',
+            scene_unselected: 'シーンなし',
             scene_preset_chat: '雑談',
             scene_preset_game: 'ゲーム',
             scene_preset_singing: '歌枠',
@@ -463,14 +463,44 @@
     }
 
     function formatSceneName(sc) {
-        if (!sc) return t('scene_default');
-        if (Number(sc.id) === 0) return t('scene_default');
+        if (!sc || Number(sc.id) <= 0) return t('scene_unselected');
         const preset = String(sc.preset_key || '').trim().toLowerCase();
         if (preset === 'chat') return t('scene_preset_chat');
         if (preset === 'game') return t('scene_preset_game');
         if (preset === 'singing') return t('scene_preset_singing');
         if (preset === 'watch') return t('scene_preset_watch');
         return sc.name || ('#' + sc.id);
+    }
+
+    function sceneUrlKey(sc) {
+        if (!sc) return '';
+        const key = String(sc.url_key || sc.slug || '').trim();
+        if (key) return key;
+        const id = Number(sc.id || 0);
+        return id > 0 ? String(id) : '';
+    }
+
+    function findSceneByRef(ref) {
+        if (ref === null || ref === undefined) return null;
+        const raw = String(ref).trim();
+        if (!raw) return null;
+        if (/^\d+$/.test(raw)) {
+            const num = Number(raw);
+            if (num <= 0) return null;
+            return (
+                scenes.find(function (s) {
+                    return Number(s.id) === num;
+                }) || null
+            );
+        }
+        const lower = raw.toLowerCase();
+        return (
+            scenes.find(function (s) {
+                const slug = String(s.slug || '').trim().toLowerCase();
+                const uk = String(s.url_key || '').trim().toLowerCase();
+                return slug === lower || uk === lower;
+            }) || null
+        );
     }
 
     function currentSceneDisplayName() {
@@ -719,11 +749,23 @@
     function renderSceneSelector() {
         if (!sceneSelectEl) return;
         sceneSelectEl.replaceChildren();
-        const list = scenes.length > 0 ? scenes : [{ id: 0, name: 'default' }];
-        list.forEach(function (sc) {
+        const hasScenes = scenes.length > 0;
+        sceneSelectEl.disabled = !hasScenes;
+        if (btnSaveSyncEl) btnSaveSyncEl.disabled = saving || !hasScenes;
+        if (btnResetSceneEl) btnResetSceneEl.disabled = !hasScenes;
+        if (btnCopyUrlEl) btnCopyUrlEl.disabled = !hasScenes;
+        if (!hasScenes) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = t('scene_unselected');
+            sceneSelectEl.appendChild(opt);
+            return;
+        }
+        scenes.forEach(function (sc) {
             const opt = document.createElement('option');
             opt.value = String(sc.id);
-            const suffix = Number(sc.id) > 0 ? ' (#' + sc.id + ')' : '';
+            const slug = String(sc.slug || '').trim();
+            const suffix = slug ? ' (' + slug + ')' : ' (#' + sc.id + ')';
             opt.textContent = formatSceneName(sc) + suffix;
             if (Number(sc.id) === Number(editingSceneId)) {
                 opt.selected = true;
@@ -1348,10 +1390,13 @@
     }
 
     function refreshOtherScenesUsage() {
-        const allIds = scenes.map(function (s) {
-            return Number(s.id);
-        });
-        if (allIds.indexOf(0) === -1) allIds.unshift(0);
+        const allIds = scenes
+            .map(function (s) {
+                return Number(s.id);
+            })
+            .filter(function (id) {
+                return id > 0;
+            });
         const tasks = allIds.map(function (sid) {
             return Dambo.config.getForScene(sid, 'items').then(
                 function (items) {
@@ -1400,6 +1445,14 @@
         editingSceneId = Math.max(0, Math.floor(Number(sceneId || 0)));
         updateUrlSceneParam(editingSceneId);
         renderSceneSelector();
+        if (editingSceneId <= 0) {
+            state = normalizeConfig({});
+            selectedItemId = null;
+            previewSlideId = null;
+            setDirty(false);
+            renderAll();
+            return Promise.resolve();
+        }
         return Dambo.config.getForScene(editingSceneId).then(
             function (cfg) {
                 state = normalizeConfig(cfg);
@@ -1418,8 +1471,10 @@
     function updateUrlSceneParam(sceneId) {
         try {
             const url = new URL(window.location.href);
-            if (sceneId > 0) {
-                url.searchParams.set('scene', String(sceneId));
+            const matched = findSceneByRef(sceneId);
+            const key = sceneUrlKey(matched) || (sceneId > 0 ? String(sceneId) : '');
+            if (key) {
+                url.searchParams.set('scene', key);
             } else {
                 url.searchParams.delete('scene');
             }
@@ -1428,7 +1483,7 @@
     }
 
     function saveConfig() {
-        if (saving) return Promise.resolve();
+        if (saving || editingSceneId <= 0) return Promise.resolve();
         saving = true;
         btnSaveSyncEl.disabled = true;
         setText('ui-save-btn-text', t('btn_saving'));
@@ -1612,9 +1667,12 @@
         });
 
         btnCopyUrlEl.addEventListener('click', function () {
+            if (editingSceneId <= 0) return;
             const origin =
                 window.location && window.location.origin ? window.location.origin : '';
-            const url = Dambo.scene.appendToUrl(origin + '/background/', editingSceneId);
+            const matched = findSceneByRef(editingSceneId);
+            const key = sceneUrlKey(matched) || editingSceneId;
+            const url = Dambo.scene.appendToUrl(origin + '/background/', key);
             copyTextToClipboard(url).then(
                 function () {
                     showToast(t('toast_copied_url', { url: url }), 'ok');
@@ -1882,11 +1940,34 @@
             .list()
             .then(
                 function (resp) {
-                    scenes = resp && Array.isArray(resp.scenes) ? resp.scenes : [];
+                    const all = resp && Array.isArray(resp.scenes) ? resp.scenes : [];
+                    scenes = all.filter(function (s) {
+                        return s && Number(s.id) > 0;
+                    });
+                    const urlRef =
+                        (Dambo.scene && typeof Dambo.scene.key === 'string' && Dambo.scene.key) ||
+                        (Dambo.scene && Dambo.scene.id > 0 ? String(Dambo.scene.id) : '');
+                    const urlMatched = findSceneByRef(urlRef);
+                    const activeId = Number((resp && resp.active_scene) || 0);
+                    if (urlMatched) {
+                        editingSceneId = Number(urlMatched.id);
+                    } else if (
+                        activeId > 0 &&
+                        scenes.some(function (s) {
+                            return Number(s.id) === activeId;
+                        })
+                    ) {
+                        editingSceneId = activeId;
+                    } else if (scenes.length > 0) {
+                        editingSceneId = Number(scenes[0].id);
+                    } else {
+                        editingSceneId = 0;
+                    }
                     renderSceneSelector();
                 },
                 function () {
-                    scenes = [{ id: 0, name: 'default' }];
+                    scenes = [];
+                    editingSceneId = 0;
                     renderSceneSelector();
                 }
             )
