@@ -24,6 +24,7 @@ host = "0.0.0.0"                   # Default "0.0.0.0" exposes LAN access; set "
 port = 3838                        # HTTP & WebSocket server port (configurable)
 html_dir = "static/html"           # Plugin root directory watched for hot reload
 db_file = "var/dambo.redb"         # Unified embedded redb database for login session, runtime state, plugin storage, ACLs, and topics
+assets_dir = "var/assets"          # Persistent per-plugin user-uploaded asset sandbox (preserved across app upgrades)
 security_mode = "open"             # "open" (permissive CORS/iframe/LAN manage/auto Read+Subscribe ACL) | "strict" (zero-trust)
 allow_remote_manage = false        # Strict mode: allow non-loopback LAN clients to access /{plugin}/m management pages
 # admin_token = ""                 # Strict mode: optional remote management password when allow_remote_manage = true or binding 0.0.0.0

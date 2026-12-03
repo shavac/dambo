@@ -1,4 +1,6 @@
 (() => {
+  // Only mount desktop overlay controls in the top-level window, never inside child iframes (e.g. /canvas/)
+  if (window.self !== window.top) return;
   if (window.__DAMBO_OVERLAY_CTRL__) return;
   window.__DAMBO_OVERLAY_CTRL__ = true;
 

@@ -669,7 +669,7 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
         let title_i18n = clean_i18n_map(manifest.title_i18n);
         let description_i18n = clean_i18n_map(manifest.description_i18n);
         let has_custom_manage = path.join("manage.html").is_file();
-        let is_builtin = matches!(name, "default" | "list" | "canvas");
+        let is_builtin = matches!(name, "default" | "list" | "canvas" | "background");
         let obs = manifest.obs.unwrap_or_default();
         let defaults = parse_defaults_map(manifest.defaults, name);
         let exports = parse_exports_block(manifest.exports, name);
@@ -701,9 +701,10 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
         fn rank(name: &str) -> u8 {
             match name {
                 "canvas" => 0,
-                "default" => 1,
-                "list" => 2,
-                _ => 3,
+                "background" => 1,
+                "default" => 2,
+                "list" => 3,
+                _ => 4,
             }
         }
         rank(&a.name)
@@ -1217,6 +1218,7 @@ mod tests {
         let names: BTreeSet<&str> = plugins.iter().map(|p| p.name.as_str()).collect();
         for required in [
             "canvas",
+            "background",
             "default",
             "list",
             "sc-ticker",
@@ -1237,6 +1239,7 @@ mod tests {
             assert!(matches!(
                 p.name.as_str(),
                 "canvas"
+                    | "background"
                     | "default"
                     | "list"
                     | "sc-ticker"
@@ -1345,6 +1348,120 @@ mod tests {
         assert!(manage_js.contains("canvas_preview"));
         assert!(manage_js.contains("Dambo.plugin.unlockManage"));
         assert!(manage_js.contains("setForScene"));
+
+        for (name, content) in [
+            ("plugin.html", &plugin_html),
+            ("plugin.js", &plugin_js),
+            ("manage.html", &manage_html),
+            ("manage.js", &manage_js),
+        ] {
+            assert!(
+                !content.contains("innerHTML"),
+                "{} must never use innerHTML",
+                name
+            );
+            assert!(
+                !content.contains("fetch("),
+                "{} must use Dambo SDK rather than raw fetch()",
+                name
+            );
+            assert!(
+                !content.contains("localhost") && !content.contains("127.0.0.1"),
+                "{} must not hardcode hostnames",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn test_background_plugin_assets_and_security_contract() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/background");
+        for file in [
+            "plugin.json",
+            "plugin.html",
+            "plugin.css",
+            "plugin.js",
+            "manage.html",
+            "manage.css",
+            "manage.js",
+            "assets/preset-night-glow.png",
+            "assets/preset-vignette-soft.png",
+            "assets/preset-neon-frame.png",
+        ] {
+            assert!(
+                dir.join(file).is_file(),
+                "Missing background plugin asset file '{}'",
+                file
+            );
+        }
+
+        for preset in [
+            "assets/preset-night-glow.png",
+            "assets/preset-vignette-soft.png",
+            "assets/preset-neon-frame.png",
+        ] {
+            let bytes = fs::read(dir.join(preset)).unwrap();
+            let meta = crate::assets::inspect_image_bytes(&bytes).unwrap_or_else(|e| {
+                panic!(
+                    "Bundled preset '{}' failed image validation: {}",
+                    preset, e.message
+                )
+            });
+            assert_eq!(meta.format, crate::assets::ImageFormat::Png);
+            assert!(meta.width >= 320 && meta.height >= 180);
+        }
+
+        let html_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
+        let plugins = scan_plugins(&html_dir);
+        let bg = plugins
+            .iter()
+            .find(|p| p.name == "background")
+            .expect("background plugin should be discovered by scan_plugins");
+        assert_eq!(bg.plugin_id, "background");
+        assert_eq!(bg.version, "1");
+        assert_eq!(bg.namedomain, "background@1");
+        assert!(bg.is_builtin);
+        assert!(bg.has_custom_manage);
+        assert_eq!(bg.display_title_for_locale("zh-CN"), "背景与边框");
+        assert_eq!(bg.display_title_for_locale("en"), "Background & Frame");
+        assert_eq!(bg.display_title_for_locale("ja"), "背景・フレーム");
+        for key in ["mode", "items", "slideshow", "style"] {
+            assert!(
+                bg.defaults.contains_key(key),
+                "background plugin missing default key '{}'",
+                key
+            );
+        }
+        assert_eq!(bg.parsed_defaults["mode"].value, json!("stack"));
+        assert_eq!(
+            bg.parsed_defaults["style"].value["bg_color"],
+            json!("transparent")
+        );
+
+        let plugin_html = fs::read_to_string(dir.join("plugin.html")).unwrap();
+        let plugin_js = fs::read_to_string(dir.join("plugin.js")).unwrap();
+        let manage_html = fs::read_to_string(dir.join("manage.html")).unwrap();
+        let manage_js = fs::read_to_string(dir.join("manage.js")).unwrap();
+
+        assert!(plugin_html.contains("no-referrer"));
+        assert!(plugin_html.contains("<base href=\"/background/\""));
+        assert!(plugin_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
+        assert!(plugin_html.contains("./plugin.js"));
+
+        assert!(!manage_html.contains("no-referrer"));
+        assert!(!manage_html.contains("<a "));
+        assert!(manage_html.contains("<base href=\"/background/\""));
+        assert!(manage_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
+        assert!(manage_html.contains("./manage.js"));
+
+        assert!(plugin_js.contains("Dambo.assets.url"));
+        assert!(plugin_js.contains("Dambo.config.watch"));
+        assert!(manage_js.contains("Dambo.assets.list"));
+        assert!(manage_js.contains("Dambo.assets.upload"));
+        assert!(manage_js.contains("Dambo.assets.remove"));
+        assert!(manage_js.contains("Dambo.plugin.unlockManage"));
+        assert!(manage_js.contains("Dambo.scene.appendToUrl"));
 
         for (name, content) in [
             ("plugin.html", &plugin_html),

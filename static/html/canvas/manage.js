@@ -7,6 +7,8 @@
     const CENTER_SNAP_THRESHOLD = 8;
     const MIN_LAYER_SIZE = 40;
     const MAX_LAYERS = 64;
+    const MIN_CANVAS_RES = 320;
+    const MAX_CANVAS_RES = 7680;
 
     const RESOLUTIONS = {
         landscape: { width: 1920, height: 1080 },
@@ -23,15 +25,17 @@
             res_label: '分辨率',
             res_landscape: '16:9 (1920×1080)',
             res_portrait: '9:16 (1080×1920)',
+            res_custom_w_tip: '自定义画布宽度 (320–7680)',
+            res_custom_h_tip: '自定义画布高度 (320–7680)',
             snap_text: '网格吸附 (10px)',
             bg_label: '预览底色',
             bg_checker: '棋盘格',
             bg_dark: '深色底',
             bg_light: '浅色底',
-            btn_copy_locked: '复制本场景锁定画布链接',
-            btn_copy_locked_tip: '固定渲染当前场景，适合粘贴到直播姬 / OBS 的独立场景中',
-            btn_copy_follow: '复制主控动态跟随画布链接',
-            btn_copy_follow_tip: '随 Dambo 主控切换场景自动变化',
+            btn_copy_locked: '复制本场景画布链接',
+            btn_copy_locked_tip: '始终展示本场景画布，适合粘贴到直播姬 / OBS 的独立场景中',
+            btn_copy_follow: '复制多场景可变画布链接',
+            btn_copy_follow_tip: '随 Dambo 主控切换场景自动切换对应画布',
             btn_save: '保存并同步',
             btn_saving: '保存中…',
             plugins_title: '插件库',
@@ -83,8 +87,8 @@
             tip_delete_layer: '删除图层',
             toast_saved: '已保存并同步到场景 #{id}',
             toast_save_failed: '保存失败：{error}',
-            toast_copied_locked: '已复制锁定场景画布链接：{url}',
-            toast_copied_follow: '已复制主控动态跟随画布链接：{url}',
+            toast_copied_locked: '已复制本场景画布链接：{url}',
+            toast_copied_follow: '已复制多场景可变画布链接：{url}',
             toast_copy_failed: '复制失败，请检查剪贴板权限',
             toast_copied_from_scene: '已从「{name}」导入 {count} 个图层（点击「保存并同步」生效）',
             toast_source_empty: '源场景「{name}」尚未保存画布布局',
@@ -102,15 +106,17 @@
             res_label: 'Resolution',
             res_landscape: '16:9 (1920×1080)',
             res_portrait: '9:16 (1080×1920)',
+            res_custom_w_tip: 'Custom canvas width (320–7680)',
+            res_custom_h_tip: 'Custom canvas height (320–7680)',
             snap_text: 'Grid Snap (10px)',
             bg_label: 'Preview BG',
             bg_checker: 'Checker',
             bg_dark: 'Dark',
             bg_light: 'Light',
-            btn_copy_locked: 'Copy Scene-Locked Canvas URL',
-            btn_copy_locked_tip: 'Always renders this specific scene; ideal for dedicated LiveHime / OBS scenes',
-            btn_copy_follow: 'Copy Auto-Follow Canvas URL',
-            btn_copy_follow_tip: 'Automatically switches when the active scene changes in Dambo',
+            btn_copy_locked: 'Copy Scene Canvas URL',
+            btn_copy_locked_tip: 'Always renders this scene; ideal for dedicated LiveHime / OBS scenes',
+            btn_copy_follow: 'Copy Multi-Scene Canvas URL',
+            btn_copy_follow_tip: 'Automatically switches canvas when the active scene changes in Dambo',
             btn_save: 'Save & Sync',
             btn_saving: 'Saving…',
             plugins_title: 'Plugin Library',
@@ -162,8 +168,8 @@
             tip_delete_layer: 'Delete layer',
             toast_saved: 'Saved & synced to Scene #{id}',
             toast_save_failed: 'Save failed: {error}',
-            toast_copied_locked: 'Copied scene-locked canvas URL: {url}',
-            toast_copied_follow: 'Copied auto-follow canvas URL: {url}',
+            toast_copied_locked: 'Copied scene canvas URL: {url}',
+            toast_copied_follow: 'Copied multi-scene canvas URL: {url}',
             toast_copy_failed: 'Clipboard copy failed',
             toast_copied_from_scene: 'Imported {count} layer(s) from "{name}" (click Save & Sync to apply)',
             toast_source_empty: 'Source scene "{name}" has no saved canvas layout',
@@ -181,15 +187,17 @@
             res_label: '解像度',
             res_landscape: '16:9 (1920×1080)',
             res_portrait: '9:16 (1080×1920)',
+            res_custom_w_tip: 'カスタムキャンバス幅 (320–7680)',
+            res_custom_h_tip: 'カスタムキャンバス高さ (320–7680)',
             snap_text: 'グリッド吸着 (10px)',
             bg_label: 'プレビュー背景',
             bg_checker: '市松模様',
             bg_dark: 'ダーク',
             bg_light: 'ライト',
-            btn_copy_locked: 'このシーン固定キャンバスURLをコピー',
-            btn_copy_locked_tip: 'このシーンを固定表示します（LiveHime / OBS の個別シーンに最適）',
-            btn_copy_follow: 'メイン連動キャンバスURLをコピー',
-            btn_copy_follow_tip: 'Dambo メインパネルのシーン切替に自動追従します',
+            btn_copy_locked: 'このシーンのキャンバスURLをコピー',
+            btn_copy_locked_tip: 'このシーンのキャンバスを表示します（LiveHime / OBS の個別シーンに最適）',
+            btn_copy_follow: 'マルチシーン切替キャンバスURLをコピー',
+            btn_copy_follow_tip: 'Dambo メインパネルのシーン切替に合わせて自動で切り替わります',
             btn_save: '保存して同期',
             btn_saving: '保存中…',
             plugins_title: 'プラグイン一覧',
@@ -241,8 +249,8 @@
             tip_delete_layer: 'レイヤーを削除',
             toast_saved: 'シーン #{id} に保存・同期しました',
             toast_save_failed: '保存失敗：{error}',
-            toast_copied_locked: 'シーン固定キャンバスURLをコピーしました：{url}',
-            toast_copied_follow: 'メイン連動キャンバスURLをコピーしました：{url}',
+            toast_copied_locked: 'このシーンのキャンバスURLをコピーしました：{url}',
+            toast_copied_follow: 'マルチシーン切替キャンバスURLをコピーしました：{url}',
             toast_copy_failed: 'コピーに失敗しました',
             toast_copied_from_scene: '「{name}」から {count} 件のレイヤーを読み込みました（保存して同期で反映）',
             toast_source_empty: 'コピー元「{name}」に保存済みレイアウトがありません',
@@ -312,6 +320,8 @@
     const saveDirtyDotEl = $('save-dirty-dot');
     const btnResLandscapeEl = $('btn-res-landscape');
     const btnResPortraitEl = $('btn-res-portrait');
+    const inputResWEl = $('input-res-w');
+    const inputResHEl = $('input-res-h');
     const chkGridSnapEl = $('chk-grid-snap');
     const btnBgCheckerEl = $('btn-bg-checker');
     const btnBgDarkEl = $('btn-bg-dark');
@@ -665,6 +675,14 @@
         setText('ui-res-label', t('res_label'));
         setText('btn-res-landscape', t('res_landscape'));
         setText('btn-res-portrait', t('res_portrait'));
+        if (inputResWEl) {
+            inputResWEl.title = t('res_custom_w_tip');
+            inputResWEl.setAttribute('aria-label', t('res_custom_w_tip'));
+        }
+        if (inputResHEl) {
+            inputResHEl.title = t('res_custom_h_tip');
+            inputResHEl.setAttribute('aria-label', t('res_custom_h_tip'));
+        }
         setText('ui-snap-text', t('snap_text'));
         setText('ui-bg-label', t('bg_label'));
         setText('btn-bg-checker', t('bg_checker'));
@@ -779,9 +797,22 @@
     }
 
     function updateResolutionControls() {
-        const isPortrait = layout.resolution.height > layout.resolution.width;
-        btnResLandscapeEl.classList.toggle('active', !isPortrait);
-        btnResPortraitEl.classList.toggle('active', isPortrait);
+        const w = layout.resolution.width;
+        const h = layout.resolution.height;
+        btnResLandscapeEl.classList.toggle(
+            'active',
+            w === RESOLUTIONS.landscape.width && h === RESOLUTIONS.landscape.height
+        );
+        btnResPortraitEl.classList.toggle(
+            'active',
+            w === RESOLUTIONS.portrait.width && h === RESOLUTIONS.portrait.height
+        );
+        if (inputResWEl && document.activeElement !== inputResWEl) {
+            inputResWEl.value = String(w);
+        }
+        if (inputResHEl && document.activeElement !== inputResHEl) {
+            inputResHEl.value = String(h);
+        }
         updateStageHeaderPills();
         updateStageViewportScale();
     }
@@ -1616,7 +1647,38 @@
                 const preset = RESOLUTIONS[btn.dataset.res];
                 if (!preset) return;
                 layout.resolution = { width: preset.width, height: preset.height };
+                if (inputResWEl) inputResWEl.value = String(preset.width);
+                if (inputResHEl) inputResHEl.value = String(preset.height);
                 setDirty(true);
+                updateResolutionControls();
+            });
+        });
+
+        [
+            { el: inputResWEl, axis: 'width' },
+            { el: inputResHEl, axis: 'height' },
+        ].forEach(function (pair) {
+            if (!pair.el) return;
+            pair.el.addEventListener('input', function () {
+                const parsed = Math.round(Number(pair.el.value));
+                if (!Number.isFinite(parsed) || parsed < MIN_CANVAS_RES || parsed > MAX_CANVAS_RES) {
+                    return;
+                }
+                if (layout.resolution[pair.axis] !== parsed) {
+                    layout.resolution[pair.axis] = parsed;
+                    setDirty(true);
+                    updateResolutionControls();
+                }
+            });
+            pair.el.addEventListener('change', function () {
+                const clamped = Math.round(
+                    clampNum(pair.el.value, MIN_CANVAS_RES, MAX_CANVAS_RES, layout.resolution[pair.axis])
+                );
+                pair.el.value = String(clamped);
+                if (layout.resolution[pair.axis] !== clamped) {
+                    layout.resolution[pair.axis] = clamped;
+                    setDirty(true);
+                }
                 updateResolutionControls();
             });
         });

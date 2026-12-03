@@ -21,6 +21,7 @@
 
     let logicalWidth = DEFAULT_WIDTH;
     let logicalHeight = DEFAULT_HEIGHT;
+    let currentStageScale = 1;
     let targetSceneId = isStaticLocked ? explicitSceneId : 0;
     let renderSeq = 0;
     let reloadTimer = null;
@@ -30,7 +31,7 @@
 
     /**
      * Active mounted layer DOM nodes keyed by `layer.id` for zero-flicker diff patching.
-     * @type {Map<string, { wrapEl: HTMLDivElement, iframeEl: HTMLIFrameElement, pluginId: string, src: string }>}
+     * @type {Map<string, { wrapEl: HTMLDivElement, iframeEl: HTMLIFrameElement, pluginId: string, src: string, layer: Object }>}
      */
     const mountedLayers = new Map();
 
@@ -79,10 +80,23 @@
         const vw = viewportEl.clientWidth || window.innerWidth || logicalWidth;
         const vh = viewportEl.clientHeight || window.innerHeight || logicalHeight;
         const scale = Math.min(vw / logicalWidth, vh / logicalHeight);
-        const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
-        stageEl.style.width = logicalWidth + 'px';
-        stageEl.style.height = logicalHeight + 'px';
-        stageEl.style.transform = 'scale(' + safeScale + ')';
+        currentStageScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+
+        const scaledW = Math.round(logicalWidth * currentStageScale);
+        const scaledH = Math.round(logicalHeight * currentStageScale);
+        const offsetX = Math.round((vw - scaledW) / 2);
+        const offsetY = Math.round((vh - scaledH) / 2);
+
+        stageEl.style.left = offsetX + 'px';
+        stageEl.style.top = offsetY + 'px';
+        stageEl.style.width = scaledW + 'px';
+        stageEl.style.height = scaledH + 'px';
+
+        mountedLayers.forEach(function (entry) {
+            if (entry.layer) {
+                applyLayerStyles(entry.wrapEl, entry.iframeEl, entry.layer);
+            }
+        });
     }
 
     function normalizeLayout(raw) {
@@ -146,15 +160,36 @@
         return Dambo.scene.appendToUrl(base, sceneId);
     }
 
-    function applyLayerStyles(wrapEl, layer) {
-        wrapEl.style.left = layer.x + 'px';
-        wrapEl.style.top = layer.y + 'px';
-        wrapEl.style.width = layer.width + 'px';
-        wrapEl.style.height = layer.height + 'px';
+    function patchChildIframeCompositing(iframeEl) {
+        try {
+            const doc = iframeEl.contentDocument;
+            if (!doc || !doc.head) return;
+            if (doc.getElementById('dambo-canvas-iframe-fix')) return;
+            const style = doc.createElement('style');
+            style.id = 'dambo-canvas-iframe-fix';
+            style.textContent =
+                'html, body { background: transparent !important; overflow: hidden !important; }' +
+                ' * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }';
+            doc.head.appendChild(style);
+        } catch (_) {
+            // ignore cross-origin or uninitialized iframe documents
+        }
+    }
+
+    function applyLayerStyles(wrapEl, iframeEl, layer) {
+        const s = currentStageScale > 0 ? currentStageScale : 1;
+        const totalScale = layer.scale * s;
+        wrapEl.style.left = Math.round(layer.x * s) + 'px';
+        wrapEl.style.top = Math.round(layer.y * s) + 'px';
+        wrapEl.style.width = Math.max(1, Math.round(layer.width * totalScale)) + 'px';
+        wrapEl.style.height = Math.max(1, Math.round(layer.height * totalScale)) + 'px';
         wrapEl.style.zIndex = String(layer.z_index);
         wrapEl.style.opacity = String(layer.opacity);
-        wrapEl.style.transform = layer.scale === 1 ? '' : 'scale(' + layer.scale + ')';
         wrapEl.style.display = layer.visible ? 'block' : 'none';
+
+        iframeEl.style.width = layer.width + 'px';
+        iframeEl.style.height = layer.height + 'px';
+        iframeEl.style.transform = totalScale === 1 ? '' : 'scale(' + totalScale + ')';
     }
 
     function reconcileStage(layout, sceneId) {
@@ -178,20 +213,24 @@
                     existing.pluginId = layer.plugin_id;
                     existing.iframeEl.src = src;
                 }
+                existing.layer = layer;
                 existing.wrapEl.dataset.pluginId = layer.plugin_id;
-                applyLayerStyles(existing.wrapEl, layer);
+                applyLayerStyles(existing.wrapEl, existing.iframeEl, layer);
             } else {
                 const wrapEl = document.createElement('div');
                 wrapEl.className = 'canvas-layer';
                 wrapEl.dataset.layerId = layer.id;
                 wrapEl.dataset.pluginId = layer.plugin_id;
-                applyLayerStyles(wrapEl, layer);
 
                 const iframeEl = document.createElement('iframe');
                 iframeEl.setAttribute('allowtransparency', 'true');
                 iframeEl.setAttribute('frameborder', '0');
                 iframeEl.setAttribute('scrolling', 'no');
                 iframeEl.title = layer.name || layer.plugin_id;
+                iframeEl.addEventListener('load', function () {
+                    patchChildIframeCompositing(iframeEl);
+                });
+                applyLayerStyles(wrapEl, iframeEl, layer);
                 iframeEl.src = src;
 
                 wrapEl.appendChild(iframeEl);
@@ -201,6 +240,7 @@
                     iframeEl: iframeEl,
                     pluginId: layer.plugin_id,
                     src: src,
+                    layer: layer,
                 });
             }
         }

@@ -1196,13 +1196,13 @@
               <div class="between">
                 <div>
                   <h3 id="scene-detail-canvas-title">场景画布链接</h3>
-                  <div class="muted" id="scene-detail-canvas-desc">在直播姬 / OBS 中挂载组合画布，支持锁定当前场景或随主控端自动切换。</div>
+                  <div class="muted" id="scene-detail-canvas-desc">在直播姬 / OBS 中挂载组合画布，可选择仅展示本场景或随主控端多场景自动切换。</div>
                 </div>
                 <button type="button" id="btn-scene-detail-open-canvas" class="primary sm">可视化编排画布</button>
               </div>
               <div class="row" style="flex-wrap: wrap; gap: 8px;">
-                <button type="button" id="btn-scene-detail-copy-canvas-locked" class="sm">复制本场景锁定画布链接</button>
-                <button type="button" id="btn-scene-detail-copy-canvas-follow" class="sm">复制主控动态跟随画布链接</button>
+                <button type="button" id="btn-scene-detail-copy-canvas-locked" class="sm">复制本场景画布链接</button>
+                <button type="button" id="btn-scene-detail-copy-canvas-follow" class="sm">复制多场景可变画布链接</button>
               </div>
               <div class="muted mono" id="scene-detail-canvas-urls" style="font-size: 12px;">-</div>
             </div>
@@ -1546,11 +1546,11 @@
           scene_overrides: '{count} 个插件已独立配置',
           scene_no_overrides: '当前场景暂无独立插件配置',
           canvas_links_title: '场景画布链接',
-          canvas_links_desc: '在直播姬 / OBS 中挂载组合画布，支持锁定当前场景或随主控端自动切换。',
-          btn_copy_canvas_locked: '复制本场景锁定画布链接',
-          btn_copy_canvas_locked_tip: '固定渲染当前场景，适合粘贴到直播姬 / OBS 的独立场景中',
-          btn_copy_canvas_follow: '复制主控动态跟随画布链接',
-          btn_copy_canvas_follow_tip: '随 Dambo 主控切换场景自动变化',
+          canvas_links_desc: '在直播姬 / OBS 中挂载组合画布，可选择仅展示本场景或随主控端多场景自动切换。',
+          btn_copy_canvas_locked: '复制本场景画布链接',
+          btn_copy_canvas_locked_tip: '始终展示本场景画布，适合粘贴到直播姬 / OBS 的独立场景中',
+          btn_copy_canvas_follow: '复制多场景可变画布链接',
+          btn_copy_canvas_follow_tip: '随 Dambo 主控切换场景自动切换对应画布',
           btn_open_canvas_editor: '可视化编排画布',
           badge_canvas_ref: '画布引用',
           btn_scene_detail: '场景配置',
@@ -1650,11 +1650,11 @@
           scene_overrides: '{count} plugin(s) customized',
           scene_no_overrides: 'No scene-specific overrides',
           canvas_links_title: 'Scene Canvas URLs',
-          canvas_links_desc: 'Mount the composite canvas in LiveHime / OBS as a scene-locked or panel-following source.',
-          btn_copy_canvas_locked: 'Copy Scene-Locked Canvas URL',
-          btn_copy_canvas_locked_tip: 'Always renders this specific scene; ideal for dedicated LiveHime / OBS scenes',
-          btn_copy_canvas_follow: 'Copy Auto-Follow Canvas URL',
-          btn_copy_canvas_follow_tip: 'Automatically switches when the active scene changes in Dambo',
+          canvas_links_desc: 'Mount the composite canvas in LiveHime / OBS for this scene or as a multi-scene auto-switching source.',
+          btn_copy_canvas_locked: 'Copy Scene Canvas URL',
+          btn_copy_canvas_locked_tip: 'Always renders this scene; ideal for dedicated LiveHime / OBS scenes',
+          btn_copy_canvas_follow: 'Copy Multi-Scene Canvas URL',
+          btn_copy_canvas_follow_tip: 'Automatically switches canvas when the active scene changes in Dambo',
           btn_open_canvas_editor: 'Open Canvas Editor',
           badge_canvas_ref: 'In Canvas',
           btn_scene_detail: 'Scene Config',
@@ -1754,11 +1754,11 @@
           scene_overrides: '{count} 個のプラグインに個別設定あり',
           scene_no_overrides: 'このシーンに個別設定はありません',
           canvas_links_title: 'シーンキャンバス URL',
-          canvas_links_desc: 'LiveHime / OBS に合成キャンバスをシーン固定またはメインパネル連動で追加できます。',
-          btn_copy_canvas_locked: 'このシーン固定キャンバスURLをコピー',
-          btn_copy_canvas_locked_tip: 'このシーンを固定表示します（LiveHime / OBS の個別シーンに最適）',
-          btn_copy_canvas_follow: 'メイン連動キャンバスURLをコピー',
-          btn_copy_canvas_follow_tip: 'Dambo メインパネルのシーン切替に自動追従します',
+          canvas_links_desc: 'LiveHime / OBS に合成キャンバスを追加します。このシーン専用またはメインパネル連動のマルチシーン切替を選べます。',
+          btn_copy_canvas_locked: 'このシーンのキャンバスURLをコピー',
+          btn_copy_canvas_locked_tip: 'このシーンのキャンバスを表示します（LiveHime / OBS の個別シーンに最適）',
+          btn_copy_canvas_follow: 'マルチシーン切替キャンバスURLをコピー',
+          btn_copy_canvas_follow_tip: 'Dambo メインパネルのシーン切替に合わせて自動で切り替わります',
           btn_open_canvas_editor: 'キャンバスを編集',
           badge_canvas_ref: 'キャンバス参照',
           btn_scene_detail: 'シーン設定',

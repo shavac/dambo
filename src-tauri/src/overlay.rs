@@ -812,6 +812,7 @@ mod tests {
         assert_eq!(overlay_plugin_name_from_label("main"), None);
 
         let zh_script = build_overlay_control_script(i18n::LOCALE_ZH_CN);
+        assert!(zh_script.contains("window.self !== window.top"));
         assert!(zh_script.contains("dambo-overlay-host"));
         assert!(zh_script.contains("attachShadow"));
         assert!(zh_script.contains("plugin:window|start_dragging"));

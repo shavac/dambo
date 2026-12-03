@@ -2674,6 +2674,162 @@
         },
     };
 
+    function sanitizePluginAssetUrl(assetOrUrl) {
+        const raw =
+            assetOrUrl && typeof assetOrUrl === 'object'
+                ? assetOrUrl.url
+                : assetOrUrl;
+        if (typeof raw !== 'string') return '';
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.indexOf('..') !== -1 || trimmed.indexOf('\\') !== -1) {
+            return '';
+        }
+        if (/^\.\/_assets\/u_[0-9]{1,20}_[0-9a-f]{4,16}\.(png|jpg|webp|gif)$/.test(trimmed)) {
+            return trimmed;
+        }
+        if (/^\.\/assets\/[^/\\?#\s]+$/.test(trimmed)) {
+            return trimmed;
+        }
+        return '';
+    }
+
+    const assetsApi = {
+        list: function () {
+            const ctx = parsePluginContext();
+            if (!ctx.pluginName) {
+                return Promise.reject(
+                    new DamboError('Unable to determine current plugin context', {
+                        code: 'INVALID_ARGUMENT',
+                        status: 400,
+                    })
+                );
+            }
+            return apiFetch('GET', '/api/v1/assets');
+        },
+        upload: function (fileOrBlob, opts) {
+            const ctx = parsePluginContext();
+            if (!ctx.pluginName) {
+                return Promise.reject(
+                    new DamboError('Unable to determine current plugin context', {
+                        code: 'INVALID_ARGUMENT',
+                        status: 400,
+                    })
+                );
+            }
+            if (ctx.mode !== 'manage') {
+                return Promise.reject(
+                    new DamboError('Asset uploads are only allowed on plugin manage pages', {
+                        code: 'FORBIDDEN',
+                        status: 403,
+                    })
+                );
+            }
+            const isBlob = typeof Blob !== 'undefined' && fileOrBlob instanceof Blob;
+            const isBuffer =
+                fileOrBlob instanceof ArrayBuffer ||
+                (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(fileOrBlob));
+            if (!isBlob && !isBuffer) {
+                return Promise.reject(
+                    new DamboError('Dambo.assets.upload expects a File, Blob, or binary buffer', {
+                        code: 'INVALID_ARGUMENT',
+                        status: 400,
+                    })
+                );
+            }
+            const byteSize = isBlob ? fileOrBlob.size : fileOrBlob.byteLength;
+            if (!byteSize || byteSize <= 0) {
+                return Promise.reject(
+                    new DamboError('Uploaded asset payload cannot be empty', {
+                        code: 'INVALID_ARGUMENT',
+                        status: 400,
+                    })
+                );
+            }
+            if (typeof fetch !== 'function') {
+                return Promise.reject(
+                    new DamboError('Fetch API unavailable in this environment', {
+                        code: 'UNSUPPORTED_ENVIRONMENT',
+                        status: 0,
+                    })
+                );
+            }
+            const rawName =
+                (opts && typeof opts.name === 'string' && opts.name.trim()) ||
+                (isBlob && typeof fileOrBlob.name === 'string' && fileOrBlob.name.trim()) ||
+                '';
+            const contentType =
+                isBlob && typeof fileOrBlob.type === 'string' && /^image\//i.test(fileOrBlob.type)
+                    ? fileOrBlob.type
+                    : 'application/octet-stream';
+            const reqHeaders = {
+                'X-Dambo-Plugin': ctx.pluginName,
+                'Content-Type': contentType,
+            };
+            if (rawName) {
+                reqHeaders['X-Dambo-Asset-Name'] = encodeURIComponent(rawName);
+            }
+            return fetch('/api/v1/assets', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: reqHeaders,
+                body: fileOrBlob,
+            }).then(function (res) {
+                return res.text().then(function (text) {
+                    let parsed = null;
+                    if (text) {
+                        try {
+                            parsed = JSON.parse(text);
+                        } catch (_) {
+                            parsed = null;
+                        }
+                    }
+                    if (!res.ok) {
+                        const errObj = (parsed && parsed.error) || {};
+                        throw new DamboError(
+                            errObj.message || text || ('HTTP ' + res.status),
+                            {
+                                code: errObj.code || 'HTTP_ERROR',
+                                status: res.status,
+                                details: errObj.details,
+                            }
+                        );
+                    }
+                    return parsed;
+                });
+            });
+        },
+        remove: function (assetId) {
+            const ctx = parsePluginContext();
+            if (!ctx.pluginName) {
+                return Promise.reject(
+                    new DamboError('Unable to determine current plugin context', {
+                        code: 'INVALID_ARGUMENT',
+                        status: 400,
+                    })
+                );
+            }
+            if (ctx.mode !== 'manage') {
+                return Promise.reject(
+                    new DamboError('Asset deletion is only allowed on plugin manage pages', {
+                        code: 'FORBIDDEN',
+                        status: 403,
+                    })
+                );
+            }
+            const id = String(assetId || '').trim();
+            if (!id) {
+                return Promise.reject(
+                    new DamboError('Asset id is required', {
+                        code: 'INVALID_ARGUMENT',
+                        status: 400,
+                    })
+                );
+            }
+            return apiFetch('DELETE', '/api/v1/assets/' + encodeURIComponent(id));
+        },
+        url: sanitizePluginAssetUrl,
+    };
+
     const systemApi = {
         lanUrls: function (path) {
             const qs = (path !== undefined && path !== null && String(path).trim() !== '')
@@ -2698,6 +2854,7 @@
         memory: memoryApi,
         topics: topicsApi,
         acl: aclApi,
+        assets: assetsApi,
         system: systemApi,
         utils: {
             DEFAULT_AVATAR_SVG: DEFAULT_AVATAR_SVG,

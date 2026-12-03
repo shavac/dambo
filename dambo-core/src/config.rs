@@ -56,6 +56,9 @@ pub struct Config {
 /// Default path for the unified embedded `redb` database file.
 pub const DEFAULT_DB_FILE: &str = "var/dambo.redb";
 
+/// Default root directory for persistent per-plugin user-uploaded assets.
+pub const DEFAULT_ASSETS_DIR: &str = "var/assets";
+
 /// Legacy path previously used solely for plugin storage prior to unified `var/dambo.redb`.
 pub const LEGACY_PLUGIN_DB_FILE: &str = "var/plugins.redb";
 
@@ -142,6 +145,18 @@ pub struct ServerConfig {
     /// Unified embedded redb database file (session, runtime state, plugin storage, ACLs, and topics).
     #[serde(default = "default_db_file", alias = "plugin_db_file")]
     pub db_file: String,
+    /// Persistent root directory for user-uploaded plugin assets (`var/assets/<plugin_id>/`).
+    #[serde(default = "default_assets_dir")]
+    pub assets_dir: String,
+    /// Optional single-file upload limit in bytes (`0` = unlimited).
+    #[serde(default)]
+    pub asset_max_file_bytes: u64,
+    /// Optional per-plugin total asset storage limit in bytes (`0` = unlimited).
+    #[serde(default)]
+    pub asset_max_plugin_bytes: u64,
+    /// Optional per-plugin uploaded asset count limit (`0` = unlimited).
+    #[serde(default)]
+    pub asset_max_plugin_count: usize,
     /// IP-based HTTP/management-UI access boundary (`open` vs `strict`).
     ///
     /// Strictly governs network access to management interfaces (preventing untrusted public IPs
@@ -171,6 +186,10 @@ impl Default for ServerConfig {
             html_dir: default_html_dir(),
             state_file: default_state_file(),
             db_file: default_db_file(),
+            assets_dir: default_assets_dir(),
+            asset_max_file_bytes: 0,
+            asset_max_plugin_bytes: 0,
+            asset_max_plugin_count: 0,
             security_mode: SecurityMode::Open,
             allow_remote_manage: false,
             admin_token: None,
@@ -287,6 +306,9 @@ fn default_state_file() -> String {
 }
 fn default_db_file() -> String {
     DEFAULT_DB_FILE.to_string()
+}
+fn default_assets_dir() -> String {
+    DEFAULT_ASSETS_DIR.to_string()
 }
 fn default_log_level() -> String {
     "info".to_string()

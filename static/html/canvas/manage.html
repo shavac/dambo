@@ -53,6 +53,11 @@
             <button type="button" class="seg-btn active" id="btn-res-landscape" data-res="landscape">16:9 (1920×1080)</button>
             <button type="button" class="seg-btn" id="btn-res-portrait" data-res="portrait">9:16 (1080×1920)</button>
           </div>
+          <div class="res-custom-inputs">
+            <input type="number" id="input-res-w" class="tb-num-input mono" min="320" max="7680" step="1" value="1920" aria-label="Width" />
+            <span class="res-sep" aria-hidden="true">×</span>
+            <input type="number" id="input-res-h" class="tb-num-input mono" min="320" max="7680" step="1" value="1080" aria-label="Height" />
+          </div>
         </div>
 
         <div class="toolbar-group">
@@ -74,8 +79,8 @@
         <div class="toolbar-spacer"></div>
 
         <div class="toolbar-group toolbar-copy-group">
-          <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent">复制本场景锁定画布链接</button>
-          <button type="button" id="btn-copy-follow-url" class="tb-btn">复制主控动态跟随画布链接</button>
+          <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent">复制本场景画布链接</button>
+          <button type="button" id="btn-copy-follow-url" class="tb-btn">复制多场景可变画布链接</button>
         </div>
       </div>
     </header>

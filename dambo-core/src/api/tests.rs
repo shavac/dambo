@@ -74,10 +74,19 @@ impl TestServer {
             cancel.child_token(),
         );
 
+        let asset_store = Arc::new(crate::assets::AssetStore::new(
+            temp_dir.join("assets"),
+            crate::assets::AssetQuotaConfig {
+                max_file_bytes: cfg.server.asset_max_file_bytes,
+                max_plugin_bytes: cfg.server.asset_max_plugin_bytes,
+                max_plugin_count: cfg.server.asset_max_plugin_count,
+            },
+        ));
         let state = Arc::new(AppState {
             config: Arc::new(cfg),
             plugins,
             plugin_store,
+            asset_store,
             plugin_hub,
             instances: Arc::new(crate::presence::InstanceRegistry::new()),
             admin_sessions,
@@ -2428,6 +2437,10 @@ async fn test_system_controls_require_admin_and_update_runtime_state() {
         config: Arc::new(cfg),
         plugins,
         plugin_store,
+        asset_store: Arc::new(crate::assets::AssetStore::new(
+            temp_dir.join("assets"),
+            crate::assets::AssetQuotaConfig::default(),
+        )),
         plugin_hub,
         instances: Arc::new(crate::presence::InstanceRegistry::new()),
         admin_sessions,
@@ -3737,5 +3750,360 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     let _ = ws_pres.close(None).await;
     drop(ws_pres);
     drop(canvas_sse);
+    srv.shutdown().await;
+}
+
+fn make_test_png_bytes(width: u32, height: u32, extra_idat_len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64 + extra_idat_len);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    out.extend_from_slice(&(ihdr.len() as u32).to_be_bytes());
+    out.extend_from_slice(b"IHDR");
+    out.extend_from_slice(&ihdr);
+    out.extend_from_slice(&[0, 0, 0, 0]);
+
+    let idat_len = extra_idat_len.max(4);
+    out.extend_from_slice(&(idat_len as u32).to_be_bytes());
+    out.extend_from_slice(b"IDAT");
+    out.extend(std::iter::repeat_n(0x42u8, idat_len));
+    out.extend_from_slice(&[0, 0, 0, 0]);
+
+    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(b"IEND");
+    out.extend_from_slice(&[0, 0, 0, 0]);
+    out
+}
+
+#[tokio::test]
+async fn test_plugin_assets_sandbox_upload_isolation_and_manage_only_enforcement() {
+    let preset_png = make_test_png_bytes(320, 180, 16);
+    let preset_png_clone = preset_png.clone();
+
+    let srv = TestServer::start_with_config(
+        move |html_dir, cfg| {
+            cfg.server.security_mode = SecurityMode::Strict;
+            for name in ["background", "other", "canvas"] {
+                fs::create_dir_all(html_dir.join(name)).unwrap();
+                fs::write(
+                    html_dir.join(name).join("plugin.html"),
+                    format!("<html>{}</html>", name),
+                )
+                .unwrap();
+                fs::write(
+                    html_dir.join(name).join("plugin.json"),
+                    format!(
+                        r#"{{"plugin_id":"{}","version":"1.0.0","name":"{}"}}"#,
+                        name, name
+                    ),
+                )
+                .unwrap();
+            }
+            fs::create_dir_all(html_dir.join("background/assets")).unwrap();
+            fs::write(
+                html_dir.join("background/assets/preset-frame.png"),
+                &preset_png_clone,
+            )
+            .unwrap();
+            // Non-image files inside assets/ must be ignored by preset scanner
+            fs::write(html_dir.join("background/assets/unsafe.svg"), "<svg/>").unwrap();
+        },
+        "127.0.0.1:0",
+    )
+    .await;
+
+    // 1. Mint manage cookie via GET /background/m
+    let manage_doc = srv
+        .client
+        .get(format!("{}/background/m", srv.base_url))
+        .header("Sec-Fetch-Dest", "document")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(manage_doc.status(), StatusCode::OK);
+    let cookie_pair = manage_doc
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // 2. Display page (without cookie or with /background/ Referer) MUST NOT upload
+    let small_png = make_test_png_bytes(640, 360, 32);
+    let unauth_up = srv
+        .client
+        .post(format!("{}/api/v1/assets", srv.base_url))
+        .header("X-Dambo-Plugin", "background")
+        .body(small_png.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth_up.status(), StatusCode::UNAUTHORIZED);
+
+    let view_ref_up = srv
+        .client
+        .post(format!("{}/api/v1/assets", srv.base_url))
+        .header("X-Dambo-Plugin", "background")
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, format!("{}/background/", srv.base_url))
+        .body(small_png.clone())
+        .send()
+        .await
+        .unwrap();
+    assert!(matches!(
+        view_ref_up.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ));
+
+    // 3. Cross-plugin spoofing (/other/m forging X-Dambo-Plugin: background) MUST BE FORBIDDEN
+    let spoof_up = srv
+        .client
+        .post(format!("{}/api/v1/assets", srv.base_url))
+        .header("X-Dambo-Plugin", "background")
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, format!("{}/other/m", srv.base_url))
+        .body(small_png.clone())
+        .send()
+        .await
+        .unwrap();
+    assert!(matches!(
+        spoof_up.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ));
+
+    let spoof_list = srv
+        .client
+        .get(format!("{}/api/v1/assets", srv.base_url))
+        .header("X-Dambo-Plugin", "background")
+        .header(header::REFERER, format!("{}/other/m", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(spoof_list.status(), StatusCode::FORBIDDEN);
+
+    // 4. Forged SVG / malicious payload rejected with 415 UNSUPPORTED_MEDIA_TYPE
+    let bad_svg = srv
+        .client
+        .post(format!("{}/api/v1/assets", srv.base_url))
+        .header("X-Dambo-Plugin", "background")
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, format!("{}/background/m", srv.base_url))
+        .header("X-Dambo-Asset-Name", "evil.png")
+        .body(b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_svg.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    // 5. Valid upload from /background/m succeeds (including > 2 MiB payload proving DefaultBodyLimit::disable)
+    let large_png = make_test_png_bytes(1920, 1080, 2_300_000);
+    let ok_up = srv
+        .client
+        .post(format!("{}/api/v1/assets", srv.base_url))
+        .header("X-Dambo-Plugin", "background")
+        .header(header::COOKIE, &cookie_pair)
+        .header(
+            header::REFERER,
+            format!("{}/background/m?scene=1", srv.base_url),
+        )
+        .header(
+            "X-Dambo-Asset-Name",
+            "%E7%9B%B4%E6%92%AD%E8%83%8C%E6%99%AF.png",
+        )
+        .body(large_png.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_up.status(), StatusCode::CREATED);
+    let up_json: Value = ok_up.json().await.unwrap();
+    assert_eq!(up_json["asset"]["name"], "直播背景.png");
+    assert_eq!(up_json["asset"]["format"], "png");
+    assert_eq!(up_json["asset"]["width"], 1920);
+    assert_eq!(up_json["asset"]["height"], 1080);
+    assert_eq!(up_json["asset"]["readonly"], false);
+    assert_eq!(up_json["quota"]["max_total_bytes"], 0);
+    let uploaded_id = up_json["asset"]["id"].as_str().unwrap().to_string();
+    let uploaded_rel_url = up_json["asset"]["url"].as_str().unwrap().to_string();
+    let uploaded_filename = uploaded_rel_url.strip_prefix("./_assets/").unwrap();
+
+    // 6. List assets returns both uploaded asset and valid bundled preset (ignoring unsafe.svg)
+    let bg_list: Value = srv
+        .client
+        .get(format!("{}/api/v1/assets", srv.base_url))
+        .header("X-Dambo-Plugin", "background")
+        .header(header::REFERER, format!("{}/background/m", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let bg_assets = bg_list["assets"].as_array().unwrap();
+    assert_eq!(bg_assets.len(), 2);
+    assert!(
+        bg_assets
+            .iter()
+            .any(|a| a["id"] == uploaded_id && a["source"] == "upload")
+    );
+    assert!(
+        bg_assets
+            .iter()
+            .any(|a| a["id"] == "preset:preset-frame.png" && a["readonly"] == true)
+    );
+
+    // Other plugin sees zero assets
+    let other_list: Value = srv
+        .client
+        .get(format!("{}/api/v1/assets", srv.base_url))
+        .header("X-Dambo-Plugin", "other")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(other_list["assets"].as_array().unwrap().is_empty());
+
+    // 7. Static serving enforces strict isolation, sandbox CSP, nosniff, and anti-hotlinking
+    let serve_ok = srv
+        .client
+        .get(format!(
+            "{}/background/_assets/{}",
+            srv.base_url, uploaded_filename
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(serve_ok.status(), StatusCode::OK);
+    assert_eq!(
+        serve_ok.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/png"
+    );
+    assert_eq!(
+        serve_ok
+            .headers()
+            .get(header::X_CONTENT_TYPE_OPTIONS)
+            .unwrap(),
+        "nosniff"
+    );
+    assert_eq!(
+        serve_ok
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap(),
+        "default-src 'none'; sandbox"
+    );
+    assert_eq!(serve_ok.bytes().await.unwrap().len(), large_png.len());
+
+    // Cross-plugin route lookup returns 404
+    let wrong_plugin_get = srv
+        .client
+        .get(format!(
+            "{}/other/_assets/{}",
+            srv.base_url, uploaded_filename
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_plugin_get.status(), StatusCode::NOT_FOUND);
+
+    // Metadata index file is unreachable
+    let meta_leak = srv
+        .client
+        .get(format!("{}/background/_assets/_index.json", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(meta_leak.status(), StatusCode::NOT_FOUND);
+
+    // Cross-plugin Referer hotlinking is blocked with 403
+    let hotlink = srv
+        .client
+        .get(format!(
+            "{}/background/_assets/{}",
+            srv.base_url, uploaded_filename
+        ))
+        .header(header::REFERER, format!("{}/other/", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hotlink.status(), StatusCode::FORBIDDEN);
+
+    // Canvas composition Referer is allowed
+    let canvas_ref = srv
+        .client
+        .get(format!(
+            "{}/background/_assets/{}",
+            srv.base_url, uploaded_filename
+        ))
+        .header(header::REFERER, format!("{}/canvas/", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(canvas_ref.status(), StatusCode::OK);
+
+    // 8. Deleting bundled preset is rejected with 403 READONLY_ASSET
+    let del_preset = srv
+        .client
+        .delete(format!(
+            "{}/api/v1/assets/preset:preset-frame.png",
+            srv.base_url
+        ))
+        .header("X-Dambo-Plugin", "background")
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, format!("{}/background/m", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del_preset.status(), StatusCode::FORBIDDEN);
+
+    // 9. Cross-plugin delete attempt is rejected
+    let del_spoof = srv
+        .client
+        .delete(format!("{}/api/v1/assets/{}", srv.base_url, uploaded_id))
+        .header("X-Dambo-Plugin", "background")
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, format!("{}/other/m", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert!(matches!(
+        del_spoof.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ));
+
+    // 10. Deleting own uploaded asset succeeds and removes file from disk & HTTP
+    let del_ok = srv
+        .client
+        .delete(format!("{}/api/v1/assets/{}", srv.base_url, uploaded_id))
+        .header("X-Dambo-Plugin", "background")
+        .header(header::COOKIE, &cookie_pair)
+        .header(header::REFERER, format!("{}/background/m", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del_ok.status(), StatusCode::OK);
+    let del_json: Value = del_ok.json().await.unwrap();
+    assert_eq!(del_json["deleted"], true);
+    assert_eq!(del_json["quota"]["count"], 0);
+
+    let after_del = srv
+        .client
+        .get(format!(
+            "{}/background/_assets/{}",
+            srv.base_url, uploaded_filename
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(after_del.status(), StatusCode::NOT_FOUND);
+
     srv.shutdown().await;
 }

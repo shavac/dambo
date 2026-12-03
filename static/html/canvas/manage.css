@@ -228,6 +228,37 @@ body {
   font-weight: 600;
 }
 
+.res-custom-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tb-num-input {
+  width: 64px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-alt);
+  color: var(--text);
+  font-size: 11.5px;
+  text-align: right;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tb-num-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+
+.res-sep {
+  color: var(--muted);
+  font-size: 11px;
+  user-select: none;
+}
+
 .toggle-chip {
   display: inline-flex;
   align-items: center;

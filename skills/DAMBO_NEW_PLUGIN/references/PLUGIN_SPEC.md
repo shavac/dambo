@@ -608,6 +608,7 @@ Full SDK surface summary:
 - `Dambo.storage` / `Dambo.memory`: `.namespaces()`, `.get(ns, key)`, `.getEntry(ns, key)`, `.set(ns, key, val, schema?)`, `.delete(ns, key)`, `.list(ns, opts?)`, `.mset(ns, map)`, `.clearNamespace(ns)`, `.watch(ns, cb, opts?)`, `.of(target)`
 - `Dambo.topics`: `.publish(name, payload, opts?)`, `.configure(name, opts)`, `.remove(name)`, `.list(target?)`, `.subscribe(target, name, cb)`
 - `Dambo.acl`: `.check(target, resource)`, `.request(target, { resource, level, reason })`, `.list()`, `.set(requester, { resource, level, note? })` *(manage only)*, `.remove(requester, resource)` *(manage only)*, `.onChange(cb)`
+- `Dambo.assets`: `.list()`, `.upload(fileOrBlob, { name? })` *(manage only; PNG/APNG/JPG/WebP/GIF verified by magic bytes)*, `.remove(assetId)` *(manage only; bundled `./assets/` presets are read-only)*, `.url(assetOrUrl)` *(strictly isolated per-plugin sandbox in `var/assets/<plugin_id>/`)*
 
 ---
 

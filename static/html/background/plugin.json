@@ -1,0 +1,188 @@
+{
+  "plugin_id": "background",
+  "version": "1.0.0",
+  "name": "背景与边框",
+  "title_i18n": {
+    "zh-CN": "背景与边框",
+    "en": "Background & Frame",
+    "ja": "背景・フレーム"
+  },
+  "description": "多图叠加与轮播透明背景/前景边框插件，支持安全素材库管理、逐层几何/滤镜调节与按场景隔离配置。",
+  "description_i18n": {
+    "zh-CN": "多图叠加与轮播透明背景/前景边框插件，支持安全素材库管理、逐层几何/滤镜调节与按场景隔离配置。",
+    "en": "Multi-layer stacked and slideshow background/foreground frame overlay with sandboxed asset management, per-image geometry/blur controls, and per-Scene configuration.",
+    "ja": "複数画像の重ね合わせ・スライドショー対応の透過背景/フレームプラグイン。安全な素材管理、レイヤー別位置・拡大・ぼかし調整、シーン別設定に対応。"
+  },
+  "obs": {
+    "width": 1920,
+    "height": 1080
+  },
+  "defaults": {
+    "mode": {
+      "type": "enum",
+      "value": "stack",
+      "meta": {
+        "label": "展示模式",
+        "description": "多图同时叠加（默认）或多图定时轮播",
+        "options": [
+          { "value": "stack", "label": "多图同时叠加" },
+          { "value": "slideshow", "label": "多图定时轮播" }
+        ]
+      }
+    },
+    "items": {
+      "type": "list",
+      "value": [],
+      "meta": {
+        "label": "图片图层列表",
+        "description": "按由底到顶顺序排列的图片图层（轮播模式下按顺序切换）",
+        "max_items": 32,
+        "item": {
+          "type": "struct",
+          "meta": {
+            "fields": {
+              "id": {
+                "type": "string",
+                "meta": {
+                  "max_length": 64
+                }
+              },
+              "name": {
+                "type": "string",
+                "optional": true,
+                "meta": {
+                  "max_length": 128
+                }
+              },
+              "asset_url": {
+                "type": "string",
+                "meta": {
+                  "max_length": 256
+                }
+              },
+              "enabled": {
+                "type": "bool"
+              },
+              "fit": {
+                "type": "enum",
+                "meta": {
+                  "options": [
+                    { "value": "cover", "label": "铺满裁剪" },
+                    { "value": "contain", "label": "完整居中" },
+                    { "value": "fill", "label": "拉伸填充" }
+                  ]
+                }
+              },
+              "offset_x": {
+                "type": "number",
+                "meta": {
+                  "min": -100,
+                  "max": 100
+                }
+              },
+              "offset_y": {
+                "type": "number",
+                "meta": {
+                  "min": -100,
+                  "max": 100
+                }
+              },
+              "scale": {
+                "type": "number",
+                "meta": {
+                  "min": 0.1,
+                  "max": 5
+                }
+              },
+              "opacity": {
+                "type": "number",
+                "meta": {
+                  "min": 0,
+                  "max": 1
+                }
+              },
+              "blur": {
+                "type": "number",
+                "meta": {
+                  "min": 0,
+                  "max": 60
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "slideshow": {
+      "type": "struct",
+      "value": {
+        "interval_sec": 8,
+        "transition_ms": 600
+      },
+      "meta": {
+        "label": "轮播参数",
+        "description": "多图轮播切换间隔与淡入淡出过渡时长",
+        "fields": {
+          "interval_sec": {
+            "type": "number",
+            "meta": {
+              "min": 1,
+              "max": 3600
+            }
+          },
+          "transition_ms": {
+            "type": "number",
+            "meta": {
+              "min": 0,
+              "max": 5000,
+              "format": "integer"
+            }
+          }
+        }
+      }
+    },
+    "style": {
+      "type": "struct",
+      "value": {
+        "bg_color": "transparent",
+        "brightness": 1,
+        "opacity": 1,
+        "border_radius": 0
+      },
+      "meta": {
+        "label": "整体视觉样式",
+        "description": "整体底色、亮度、不透明度与圆角",
+        "fields": {
+          "bg_color": {
+            "type": "string",
+            "meta": {
+              "max_length": 64
+            }
+          },
+          "brightness": {
+            "type": "number",
+            "meta": {
+              "min": 0,
+              "max": 2
+            }
+          },
+          "opacity": {
+            "type": "number",
+            "meta": {
+              "min": 0,
+              "max": 1
+            }
+          },
+          "border_radius": {
+            "type": "number",
+            "meta": {
+              "min": 0,
+              "max": 200,
+              "format": "integer"
+            }
+          }
+        }
+      }
+    }
+  }
+}

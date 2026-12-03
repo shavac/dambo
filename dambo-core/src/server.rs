@@ -1,4 +1,5 @@
 use crate::api::{self, AdminSessionStore};
+use crate::assets::{AssetStore, is_valid_uploaded_filename};
 use crate::config::Config;
 use crate::hub::StateHub;
 use crate::model::{ChannelAMessage, ChannelBMessage};
@@ -68,6 +69,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub plugins: Arc<PluginRegistry>,
     pub plugin_store: Arc<WebStateStore>,
+    pub asset_store: Arc<AssetStore>,
     pub plugin_hub: Arc<WebEventHub>,
     pub instances: Arc<InstanceRegistry>,
     pub admin_sessions: Arc<AdminSessionStore>,
@@ -137,7 +139,7 @@ fn content_type_for_path(path: &Path) -> &'static str {
         (&["js", "mjs"], "application/javascript; charset=utf-8"),
         (&["json"], "application/json; charset=utf-8"),
         (&["svg"], "image/svg+xml"),
-        (&["png"], "image/png"),
+        (&["png", "apng"], "image/png"),
         (&["jpg", "jpeg"], "image/jpeg"),
         (&["gif"], "image/gif"),
         (&["webp"], "image/webp"),
@@ -423,6 +425,67 @@ async fn redirect_plugin_manage_slash(
         &format!("/{}/m", plugin),
         &uri,
     )
+}
+
+fn referer_first_segment(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(header::REFERER)?.to_str().ok()?.trim();
+    let uri = raw.parse::<Uri>().ok()?;
+    let seg = uri
+        .path()
+        .trim_matches('/')
+        .split('/')
+        .next()
+        .filter(|s| !s.is_empty())?;
+    Some(seg.to_string())
+}
+
+async fn serve_plugin_user_asset(
+    AxumPath((plugin, filename)): AxumPath<(String, String)>,
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> Response {
+    let Some(info) = is_valid_plugin_name(&plugin)
+        .then(|| state.plugins.get(&plugin))
+        .flatten()
+    else {
+        return (StatusCode::NOT_FOUND, "Plugin not found").into_response();
+    };
+    if !is_valid_uploaded_filename(&filename) {
+        return (StatusCode::NOT_FOUND, "Asset not found").into_response();
+    }
+    // Prevent cross-plugin hotlinking when a browser sends a Referer belonging to a different plugin
+    if let Some(ref_seg) = referer_first_segment(&headers)
+        && ref_seg != info.name
+        && ref_seg != "canvas"
+        && ref_seg != "admin"
+    {
+        return (StatusCode::FORBIDDEN, "Cross-plugin asset access denied").into_response();
+    }
+    let Some((target_path, mime)) = state
+        .asset_store
+        .resolve_upload_path(&info.plugin_id, &filename)
+        .await
+    else {
+        return (StatusCode::NOT_FOUND, "Asset not found").into_response();
+    };
+    match tokio::fs::read(&target_path).await {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_static(mime)),
+                (
+                    header::X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                ),
+                (
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static("default-src 'none'; sandbox"),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "Asset not found").into_response(),
+    }
 }
 
 async fn serve_plugin_asset(
@@ -714,6 +777,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/{plugin}/", get(serve_plugin_view))
         .route("/{plugin}/m", get(serve_plugin_manage))
         .route("/{plugin}/m/", get(redirect_plugin_manage_slash))
+        .route("/{plugin}/_assets/{filename}", get(serve_plugin_user_asset))
         .route("/{plugin}/{*path}", get(serve_plugin_asset))
         .layer(middleware::from_fn(no_cache_middleware))
         .with_state(state)
@@ -1001,6 +1065,10 @@ mod tests {
             config: Arc::new(cfg),
             plugins,
             plugin_store,
+            asset_store: Arc::new(AssetStore::new(
+                temp_dir.join("var/assets"),
+                crate::assets::AssetQuotaConfig::default(),
+            )),
             plugin_hub,
             instances: Arc::new(InstanceRegistry::new()),
             admin_sessions,
@@ -1317,6 +1385,7 @@ mod tests {
         assert!(DAMBO_SDK_JS.contains("memory: memoryApi"));
         assert!(DAMBO_SDK_JS.contains("topics: topicsApi"));
         assert!(DAMBO_SDK_JS.contains("acl: aclApi"));
+        assert!(DAMBO_SDK_JS.contains("assets: assetsApi"));
         assert!(DAMBO_SDK_JS.contains("system: systemApi"));
         assert!(DAMBO_SDK_JS.contains("formatGuard: formatGuard"));
         assert!(DAMBO_SDK_JS.contains("formatInteract: formatInteract"));

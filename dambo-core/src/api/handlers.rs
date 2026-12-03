@@ -16,15 +16,17 @@ use crate::scene::{
     merge_config_for_scene, parse_scene_query,
 };
 use crate::server::AppState;
+use axum::body::Bytes;
 #[cfg(test)]
 use axum::extract::FromRef;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
+use axum::handler::Handler;
 use axum::response::IntoResponse;
 #[cfg(test)]
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router, middleware};
-use http::{HeaderMap, StatusCode};
+use http::{HeaderMap, StatusCode, Uri, header};
 #[cfg(test)]
 pub(super) use pekv_web::AuthManageBody;
 use pekv_web::{
@@ -1067,6 +1069,140 @@ async fn clear_plugin_config(
     })))
 }
 
+fn parse_referer_path_segments(headers: &HeaderMap) -> Option<Vec<String>> {
+    let raw = headers.get(header::REFERER)?.to_str().ok()?.trim();
+    let uri = raw.parse::<Uri>().ok()?;
+    let segs: Vec<String> = uri
+        .path()
+        .trim_matches('/')
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    Some(segs)
+}
+
+fn require_self_asset_caller(
+    headers: &HeaderMap,
+    plugins: &PluginRegistry,
+) -> Result<PluginInfo, ApiError> {
+    let caller = optional_caller_plugin(headers, plugins)?.ok_or_else(|| {
+        ApiError(PluginApiError::invalid_argument(
+            "Missing required 'X-Dambo-Plugin' header",
+        ))
+    })?;
+    if let Some(segs) = parse_referer_path_segments(headers)
+        && let Some(first) = segs.first()
+        && crate::plugin::is_valid_plugin_name(first)
+        && first != &caller.name
+    {
+        return Err(ApiError(PluginApiError::new(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            format!(
+                "Cross-plugin asset access from '{}' to '{}' is not allowed",
+                first, caller.name
+            ),
+        )));
+    }
+    Ok(caller)
+}
+
+fn require_manage_asset_caller(
+    headers: &HeaderMap,
+    plugins: &PluginRegistry,
+) -> Result<PluginInfo, ApiError> {
+    let caller = optional_caller_plugin(headers, plugins)?.ok_or_else(|| {
+        ApiError(PluginApiError::invalid_argument(
+            "Missing required 'X-Dambo-Plugin' header",
+        ))
+    })?;
+    let segs = parse_referer_path_segments(headers).ok_or_else(|| {
+        ApiError(PluginApiError::new(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            "Asset mutations require a valid plugin manage page Referer",
+        ))
+    })?;
+    if segs.len() != 2 || segs[0] != caller.name || segs[1] != "m" {
+        return Err(ApiError(PluginApiError::new(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            format!("Asset writes are only permitted from '/{}/m'", caller.name),
+        )));
+    }
+    Ok(caller)
+}
+
+fn percent_decode_utf8(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            )
+        {
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+async fn list_plugin_assets(
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let caller = require_self_asset_caller(&headers, &state.plugins)?;
+    let resp = state
+        .asset_store
+        .list_assets(&caller.plugin_id, &state.html_dir, &caller.name)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(resp))
+}
+
+async fn post_plugin_asset(
+    _: AdminGuard,
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+    body: Bytes,
+) -> Result<impl IntoResponse, ApiError> {
+    let caller = require_manage_asset_caller(&headers, &state.plugins)?;
+    let decoded_name = headers
+        .get("x-dambo-asset-name")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode_utf8);
+    let resp = state
+        .asset_store
+        .save_upload(&caller.plugin_id, &body, decoded_name.as_deref())
+        .await
+        .map_err(ApiError)?;
+    Ok((StatusCode::CREATED, Json(resp)))
+}
+
+async fn delete_plugin_asset(
+    _: AdminGuard,
+    AxumPath(asset_id): AxumPath<String>,
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let caller = require_manage_asset_caller(&headers, &state.plugins)?;
+    let resp = state
+        .asset_store
+        .delete_upload(&caller.plugin_id, &asset_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(resp))
+}
+
 #[cfg(test)]
 pub(super) async fn auth_manage(
     OptionalPeerIp(peer_ip): OptionalPeerIp,
@@ -1102,6 +1238,11 @@ pub fn api_router(state: Arc<AppState>) -> Router {
         .route("/system/auth/logout", post(post_system_auth_logout))
         .route("/scenes", get(list_scenes).post(post_scene))
         .route("/scenes/{scene_id}", put(put_scene).delete(delete_scene))
+        .route(
+            "/assets",
+            get(list_plugin_assets).post(post_plugin_asset.layer(DefaultBodyLimit::disable())),
+        )
+        .route("/assets/{asset_id}", delete(delete_plugin_asset))
         .route("/plugins", get(list_plugins))
         .route("/plugins/{target}", get(get_plugin))
         .route("/plugins/{target}/contract", get(get_plugin_contract))

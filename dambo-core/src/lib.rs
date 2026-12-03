@@ -1,4 +1,5 @@
 pub mod api;
+pub mod assets;
 pub mod auth;
 pub mod collector;
 pub mod config;
@@ -17,6 +18,7 @@ pub mod server;
 pub mod state;
 
 use crate::api::AdminSessionStore;
+use crate::assets::{AssetQuotaConfig, AssetStore};
 use crate::auth::{AuthManager, DANMAKU_MAX_CHARS, SendDanmakuError};
 use crate::collector::{CollectorContext, CollectorManager, parse_room_input};
 use crate::config::{Config, ConfigManager};
@@ -79,12 +81,14 @@ pub struct DamboRuntime {
     pub config_manager: ConfigManager,
     pub base_dir: PathBuf,
     pub html_dir: PathBuf,
+    pub assets_dir: PathBuf,
     pub rec_dir: PathBuf,
     pub log_dir: PathBuf,
     pub config: Arc<Config>,
     pub state_store: Arc<StateStore>,
     pub scene_store: Arc<SceneStore>,
     pub plugin_store: Arc<WebStateStore>,
+    pub asset_store: Arc<AssetStore>,
     pub plugins: Arc<PluginRegistry>,
     pub plugin_hub: Arc<WebEventHub>,
     pub instances: Arc<InstanceRegistry>,
@@ -130,6 +134,7 @@ impl DamboRuntime {
         let legacy_plugin_db = (cfg.server.db_file == crate::config::DEFAULT_DB_FILE)
             .then(|| resolve_path(&base_dir, crate::config::LEGACY_PLUGIN_DB_FILE));
         let html_dir = resolve_path(&base_dir, &cfg.server.html_dir);
+        let assets_dir = resolve_path(&base_dir, &cfg.server.assets_dir);
         let rec_dir = resolve_path(&base_dir, &cfg.record.dir);
         let log_dir = resolve_path(&base_dir, &cfg.log.path);
 
@@ -152,6 +157,14 @@ impl DamboRuntime {
                 .engine()
                 .put(&pekv::CallerId::system(), scope, val);
         }
+        let asset_store = Arc::new(AssetStore::new(
+            assets_dir.clone(),
+            AssetQuotaConfig {
+                max_file_bytes: cfg.server.asset_max_file_bytes,
+                max_plugin_bytes: cfg.server.asset_max_plugin_bytes,
+                max_plugin_count: cfg.server.asset_max_plugin_count,
+            },
+        ));
         let plugins = Arc::new(PluginRegistry::new(html_dir.clone()));
         let plugin_hub = Arc::new(WebEventHub::new());
         let instances = Arc::new(InstanceRegistry::new());
@@ -179,12 +192,14 @@ impl DamboRuntime {
             config_manager,
             base_dir,
             html_dir,
+            assets_dir,
             rec_dir,
             log_dir,
             config: Arc::new(cfg),
             state_store,
             scene_store,
             plugin_store,
+            asset_store,
             plugins,
             plugin_hub,
             instances,
@@ -450,6 +465,7 @@ impl DamboRuntime {
             config: self.config.clone(),
             plugins: self.plugins.clone(),
             plugin_store: self.plugin_store.clone(),
+            asset_store: self.asset_store.clone(),
             plugin_hub: self.plugin_hub.clone(),
             instances: self.instances.clone(),
             admin_sessions: self.admin_sessions.clone(),
