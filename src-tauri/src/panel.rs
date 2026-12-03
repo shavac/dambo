@@ -5,9 +5,7 @@ pub(crate) const PANEL_DEFAULT_WIDTH: f64 = 580.0;
 pub(crate) const PANEL_BASE_MIN_WIDTH: f64 = 520.0;
 pub(crate) const PANEL_MAX_WIDTH: f64 = 860.0;
 pub(crate) const PANEL_COLLAPSED_HEIGHT: f64 = 56.0;
-pub(crate) const PANEL_EXPANDED_HEIGHT: f64 = 420.0;
-pub(crate) const PANEL_MAX_HEIGHT: f64 = 1200.0;
-pub(crate) const PANEL_MAX_SCREEN_HEIGHT_RATIO: f64 = 0.85;
+pub(crate) const PANEL_EXPANDED_HEIGHT: f64 = 440.0;
 
 pub(crate) const PANEL_MINI_MIN_WIDTH: f64 = 150.0;
 pub(crate) const PANEL_MINI_MAX_WIDTH: f64 = 300.0;
@@ -120,52 +118,18 @@ fn current_logical_width(window: &tauri::WebviewWindow) -> f64 {
     }
 }
 
-fn monitor_max_panel_height(window: &tauri::WebviewWindow) -> Option<f64> {
-    let mon = window.current_monitor().ok()??;
-    let scale = window.scale_factor().unwrap_or(1.0);
-    if scale <= 0.0 {
-        return None;
-    }
-    let logical_h = f64::from(mon.size().height) / scale;
-    Some(
-        (logical_h * PANEL_MAX_SCREEN_HEIGHT_RATIO)
-            .floor()
-            .max(PANEL_EXPANDED_HEIGHT),
-    )
-}
-
 pub(crate) fn compute_panel_height_bounds_for_base(base_height: f64) -> (f64, f64) {
-    compute_panel_height_bounds_with_max(base_height, PANEL_MAX_HEIGHT)
-}
-
-pub(crate) fn compute_panel_height_bounds_with_max(
-    base_height: f64,
-    max_height_cap: f64,
-) -> (f64, f64) {
     let min_h = if base_height.is_finite() {
         base_height.max(PANEL_COLLAPSED_HEIGHT).ceil()
     } else {
         PANEL_COLLAPSED_HEIGHT
     };
-    let cap = if max_height_cap.is_finite() {
-        max_height_cap.floor().max(PANEL_EXPANDED_HEIGHT)
-    } else {
-        PANEL_MAX_HEIGHT
-    };
-    let max_h = cap.max(min_h);
+    let max_h = PANEL_EXPANDED_HEIGHT.max(min_h);
     (min_h, max_h)
 }
 
 pub(crate) fn clamp_panel_height(requested_height: f64, base_height: f64) -> f64 {
-    clamp_panel_height_with_max(requested_height, base_height, PANEL_MAX_HEIGHT)
-}
-
-pub(crate) fn clamp_panel_height_with_max(
-    requested_height: f64,
-    base_height: f64,
-    max_height_cap: f64,
-) -> f64 {
-    let (min_h, max_h) = compute_panel_height_bounds_with_max(base_height, max_height_cap);
+    let (min_h, max_h) = compute_panel_height_bounds_for_base(base_height);
     if requested_height.is_finite() {
         requested_height.ceil().clamp(min_h, max_h)
     } else {
@@ -182,9 +146,8 @@ fn apply_panel_window_bounds_sync(
     keep_right_anchor: bool,
 ) -> Result<(), String> {
     let (min_w, max_w) = compute_panel_width_bounds(requested_min_width);
-    let max_h_cap = monitor_max_panel_height(window).unwrap_or(PANEL_MAX_HEIGHT);
-    let (min_h, max_h) = compute_panel_height_bounds_with_max(requested_base_height, max_h_cap);
-    let target_h = clamp_panel_height_with_max(requested_height, requested_base_height, max_h_cap);
+    let (min_h, max_h) = compute_panel_height_bounds_for_base(requested_base_height);
+    let target_h = clamp_panel_height(requested_height, requested_base_height);
     let top_left = window.outer_position().ok();
     let cur_phys_w = current_physical_width(window);
     let scale = window.scale_factor().unwrap_or(1.0);
@@ -543,7 +506,7 @@ mod tests {
         assert_eq!(compute_panel_width_bounds(920.0), (920.0, 920.0));
         assert_eq!(compute_panel_width_bounds(f64::NAN), (520.0, 860.0));
         let (min_h, max_h) = compute_panel_height_bounds_for_base(PANEL_COLLAPSED_HEIGHT);
-        assert_eq!((min_h, max_h), (56.0, PANEL_MAX_HEIGHT));
+        assert_eq!((min_h, max_h), (56.0, PANEL_EXPANDED_HEIGHT));
         assert!(min_h < max_h);
     }
 
@@ -604,19 +567,16 @@ mod tests {
     fn test_clamp_panel_height() {
         assert_eq!(clamp_panel_height(32.0, 56.0), 56.0);
         assert_eq!(clamp_panel_height(108.2, 56.0), 109.0);
-        assert_eq!(clamp_panel_height(500.0, 56.0), 500.0);
-        assert_eq!(clamp_panel_height(1500.0, 56.0), PANEL_MAX_HEIGHT);
+        assert_eq!(clamp_panel_height(500.0, 56.0), PANEL_EXPANDED_HEIGHT);
         assert_eq!(clamp_panel_height(f64::NAN, 56.0), 56.0);
         assert_eq!(clamp_panel_height(32.0, 62.0), 62.0);
         assert_eq!(
             compute_panel_height_bounds_for_base(40.0),
-            (56.0, PANEL_MAX_HEIGHT)
+            (56.0, PANEL_EXPANDED_HEIGHT)
         );
         assert_eq!(
             compute_panel_height_bounds_for_base(61.2),
-            (62.0, PANEL_MAX_HEIGHT)
+            (62.0, PANEL_EXPANDED_HEIGHT)
         );
-        assert_eq!(clamp_panel_height_with_max(800.0, 56.0, 765.0), 765.0);
-        assert_eq!(clamp_panel_height_with_max(540.4, 56.0, 765.0), 541.0);
     }
 }

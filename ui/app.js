@@ -40,7 +40,9 @@ const MINI_CAPSULE_MIN_WIDTH = 150;
 const MINI_CAPSULE_MAX_WIDTH = 300;
 const MINI_DRAG_THRESHOLD_PX = 4;
 let toastTimer = null;
-let pluginViewMode = "list";
+let pendingAclCount = 0;
+let expandedPluginName = null;
+let qrDrawerOpen = false;
 let qrTarget = "__admin__";
 let qrPluginPage = "view";
 let qrSelectedIp = "";
@@ -75,16 +77,12 @@ const PANEL_BASE_MIN_WIDTH = 520;
 const PANEL_MAX_WIDTH = 860;
 const PANEL_COLLAPSED_HEIGHT = 56;
 const INPUT_BAR_LOGICAL_HEIGHT = 52;
-const PANEL_EXPANDED_HEIGHT = 420;
-const PANEL_MAX_VIEWPORT_RATIO = 0.85;
-const PANEL_MENU_BOTTOM_MARGIN = 18;
+const PANEL_EXPANDED_HEIGHT = 440;
 const DANMAKU_COOLDOWN_MS = 1200;
 const MIN_ROOM_PICKER_WIDTH = 136;
 const IS_MACOS = /mac/i.test(navigator.platform || navigator.userAgent || '');
 let lastSyncedPanelMinWidth = PANEL_BASE_MIN_WIDTH;
 let minWidthSyncRaf = null;
-let heightSyncRaf = null;
-let pluginMenuResizeObserver = null;
 let baseLogicalHeight = null;
 let baseLogicalHeightPromise = null;
 let heightSyncSeq = 0;
@@ -202,6 +200,7 @@ function applyTranslations(payload) {
 
     updateAccountDisplay(currentAuthState);
     updateRoomDisplay(currentRoomState, { fromBackendEvent: false });
+    renderPendingAclBadge(pendingAclCount);
     renderScenes({ active_scene: activeSceneId, scenes: sceneList });
     renderPlugins(pluginList);
     syncQrViewControls();
@@ -417,21 +416,11 @@ function setSceneListExpanded(expanded) {
     sceneListExpanded = Boolean(expanded);
     const listEl = document.getElementById('scene-expand-list');
     const toggleBtn = document.getElementById('scene-accordion-toggle');
-    const hintEl = document.getElementById('scene-expand-hint');
     if (listEl) {
         listEl.classList.toggle('hidden', !sceneListExpanded);
     }
     if (toggleBtn) {
         toggleBtn.setAttribute('aria-expanded', String(sceneListExpanded));
-    }
-    if (hintEl) {
-        hintEl.textContent = sceneListExpanded
-            ? `${t('hub.scene_collapse')} ▴`
-            : `${t('hub.scene_expand')} ▾`;
-    }
-    if (isPluginMenuOpen()) {
-        syncPluginMenuMaxHeightCss();
-        scheduleSyncWindowHeight();
     }
 }
 
@@ -469,7 +458,7 @@ function renderScenes(payload) {
     }
     const currentLabel = document.getElementById('scene-current-label');
     if (currentLabel) {
-        currentLabel.textContent = t('hub.scene_current_prefix', { name: activeName });
+        currentLabel.textContent = activeName;
     }
     setSceneListExpanded(sceneListExpanded);
 
@@ -528,6 +517,7 @@ function renderScenes(payload) {
             try {
                 const updated = await invoke('set_active_scene', { sceneId: Number(s.id) });
                 setSceneListExpanded(false);
+                expandedPluginName = null;
                 if (updated) {
                     renderScenes(updated);
                 }
@@ -535,7 +525,7 @@ function renderScenes(payload) {
                 if (Array.isArray(freshPlugins)) {
                     renderPlugins(freshPlugins);
                 }
-                if (pluginViewMode === 'qr') {
+                if (qrDrawerOpen) {
                     fetchPluginQrUrls();
                 }
                 showToast(t('toast.switched_scene', { name: rowName }));
@@ -593,20 +583,47 @@ function renderScenes(payload) {
     listEl.appendChild(newRow);
 
     scheduleSyncPanelMinWidth();
-    if (isPluginMenuOpen()) {
-        scheduleSyncWindowHeight();
-    }
 }
 
-function createLinkSvgIcon() {
-    return createSvgIcon(12, [
+function createLinkSvgIcon(size = 11) {
+    return createSvgIcon(size, [
         ['path', { d: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' }],
         ['path', { d: 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' }],
     ]);
 }
 
+function createQrSvgIcon(size = 11) {
+    return createSvgIcon(size, [
+        ['rect', { x: '3', y: '3', width: '7', height: '7', rx: '1' }],
+        ['rect', { x: '14', y: '3', width: '7', height: '7', rx: '1' }],
+        ['rect', { x: '3', y: '14', width: '7', height: '7', rx: '1' }],
+        ['path', { d: 'M14 14h3v3h-3zM20 14v3h-3M14 20h6' }],
+    ]);
+}
+
+function createMoreDotsSvgIcon(size = 12) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'currentColor');
+    svg.setAttribute('aria-hidden', 'true');
+    [5, 12, 19].forEach((cx) => {
+        const c = document.createElementNS(ns, 'circle');
+        c.setAttribute('cx', String(cx));
+        c.setAttribute('cy', '12');
+        c.setAttribute('r', '2');
+        svg.appendChild(c);
+    });
+    return svg;
+}
+
 function renderPlugins(plugins) {
     pluginList = Array.isArray(plugins) ? plugins : [];
+    if (expandedPluginName && !pluginList.some((p) => p.name === expandedPluginName)) {
+        expandedPluginName = null;
+    }
 
     const listEl = document.getElementById('plugin-cards-list');
     if (!listEl) return;
@@ -620,71 +637,135 @@ function renderPlugins(plugins) {
     } else {
         pluginList.forEach((p) => {
             const isDesktopOpen = Boolean(p.is_desktop_open);
+            const isExpanded = expandedPluginName === p.name;
+            const overrideCount = Number(p.scene_override_count || 0);
+            const displayName = p.title || p.name;
 
-            const row = document.createElement('div');
-            row.className = `plugin-row${isDesktopOpen ? ' desktop-open' : ''}`;
-            const tooltipParts = [p.description || '', p.url || ''].filter(Boolean);
+            const card = document.createElement('div');
+            card.className = `plugin-row-card${isDesktopOpen ? ' desktop-open' : ''}${isExpanded ? ' expanded' : ''}`;
+
+            const topRow = document.createElement('div');
+            topRow.className = 'plugin-row-top';
+            const tooltipParts = [
+                p.description || '',
+                overrideCount > 0 ? t('hub.plugin_override_title', { count: overrideCount }) : '',
+                p.url || '',
+            ].filter(Boolean);
             if (tooltipParts.length > 0) {
-                row.title = tooltipParts.join('\n');
+                topRow.title = tooltipParts.join('\n');
             }
 
             const main = document.createElement('div');
             main.className = 'plugin-row-main';
 
             const dot = document.createElement('span');
-            dot.className = `status-dot ${isDesktopOpen ? 'dot-green' : 'dot-off'}`;
+            dot.className = `status-dot ${isDesktopOpen ? 'dot-green' : 'dot-gray'}`;
             main.appendChild(dot);
 
             const title = document.createElement('span');
             title.className = 'plugin-row-title';
-            title.textContent = p.title || p.name;
+            title.textContent = displayName;
             main.appendChild(title);
+
+            if (overrideCount > 0) {
+                const ovBadge = document.createElement('span');
+                ovBadge.className = 'plugin-override-badge';
+                ovBadge.textContent = t('hub.plugin_override_badge');
+                ovBadge.title = t('hub.plugin_override_title', { count: overrideCount });
+                main.appendChild(ovBadge);
+            }
 
             const actions = document.createElement('div');
             actions.className = 'plugin-row-actions';
 
-            const openDesktopBtn = document.createElement('button');
-            openDesktopBtn.type = 'button';
-            openDesktopBtn.className = `plugin-icon-btn${isDesktopOpen ? ' desktop-active' : ''}`;
-            const desktopLabel = t('plugin.open_desktop');
-            openDesktopBtn.title = desktopLabel;
-            openDesktopBtn.setAttribute('aria-label', desktopLabel);
-            openDesktopBtn.appendChild(
-                createSvgIcon(12, [
-                    ['rect', { x: '2', y: '3', width: '20', height: '14', rx: '2' }],
-                    ['line', { x1: '8', y1: '21', x2: '16', y2: '21' }],
-                    ['line', { x1: '12', y1: '17', x2: '12', y2: '21' }],
-                ])
-            );
-            openDesktopBtn.onclick = async (e) => {
+            const desktopChip = document.createElement('button');
+            desktopChip.type = 'button';
+            desktopChip.className = `plugin-desktop-chip${isDesktopOpen ? ' active' : ''}`;
+            desktopChip.textContent = isDesktopOpen
+                ? t('hub.plugin_desktop_on')
+                : t('hub.plugin_desktop_off');
+            const desktopTitle = isDesktopOpen
+                ? t('plugin.close_desktop')
+                : t('plugin.open_desktop');
+            desktopChip.title = desktopTitle;
+            desktopChip.setAttribute('aria-label', `${desktopTitle} · ${displayName}`);
+            desktopChip.setAttribute('aria-pressed', String(isDesktopOpen));
+            desktopChip.onclick = async (e) => {
                 e.stopPropagation();
                 if (!invoke) return;
                 try {
-                    await invoke('open_plugin_desktop', { pluginName: p.name });
-                    showToast(t('toast.opened_desktop', { name: p.title || p.name }));
+                    if (isDesktopOpen) {
+                        await invoke('close_plugin_desktop', { pluginName: p.name });
+                        showToast(t('toast.closed_desktop', { name: displayName }));
+                    } else {
+                        await invoke('open_plugin_desktop', { pluginName: p.name });
+                        showToast(t('toast.opened_desktop', { name: displayName }));
+                    }
                     const fresh = await invoke('get_plugins');
                     renderPlugins(fresh);
                 } catch (err) {
-                    console.error('open_plugin_desktop failed:', err);
+                    console.error('toggle desktop overlay failed:', err);
                     showToast(t('toast.error_prefix', { error: String(err) }));
+                }
+            };
+
+            const moreBtn = document.createElement('button');
+            moreBtn.type = 'button';
+            moreBtn.className = 'plugin-more-btn';
+            moreBtn.title = t('hub.plugin_more_title');
+            moreBtn.setAttribute('aria-label', `${t('hub.plugin_more_title')} · ${displayName}`);
+            moreBtn.setAttribute('aria-expanded', String(isExpanded));
+            moreBtn.appendChild(createMoreDotsSvgIcon(12));
+            moreBtn.onclick = (e) => {
+                e.stopPropagation();
+                expandedPluginName = isExpanded ? null : p.name;
+                renderPlugins(pluginList);
+            };
+
+            actions.appendChild(desktopChip);
+            actions.appendChild(moreBtn);
+
+            topRow.appendChild(main);
+            topRow.appendChild(actions);
+            card.appendChild(topRow);
+
+            const subBar = document.createElement('div');
+            subBar.className = `plugin-subactions${isExpanded ? '' : ' hidden'}`;
+
+            const qrBtn = document.createElement('button');
+            qrBtn.type = 'button';
+            const isQrActive = qrDrawerOpen && qrTarget === p.name;
+            qrBtn.className = `plugin-sub-btn${isQrActive ? ' active' : ''}`;
+            qrBtn.appendChild(createQrSvgIcon(11));
+            const qrLabel = document.createElement('span');
+            qrLabel.textContent = t('hub.plugin_action_qr');
+            qrBtn.appendChild(qrLabel);
+            qrBtn.onclick = (e) => {
+                e.stopPropagation();
+                if (qrDrawerOpen && qrTarget === p.name) {
+                    setQrDrawerOpen(false);
+                } else {
+                    openPluginQrView(p.name, 'view');
                 }
             };
 
             const copyBtn = document.createElement('button');
             copyBtn.type = 'button';
-            copyBtn.className = 'plugin-icon-btn';
+            copyBtn.className = 'plugin-sub-btn';
             copyBtn.title = t('plugin.copy_url');
-            copyBtn.setAttribute('aria-label', t('plugin.copy_url'));
-            copyBtn.appendChild(createLinkSvgIcon());
+            copyBtn.appendChild(createLinkSvgIcon(11));
+            const copyLabel = document.createElement('span');
+            copyLabel.textContent = t('hub.plugin_action_copy');
+            copyBtn.appendChild(copyLabel);
             copyBtn.onclick = async (e) => {
                 e.stopPropagation();
                 try {
                     await navigator.clipboard.writeText(p.url);
                     copyBtn.classList.add('copied');
-                    copyBtn.replaceChildren(document.createTextNode('✓'));
+                    copyLabel.textContent = t('plugin.copied');
                     setTimeout(() => {
                         copyBtn.classList.remove('copied');
-                        copyBtn.replaceChildren(createLinkSvgIcon());
+                        copyLabel.textContent = t('hub.plugin_action_copy');
                     }, 1500);
                 } catch (err) {
                     console.error('Failed to copy plugin url:', err);
@@ -694,57 +775,39 @@ function renderPlugins(plugins) {
 
             const manageBtn = document.createElement('button');
             manageBtn.type = 'button';
-            manageBtn.className = 'plugin-icon-btn';
+            manageBtn.className = 'plugin-sub-btn';
             manageBtn.title = t('plugin.open_manage');
-            manageBtn.setAttribute('aria-label', t('plugin.open_manage'));
-            manageBtn.appendChild(createGearSvgIcon(12));
+            manageBtn.appendChild(createGearSvgIcon(11));
+            const manageLabel = document.createElement('span');
+            manageLabel.textContent = t('hub.plugin_action_settings');
+            manageBtn.appendChild(manageLabel);
             manageBtn.onclick = async (e) => {
                 e.stopPropagation();
                 if (!invoke) return;
                 try {
                     await invoke('open_plugin_manage', { pluginName: p.name });
-                    showToast(t('toast.opened_manage', { name: p.title || p.name }));
+                    showToast(t('toast.opened_manage', { name: displayName }));
                 } catch (err) {
                     console.error('open_plugin_manage failed:', err);
                     showToast(t('toast.error_prefix', { error: String(err) }));
                 }
             };
 
-            const qrBtn = document.createElement('button');
-            qrBtn.type = 'button';
-            qrBtn.className = 'plugin-icon-btn';
-            qrBtn.title = t('plugin.qr_btn_title');
-            qrBtn.setAttribute('aria-label', t('plugin.qr_btn_title'));
-            qrBtn.appendChild(
-                createSvgIcon(12, [
-                    ['rect', { x: '3', y: '3', width: '7', height: '7', rx: '1' }],
-                    ['rect', { x: '14', y: '3', width: '7', height: '7', rx: '1' }],
-                    ['rect', { x: '3', y: '14', width: '7', height: '7', rx: '1' }],
-                    ['path', { d: 'M14 14h3v3h-3zM20 14v3h-3M14 20h6' }],
-                ])
-            );
-            qrBtn.onclick = (e) => {
-                e.stopPropagation();
-                openPluginQrView(p.name, 'view');
-            };
+            subBar.appendChild(qrBtn);
+            subBar.appendChild(copyBtn);
+            subBar.appendChild(manageBtn);
+            card.appendChild(subBar);
 
-            actions.appendChild(openDesktopBtn);
-            actions.appendChild(copyBtn);
-            actions.appendChild(manageBtn);
-            actions.appendChild(qrBtn);
-
-            row.appendChild(main);
-            row.appendChild(actions);
-            listEl.appendChild(row);
+            listEl.appendChild(card);
         });
     }
 
     if (
-        pluginViewMode === 'qr' &&
+        qrDrawerOpen &&
         qrTarget !== '__admin__' &&
         !pluginList.some((p) => p.name === qrTarget)
     ) {
-        setPluginViewMode('list');
+        setQrDrawerOpen(false);
     } else {
         syncQrViewControls();
     }
@@ -754,9 +817,6 @@ function renderPlugins(plugins) {
         renderScenes({ active_scene: activeSceneId, scenes: sceneList });
     }
     scheduleSyncPanelMinWidth();
-    if (isPluginMenuOpen()) {
-        scheduleSyncWindowHeight();
-    }
 }
 
 function resolveQrRequest() {
@@ -781,7 +841,7 @@ function resolveQrRequest() {
     return {
         path: '/',
         includeToken: true,
-        title: t('plugin.qr_target_admin'),
+        title: t('hub.footer_console'),
     };
 }
 
@@ -800,23 +860,34 @@ function syncQrViewControls() {
 
     document.getElementById('qr-mode-view-btn')?.classList.toggle('active', qrPluginPage !== 'manage');
     document.getElementById('qr-mode-manage-btn')?.classList.toggle('active', qrPluginPage === 'manage');
+
+    const consoleQrBtn = document.getElementById('console-qr-btn');
+    if (consoleQrBtn) {
+        const isConsoleQr = qrDrawerOpen && qrTarget === '__admin__';
+        consoleQrBtn.classList.toggle('active', isConsoleQr);
+        consoleQrBtn.setAttribute('aria-pressed', String(isConsoleQr));
+    }
 }
 
-function setPluginViewMode(mode) {
-    pluginViewMode = mode === 'qr' ? 'qr' : 'list';
-    const isQr = pluginViewMode === 'qr';
-    document.getElementById('plugin-list-view')?.classList.toggle('hidden', isQr);
-    document.getElementById('plugin-qr-panel')?.classList.toggle('hidden', !isQr);
-    if (isPluginMenuOpen()) {
-        scheduleSyncWindowHeight();
+function setQrDrawerOpen(open) {
+    qrDrawerOpen = Boolean(open);
+    const drawer = document.getElementById('plugin-qr-panel');
+    if (drawer) {
+        drawer.classList.toggle('open', qrDrawerOpen);
+        drawer.setAttribute('aria-hidden', String(!qrDrawerOpen));
+    }
+    syncQrViewControls();
+    if (expandedPluginName) {
+        renderPlugins(pluginList);
     }
 }
 
 function openPluginQrView(target, page = 'view') {
     qrTarget = target || '__admin__';
     qrPluginPage = page === 'manage' ? 'manage' : 'view';
+    setSceneListExpanded(false);
     syncQrViewControls();
-    setPluginViewMode('qr');
+    setQrDrawerOpen(true);
     fetchPluginQrUrls();
 }
 
@@ -845,7 +916,10 @@ function renderQrPayload(payload) {
             ipTabsEl.replaceChildren();
             ipTabsEl.classList.add('hidden');
         }
-        if (urlTextEl) urlTextEl.innerText = displayUrl;
+        if (urlTextEl) {
+            urlTextEl.innerText = displayUrl;
+            urlTextEl.title = displayUrl;
+        }
         if (copyBtn) copyBtn.dataset.copyUrl = displayUrl;
         if (localNoteEl) {
             localNoteEl.innerText = t('lan.local_only');
@@ -861,7 +935,10 @@ function renderQrPayload(payload) {
     const activeEntry = urls.find((u) => u.ip === qrSelectedIp) || urls[0];
 
     if (localNoteEl) localNoteEl.classList.add('hidden');
-    if (urlTextEl) urlTextEl.innerText = activeEntry.url || '';
+    if (urlTextEl) {
+        urlTextEl.innerText = activeEntry.url || '';
+        urlTextEl.title = activeEntry.url || '';
+    }
     if (copyBtn) copyBtn.dataset.copyUrl = activeEntry.url || '';
     if (qrImgEl) {
         if (activeEntry.qr_svg) {
@@ -879,7 +956,7 @@ function renderQrPayload(payload) {
             urls.forEach((u) => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.className = `plugin-btn lan-ip-btn${u.ip === qrSelectedIp ? ' active' : ''}`;
+                btn.className = `lan-ip-btn${u.ip === qrSelectedIp ? ' active' : ''}`;
                 btn.innerText = u.ip;
                 btn.onclick = (e) => {
                     e.stopPropagation();
@@ -910,13 +987,19 @@ async function fetchPluginQrUrls() {
 }
 
 function renderPendingAclBadge(count) {
-    const pendingCount = Number.isFinite(Number(count)) ? Math.max(0, Number(count)) : 0;
-    for (const id of ['console-pending-badge', 'console-menu-pending-badge']) {
-        const badgeEl = document.getElementById(id);
-        if (badgeEl) {
-            badgeEl.innerText = String(pendingCount);
-            badgeEl.classList.toggle('hidden', pendingCount === 0);
-        }
+    pendingAclCount = Number.isFinite(Number(count)) ? Math.max(0, Number(count)) : 0;
+    const triggerBadge = document.getElementById('console-pending-badge');
+    if (triggerBadge) {
+        triggerBadge.innerText = String(pendingAclCount);
+        triggerBadge.classList.toggle('hidden', pendingAclCount === 0);
+    }
+    const banner = document.getElementById('hub-acl-banner');
+    const bannerText = document.getElementById('hub-acl-banner-text');
+    if (banner) {
+        banner.classList.toggle('hidden', pendingAclCount === 0);
+    }
+    if (bannerText && pendingAclCount > 0) {
+        bannerText.textContent = t('hub.acl_pending_banner', { count: pendingAclCount });
     }
     scheduleSyncPanelMinWidth();
 }
@@ -1249,68 +1332,8 @@ async function readCurrentLogicalWidth() {
         : null;
 }
 
-function isPluginMenuOpen() {
-    const pluginMenu = document.getElementById('plugin-dropdown-menu');
-    return Boolean(pluginMenu && !pluginMenu.classList.contains('hidden'));
-}
-
-function getMaxAllowedWindowHeight() {
-    const screenH =
-        typeof window.screen?.availHeight === 'number' && window.screen.availHeight > 0
-            ? window.screen.availHeight
-            : typeof window.screen?.height === 'number' && window.screen.height > 0
-                ? window.screen.height
-                : 900;
-    return Math.max(PANEL_EXPANDED_HEIGHT, Math.floor(screenH * PANEL_MAX_VIEWPORT_RATIO));
-}
-
-function getPluginMenuTopOffset() {
-    const pluginMenu = document.getElementById('plugin-dropdown-menu');
-    if (pluginMenu && !pluginMenu.classList.contains('hidden')) {
-        const rect = pluginMenu.getBoundingClientRect();
-        if (Number.isFinite(rect.top) && rect.top > 0) {
-            return Math.ceil(rect.top);
-        }
-    }
-    return computePodMinLogicalHeight();
-}
-
-function syncPluginMenuMaxHeightCss() {
-    const pluginMenu = document.getElementById('plugin-dropdown-menu');
-    if (!pluginMenu) return;
-    const maxWinH = getMaxAllowedWindowHeight();
-    const menuTop = getPluginMenuTopOffset();
-    const maxMenuH = Math.max(240, maxWinH - menuTop - PANEL_MENU_BOTTOM_MARGIN);
-    pluginMenu.style.setProperty('--plugin-menu-max-height', `${maxMenuH}px`);
-}
-
-function computePluginMenuTargetHeight(baseH) {
-    const pluginMenu = document.getElementById('plugin-dropdown-menu');
-    if (!pluginMenu || pluginMenu.classList.contains('hidden')) {
-        return Math.max(PANEL_EXPANDED_HEIGHT, baseH);
-    }
-    syncPluginMenuMaxHeightCss();
-    const maxWinH = getMaxAllowedWindowHeight();
-    const menuTop = getPluginMenuTopOffset();
-    const cs = window.getComputedStyle(pluginMenu);
-    const borderY =
-        (parseFloat(cs.borderTopWidth || '0') || 0) +
-        (parseFloat(cs.borderBottomWidth || '0') || 0);
-    const scrollOuterH = Math.ceil((pluginMenu.scrollHeight || 0) + borderY);
-    const rectH = Math.ceil(pluginMenu.getBoundingClientRect().height || 0);
-    const contentH = Math.max(scrollOuterH, rectH);
-    if (contentH <= 0) {
-        return Math.max(PANEL_EXPANDED_HEIGHT, baseH);
-    }
-    const desired = Math.ceil(menuTop + contentH + PANEL_MENU_BOTTOM_MARGIN);
-    return Math.max(baseH, Math.min(maxWinH, desired));
-}
-
 function computeTargetPanelHeight() {
     const baseH = baseLogicalHeight ?? computePodMinLogicalHeight();
-    if (isPluginMenuOpen()) {
-        return computePluginMenuTargetHeight(baseH);
-    }
     if (isAnyMenuOpen()) {
         return Math.max(PANEL_EXPANDED_HEIGHT, baseH);
     }
@@ -1318,38 +1341,6 @@ function computeTargetPanelHeight() {
         return baseH + INPUT_BAR_LOGICAL_HEIGHT;
     }
     return baseH;
-}
-
-function scheduleSyncWindowHeight() {
-    if (isMiniMode) return;
-    if (heightSyncRaf !== null) {
-        cancelAnimationFrame(heightSyncRaf);
-    }
-    heightSyncRaf = requestAnimationFrame(() => {
-        heightSyncRaf = null;
-        syncWindowHeight();
-    });
-}
-
-function initPluginMenuResizeObserver() {
-    if (pluginMenuResizeObserver || typeof ResizeObserver !== 'function') return;
-    const pluginMenu = document.getElementById('plugin-dropdown-menu');
-    const pluginListView = document.getElementById('plugin-list-view');
-    const sceneExpandList = document.getElementById('scene-expand-list');
-    if (!pluginMenu) return;
-
-    pluginMenuResizeObserver = new ResizeObserver(() => {
-        if (!isMiniMode && isPluginMenuOpen()) {
-            scheduleSyncWindowHeight();
-        }
-    });
-    pluginMenuResizeObserver.observe(pluginMenu);
-    if (pluginListView) {
-        pluginMenuResizeObserver.observe(pluginListView);
-    }
-    if (sceneExpandList) {
-        pluginMenuResizeObserver.observe(sceneExpandList);
-    }
 }
 
 async function syncWindowHeight() {
@@ -1377,19 +1368,6 @@ async function syncWindowHeight() {
                 lastSyncedPanelHeight = null;
             }
             console.error(err);
-        }
-    } else {
-        const cur = window.__TAURI__?.window?.getCurrentWindow?.();
-        const LogicalSizeCtor = window.__TAURI__?.dpi?.LogicalSize || window.__TAURI__?.window?.LogicalSize;
-        if (cur && typeof cur.setSize === 'function' && LogicalSizeCtor && currentLogicalWidth !== null) {
-            try {
-                await cur.setSize(new LogicalSizeCtor(currentLogicalWidth, targetHeight));
-            } catch (err) {
-                if (opId === heightSyncSeq) {
-                    lastSyncedPanelHeight = null;
-                }
-                console.error(err);
-            }
         }
     }
 }
@@ -1421,7 +1399,8 @@ function hideAllDropdownMenusOnly() {
     document.getElementById('room-dropdown-menu')?.classList.add('hidden');
     document.getElementById('plugin-dropdown-menu')?.classList.add('hidden');
     setSceneListExpanded(false);
-    setPluginViewMode('list');
+    expandedPluginName = null;
+    setQrDrawerOpen(false);
     document.getElementById('plugin-dropdown-btn')?.classList.remove('active');
     document.getElementById('plugin-dropdown-btn')?.setAttribute('aria-expanded', 'false');
     const moreMenu = document.getElementById('more-dropdown-menu');
@@ -1495,7 +1474,6 @@ function openSingleDropdownMenu(target) {
         document.getElementById('plugin-dropdown-menu')?.classList.remove('hidden');
         document.getElementById('plugin-dropdown-btn')?.classList.add('active');
         document.getElementById('plugin-dropdown-btn')?.setAttribute('aria-expanded', 'true');
-        syncPluginMenuMaxHeightCss();
     } else if (target === 'more') {
         document.getElementById('more-dropdown-menu')?.classList.remove('hidden');
         document.getElementById('more-btn')?.classList.add('active');
@@ -1517,7 +1495,8 @@ function setPluginMenuOpen(open) {
         openSingleDropdownMenu('plugin');
     } else {
         setSceneListExpanded(false);
-        setPluginViewMode('list');
+        expandedPluginName = null;
+        setQrDrawerOpen(false);
         document.getElementById('plugin-dropdown-menu')?.classList.add('hidden');
         document.getElementById('plugin-dropdown-btn')?.classList.remove('active');
         document.getElementById('plugin-dropdown-btn')?.setAttribute('aria-expanded', 'false');
@@ -1686,7 +1665,6 @@ function renderHistoryList(historyRooms) {
 }
 
 async function hydrateInitialState() {
-    initPluginMenuResizeObserver();
     if (!invoke) return;
     try {
         await ensureBaseLogicalHeight();
@@ -1761,7 +1739,7 @@ if (listen) {
     listen('scenes-updated', (event) => {
         if (event.payload) {
             renderScenes(event.payload);
-            if (pluginViewMode === 'qr') {
+            if (qrDrawerOpen) {
                 fetchPluginQrUrls();
             }
         }
@@ -2220,6 +2198,19 @@ roomSwitchBtnEl?.addEventListener('click', async () => {
     setDanmakuBarOpen(!isDanmakuBarOpen);
 });
 
+document.getElementById('hub-acl-review-btn')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (!invoke) return;
+    closeAllMenus();
+    try {
+        await invoke('open_admin_console', { view: 'acl' });
+        showToast(t('toast.opened_admin'));
+    } catch (err) {
+        console.error('open_admin_console(acl) failed:', err);
+        showToast(t('toast.error_prefix', { error: String(err) }));
+    }
+});
+
 document.getElementById('console-open-btn')?.addEventListener('click', async () => {
     if (!invoke) return;
     closeAllMenus();
@@ -2229,6 +2220,15 @@ document.getElementById('console-open-btn')?.addEventListener('click', async () 
     } catch (e) {
         console.error('open_admin_console failed:', e);
         showToast(t('toast.error_prefix', { error: String(e) }));
+    }
+});
+
+document.getElementById('console-qr-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (qrDrawerOpen && qrTarget === '__admin__') {
+        setQrDrawerOpen(false);
+    } else {
+        openPluginQrView('__admin__', 'view');
     }
 });
 
@@ -2259,6 +2259,7 @@ document.getElementById('plugin-dropdown-btn')?.addEventListener('click', async 
             const [scenesPayload, plugins] = await Promise.all([
                 invoke('get_scenes'),
                 invoke('get_plugins'),
+                fetchPendingAclCount(),
             ]);
             if (scenesPayload) {
                 renderScenes(scenesPayload);
@@ -2272,12 +2273,12 @@ document.getElementById('plugin-dropdown-btn')?.addEventListener('click', async 
     }
 });
 
-document.getElementById('plugin-qr-back-btn')?.addEventListener('click', (e) => {
+document.getElementById('plugin-qr-close-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    setPluginViewMode('list');
+    setQrDrawerOpen(false);
 });
 
-document.querySelectorAll('#plugin-qr-page-row .qr-page-btn').forEach((btn) => {
+document.querySelectorAll('#plugin-qr-page-row .hub-qr-seg-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const page = btn.getAttribute('data-qr-page') === 'manage' ? 'manage' : 'view';
@@ -2487,8 +2488,20 @@ document.addEventListener('click', (e) => {
 
     const pluginMenu = document.getElementById('plugin-dropdown-menu');
     const pluginGroup = document.querySelector('.plugin-menu-group');
-    if (pluginMenu && !pluginMenu.classList.contains('hidden') && pluginGroup && !pluginGroup.contains(e.target)) {
-        setPluginMenuOpen(false);
+    if (pluginMenu && !pluginMenu.classList.contains('hidden')) {
+        if (pluginGroup && !pluginGroup.contains(e.target)) {
+            setPluginMenuOpen(false);
+        } else if (sceneListExpanded) {
+            const scenePopover = document.getElementById('scene-expand-list');
+            const sceneToggle = document.getElementById('scene-accordion-toggle');
+            if (
+                scenePopover &&
+                !scenePopover.contains(e.target) &&
+                (!sceneToggle || !sceneToggle.contains(e.target))
+            ) {
+                setSceneListExpanded(false);
+            }
+        }
     }
 
     const moreMenu = document.getElementById('more-dropdown-menu');
@@ -2566,6 +2579,10 @@ danmakuSendBtnEl?.addEventListener('click', () => {
 
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+        if (sceneListExpanded) {
+            setSceneListExpanded(false);
+            return;
+        }
         closeAllMenus();
         if (isDanmakuBarOpen) {
             setDanmakuBarOpen(false);

@@ -81,71 +81,102 @@
                 </button>
 
                 <div id="plugin-dropdown-menu" class="plugin-dropdown-menu hidden">
-                    <div id="plugin-list-view" class="plugin-list-view">
-                        <!-- Upper Section: Compact single-row Scene bar + expandable scene list -->
-                        <div class="hub-scene-section">
-                            <div class="hub-scene-bar">
-                                <button id="scene-accordion-toggle" class="hub-scene-toggle-btn" type="button" aria-expanded="false" aria-controls="scene-expand-list">
-                                    <span id="scene-current-label" class="hub-scene-current-label">Scene: General</span>
-                                    <span id="scene-expand-hint" class="hub-scene-expand-hint">Expand ▾</span>
-                                </button>
-                                <button id="scene-manage-btn" class="hub-scene-gear-btn" type="button" data-i18n-title="scene.manage_btn" title="Manage Scenes" aria-label="Manage Scenes">
-                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <circle cx="12" cy="12" r="3" />
-                                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                                    </svg>
-                                </button>
-                            </div>
-                            <div id="scene-expand-list" class="hub-scene-list hidden"></div>
+                    <!-- Layer 1: Conditional Pending ACL Alert Banner -->
+                    <div id="hub-acl-banner" class="hub-acl-banner hidden" role="alert">
+                        <div class="hub-acl-banner-left">
+                            <svg class="hub-acl-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+                                <line x1="12" y1="9" x2="12" y2="13" />
+                                <line x1="12" y1="17" x2="12.01" y2="17" />
+                            </svg>
+                            <span id="hub-acl-banner-text" class="hub-acl-banner-text">0 permission request(s) pending</span>
                         </div>
+                        <button id="hub-acl-review-btn" class="hub-acl-review-btn" type="button" data-i18n="hub.acl_review_btn">Review</button>
+                    </div>
 
-                        <!-- Middle Section: Plugins synced to active Scene -->
+                    <!-- Layer 2: Compact Scene Selector Bar -->
+                    <div class="hub-scene-section">
+                        <div class="hub-scene-bar">
+                            <span class="hub-scene-label" data-i18n="hub.scene_label">Scene</span>
+                            <button id="scene-accordion-toggle" class="hub-scene-select-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="scene-expand-list">
+                                <span class="hub-scene-select-left">
+                                    <span class="hub-scene-select-dot" aria-hidden="true"></span>
+                                    <span id="scene-current-label" class="hub-scene-current-label">General</span>
+                                </span>
+                                <span id="scene-expand-caret" class="hub-scene-caret" aria-hidden="true">▾</span>
+                            </button>
+                            <button id="scene-manage-btn" class="hub-scene-gear-btn" type="button" data-i18n-title="scene.manage_btn" title="Manage Scenes" aria-label="Manage Scenes">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="3" />
+                                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Middle Body: Floating Scene Popover + Scrollable Plugins + Slide-Out QR Drawer -->
+                    <div class="hub-menu-body">
+                        <div id="scene-expand-list" class="hub-scene-popover hidden" role="listbox"></div>
+
+                        <!-- Layer 3: Active Scene Plugins (Sole Vertical Scroll Area) -->
                         <div class="hub-plugins-section">
                             <div id="plugin-cards-list" class="plugin-rows-list"></div>
                         </div>
 
-                        <!-- Lower Section: Global Management (Plugins Dir / Plugin Manager) -->
-                        <div class="plugin-dropdown-footer hub-mgmt-section" id="plugin-dropdown-footer">
-                            <button id="plugin-open-dir-btn" class="hub-footer-btn" type="button" data-i18n-title="plugin.open_dir" title="Open Plugins Folder">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-                                </svg>
-                                <span data-i18n="hub.footer_dir">Plugins Dir</span>
-                            </button>
-                            <button id="console-open-btn" class="hub-footer-btn" type="button" data-i18n-title="console.trigger_title" title="Open Plugin Manager in browser">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <line x1="4" y1="6" x2="20" y2="6" />
-                                    <line x1="4" y1="12" x2="20" y2="12" />
-                                    <line x1="4" y1="18" x2="20" y2="18" />
-                                    <circle cx="9" cy="6" r="2" fill="currentColor" />
-                                    <circle cx="15" cy="12" r="2" fill="currentColor" />
-                                    <circle cx="9" cy="18" r="2" fill="currentColor" />
-                                </svg>
-                                <span data-i18n="hub.footer_manage">Plugin Manager</span>
-                                <span id="console-menu-pending-badge" class="console-pending-badge hidden">0</span>
-                            </button>
-                        </div>
-                    </div>
-                    <div id="plugin-qr-panel" class="plugin-qr-panel hidden">
-                        <div class="qr-view-header">
-                            <button type="button" id="plugin-qr-back-btn" class="plugin-btn qr-back-btn" data-i18n="plugin.qr_back">← Back</button>
-                            <span id="plugin-qr-title" class="qr-view-title">Admin (/)</span>
-                            <span id="plugin-qr-mode-badge" class="lan-mode-badge">Open</span>
-                        </div>
-                        <div id="plugin-qr-page-row" class="qr-page-row hidden">
-                            <button type="button" id="qr-mode-view-btn" class="plugin-btn qr-page-btn active" data-qr-page="view" data-i18n="plugin.qr_mode_view">Plugin View</button>
-                            <button type="button" id="qr-mode-manage-btn" class="plugin-btn qr-page-btn" data-qr-page="manage" data-i18n="plugin.qr_mode_manage">Plugin Manage</button>
-                        </div>
-                        <div id="plugin-qr-ip-tabs" class="lan-ip-tabs hidden"></div>
-                        <div class="lan-body">
-                            <img id="plugin-qr-img" class="lan-qr-img hidden" alt="QR" />
-                            <div class="lan-url-col">
-                                <div id="plugin-qr-url-text" class="lan-url-text"></div>
-                                <div id="plugin-qr-local-note" class="lan-local-note hidden"></div>
-                                <div class="lan-actions">
-                                    <button type="button" id="plugin-qr-copy-btn" class="plugin-btn primary" data-i18n="lan.copy_url">Copy URL</button>
+                        <!-- Layer 4a: Inline Slide-Out QR Drawer -->
+                        <div id="plugin-qr-panel" class="hub-qr-drawer" aria-hidden="true">
+                            <div class="hub-qr-drawer-inner">
+                                <div class="hub-qr-header">
+                                    <div class="hub-qr-header-left">
+                                        <span id="plugin-qr-title" class="hub-qr-title">Admin Console</span>
+                                        <span id="plugin-qr-mode-badge" class="lan-mode-badge">Open</span>
+                                    </div>
+                                    <button type="button" id="plugin-qr-close-btn" class="hub-qr-close-btn" data-i18n-title="hub.qr_close_title" title="Close QR drawer" aria-label="Close QR drawer">×</button>
+                                </div>
+                                <div class="hub-qr-body">
+                                    <img id="plugin-qr-img" class="hub-qr-img hidden" alt="QR" />
+                                    <div class="hub-qr-controls">
+                                        <div id="plugin-qr-page-row" class="hub-qr-seg hidden" role="tablist">
+                                            <button type="button" id="qr-mode-view-btn" class="hub-qr-seg-btn active" data-qr-page="view" data-i18n="hub.qr_mode_view">View</button>
+                                            <button type="button" id="qr-mode-manage-btn" class="hub-qr-seg-btn" data-qr-page="manage" data-i18n="hub.qr_mode_manage">Manage</button>
+                                        </div>
+                                        <div id="plugin-qr-ip-tabs" class="hub-qr-ip-tabs hidden"></div>
+                                        <div id="plugin-qr-url-text" class="hub-qr-url-text"></div>
+                                        <div id="plugin-qr-local-note" class="lan-local-note hidden"></div>
+                                        <button type="button" id="plugin-qr-copy-btn" class="hub-qr-copy-btn" data-i18n="lan.copy_url">Copy URL</button>
+                                    </div>
                                 </div>
                             </div>
+                        </div>
+                    </div>
+
+                    <!-- Layer 4b: Sticky Global Bottom Bar -->
+                    <div class="plugin-dropdown-footer hub-mgmt-section" id="plugin-dropdown-footer">
+                        <button id="console-open-btn" class="hub-footer-console-btn" type="button" data-i18n-title="console.trigger_title" title="Open Admin Console in browser">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <line x1="4" y1="6" x2="20" y2="6" />
+                                <line x1="4" y1="12" x2="20" y2="12" />
+                                <line x1="4" y1="18" x2="20" y2="18" />
+                                <circle cx="9" cy="6" r="2" fill="currentColor" />
+                                <circle cx="15" cy="12" r="2" fill="currentColor" />
+                                <circle cx="9" cy="18" r="2" fill="currentColor" />
+                            </svg>
+                            <span data-i18n="hub.footer_console">Admin Console</span>
+                        </button>
+                        <div class="hub-footer-actions">
+                            <button id="console-qr-btn" class="hub-footer-icon-btn" type="button" data-i18n-title="hub.footer_console_qr_title" title="Console QR Code" aria-label="Console QR Code" aria-pressed="false">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="3" y="3" width="7" height="7" rx="1" />
+                                    <rect x="14" y="3" width="7" height="7" rx="1" />
+                                    <rect x="3" y="14" width="7" height="7" rx="1" />
+                                    <path d="M14 14h3v3h-3zM20 14v3h-3M14 20h6" />
+                                </svg>
+                            </button>
+                            <button id="plugin-open-dir-btn" class="hub-footer-icon-btn" type="button" data-i18n-title="plugin.open_dir" title="Open Plugins Folder" aria-label="Open Plugins Folder">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+                                </svg>
+                            </button>
                         </div>
                     </div>
                 </div>
