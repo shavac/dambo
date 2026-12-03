@@ -11,7 +11,7 @@ max_history = 300              # Max core visual items retained in Snapshot ring
 show_enter = true              # Forward viewer room-enter events over /ws
 show_medal = true              # Attach fan medal badge and level
 
-# Channel B: Prioritized & aggregated event stream (/ws/event)
+# Channel B: Prioritized & aggregated event stream (/ws/ev)
 [event]
 window_ms = 2500               # Reservoir batching window in milliseconds
 dedup_enabled = true           # Deduplicate and count repeated short/emote chat messages

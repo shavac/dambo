@@ -99,7 +99,7 @@ pub struct ActiveInstancesSnapshot {
     pub plugins: Vec<PluginOpenSummary>,
 }
 
-/// Query parameters accepted by WebSocket (`/ws`, `/ws/event`) and Presence SSE (`/api/v1/system/presence`)
+/// Query parameters accepted by WebSocket (`/ws`, `/ws/ev`, `/ws/hb`)
 /// handshakes for tracking active plugin instances without polluting user-facing plugin URLs.
 #[derive(Debug, Default, Deserialize)]
 pub struct PresenceQuery {

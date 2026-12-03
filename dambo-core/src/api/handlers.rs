@@ -11,7 +11,6 @@ use crate::plugin::{
 use crate::plugin_hub::{
     publish_active_scene_changed, publish_scene_config_changed, publish_scenes_changed,
 };
-use crate::presence::{InstanceGuard, PresenceQuery, classify_web_client};
 use crate::scene::{
     DEFAULT_SCENE_ID, SceneConfigEntryView, SceneRecord, append_scene_query,
     merge_config_for_scene, parse_scene_query,
@@ -20,11 +19,11 @@ use crate::server::AppState;
 #[cfg(test)]
 use axum::extract::FromRef;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
-use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::IntoResponse;
+#[cfg(test)]
+use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router, middleware};
-use futures_util::stream;
 use http::{HeaderMap, StatusCode};
 #[cfg(test)]
 pub(super) use pekv_web::AuthManageBody;
@@ -36,9 +35,7 @@ use pekv_web::{
 use pekv_web::{WebRouterState, router::handle_auth_manage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Global maximum JSON body size for `/api/v1/*` requests (2 MiB).
 pub const API_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -318,148 +315,6 @@ async fn get_system_status(State(state): State<Arc<AppState>>) -> impl IntoRespo
             "uname": "",
         })),
     }))
-}
-
-struct PresenceStreamState {
-    initial: Option<String>,
-    _guard: InstanceGuard,
-    cancel: tokio_util::sync::CancellationToken,
-}
-
-async fn get_system_presence(
-    OptionalPeerIp(peer_ip): OptionalPeerIp,
-    headers: HeaderMap,
-    Query(query): Query<PresenceQuery>,
-    State(state): State<Arc<AppState>>,
-) -> Result<Response, ApiError> {
-    if query.is_desktop_overlay() {
-        return Ok(StatusCode::NO_CONTENT.into_response());
-    }
-    let raw_plugin = query
-        .plugin
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            ApiError(PluginApiError::invalid_argument(
-                "Missing required 'plugin' query parameter",
-            ))
-        })?;
-    let info = state
-        .plugins
-        .get(raw_plugin)
-        .or_else(|| state.plugins.resolve_target(None, raw_plugin))
-        .ok_or_else(|| {
-            ApiError(plugin_not_found_error(format!(
-                "Plugin '{}' not found",
-                raw_plugin
-            )))
-        })?;
-
-    let scene_id = parse_scene_query(query.scene.as_deref()).unwrap_or(DEFAULT_SCENE_ID);
-    let page_kind = query.page_kind();
-    let ua = headers
-        .get(http::header::USER_AGENT)
-        .and_then(|v| v.to_str().ok());
-    let client_type = classify_web_client(ua, query.is_obs_injected(), peer_ip);
-    let guard = state.instances.connect_web(
-        query.instance_id.as_deref(),
-        &info.name,
-        &info.plugin_id,
-        scene_id,
-        page_kind,
-        client_type,
-    );
-
-    let initial_data = serde_json::json!({
-        "plugin_name": info.name,
-        "plugin_id": info.plugin_id,
-        "scene": scene_id,
-        "page_kind": page_kind,
-        "client_type": client_type,
-    })
-    .to_string();
-
-    let st = PresenceStreamState {
-        initial: Some(initial_data),
-        _guard: guard,
-        cancel: state.cancel.child_token(),
-    };
-
-    let event_stream = stream::unfold(st, |mut s| async move {
-        if let Some(first) = s.initial.take() {
-            let ev = Event::default().event("connected").data(first);
-            return Some((Ok::<Event, Infallible>(ev), s));
-        }
-        s.cancel.cancelled().await;
-        None
-    });
-
-    Ok(Sse::new(event_stream)
-        .keep_alive(
-            KeepAlive::new()
-                .interval(Duration::from_secs(15))
-                .text("ping"),
-        )
-        .into_response())
-}
-
-struct SceneEventsStreamState {
-    initial: Option<u32>,
-    last_sent: u32,
-    state_rx: Option<tokio::sync::watch::Receiver<crate::state::AppPersistedState>>,
-    state: Arc<AppState>,
-    cancel: tokio_util::sync::CancellationToken,
-}
-
-async fn get_system_scene_events(State(state): State<Arc<AppState>>) -> Response {
-    let initial_scene = current_active_scene(&state);
-    let state_rx = state.state_store.as_ref().map(|s| s.subscribe());
-    let st = SceneEventsStreamState {
-        initial: Some(initial_scene),
-        last_sent: initial_scene,
-        state_rx,
-        cancel: state.cancel.child_token(),
-        state,
-    };
-
-    let event_stream = stream::unfold(st, |mut s| async move {
-        if let Some(first) = s.initial.take() {
-            let payload = serde_json::json!({ "active_scene": first }).to_string();
-            let ev = Event::default().event("active_scene").data(payload);
-            return Some((Ok::<Event, Infallible>(ev), s));
-        }
-        loop {
-            let Some(ref mut rx) = s.state_rx else {
-                s.cancel.cancelled().await;
-                return None;
-            };
-            tokio::select! {
-                _ = s.cancel.cancelled() => return None,
-                changed = rx.changed() => {
-                    if changed.is_err() {
-                        return None;
-                    }
-                    let _ = rx.borrow_and_update();
-                    let next_scene = current_active_scene(&s.state);
-                    if next_scene != s.last_sent {
-                        s.last_sent = next_scene;
-                        let payload = serde_json::json!({ "active_scene": next_scene }).to_string();
-                        let ev = Event::default().event("active_scene").data(payload);
-                        return Some((Ok::<Event, Infallible>(ev), s));
-                    }
-                }
-            }
-        }
-    });
-
-    Sse::new(event_stream)
-        .keep_alive(
-            KeepAlive::new()
-                .interval(Duration::from_secs(15))
-                .text("ping"),
-        )
-        .into_response()
 }
 
 async fn post_system_danmaku(
@@ -831,7 +686,7 @@ async fn delete_scene(
     }
     publish_scenes_changed(&state.plugin_hub);
     if fell_back_to_default {
-        publish_active_scene_changed(&state.plugin_hub, active_scene);
+        publish_active_scene_changed(&state.plugin_hub, &state.plugins, active_scene);
     }
 
     Ok(Json(serde_json::json!({
@@ -864,7 +719,7 @@ async fn put_system_active_scene(
     state_store
         .set_active_scene(body.scene_id)
         .map_err(|e| ApiError(PluginApiError::internal(e.to_string())))?;
-    publish_active_scene_changed(&state.plugin_hub, body.scene_id);
+    publish_active_scene_changed(&state.plugin_hub, &state.plugins, body.scene_id);
     Ok(Json(serde_json::json!({
         "ok": true,
         "active_scene": body.scene_id,
@@ -1230,8 +1085,6 @@ pub fn api_router(state: Arc<AppState>) -> Router {
     let router_state = DamboRouterState::new(state, Arc::clone(&web_cfg));
     Router::new()
         .route("/system/status", get(get_system_status))
-        .route("/system/presence", get(get_system_presence))
-        .route("/system/scene-events", get(get_system_scene_events))
         .route("/system/skills/{kind}", get(get_system_skill_wizard))
         .route("/system/danmaku", post(post_system_danmaku))
         .route("/system/lan-urls", get(get_system_lan_urls))

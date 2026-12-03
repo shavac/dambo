@@ -14,7 +14,7 @@
      <script src="/sdk/dambo.js"></script>
      ```
      Never add `defer`, `async`, or `type="module"`.
-   - Use `window.Dambo` for all host interactions (`Dambo.connect`, `Dambo.scene`, `Dambo.config`, `Dambo.storage`, `Dambo.memory`, `Dambo.topics`, `Dambo.acl`, `Dambo.plugin`, `Dambo.plugins`). Never manually open `/ws`, `/ws/event`, or call `fetch('/api/v1/...')`.
+   - Use `window.Dambo` for all host interactions (`Dambo.connect`, `Dambo.scene`, `Dambo.config`, `Dambo.storage`, `Dambo.memory`, `Dambo.topics`, `Dambo.acl`, `Dambo.plugin`, `Dambo.plugins`). Never manually open `/ws`, `/ws/ev`, or call `fetch('/api/v1/...')`.
 3. **Relative `./` Asset Paths & Zero Hardcoded Host/Port**:
    - **Only `/sdk/dambo.js` may start with `/`.** Every plugin-owned file (`./plugin.css`, `./plugin.js`, `./manage.css`, `./manage.js`, `./assets/...`) MUST use a `./`-prefixed relative path paired with `<base href="/<plugin-name>/">` in `<head>`.
    - Never hardcode `localhost`, `127.0.0.1`, or port numbers (such as `3838` or `3948`). Omit `url` in `Dambo.connect()` (or pass `Dambo.utils.getQueryParam('ws') || undefined`).
@@ -429,7 +429,7 @@ async function initSceneSelector(selectEl) {
 
 `Dambo.connect()` manages auto-reconnecting WebSockets for Bilibili live room events:
 - `channel: 'feed'` (`/ws`, recommended for overlays): emits `snapshot`, `room_state`, `event`, and per-`kind` events (`chat`, `gift`, `superchat`, `super_chat`, `guard`, `guard_enter`, `enter`, `follow`, `special_follow`, `mutual_follow`, `share`, `like`, `live`, `preparing`, `room_change`, `room_silent`, `room_block`, `superchat_delete`, `warning`, `cut_off`, `reconnected`).
-- `channel: 'event'` (`/ws/event`, aggregated stream): emits `room_info`, `batch`, and `batch_item`.
+- `channel: 'event'` (`/ws/ev`, aggregated stream): emits `room_info`, `batch`, and `batch_item`.
 - Prices (`price`) are denominated in **gold seeds** (`1000` gold seeds = `¥1` CNY; `0` for free events).
 
 ### 5.2 JSON Schema (`SnapshotItem`)

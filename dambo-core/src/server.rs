@@ -580,17 +580,104 @@ async fn ws_channel_b(
     })
 }
 
+fn resolve_server_active_scene(state: &AppState) -> u32 {
+    let raw = state
+        .state_store
+        .as_ref()
+        .map_or(crate::scene::DEFAULT_SCENE_ID, |s| s.active_scene());
+    state
+        .scene_store
+        .as_ref()
+        .map_or(crate::scene::DEFAULT_SCENE_ID, |sc| {
+            sc.resolve_effective_read_scene(Some(raw))
+        })
+}
+
+/// Lightweight WebSocket heartbeat & active-scene push channel (`/ws/hb`).
+/// Avoids occupying browser HTTP/1.1 6-connection SSE slots while tracking active plugin instances
+/// and pushing live `active_scene` changes to follow-mode pages such as `/canvas/`.
+async fn ws_heartbeat(
+    ws: WebSocketUpgrade,
+    api::OptionalPeerIp(peer_ip): api::OptionalPeerIp,
+    headers: HeaderMap,
+    Query(query): Query<PresenceQuery>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| async move {
+        let _presence = register_web_presence(&state, &query, &headers, peer_ip);
+        handle_ws_heartbeat(socket, state).await;
+    })
+}
+
+async fn handle_ws_heartbeat(mut socket: WebSocket, state: Arc<AppState>) {
+    let mut last_scene = resolve_server_active_scene(&state);
+    let initial = serde_json::json!({
+        "type": "connected",
+        "active_scene": last_scene,
+    });
+    if !send_ws_json(&mut socket, &initial).await {
+        return;
+    }
+
+    let mut state_rx = state.state_store.as_ref().map(|s| s.subscribe());
+    let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(15));
+    ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ping_interval.tick().await;
+
+    loop {
+        tokio::select! {
+            _ = state.cancel.cancelled() => {
+                let _ = socket.send(Message::Close(None)).await;
+                break;
+            }
+            _ = ping_interval.tick() => {
+                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+            }
+            changed = async {
+                match state_rx.as_mut() {
+                    Some(rx) => rx.changed().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if changed.is_err() {
+                    break;
+                }
+                if let Some(rx) = state_rx.as_mut() {
+                    let _ = rx.borrow_and_update();
+                }
+                let next_scene = resolve_server_active_scene(&state);
+                if next_scene != last_scene {
+                    last_scene = next_scene;
+                    let msg = serde_json::json!({
+                        "type": "active_scene",
+                        "active_scene": next_scene,
+                    });
+                    if !send_ws_json(&mut socket, &msg).await {
+                        break;
+                    }
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                _ => {}
+            },
+        }
+    }
+}
+
 async fn handle_ws_b(mut socket: WebSocket, state: Arc<AppState>) {
     let rx = state.event_tx.subscribe();
 
-    // Send latest RoomInfo metadata immediately upon connecting to /ws/event
+    // Send latest RoomInfo metadata immediately upon connecting to /ws/ev
     let initial_info = ChannelBMessage::RoomInfo(Box::new(state.hub.room_info_event()));
     if !send_ws_json(&mut socket, &initial_info).await {
         return;
     }
 
     run_ws_broadcast_loop(&mut socket, rx, &state.cancel, |skipped| {
-        log::warn!("/ws/event client lagged by {} batches", skipped);
+        log::warn!("/ws/ev client lagged by {} batches", skipped);
         None
     })
     .await;
@@ -598,7 +685,7 @@ async fn handle_ws_b(mut socket: WebSocket, state: Arc<AppState>) {
 
 /// Build the unified Axum router serving `/` (status & index), `/admin` (301 -> `/`),
 /// `/admin/plugins`, `/admin/acl`, `/admin/data`, `/admin/scene/`, `/admin/scene/new`,
-/// `/admin/scene/{id}`, `/sdk/dambo.js`, `/ws`, `/ws/event`, `/api/v1/*`,
+/// `/admin/scene/{id}`, `/sdk/dambo.js`, `/ws`, `/ws/ev`, `/ws/hb`, `/api/v1/*`,
 /// `/{plugin}` (301), `/{plugin}/`, `/{plugin}/m`, `/{plugin}/m/` (301), and `/{plugin}/{*path}`.
 pub fn build_router(state: Arc<AppState>) -> Router {
     let api = api::api_router(state.clone());
@@ -620,7 +707,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/admin/scene/{id}/", get(redirect_admin_scene_detail_slash))
         .route("/sdk/dambo.js", get(serve_sdk_js))
         .route("/ws", get(ws_channel_a))
-        .route("/ws/event", get(ws_channel_b))
+        .route("/ws/ev", get(ws_channel_b))
+        .route("/ws/hb", get(ws_heartbeat))
         .nest_service("/api/v1", api)
         .route("/{plugin}", get(redirect_plugin_root))
         .route("/{plugin}/", get(serve_plugin_view))
@@ -1163,8 +1251,8 @@ mod tests {
             ChannelAMessage::Event(ref item) if item.content == "测试弹幕"
         ));
 
-        // 7. Verify /ws/event initial RoomInfo frame + EventBatch forwarding
-        let ws_b_url = format!("ws://{}/ws/event", addr);
+        // 7. Verify /ws/ev initial RoomInfo frame + EventBatch forwarding
+        let ws_b_url = format!("ws://{}/ws/ev", addr);
         let (mut ws_b, _) = tokio_tungstenite::connect_async(&ws_b_url).await.unwrap();
         let room_info_frame = ws_b.next().await.unwrap().unwrap().into_text().unwrap();
         let parsed_info: ChannelBMessage = serde_json::from_str(&room_info_frame).unwrap();

@@ -31,7 +31,7 @@
 - **Ready-to-Use Built-in Plugins**
   - Includes a transparent OBS danmaku overlay (with 4-second gift combo merging and auto-follow bottom scroll), an interactive moderator monitor feed, a SuperChat/Guard countdown ticker, and a live **24-Point Poker** danmaku game.
 - **Lossless JSONL Recording & Dual WebSocket Streams**
-  - Continuously records chat, gifts, SuperChats, guards, room interactions, and status transitions to `var/records/`, plus headless CLI mode (`dambo-cli`) and `/ws` + `/ws/event` feeds.
+  - Continuously records chat, gifts, SuperChats, guards, room interactions, and status transitions to `var/records/`, plus headless CLI mode (`dambo-cli`) and `/ws` + `/ws/ev` feeds.
 
 ---
 
@@ -149,5 +149,5 @@ No coding required—turn an idea into a working plugin in two simple steps with
 | `GET /sdk/dambo.js` | Embedded zero-dependency Pure-Web Plugin SDK |
 | `GET /api/v1/*` | Layer 1 Plugin Platform HTTP REST + SSE APIs |
 | `GET /ws` | Channel A WebSocket — real-time danmaku & overlay event feed (`Snapshot`, `Event`, `RoomState`) |
-| `GET /ws/event` | Channel B WebSocket — shaped, combo-settled event batches for bots, TTS & AI pipelines |
+| `GET /ws/ev` | Channel B WebSocket — shaped, combo-settled event batches for bots, TTS & AI pipelines |
 

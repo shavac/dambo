@@ -723,8 +723,13 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
         runtime
             .instances
             .register_desktop(plugin_name, &plugin_id, scene_id);
-        // Canvas handles active Scene switches in-place via SSE diff updates with zero flicker.
+        // Canvas handles active Scene switches in-place via zero-flicker diff updates.
+        // Dispatch an immediate DOM event so the Desktop overlay switches without waiting on network.
         if plugin_name.eq_ignore_ascii_case("canvas") {
+            let script = format!(
+                "window.dispatchEvent(new CustomEvent('dambo-active-scene',{{detail:{{active_scene:{scene_id}}}}}));"
+            );
+            let _ = win.eval(&script);
             continue;
         }
         let raw_url = desktop_overlay_url(runtime, plugin_name, scene_id);

@@ -83,7 +83,7 @@
      */
 
     /**
-     * Channel B (`/ws/event`) 建连首帧下发的完整房间元数据事件（对应后端 `RawBiliEvent` 且 `kind === "room_info"`）。
+     * Channel B (`/ws/ev`) 建连首帧下发的完整房间元数据事件（对应后端 `RawBiliEvent` 且 `kind === "room_info"`）。
      * @typedef {Object} RoomInfoEvent
      * @property {number} seq 固定为 `0`
      * @property {number} offset_ms 固定为 `0`
@@ -104,7 +104,7 @@
      */
 
     /**
-     * Channel B (`/ws/event`) 经三通道流量整形、蓄水池聚合或礼物连击结算后的标准事件项。
+     * Channel B (`/ws/ev`) 经三通道流量整形、蓄水池聚合或礼物连击结算后的标准事件项。
      * 仅付费事件（`superchat` / `guard` / `price > 0` 的 `gift`）保留 `face`，非付费互动一律省略 `face`。
      * @typedef {Object} EventItem
      * @property {number} seq 该事件（或聚合桶末条事件）的场次序号
@@ -124,7 +124,7 @@
      */
 
     /**
-     * Channel B (`/ws/event`) 批次载荷。
+     * Channel B (`/ws/ev`) 批次载荷。
      * @typedef {Object} EventBatchData
      * @property {number} batch_id 自增批次 ID
      * @property {number} room_id 直播间房间号
@@ -135,7 +135,7 @@
      */
 
     /**
-     * Channel B (`/ws/event`) WebSocket JSON 封装信封。
+     * Channel B (`/ws/ev`) WebSocket JSON 封装信封。
      * @typedef {{type: 'RoomInfo', data: RoomInfoEvent} | {type: 'EventBatch', data: EventBatchData}} ChannelBMessage
      */
 
@@ -154,7 +154,7 @@
     /**
      * `Dambo.connect(options)` 配置项。
      * @typedef {Object} ConnectOptions
-     * @property {'feed' | 'event'=} channel 订阅通道：`'feed'` 连接 `/ws`（默认，适合视觉挂件）；`'event'` 连接 `/ws/event`（适合整形后事件流与下游分析）
+     * @property {'feed' | 'event'=} channel 订阅通道：`'feed'` 连接 `/ws`（默认，适合视觉挂件）；`'event'` 连接 `/ws/ev`（适合整形后事件流与下游分析）
      * @property {string=} url 显式指定 WebSocket URL，未传时自动基于当前 `window.location.host` 与 `channel` 拼接
      * @property {boolean=} autoReconnect 断开后是否启用指数退避自动重连，默认 `true`
      * @property {number=} reconnectDelayMs 初始重连延迟（毫秒），默认 `2000`
@@ -1199,8 +1199,28 @@
     const INSTANCE_ID_STORAGE_KEY = 'dambo_instance_id_v1';
     let cachedInstanceId = '';
     let presenceWsActive = false;
-    let presenceSse = null;
+    let presenceSocket = null;
+    let presenceReconnectTimer = null;
     let presenceTimer = null;
+    let presenceManuallyStopped = false;
+    const activeSceneListeners = new Set();
+
+    function isCanvasPreviewMode() {
+        return getQueryBool('canvas_preview', false);
+    }
+
+    function notifyActiveSceneListeners(rawSceneId) {
+        const nextId = Number(rawSceneId);
+        if (!Number.isFinite(nextId) || nextId < 0) return;
+        const normalized = Math.floor(nextId);
+        activeSceneListeners.forEach(function (fn) {
+            try {
+                fn(normalized);
+            } catch (err) {
+                console.error('[dambo-sdk] active_scene listener error:', err);
+            }
+        });
+    }
 
     function getOrCreateInstanceId() {
         if (cachedInstanceId) return cachedInstanceId;
@@ -1269,15 +1289,94 @@
     }
 
     function stopFallbackPresenceStream() {
+        presenceManuallyStopped = true;
         if (presenceTimer !== null) {
             clearTimeout(presenceTimer);
             presenceTimer = null;
         }
-        if (presenceSse) {
+        if (presenceReconnectTimer !== null) {
+            clearTimeout(presenceReconnectTimer);
+            presenceReconnectTimer = null;
+        }
+        if (presenceSocket) {
+            const s = presenceSocket;
+            presenceSocket = null;
             try {
-                presenceSse.close();
+                s.onclose = null;
+                s.onerror = null;
+                s.onmessage = null;
+                s.close(1000, 'stop');
             } catch (_) {}
-            presenceSse = null;
+        }
+    }
+
+    function openPresenceWebSocket(forceForSceneEvents) {
+        if (
+            typeof window === 'undefined' ||
+            typeof WebSocket === 'undefined' ||
+            !window.location ||
+            !window.location.host ||
+            presenceSocket
+        ) {
+            return;
+        }
+        const p = detectPresenceContext();
+        if (p.isCanvasPreview) return;
+        const needPresence = Boolean(p.pluginName && !p.isDesktopOverlay && !presenceWsActive);
+        if (!needPresence && !forceForSceneEvents && activeSceneListeners.size === 0) {
+            return;
+        }
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const qs = new URLSearchParams();
+        if (needPresence) {
+            qs.set('plugin', p.pluginName);
+            qs.set('scene', String(p.sceneId));
+            qs.set('page_kind', p.pageKind);
+            qs.set('instance_id', p.instanceId);
+            if (p.isObs) {
+                qs.set('obs', '1');
+            }
+        } else {
+            // Scene-events-only WS channel (e.g. Desktop Overlay or already tracked via /ws)
+            qs.set('desktop', '1');
+        }
+        const wsUrl = protocol + '//' + window.location.host + '/ws/hb?' + qs.toString();
+        presenceManuallyStopped = false;
+        try {
+            const ws = new WebSocket(wsUrl);
+            presenceSocket = ws;
+            ws.onmessage = function (ev) {
+                try {
+                    const msg = JSON.parse(ev.data || '{}');
+                    if (
+                        msg &&
+                        (msg.type === 'active_scene' || msg.type === 'connected') &&
+                        msg.active_scene !== undefined
+                    ) {
+                        notifyActiveSceneListeners(msg.active_scene);
+                    }
+                } catch (_) {
+                    // ignore malformed frame
+                }
+            };
+            ws.onerror = function () {
+                try {
+                    ws.close();
+                } catch (_) {}
+            };
+            ws.onclose = function () {
+                if (presenceSocket === ws) {
+                    presenceSocket = null;
+                }
+                if (presenceManuallyStopped) return;
+                if (presenceReconnectTimer !== null) return;
+                presenceReconnectTimer = setTimeout(function () {
+                    presenceReconnectTimer = null;
+                    openPresenceWebSocket(activeSceneListeners.size > 0);
+                }, 1500);
+            };
+        } catch (_) {
+            presenceSocket = null;
         }
     }
 
@@ -1291,7 +1390,7 @@
             if (parsed.host !== window.location.host) {
                 return str;
             }
-            if (parsed.pathname !== '/ws' && parsed.pathname !== '/ws/event') {
+            if (parsed.pathname !== '/ws' && parsed.pathname !== '/ws/ev') {
                 return str;
             }
             const p = detectPresenceContext();
@@ -1318,31 +1417,17 @@
     function scheduleFallbackPresenceStream() {
         if (
             typeof window === 'undefined' ||
-            typeof EventSource === 'undefined' ||
+            typeof WebSocket === 'undefined' ||
             presenceWsActive ||
-            presenceSse ||
+            presenceSocket ||
             presenceTimer !== null
         ) {
             return;
         }
         presenceTimer = setTimeout(function () {
             presenceTimer = null;
-            if (presenceWsActive || presenceSse) return;
-            const p = detectPresenceContext();
-            if (!p.pluginName || p.isDesktopOverlay || p.isCanvasPreview) return;
-            const qs = new URLSearchParams();
-            qs.set('plugin', p.pluginName);
-            qs.set('scene', String(p.sceneId));
-            qs.set('page_kind', p.pageKind);
-            qs.set('instance_id', p.instanceId);
-            if (p.isObs) {
-                qs.set('obs', '1');
-            }
-            try {
-                presenceSse = new EventSource('/api/v1/system/presence?' + qs.toString());
-            } catch (_) {
-                presenceSse = null;
-            }
+            if (presenceWsActive || presenceSocket) return;
+            openPresenceWebSocket(false);
         }, 250);
     }
 
@@ -1359,7 +1444,7 @@
      */
     function resolveWsUrl(channel, customUrl) {
         if (customUrl) return String(customUrl);
-        const path = channel === 'event' ? '/ws/event' : '/ws';
+        const path = channel === 'event' ? '/ws/ev' : '/ws';
         if (typeof window !== 'undefined' && window.location && window.location.host) {
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             return protocol + '//' + window.location.host + path;
@@ -1890,6 +1975,7 @@
     }
 
     const SCENE_CONFIG_WATCH_TOPIC = 'dambo-scene-cfg';
+    const ACTIVE_SCENE_WATCH_TOPIC = 'dambo-active-scene';
 
     function parseSceneIdFromSearch(search) {
         try {
@@ -2076,6 +2162,9 @@
                 if (typeof cb !== 'function') {
                     throw new TypeError('Dambo watch callback must be a function');
                 }
+                if (isCanvasPreviewMode()) {
+                    return function () {};
+                }
                 const p = getProxy();
                 if (!p) {
                     throw new DamboError('PekvWeb SDK unavailable in this environment', {
@@ -2165,40 +2254,61 @@
             if (typeof cb !== 'function') {
                 throw new TypeError('Dambo.scene.onActiveChange callback must be a function');
             }
-            if (typeof EventSource === 'undefined') {
+            if (isCanvasPreviewMode()) {
                 return function () {};
             }
-            const es = new EventSource('/api/v1/system/scene-events');
             let closed = false;
-            const onScene = function (ev) {
+            let lastDelivered = null;
+            const deliver = function (rawId) {
                 if (closed) return;
-                try {
-                    const data = JSON.parse(ev.data || '{}');
-                    const nextId = Number(data.active_scene || 0);
-                    if (Number.isFinite(nextId) && nextId >= 0) {
-                        cb(nextId);
-                    }
-                } catch (_) {
-                    // ignore malformed SSE frame
-                }
+                const nextId = Number(rawId);
+                if (!Number.isFinite(nextId) || nextId < 0) return;
+                const normalized = Math.floor(nextId);
+                if (lastDelivered === normalized) return;
+                lastDelivered = normalized;
+                cb(normalized);
             };
-            es.addEventListener('active_scene', onScene);
-            const cleanup = function () {
-                if (closed) return;
-                closed = true;
+
+            // 1. WebSocket `/ws/hb` channel (zero HTTP/1.1 SSE connection slots)
+            activeSceneListeners.add(deliver);
+            openPresenceWebSocket(true);
+
+            // 2. Multiplexed self-topic on existing `/api/v1/events` SSE (zero extra SSE connections)
+            let offTopic = null;
+            if (platform && parsePluginContext().pluginName) {
                 try {
-                    es.removeEventListener('active_scene', onScene);
-                    es.close();
-                } catch (_) {}
+                    offTopic = platform.subscribeTopic('@self', ACTIVE_SCENE_WATCH_TOPIC, function (payload) {
+                        if (payload && payload.active_scene !== undefined) {
+                            deliver(payload.active_scene);
+                        }
+                    });
+                } catch (_) {
+                    offTopic = null;
+                }
+            }
+
+            // 3. Direct DOM event dispatched by Tauri Desktop Overlay when switching scenes
+            const onDomEvent = function (ev) {
+                if (ev && ev.detail && ev.detail.active_scene !== undefined) {
+                    deliver(ev.detail.active_scene);
+                }
             };
             if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-                window.addEventListener('pagehide', cleanup);
+                window.addEventListener('dambo-active-scene', onDomEvent);
             }
+
             return function () {
-                if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-                    window.removeEventListener('pagehide', cleanup);
+                if (closed) return;
+                closed = true;
+                activeSceneListeners.delete(deliver);
+                if (typeof offTopic === 'function') {
+                    try {
+                        offTopic();
+                    } catch (_) {}
                 }
-                cleanup();
+                if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+                    window.removeEventListener('dambo-active-scene', onDomEvent);
+                }
             };
         },
         appendToUrl: function (urlStr, overrideSceneId) {
@@ -2405,6 +2515,9 @@
             });
         },
         watchAllScenes: function (cb, opts) {
+            if (isCanvasPreviewMode()) {
+                return function () {};
+            }
             const offBase = storageSelf.watch(
                 'config',
                 function (ev) {
@@ -2434,6 +2547,9 @@
             };
         },
         watch: function (cb, opts) {
+            if (isCanvasPreviewMode()) {
+                return function () {};
+            }
             const offBase = storageSelf.watch(
                 'config',
                 function (ev) {
@@ -2503,6 +2619,9 @@
             if (typeof cb !== 'function') {
                 throw new TypeError('Dambo topic subscribe callback must be a function');
             }
+            if (isCanvasPreviewMode()) {
+                return function () {};
+            }
             if (!platform) {
                 throw new DamboError('PekvWeb SDK unavailable in this environment', {
                     code: 'UNSUPPORTED_ENVIRONMENT',
@@ -2541,6 +2660,9 @@
         onChange: function (cb) {
             if (typeof cb !== 'function') {
                 throw new TypeError('Dambo acl.onChange callback must be a function');
+            }
+            if (isCanvasPreviewMode()) {
+                return function () {};
             }
             if (!platform) {
                 throw new DamboError('PekvWeb SDK unavailable in this environment', {

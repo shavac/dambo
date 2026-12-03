@@ -31,7 +31,7 @@
 - **开箱即用内置插件**
   - 自带透明弹幕流（带礼物 4 秒连击归并与置底跟随）、场控监看列表、SC/大航海倒计时卡片与 **扑克 24 点弹幕抢答游戏**。
 - **全量无损事件录制 & 实时数据流**
-  - 自动将每场直播的弹幕、礼物、醒目留言（SC）、大航海、进房/关注与上下播状态保存为 `.jsonl` 文件；支持无界面命令行模式（`dambo-cli`）与双 WebSocket 数据输出（`/ws`、`/ws/event`）。
+  - 自动将每场直播的弹幕、礼物、醒目留言（SC）、大航海、进房/关注与上下播状态保存为 `.jsonl` 文件；支持无界面命令行模式（`dambo-cli`）与双 WebSocket 数据输出（`/ws`、`/ws/ev`）。
 
 ---
 
@@ -150,5 +150,5 @@ Dambo 默认自带 4 款即开即用的网页插件：
 | `GET /sdk/dambo.js` | 内置零依赖纯 Web 插件 SDK |
 | `GET /api/v1/*` | 插件平台 Layer 1 HTTP REST + SSE 接口 |
 | `GET /ws` | 实时弹幕与挂件事件流 WebSocket（`Snapshot`、`Event`、`RoomState`） |
-| `GET /ws/event` | 经流量整形、刷屏合并与礼物连击结算的批次流 WebSocket（适合接入机器人、TTS 与 AI 管线） |
+| `GET /ws/ev` | 经流量整形、刷屏合并与礼物连击结算的批次流 WebSocket（适合接入机器人、TTS 与 AI 管线） |
 

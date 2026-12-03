@@ -204,7 +204,7 @@ async fn run_headless(
     log::info!("   • Danmaku Monitor : {}/list/", base_http);
     log::info!("   • Plugin Manage   : {}/<plugin>/m", base_http);
     log::info!("   • Channel A       : {}/ws", base_ws);
-    log::info!("   • Channel B       : {}/ws/event", base_ws);
+    log::info!("   • Channel B       : {}/ws/ev", base_ws);
 
     let lan_payload = runtime.lan_urls(None);
     for line in crate::format::format_lan_info_plain(&lan_payload, 0) {

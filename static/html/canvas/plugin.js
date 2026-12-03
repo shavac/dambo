@@ -320,6 +320,18 @@
             } catch (err) {
                 console.warn('[canvas] scene.onActiveChange unavailable:', err);
             }
+            document.addEventListener('visibilitychange', function () {
+                if (document.visibilityState === 'visible') {
+                    Dambo.scene.active().then(
+                        function (activeId) {
+                            if (activeId !== targetSceneId) {
+                                scheduleReload(activeId);
+                            }
+                        },
+                        function () {}
+                    );
+                }
+            });
         }
 
         refreshPluginRoutes().then(function () {

@@ -392,7 +392,7 @@ impl DamboRuntime {
                             }
 
                             // Channel A (/ws) retains full `face` for OBS visual rendering;
-                            // Channel B (/ws/event) receives paid-only `face` sanitized events.
+                            // Channel B (/ws/ev) receives paid-only `face` sanitized events.
                             hub.push_event(&ev);
                             event_engine.enqueue(standard_ev);
                         }
@@ -418,7 +418,7 @@ impl DamboRuntime {
         )
         .await?;
 
-        // 1. Isomorphic dispatcher: Collector -> Recorder + StateHub (/ws) + EventEngine (/ws/event)
+        // 1. Isomorphic dispatcher: Collector -> Recorder + StateHub (/ws) + EventEngine (/ws/ev)
         let dispatch_handle = self.spawn_event_dispatcher();
 
         // 2. Event Engine loop
@@ -679,7 +679,7 @@ impl DamboRuntime {
             return Err(anyhow!("Scene #{} not found", scene_id));
         }
         self.state_store.set_active_scene(scene_id)?;
-        crate::plugin_hub::publish_active_scene_changed(&self.plugin_hub, scene_id);
+        crate::plugin_hub::publish_active_scene_changed(&self.plugin_hub, &self.plugins, scene_id);
         Ok(scene_id)
     }
 

@@ -3277,6 +3277,7 @@ async fn test_plugin_exports_preregister_override_and_ai_contract_api() {
 
 #[tokio::test]
 async fn test_active_instances_cross_client_counting_dedup_and_release() {
+    use futures_util::StreamExt;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
     let srv = TestServer::start_with_config(
@@ -3338,48 +3339,35 @@ async fn test_active_instances_cross_client_counting_dedup_and_release() {
     .await
     .unwrap();
 
-    // 5. Fallback Presence SSE for `default` /m manage page from loopback browser
-    let mut sse_default_manage = srv
-        .client
-        .get(format!(
-            "{}/api/v1/system/presence?plugin=default&scene=0&page_kind=manage&instance_id=def-manage-1",
-            srv.base_url
-        ))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(sse_default_manage.status(), StatusCode::OK);
-    let def_chunk = tokio::time::timeout(Duration::from_secs(3), sse_default_manage.chunk())
+    // 5. Heartbeat WS `/ws/hb` for `default` /m manage page from loopback browser
+    let (mut ws_default_manage, _) = tokio_tungstenite::connect_async(format!(
+        "{}/ws/hb?plugin=default&scene=0&page_kind=manage&instance_id=def-manage-1",
+        ws_base
+    ))
+    .await
+    .unwrap();
+    let def_msg = tokio::time::timeout(Duration::from_secs(3), ws_default_manage.next())
         .await
         .unwrap()
         .unwrap()
         .unwrap();
-    let def_chunk_str = String::from_utf8_lossy(&def_chunk);
-    assert!(def_chunk_str.contains("event: connected"));
-    assert!(def_chunk_str.contains("\"page_kind\":\"manage\""));
-    assert!(def_chunk_str.contains("\"client_type\":\"browser\""));
+    let def_json: Value = serde_json::from_str(def_msg.to_text().unwrap()).unwrap();
+    assert_eq!(def_json["type"], "connected");
 
-    // 6. Fallback Presence SSE for non-WS plugin (`scoreboard`) /m manage page from loopback browser
-    let mut sse_browser = srv
-        .client
-        .get(format!(
-            "{}/api/v1/system/presence?plugin=scoreboard&scene=1&page_kind=manage&instance_id=sb-manage-1",
-            srv.base_url
-        ))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(sse_browser.status(), StatusCode::OK);
-    // Read initial `connected` SSE chunk so server stream is established
-    let first_chunk = tokio::time::timeout(Duration::from_secs(3), sse_browser.chunk())
+    // 6. Heartbeat WS `/ws/hb` for non-WS plugin (`scoreboard`) /m manage page from loopback browser
+    let (mut ws_browser, _) = tokio_tungstenite::connect_async(format!(
+        "{}/ws/hb?plugin=scoreboard&scene=1&page_kind=manage&instance_id=sb-manage-1",
+        ws_base
+    ))
+    .await
+    .unwrap();
+    let sb_msg = tokio::time::timeout(Duration::from_secs(3), ws_browser.next())
         .await
         .unwrap()
         .unwrap()
         .unwrap();
-    let chunk_str = String::from_utf8_lossy(&first_chunk);
-    assert!(chunk_str.contains("event: connected"));
-    assert!(chunk_str.contains("\"page_kind\":\"manage\""));
-    assert!(chunk_str.contains("\"client_type\":\"browser\""));
+    let sb_json: Value = serde_json::from_str(sb_msg.to_text().unwrap()).unwrap();
+    assert_eq!(sb_json["type"], "connected");
 
     // Allow WS upgrade tasks a brief moment to register
     let mut status_json: Value = Value::Null;
@@ -3487,11 +3475,13 @@ async fn test_active_instances_cross_client_counting_dedup_and_release() {
     let _ = ws_obs_1_dup.close(None).await;
     let _ = ws_lh.close(None).await;
     let _ = ws_desktop_webview.close(None).await;
+    let _ = ws_default_manage.close(None).await;
+    let _ = ws_browser.close(None).await;
     drop(ws_obs_1_dup);
     drop(ws_lh);
     drop(ws_desktop_webview);
-    drop(sse_default_manage);
-    drop(sse_browser);
+    drop(ws_default_manage);
+    drop(ws_browser);
     srv.state.instances.unregister_desktop("default");
 
     let mut final_total = 999u64;
@@ -3521,6 +3511,8 @@ async fn test_active_instances_cross_client_counting_dedup_and_release() {
 
 #[tokio::test]
 async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
+    use futures_util::StreamExt;
+
     let repo_canvas_json = fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/canvas/plugin.json"),
     )
@@ -3546,35 +3538,29 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     )
     .await;
 
-    // 1. Connect public read-only `/api/v1/system/scene-events` SSE -> initial active_scene=0
-    let scene_sse_res = srv
-        .client
-        .get(format!("{}/api/v1/system/scene-events", srv.base_url))
-        .send()
+    // 1. Connect `/ws/hb` WebSocket -> receives initial `connected` with `active_scene: 0`
+    let ws_base = format!("ws://127.0.0.1:{}", srv.addr.port());
+    let (mut ws_pres, _) = tokio_tungstenite::connect_async(format!(
+        "{}/ws/hb?plugin=canvas&scene=0&page_kind=display&instance_id=canvas-ws-1",
+        ws_base
+    ))
+    .await
+    .unwrap();
+    let first_ws_msg = tokio::time::timeout(Duration::from_secs(3), ws_pres.next())
         .await
+        .unwrap()
+        .unwrap()
         .unwrap();
-    assert_eq!(scene_sse_res.status(), StatusCode::OK);
-    let mut scene_sse = SseReader::new(scene_sse_res);
-    let (ev_name, ev_data) = scene_sse.next_event().await.unwrap();
-    assert_eq!(ev_name, "active_scene");
-    assert_eq!(ev_data["active_scene"], 0);
+    let first_ws_json: Value = serde_json::from_str(first_ws_msg.to_text().unwrap()).unwrap();
+    assert_eq!(first_ws_json["type"], "connected");
+    assert_eq!(first_ws_json["active_scene"], 0);
 
-    // 2. Switch global active scene to 1 -> `/api/v1/system/scene-events` pushes immediately
-    let switch_res = srv
-        .client
-        .put(format!("{}/api/v1/system/active-scene", srv.base_url))
-        .header(header::REFERER, format!("{}/", srv.base_url))
-        .json(&json!({ "scene_id": 1 }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(switch_res.status(), StatusCode::OK);
-    let (ev_name2, ev_data2) = scene_sse.next_event().await.unwrap();
-    assert_eq!(ev_name2, "active_scene");
-    assert_eq!(ev_data2["active_scene"], 1);
-
-    // 3. Subscribe canvas SSE client to `dambo-scene-cfg` self-topic for live layout hot-reload
-    let topics_query = json!([{ "owner": "@self", "topic": "dambo-scene-cfg" }]).to_string();
+    // 2. Subscribe canvas SSE client to BOTH `dambo-scene-cfg` and `dambo-active-scene` self-topics
+    let topics_query = json!([
+        { "owner": "@self", "topic": "dambo-scene-cfg" },
+        { "owner": "@self", "topic": "dambo-active-scene" }
+    ])
+    .to_string();
     let canvas_sse_res = srv
         .client
         .get(format!("{}/api/v1/events", srv.base_url))
@@ -3589,6 +3575,31 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     assert_eq!(canvas_sse_res.status(), StatusCode::OK);
     let mut canvas_sse = SseReader::new(canvas_sse_res);
     assert_eq!(canvas_sse.next_event().await.unwrap().0, "connected");
+
+    // 3. Switch global active scene to 1 -> pushed immediately over `/ws/hb` AND `dambo-active-scene` topic
+    let switch_res = srv
+        .client
+        .put(format!("{}/api/v1/system/active-scene", srv.base_url))
+        .header(header::REFERER, format!("{}/", srv.base_url))
+        .json(&json!({ "scene_id": 1 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(switch_res.status(), StatusCode::OK);
+
+    let ws_scene_msg = tokio::time::timeout(Duration::from_secs(3), ws_pres.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let ws_scene_json: Value = serde_json::from_str(ws_scene_msg.to_text().unwrap()).unwrap();
+    assert_eq!(ws_scene_json["type"], "active_scene");
+    assert_eq!(ws_scene_json["active_scene"], 1);
+
+    let (active_topic_ev, active_topic_data) = canvas_sse.next_event().await.unwrap();
+    assert_eq!(active_topic_ev, "topic.message");
+    assert_eq!(active_topic_data["topic"], "dambo-active-scene");
+    assert_eq!(active_topic_data["payload"]["active_scene"], 1);
 
     // 4. Save canvas layout for business Scene 1 with `use_default_params`
     let put_layout = srv
@@ -3723,7 +3734,8 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     assert_eq!(canvas_dto["title_i18n"]["en"], "Scene Canvas");
     assert_eq!(canvas_dto["title_i18n"]["ja"], "シーンキャンバス");
 
-    drop(scene_sse);
+    let _ = ws_pres.close(None).await;
+    drop(ws_pres);
     drop(canvas_sse);
     srv.shutdown().await;
 }

@@ -513,6 +513,7 @@ fn parse_exports_block(raw: Option<serde_json::Value>, plugin_name: &str) -> Plu
 
                 if !is_valid_export_ident(&spec.name)
                     || spec.name == crate::scene::SCENE_CONFIG_WATCH_TOPIC
+                    || spec.name == crate::scene::ACTIVE_SCENE_WATCH_TOPIC
                 {
                     log::warn!(
                         "Skipping exports.topics entry with invalid/reserved name '{}' in plugin '{}'",

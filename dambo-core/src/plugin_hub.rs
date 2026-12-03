@@ -34,14 +34,31 @@ pub fn publish_scenes_changed(hub: &WebEventHub) {
     hub.publish_admin_event("scenes.changed", &data);
 }
 
-/// Broadcast a `scene.active_changed` frame to active admin subscribers on [`WebEventHub`].
-pub fn publish_active_scene_changed(hub: &WebEventHub, active_scene: u32) {
-    let data = serde_json::json!({
+/// Broadcast a `scene.active_changed` frame to active admin subscribers AND push a
+/// `dambo-active-scene` self-topic message to installed plugins on [`WebEventHub`]
+/// so plugins (e.g. `/canvas/`) receive instant Scene switches over their existing SSE stream.
+pub fn publish_active_scene_changed(
+    hub: &WebEventHub,
+    plugins: &PluginRegistry,
+    active_scene: u32,
+) {
+    let ts = Utc::now().timestamp_millis();
+    let payload = serde_json::json!({
         "active_scene": active_scene,
-        "ts": Utc::now().timestamp_millis(),
-    })
-    .to_string();
-    hub.publish_admin_event("scene.active_changed", &data);
+        "ts": ts,
+    });
+    hub.publish_admin_event("scene.active_changed", &payload.to_string());
+
+    let mut seen_domains = std::collections::HashSet::new();
+    for info in plugins.list() {
+        if seen_domains.insert(info.namedomain.clone()) {
+            let _ = hub.publish_topic_message(
+                &info.namedomain,
+                crate::scene::ACTIVE_SCENE_WATCH_TOPIC,
+                &payload,
+            );
+        }
+    }
 }
 
 /// Broadcast an `instances.changed` frame carrying the latest [`ActiveInstancesSnapshot`]

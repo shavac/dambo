@@ -384,7 +384,7 @@ fn extract_gift_base_name(content: &str) -> String {
     content.trim().to_string()
 }
 
-/// Channel B: 3-lane traffic shaper, reservoir aggregator, and dynamic gift combo engine feeding `/ws/event`.
+/// Channel B: 3-lane traffic shaper, reservoir aggregator, and dynamic gift combo engine feeding `/ws/ev`.
 pub struct EventEngine {
     pub window_ms: u64,
     pub dedup_enabled: bool,
@@ -428,7 +428,7 @@ impl EventEngine {
         self.queue.push(ev)
     }
 
-    /// Broadcast a `room_info` metadata event directly to `/ws/event` subscribers.
+    /// Broadcast a `room_info` metadata event directly to `/ws/ev` subscribers.
     pub fn emit_room_info(&self, ev: RawBiliEvent) {
         let _ = self.tx.send(ChannelBMessage::RoomInfo(Box::new(ev)));
     }

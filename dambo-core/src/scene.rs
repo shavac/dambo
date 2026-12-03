@@ -27,6 +27,9 @@ pub const DEFAULT_SCENE_NAME: &str = "general";
 /// Internal self-topic used to push custom Scene config mutations over the existing SSE stream.
 pub const SCENE_CONFIG_WATCH_TOPIC: &str = "dambo-scene-cfg";
 
+/// Internal self-topic used to push global active Scene switches over the existing SSE stream.
+pub const ACTIVE_SCENE_WATCH_TOPIC: &str = "dambo-active-scene";
+
 /// Maximum character length allowed for a Scene display name.
 pub const MAX_SCENE_NAME_CHARS: usize = 64;
 

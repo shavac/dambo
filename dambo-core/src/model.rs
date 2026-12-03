@@ -67,7 +67,7 @@ pub enum ChannelAMessage {
     RoomState(RoomStateSnapshot),
 }
 
-/// Channel B Aggregated, combo-settled, or passthrough event (/ws/event)
+/// Channel B Aggregated, combo-settled, or passthrough event (/ws/ev)
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EventItem {
     #[serde(default)]
@@ -92,7 +92,7 @@ pub struct EventItem {
     pub ids: Option<Vec<u64>>,
 }
 
-/// Channel B Batch payload (/ws/event)
+/// Channel B Batch payload (/ws/ev)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EventBatchData {
     pub batch_id: u64,
@@ -104,7 +104,7 @@ pub struct EventBatchData {
     pub events: Vec<EventItem>,
 }
 
-/// Channel B Envelope message (/ws/event)
+/// Channel B Envelope message (/ws/ev)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", content = "data")]
 pub enum ChannelBMessage {

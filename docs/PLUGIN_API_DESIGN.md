@@ -18,11 +18,11 @@
 - **配置只读与运行态隔离**：`etc/config.toml` 与各插件 `plugin.json` 在运行期严格只读；运行态持久化数据库文件统一存放在 `var/` 下（统一默认 `var/dambo.redb`，兼容旧配置 `plugin_db_file`，内含宿主 `app_meta` 与插件 `kv_data` / `acl_records` / `topic_meta` 表）。
 - **静态页面零改写与纵深安全分层**：展示端（`/{plugin_name}/`）保持静态 HTML 原样返回、无需业务 Token；管理端（`/{plugin_name}/m`）及 ACL 审批操作叠加零侵入 HTTP 响应头防护（`X-Frame-Options`、`CSP`、真实导航签发 `HttpOnly` 管理态 Cookie 与非本机访问门禁），全局挂载同源与 `Host` 防护中间件。
 - **纯 Web 零构建插件形态**：插件位于 `static/html/{plugin_name}/`，保持纯 HTML/CSS/JS，无 Node/npm 构建步骤、不暴露 `window.__TAURI__`、不在用户可控内容上使用 `.innerHTML`。
-- **现有弹幕通道 100% 向后兼容**：既有 Channel A（`/ws`）、Channel B（`/ws/event`）、`Dambo.connect()` 与 `Dambo.utils` 语义保持不变。
+- **现有弹幕通道 100% 向后兼容**：既有 Channel A（`/ws`）、Channel B（`/ws/ev`）、`Dambo.connect()` 与 `Dambo.utils` 语义保持不变。
 - **官方推荐统一走 SDK（非运行时硬性拦截）**：
-  - **双层边界清晰**：`/ws`、`/ws/event` 与 `/api/v1/*`（HTTP REST + SSE）同属 **Layer 1（后端原语层）**；`/sdk/dambo.js` 为 **Layer 2（前端 SDK 封装层）**。
-  - 强烈推荐所有插件（包括 `plugin.html` 与 `manage.html`）100% 通过 `/sdk/dambo.js` 接入全部能力——直播间弹幕与事件流统一走 `Dambo.connect()`，平台能力统一走 `Dambo.config` / `storage` / `memory` / `topics` / `acl`，**不直接连接裸 `/ws`、`/ws/event` 或手拼 `/api/v1/*` 请求**；内置插件、内置兜底管理页及开发文档均严格遵循该规范。
-  - Layer 1（`/ws`、`/ws/event`、`/api/v1/*`）仍保持为清晰稳定的公开原语，不做运行时硬性拦截，以便外部非浏览器客户端（如 Python 机器人、TTS 脚本）、调试工具及特殊高级场景直接消费。
+  - **双层边界清晰**：`/ws`、`/ws/ev` 与 `/api/v1/*`（HTTP REST + SSE）同属 **Layer 1（后端原语层）**；`/sdk/dambo.js` 为 **Layer 2（前端 SDK 封装层）**。
+  - 强烈推荐所有插件（包括 `plugin.html` 与 `manage.html`）100% 通过 `/sdk/dambo.js` 接入全部能力——直播间弹幕与事件流统一走 `Dambo.connect()`，平台能力统一走 `Dambo.config` / `storage` / `memory` / `topics` / `acl`，**不直接连接裸 `/ws`、`/ws/ev` 或手拼 `/api/v1/*` 请求**；内置插件、内置兜底管理页及开发文档均严格遵循该规范。
+  - Layer 1（`/ws`、`/ws/ev`、`/api/v1/*`）仍保持为清晰稳定的公开原语，不做运行时硬性拦截，以便外部非浏览器客户端（如 Python 机器人、TTS 脚本）、调试工具及特殊高级场景直接消费。
 
 ---
 
@@ -93,7 +93,7 @@
 ```
 
 ### 2.3 URL 路由规范
-系统保留路径优先匹配（`/`、`/admin`、`/sdk/`、`/ws`、`/ws/event`、`/api/`，**不新增 WebSocket 端点**；`admin` 为严格保留字，**不存在 `/admin/m`**），其余路径按目录与安全规则映射：
+系统保留路径优先匹配（`/`、`/admin`、`/sdk/`、`/ws`、`/ws/ev`、`/api/`，**不新增 WebSocket 端点**；`admin` 为严格保留字，**不存在 `/admin/m`**），其余路径按目录与安全规则映射：
 
 | 路由 | 匹配优先级 | 行为 |
 |---|---|---|
@@ -102,7 +102,7 @@
 | `GET /admin/` | 系统保留（兼容跳转） | **`301` 永久重定向至 `/`**（完整透传保留原始 Query String） |
 | `GET /sdk/dambo.js` | 系统保留 | 返回内置官方 SDK 脚本 |
 | `GET /ws` | 系统保留 | 既有 Channel A 弹幕 WebSocket |
-| `GET /ws/event` | 系统保留 | 既有 Channel B 聚合事件 WebSocket |
+| `GET /ws/ev` | 系统保留 | 既有 Channel B 聚合事件 WebSocket |
 | `Any /api/v1/*` | 系统保留 | Layer 1 REST + SSE 平台接口 |
 | `GET /{plugin_name}` | 插件入口 | **`301` 永久重定向至 `/{plugin_name}/`**（强制补全尾斜杠并**完整透传保留原始 Query String**，确保页面相对路径与 `?timeout=300` 等查询参数不丢失） |
 | `GET /{plugin_name}/` | 插件展示端 | 映射 `static/html/{plugin_name}/plugin.html`（第三层只读透明画面，仅供 OBS Browser Source 与桌面悬浮窗加载） |
@@ -183,7 +183,7 @@ flowchart TB
     end
 
     subgraph Layer1["Layer 1: dambo-core（Axum + EventHub + 内存/持久引擎）"]
-        WS["既有弹幕通道 /ws, /ws/event（100% 保持原样）"]
+        WS["既有弹幕通道 /ws, /ws/ev（100% 保持原样）"]
         REST["HTTP REST: /api/v1/*"]
         SSE["HTTP SSE: /api/v1/events"]
         Mem["MemoryStore + 运行时订阅映射（内存态）"]
@@ -207,7 +207,7 @@ flowchart TB
 ### 4.2 关键架构取舍说明
 1. **统一收口为 REST + SSE（无 `/ws/plugin`）**：
    - 不新增插件 WebSocket 端点；所有命令式请求（数据读写、创建/发布订阅源、ACL 申请与审批、订阅集同步）走标准 HTTP REST；所有实时推送（数据变更 `data.changed`、订阅源消息 `topic.message`、ACL 通知 `acl.*`）走单一 `EventSource`（`GET /api/v1/events`）。
-   - 该设计保持现有 `/ws` 与 `/ws/event` 纯净，同时免除 WebSocket 帧配对与管理页空连弹幕流的开销。
+   - 该设计保持现有 `/ws` 与 `/ws/ev` 纯净，同时免除 WebSocket 帧配对与管理页空连弹幕流的开销。
 2. **不设独立 P2P 通道（及内联变更值消除竞态）**：
    - 跨插件状态共享由 `persist` / `memory` + `watch` 承担；
    - 跨插件定向动作触发（例如“游戏结束后触发音效插件播放”）由接收方开放特定内存命名空间（如 `memory:cmd`）的 `write` ACL 并 `watch`，发送方写入即实时触发——天然复用同一套 ACL 审批与管理页可见性；
