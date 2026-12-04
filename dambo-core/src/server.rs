@@ -465,6 +465,7 @@ async fn serve_plugin_user_asset(
     // Prevent cross-plugin hotlinking when a browser sends a Referer belonging to a different plugin
     if let Some(ref_seg) = referer_first_segment(&headers)
         && ref_seg != info.name
+        && ref_seg != "scene"
         && ref_seg != "canvas"
         && ref_seg != "admin"
     {

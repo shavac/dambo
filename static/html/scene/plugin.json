@@ -1,17 +1,17 @@
 {
-  "plugin_id": "canvas",
+  "plugin_id": "scene",
   "version": "1.0.0",
-  "name": "场景画布",
+  "name": "场景合成",
   "title_i18n": {
-    "zh-CN": "场景画布",
-    "en": "Scene Canvas",
-    "ja": "シーンキャンバス"
+    "zh-CN": "场景合成",
+    "en": "Scene Stage",
+    "ja": "シーンステージ"
   },
-  "description": "多插件同屏透明合成画布，支持按业务 Scene 隔离编排、16:9 / 9:16 自适应缩放与无闪烁 Diff 热更新。",
+  "description": "多插件同屏透明合成场景，支持按业务 Scene 隔离编排、自定义分辨率缩放与无闪烁 Diff 热更新。",
   "description_i18n": {
-    "zh-CN": "多插件同屏透明合成画布，支持按业务 Scene 隔离编排、16:9 / 9:16 自适应缩放与无闪烁 Diff 热更新。",
-    "en": "Multi-plugin transparent composite canvas with per-Scene visual layout editing, 16:9 / 9:16 scaling, and flicker-free live diff updates.",
-    "ja": "複数プラグインを同一画面に透過合成できるシーンキャンバス。シーン別レイアウト編集・16:9 / 9:16 自動スケーリング・無ちらつき差分更新に対応。"
+    "zh-CN": "多插件同屏透明合成场景，支持按业务 Scene 隔离编排、自定义分辨率缩放与无闪烁 Diff 热更新。",
+    "en": "Multi-plugin transparent composite scene with per-Scene visual layout editing, custom resolution scaling, and flicker-free live diff updates.",
+    "ja": "複数プラグインを同一画面に透過合成できるシーンステージ。シーン別レイアウト編集・カスタム解像度・無ちらつき差分更新に対応。"
   },
   "obs": {
     "width": 960,

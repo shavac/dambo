@@ -17,42 +17,48 @@
 
     const I18N = {
         'zh-CN': {
-            page_title: '场景画布 · 可视化编排台',
-            brand_title: '场景画布',
+            page_title: '场景管理 · 可视化编排台',
+            brand_title: '场景管理',
             scene_label: '业务场景',
+            btn_scene_create: '+ 新建',
+            btn_scene_delete: '删除',
+            scene_name_placeholder: '场景名称…',
+            scene_slug_placeholder: '英文标识 (如 chat)',
+            btn_scene_meta_save: '保存信息',
             copy_from_placeholder: '选择源场景…',
             btn_copy_from_scene: '复制布局',
             res_label: '分辨率',
             res_landscape: '16:9 (1920×1080)',
             res_portrait: '9:16 (1080×1920)',
-            res_custom_w_tip: '自定义画布宽度 (320–7680)',
-            res_custom_h_tip: '自定义画布高度 (320–7680)',
+            res_custom_w_tip: '自定义场景宽度 (320–7680)',
+            res_custom_h_tip: '自定义场景高度 (320–7680)',
             snap_text: '网格吸附 (10px)',
             bg_label: '预览底色',
             bg_checker: '棋盘格',
             bg_dark: '深色底',
             bg_light: '浅色底',
-            btn_copy_locked: '复制本场景画布链接',
-            btn_copy_locked_tip: '始终展示本场景画布，适合粘贴到直播姬 / OBS 的独立场景中',
-            btn_copy_follow: '复制多场景可变画布链接',
-            btn_copy_follow_tip: '随 Dambo 主控切换场景自动切换对应画布',
+            btn_copy_locked: '复制本场景链接',
+            btn_copy_locked_tip: '始终展示本场景，适合粘贴到直播姬 / OBS 的独立场景中',
+            btn_copy_follow: '复制多场景可变链接',
+            btn_copy_follow_tip: '随 Dambo 主控切换场景自动切换对应画面',
             btn_save: '保存并同步',
             btn_saving: '保存中…',
             plugins_title: '插件库',
-            plugins_hint: '点击插件添加到画布（支持多实例，已排除 canvas）',
+            plugins_hint: '点击插件添加到场景（支持多实例，已排除 scene）',
             plugin_add: '+ 添加',
             plugins_empty: '暂无可添加的子插件',
             layers_title: '图层列表',
             layers_hint: '拖拽行排序调整 z-index（上方图层在前）',
             layers_empty: '当前场景暂无图层，点击上方插件即可添加',
             stage_kbd_hint: '方向键 1px · Shift+方向键 10px · Ctrl+S 保存',
-            no_business_scenes: '暂无可用业务场景（请先在场景管理中创建至少一个业务场景；默认状态 #0 不承载画布）。',
+            no_business_scenes: '暂无可用业务场景，请点击上方「+ 新建」创建一个业务场景。',
             inspector_title: '属性检查器',
             insp_empty_title: '未选中图层',
             insp_empty_desc: '点击左侧插件添加图层，或在舞台中点选图层以精确调整位置、尺寸、缩放、不透明度与参数模式。',
             lbl_name: '图层名称',
             lbl_plugin: '来源插件',
             lbl_use_default: '使用插件默认参数',
+            btn_insp_open_plugin_config: '配置此插件参数 ↗',
             lbl_w: '宽度 (W)',
             lbl_h: '高度 (H)',
             lbl_scale: '缩放 (Scale)',
@@ -71,7 +77,7 @@
             btn_back: '置底',
             btn_delete: '删除图层',
             auth_title: '管理员解锁',
-            auth_desc: '当前处于 Strict 安全模式，请输入管理令牌以保存画布布局。',
+            auth_desc: '当前处于 Strict 安全模式，请输入管理令牌以保存场景修改。',
             auth_placeholder: '输入管理员令牌…',
             auth_cancel: '取消',
             auth_submit: '解锁并重试',
@@ -82,58 +88,70 @@
             scene_preset_watch: '一起看',
             layer_default_tag: '默认参数',
             layer_scene_tag: '场景 #{id}',
+            tip_config_layer: '打开该插件的配置页',
             tip_toggle_visible: '切换显隐',
             tip_toggle_lock: '切换锁定',
             tip_delete_layer: '删除图层',
             toast_saved: '已保存并同步到场景 #{id}',
             toast_save_failed: '保存失败：{error}',
-            toast_copied_locked: '已复制本场景画布链接：{url}',
-            toast_copied_follow: '已复制多场景可变画布链接：{url}',
+            toast_copied_locked: '已复制本场景链接：{url}',
+            toast_copied_follow: '已复制多场景可变链接：{url}',
             toast_copy_failed: '复制失败，请检查剪贴板权限',
             toast_copied_from_scene: '已从「{name}」导入 {count} 个图层（点击「保存并同步」生效）',
-            toast_source_empty: '源场景「{name}」尚未保存画布布局',
+            toast_source_empty: '源场景「{name}」尚未保存场景布局',
             toast_select_source: '请先选择要复制的源场景',
             toast_max_layers: '最多支持 {max} 个图层',
             toast_added_layer: '已添加图层：{name}',
             toast_unsaved_confirm: '当前场景有未保存的修改，切换场景将丢弃未保存更改，确定继续吗？',
+            toast_scene_created: '已新建场景：{name}',
+            toast_scene_meta_saved: '已更新场景信息：{name}',
+            toast_scene_deleted: '已删除场景：{name}',
+            confirm_delete_scene: '确定删除当前场景「{name}」及其全部布局与配置吗？此操作不可撤销。',
+            err_scene_name_empty: '场景名称不能为空',
         },
         'en': {
-            page_title: 'Scene Canvas · Visual Composer',
-            brand_title: 'Scene Canvas',
+            page_title: 'Scene Manager · Visual Composer',
+            brand_title: 'Scene Manager',
             scene_label: 'Scene',
+            btn_scene_create: '+ New',
+            btn_scene_delete: 'Delete',
+            scene_name_placeholder: 'Scene name…',
+            scene_slug_placeholder: 'Slug (e.g. chat)',
+            btn_scene_meta_save: 'Save Info',
             copy_from_placeholder: 'Copy from scene…',
             btn_copy_from_scene: 'Copy Layout',
             res_label: 'Resolution',
             res_landscape: '16:9 (1920×1080)',
             res_portrait: '9:16 (1080×1920)',
-            res_custom_w_tip: 'Custom canvas width (320–7680)',
-            res_custom_h_tip: 'Custom canvas height (320–7680)',
+            res_custom_w_tip: 'Custom scene width (320–7680)',
+            res_custom_h_tip: 'Custom scene height (320–7680)',
             snap_text: 'Grid Snap (10px)',
             bg_label: 'Preview BG',
             bg_checker: 'Checker',
             bg_dark: 'Dark',
             bg_light: 'Light',
-            btn_copy_locked: 'Copy Scene Canvas URL',
+            btn_copy_locked: 'Copy Scene URL',
             btn_copy_locked_tip: 'Always renders this scene; ideal for dedicated LiveHime / OBS scenes',
-            btn_copy_follow: 'Copy Multi-Scene Canvas URL',
-            btn_copy_follow_tip: 'Automatically switches canvas when the active scene changes in Dambo',
+            btn_copy_follow: 'Copy Multi-Scene URL',
+            btn_copy_follow_tip: 'Automatically switches stage when the active scene changes in Dambo',
             btn_save: 'Save & Sync',
             btn_saving: 'Saving…',
             plugins_title: 'Plugin Library',
-            plugins_hint: 'Click to add layer (multi-instance supported; canvas excluded)',
+            plugins_hint: 'Click to add layer (multi-instance supported; scene excluded)',
             plugin_add: '+ Add',
             plugins_empty: 'No available child plugins',
             layers_title: 'Layers',
             layers_hint: 'Drag rows to reorder z-index (top renders in front)',
             layers_empty: 'No layers in this scene yet. Click a plugin above to add one.',
             stage_kbd_hint: 'Arrows 1px · Shift+Arrows 10px · Ctrl+S Save',
-            no_business_scenes: 'No business scenes available. Create a scene in Scene Management first (Default #0 does not host canvases).',
+            no_business_scenes: 'No business scenes available. Click "+ New" above to create one.',
             inspector_title: 'Inspector',
             insp_empty_title: 'No Layer Selected',
             insp_empty_desc: 'Add a plugin from the left or click a layer on stage to edit geometry, scale, opacity, and parameter mode.',
             lbl_name: 'Layer Name',
             lbl_plugin: 'Plugin',
             lbl_use_default: 'Use Plugin Default Params',
+            btn_insp_open_plugin_config: 'Configure Plugin Params ↗',
             lbl_w: 'Width (W)',
             lbl_h: 'Height (H)',
             lbl_scale: 'Scale',
@@ -152,7 +170,7 @@
             btn_back: 'To Back',
             btn_delete: 'Delete',
             auth_title: 'Admin Unlock',
-            auth_desc: 'Strict security mode requires the admin token to save canvas layouts.',
+            auth_desc: 'Strict security mode requires the admin token to modify scenes.',
             auth_placeholder: 'Enter admin token…',
             auth_cancel: 'Cancel',
             auth_submit: 'Unlock & Retry',
@@ -163,58 +181,70 @@
             scene_preset_watch: 'Watch Party',
             layer_default_tag: 'Default params',
             layer_scene_tag: 'Scene #{id}',
+            tip_config_layer: 'Open plugin settings',
             tip_toggle_visible: 'Toggle visibility',
             tip_toggle_lock: 'Toggle lock',
             tip_delete_layer: 'Delete layer',
             toast_saved: 'Saved & synced to Scene #{id}',
             toast_save_failed: 'Save failed: {error}',
-            toast_copied_locked: 'Copied scene canvas URL: {url}',
-            toast_copied_follow: 'Copied multi-scene canvas URL: {url}',
+            toast_copied_locked: 'Copied scene URL: {url}',
+            toast_copied_follow: 'Copied multi-scene URL: {url}',
             toast_copy_failed: 'Clipboard copy failed',
             toast_copied_from_scene: 'Imported {count} layer(s) from "{name}" (click Save & Sync to apply)',
-            toast_source_empty: 'Source scene "{name}" has no saved canvas layout',
+            toast_source_empty: 'Source scene "{name}" has no saved layout',
             toast_select_source: 'Select a source scene first',
             toast_max_layers: 'Maximum {max} layers allowed',
             toast_added_layer: 'Added layer: {name}',
             toast_unsaved_confirm: 'You have unsaved changes in this scene. Discard and switch scene?',
+            toast_scene_created: 'Created scene: {name}',
+            toast_scene_meta_saved: 'Updated scene info: {name}',
+            toast_scene_deleted: 'Deleted scene: {name}',
+            confirm_delete_scene: 'Delete scene "{name}" and all its layout/config overrides? This cannot be undone.',
+            err_scene_name_empty: 'Scene name cannot be empty',
         },
         'ja': {
-            page_title: 'シーンキャンバス · ビジュアル編集',
-            brand_title: 'シーンキャンバス',
+            page_title: 'シーン管理 · ビジュアル編集',
+            brand_title: 'シーン管理',
             scene_label: 'シーン',
+            btn_scene_create: '+ 新規',
+            btn_scene_delete: '削除',
+            scene_name_placeholder: 'シーン名…',
+            scene_slug_placeholder: '英字ID (例: chat)',
+            btn_scene_meta_save: '情報を保存',
             copy_from_placeholder: 'コピー元シーン…',
             btn_copy_from_scene: 'レイアウト複製',
             res_label: '解像度',
             res_landscape: '16:9 (1920×1080)',
             res_portrait: '9:16 (1080×1920)',
-            res_custom_w_tip: 'カスタムキャンバス幅 (320–7680)',
-            res_custom_h_tip: 'カスタムキャンバス高さ (320–7680)',
+            res_custom_w_tip: 'カスタム幅 (320–7680)',
+            res_custom_h_tip: 'カスタム高さ (320–7680)',
             snap_text: 'グリッド吸着 (10px)',
             bg_label: 'プレビュー背景',
             bg_checker: '市松模様',
             bg_dark: 'ダーク',
             bg_light: 'ライト',
-            btn_copy_locked: 'このシーンのキャンバスURLをコピー',
-            btn_copy_locked_tip: 'このシーンのキャンバスを表示します（LiveHime / OBS の個別シーンに最適）',
-            btn_copy_follow: 'マルチシーン切替キャンバスURLをコピー',
+            btn_copy_locked: 'このシーンのURLをコピー',
+            btn_copy_locked_tip: 'このシーンを表示します（LiveHime / OBS の個別シーンに最適）',
+            btn_copy_follow: 'マルチシーン切替URLをコピー',
             btn_copy_follow_tip: 'Dambo メインパネルのシーン切替に合わせて自動で切り替わります',
             btn_save: '保存して同期',
             btn_saving: '保存中…',
             plugins_title: 'プラグイン一覧',
-            plugins_hint: 'クリックしてレイヤー追加（複数追加可・canvasは除外）',
+            plugins_hint: 'クリックしてレイヤー追加（複数追加可・sceneは除外）',
             plugin_add: '+ 追加',
             plugins_empty: '追加可能なプラグインがありません',
             layers_title: 'レイヤー一覧',
             layers_hint: 'ドラッグで重なり順（z-index）を変更',
             layers_empty: 'レイヤーがありません。上のプラグインをクリックして追加してください。',
             stage_kbd_hint: '矢印 1px · Shift+矢印 10px · Ctrl+S 保存',
-            no_business_scenes: '利用可能なシーンがありません。先にシーン管理でシーンを作成してください（デフォルト #0 は対象外）。',
+            no_business_scenes: '利用可能なシーンがありません。上の「+ 新規」から作成してください。',
             inspector_title: 'インスペクター',
             insp_empty_title: 'レイヤー未選択',
             insp_empty_desc: '左のプラグインから追加するか、ステージ上のレイヤーを選択して座標・サイズ・透明度を調整します。',
             lbl_name: 'レイヤー名',
             lbl_plugin: 'プラグイン',
             lbl_use_default: 'プラグインのデフォルト設定を使用',
+            btn_insp_open_plugin_config: 'プラグイン設定を開く ↗',
             lbl_w: '幅 (W)',
             lbl_h: '高さ (H)',
             lbl_scale: '拡大率 (Scale)',
@@ -233,7 +263,7 @@
             btn_back: '最背面へ',
             btn_delete: '削除',
             auth_title: '管理者ロック解除',
-            auth_desc: 'Strict モードではキャンバス保存に管理トークンが必要です。',
+            auth_desc: 'Strict モードではシーン変更に管理トークンが必要です。',
             auth_placeholder: '管理トークンを入力…',
             auth_cancel: 'キャンセル',
             auth_submit: '解除して再試行',
@@ -244,13 +274,14 @@
             scene_preset_watch: '同時視聴',
             layer_default_tag: 'デフォルト設定',
             layer_scene_tag: 'シーン #{id}',
+            tip_config_layer: 'プラグイン設定を開く',
             tip_toggle_visible: '表示/非表示を切替',
             tip_toggle_lock: 'ロックを切替',
             tip_delete_layer: 'レイヤーを削除',
             toast_saved: 'シーン #{id} に保存・同期しました',
             toast_save_failed: '保存失敗：{error}',
-            toast_copied_locked: 'このシーンのキャンバスURLをコピーしました：{url}',
-            toast_copied_follow: 'マルチシーン切替キャンバスURLをコピーしました：{url}',
+            toast_copied_locked: 'このシーンのURLをコピーしました：{url}',
+            toast_copied_follow: 'マルチシーン切替URLをコピーしました：{url}',
             toast_copy_failed: 'コピーに失敗しました',
             toast_copied_from_scene: '「{name}」から {count} 件のレイヤーを読み込みました（保存して同期で反映）',
             toast_source_empty: 'コピー元「{name}」に保存済みレイアウトがありません',
@@ -258,6 +289,11 @@
             toast_max_layers: 'レイヤー上限は {max} 件です',
             toast_added_layer: 'レイヤーを追加：{name}',
             toast_unsaved_confirm: '未保存の変更があります。破棄してシーンを切り替えますか？',
+            toast_scene_created: 'シーンを作成しました：{name}',
+            toast_scene_meta_saved: 'シーン情報を更新しました：{name}',
+            toast_scene_deleted: 'シーンを削除しました：{name}',
+            confirm_delete_scene: '現在のシーン「{name}」を削除しますか？レイアウトと個別設定も削除されます。',
+            err_scene_name_empty: 'シーン名を入力してください',
         },
     };
 
@@ -313,6 +349,11 @@
     };
 
     const sceneSelectEl = $('scene-select');
+    const btnSceneCreateEl = $('btn-scene-create');
+    const btnSceneDeleteEl = $('btn-scene-delete');
+    const sceneNameInputEl = $('scene-name-input');
+    const sceneSlugInputEl = $('scene-slug-input');
+    const btnSceneMetaSaveEl = $('btn-scene-meta-save');
     const copySourceSelectEl = $('copy-source-select');
     const btnCopyFromSceneEl = $('btn-copy-from-scene');
     const localeSelectEl = $('locale-select');
@@ -351,6 +392,7 @@
     const inspPluginIdEl = $('insp-plugin-id');
     const inspUseDefaultEl = $('insp-use-default');
     const inspEffectiveUrlEl = $('insp-effective-url');
+    const btnInspOpenPluginConfigEl = $('btn-insp-open-plugin-config');
     const inspXEl = $('insp-x');
     const inspYEl = $('insp-y');
     const inspWEl = $('insp-w');
@@ -400,7 +442,8 @@
     }
 
     function isSelfCanvasId(raw) {
-        return String(raw || '').trim().toLowerCase() === 'canvas';
+        const lower = String(raw || '').trim().toLowerCase();
+        return lower === 'scene' || lower === 'canvas';
     }
 
     function clampNum(val, min, max, fallback) {
@@ -521,12 +564,31 @@
         return queryStr ? base + '?' + queryStr : base;
     }
 
+    function buildLayerManageUrl(layer) {
+        if (!layer) return '';
+        const routeName = resolvePluginRouteName(layer.plugin_id);
+        if (!routeName) return '';
+        const base = '/' + encodeURIComponent(routeName) + '/m';
+        if (!layer.use_default_params && editingSceneId > 0) {
+            const activeScene = findBusinessSceneByRef(editingSceneId);
+            const key = sceneUrlKey(activeScene) || String(editingSceneId);
+            return base + '?scene=' + encodeURIComponent(key);
+        }
+        return base;
+    }
+
+    function openLayerPluginConfig(layer) {
+        const url = buildLayerManageUrl(layer);
+        if (!url) return;
+        window.open(url, '_blank', 'noopener');
+    }
+
     function buildCanvasOriginUrl(sceneId) {
         const origin =
             window.location && window.location.origin
                 ? window.location.origin
                 : '';
-        const base = origin + '/canvas/';
+        const base = origin + '/scene/';
         if (sceneId <= 0) return base;
         const matched = findBusinessSceneByRef(sceneId);
         const key = sceneUrlKey(matched) || String(sceneId);
@@ -600,6 +662,18 @@
         return createSvgIcon([
             { tag: 'rect', attrs: { x: '3', y: '11', width: '18', height: '11', rx: '2', ry: '2' } },
             { tag: 'path', attrs: { d: 'M7 11V7a5 5 0 0 1 9.9-1' } },
+        ]);
+    }
+
+    function makeGearIcon() {
+        return createSvgIcon([
+            { tag: 'circle', attrs: { cx: '12', cy: '12', r: '3' } },
+            {
+                tag: 'path',
+                attrs: {
+                    d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
+                },
+            },
         ]);
     }
 
@@ -714,6 +788,11 @@
 
         setText('ui-brand-title', t('brand_title'));
         setText('ui-scene-label', t('scene_label'));
+        setText('btn-scene-create', t('btn_scene_create'));
+        setText('btn-scene-delete', t('btn_scene_delete'));
+        if (sceneNameInputEl) sceneNameInputEl.placeholder = t('scene_name_placeholder');
+        if (sceneSlugInputEl) sceneSlugInputEl.placeholder = t('scene_slug_placeholder');
+        setText('btn-scene-meta-save', t('btn_scene_meta_save'));
         setText('btn-copy-from-scene', t('btn_copy_from_scene'));
         setText('ui-res-label', t('res_label'));
         setText('btn-res-landscape', t('res_landscape'));
@@ -755,6 +834,7 @@
         setText('ui-lbl-name', t('lbl_name'));
         setText('ui-lbl-plugin', t('lbl_plugin'));
         setText('ui-lbl-use-default', t('lbl_use_default'));
+        setText('btn-insp-open-plugin-config', t('btn_insp_open_plugin_config'));
         setText('ui-lbl-w', t('lbl_w'));
         setText('ui-lbl-h', t('lbl_h'));
         setText('ui-lbl-scale', t('lbl_scale'));
@@ -796,6 +876,16 @@
 
         if (businessScenes.length === 0) {
             sceneSelectEl.disabled = true;
+            if (btnSceneDeleteEl) btnSceneDeleteEl.disabled = true;
+            if (sceneNameInputEl) {
+                sceneNameInputEl.value = '';
+                sceneNameInputEl.disabled = true;
+            }
+            if (sceneSlugInputEl) {
+                sceneSlugInputEl.value = '';
+                sceneSlugInputEl.disabled = true;
+            }
+            if (btnSceneMetaSaveEl) btnSceneMetaSaveEl.disabled = true;
             copySourceSelectEl.disabled = true;
             btnCopyFromSceneEl.disabled = true;
             btnSaveSyncEl.disabled = true;
@@ -806,10 +896,22 @@
         }
 
         sceneSelectEl.disabled = false;
+        if (btnSceneDeleteEl) btnSceneDeleteEl.disabled = false;
+        if (sceneNameInputEl) sceneNameInputEl.disabled = false;
+        if (sceneSlugInputEl) sceneSlugInputEl.disabled = false;
+        if (btnSceneMetaSaveEl) btnSceneMetaSaveEl.disabled = false;
         btnSaveSyncEl.disabled = saving;
         btnCopyLockedUrlEl.disabled = false;
         stageNoScenesEl.classList.add('hidden');
         stageFrameEl.classList.remove('hidden');
+
+        const activeScene = findBusinessSceneByRef(editingSceneId);
+        if (sceneNameInputEl && document.activeElement !== sceneNameInputEl) {
+            sceneNameInputEl.value = activeScene ? String(activeScene.name || '') : '';
+        }
+        if (sceneSlugInputEl && document.activeElement !== sceneSlugInputEl) {
+            sceneSlugInputEl.value = activeScene && activeScene.slug ? String(activeScene.slug) : '';
+        }
 
         businessScenes.forEach(function (s) {
             const opt = document.createElement('option');
@@ -1029,6 +1131,16 @@
             info.appendChild(nameEl);
             info.appendChild(subEl);
 
+            const cfgBtn = document.createElement('button');
+            cfgBtn.type = 'button';
+            cfgBtn.className = 'layer-icon-btn';
+            cfgBtn.title = t('tip_config_layer') + ' (' + buildLayerManageUrl(layer) + ')';
+            cfgBtn.appendChild(makeGearIcon());
+            cfgBtn.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                openLayerPluginConfig(layer);
+            });
+
             const visBtn = document.createElement('button');
             visBtn.type = 'button';
             visBtn.className = 'layer-icon-btn' + (layer.visible ? ' active' : '');
@@ -1063,6 +1175,7 @@
 
             row.appendChild(grip);
             row.appendChild(info);
+            row.appendChild(cfgBtn);
             row.appendChild(visBtn);
             row.appendChild(lockBtn);
             row.appendChild(delBtn);
@@ -1198,6 +1311,11 @@
         inspPluginIdEl.textContent = layer.plugin_id;
         inspUseDefaultEl.checked = Boolean(layer.use_default_params);
         inspEffectiveUrlEl.textContent = buildEffectiveLayerUrl(layer, false);
+        if (btnInspOpenPluginConfigEl) {
+            const manageUrl = buildLayerManageUrl(layer);
+            btnInspOpenPluginConfigEl.disabled = !manageUrl;
+            btnInspOpenPluginConfigEl.title = manageUrl || '';
+        }
 
         if (document.activeElement !== inspXEl) inspXEl.value = String(Math.round(layer.x));
         if (document.activeElement !== inspYEl) inspYEl.value = String(Math.round(layer.y));
@@ -1626,6 +1744,142 @@
             });
     }
 
+    function reloadBusinessScenes(preferredSceneId) {
+        return Dambo.scene.list().then(function (sceneResp) {
+            const allScenes = Array.isArray(sceneResp && sceneResp.scenes) ? sceneResp.scenes : [];
+            businessScenes = allScenes.filter(function (s) {
+                return s && Number(s.id) > 0;
+            });
+            let nextId = 0;
+            if (
+                preferredSceneId > 0 &&
+                businessScenes.some(function (s) {
+                    return Number(s.id) === Number(preferredSceneId);
+                })
+            ) {
+                nextId = Number(preferredSceneId);
+            } else if (businessScenes.length > 0) {
+                nextId = Number(businessScenes[0].id);
+            }
+            return loadEditingScene(nextId);
+        });
+    }
+
+    function createNewScene() {
+        if (dirty && !window.confirm(t('toast_unsaved_confirm'))) return;
+        if (btnSceneCreateEl) btnSceneCreateEl.disabled = true;
+        Dambo.scene
+            .create({})
+            .then(
+                function (res) {
+                    const created = res && res.scene ? res.scene : null;
+                    const createdId = created ? Number(created.id || 0) : 0;
+                    showToast(
+                        t('toast_scene_created', {
+                            name: created ? created.name || ('#' + createdId) : '',
+                        }),
+                        'ok'
+                    );
+                    return reloadBusinessScenes(createdId);
+                },
+                function (err) {
+                    if (err && (err.status === 401 || err.status === 403)) {
+                        openAuthModal(createNewScene);
+                        return;
+                    }
+                    showToast(String((err && err.message) || err), 'danger');
+                }
+            )
+            .finally(function () {
+                if (btnSceneCreateEl) btnSceneCreateEl.disabled = false;
+            });
+    }
+
+    function saveCurrentSceneMeta() {
+        if (editingSceneId <= 0) return;
+        const activeScene = findBusinessSceneByRef(editingSceneId);
+        if (!activeScene) return;
+        const nextName = sceneNameInputEl ? sceneNameInputEl.value.trim() : '';
+        const nextSlug = sceneSlugInputEl ? sceneSlugInputEl.value.trim() : '';
+        if (!nextName) {
+            showToast(t('err_scene_name_empty'), 'warn');
+            if (sceneNameInputEl) sceneNameInputEl.focus();
+            return;
+        }
+        if (btnSceneMetaSaveEl) btnSceneMetaSaveEl.disabled = true;
+        Dambo.scene
+            .update(editingSceneId, {
+                name: nextName,
+                description: activeScene.description || '',
+                slug: nextSlug,
+            })
+            .then(
+                function (res) {
+                    const updated = res && res.scene ? res.scene : null;
+                    if (updated) {
+                        const idx = businessScenes.findIndex(function (s) {
+                            return Number(s.id) === Number(updated.id);
+                        });
+                        if (idx !== -1) {
+                            businessScenes[idx] = Object.assign({}, businessScenes[idx], updated, {
+                                url_key: updated.slug || String(updated.id),
+                            });
+                        }
+                    }
+                    updateUrlSceneParam(editingSceneId);
+                    renderSceneSelectors();
+                    updateStageHeaderPills();
+                    renderLayerList();
+                    renderStageLayers();
+                    renderInspector();
+                    showToast(
+                        t('toast_scene_meta_saved', {
+                            name: updated ? formatSceneLabelWithKey(updated) : nextName,
+                        }),
+                        'ok'
+                    );
+                },
+                function (err) {
+                    if (err && (err.status === 401 || err.status === 403)) {
+                        openAuthModal(saveCurrentSceneMeta);
+                        return;
+                    }
+                    showToast(String((err && err.message) || err), 'danger');
+                }
+            )
+            .finally(function () {
+                if (btnSceneMetaSaveEl) btnSceneMetaSaveEl.disabled = businessScenes.length === 0;
+            });
+    }
+
+    function deleteCurrentScene() {
+        if (editingSceneId <= 0) return;
+        const activeScene = findBusinessSceneByRef(editingSceneId);
+        if (!activeScene) return;
+        const label = formatSceneLabelWithKey(activeScene);
+        if (!window.confirm(t('confirm_delete_scene', { name: label }))) return;
+        if (btnSceneDeleteEl) btnSceneDeleteEl.disabled = true;
+        Dambo.scene
+            .remove(editingSceneId)
+            .then(
+                function () {
+                    setDirty(false);
+                    showToast(t('toast_scene_deleted', { name: label }), 'ok');
+                    return reloadBusinessScenes(0);
+                },
+                function (err) {
+                    if (err && (err.status === 401 || err.status === 403)) {
+                        openAuthModal(deleteCurrentScene);
+                        return;
+                    }
+                    showToast(String((err && err.message) || err), 'danger');
+                }
+            )
+            .finally(function () {
+                if (btnSceneDeleteEl) btnSceneDeleteEl.disabled = businessScenes.length === 0;
+            });
+    }
+
     function openAuthModal(onUnlocked) {
         pendingAuthRetry = onUnlocked || null;
         authErrorEl.textContent = '';
@@ -1657,6 +1911,31 @@
             }
             loadEditingScene(nextId);
         });
+
+        if (btnSceneCreateEl) {
+            btnSceneCreateEl.addEventListener('click', createNewScene);
+        }
+        if (btnSceneDeleteEl) {
+            btnSceneDeleteEl.addEventListener('click', deleteCurrentScene);
+        }
+        if (btnSceneMetaSaveEl) {
+            btnSceneMetaSaveEl.addEventListener('click', saveCurrentSceneMeta);
+        }
+        [sceneNameInputEl, sceneSlugInputEl].forEach(function (inputEl) {
+            if (!inputEl) return;
+            inputEl.addEventListener('keydown', function (ev) {
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    saveCurrentSceneMeta();
+                }
+            });
+        });
+        if (btnInspOpenPluginConfigEl) {
+            btnInspOpenPluginConfigEl.addEventListener('click', function () {
+                const layer = getSelectedLayer();
+                if (layer) openLayerPluginConfig(layer);
+            });
+        }
 
         btnCopyFromSceneEl.addEventListener('click', function () {
             const srcId = Number(copySourceSelectEl.value || 0);

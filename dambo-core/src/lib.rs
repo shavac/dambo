@@ -1,3 +1,4 @@
+pub mod active_plugins;
 pub mod api;
 pub mod assets;
 pub mod auth;
@@ -286,6 +287,40 @@ impl DamboRuntime {
         self.plugin_manage_url_for_scene(name, scene::DEFAULT_SCENE_ID)
     }
 
+    /// Build the canonical display URL (`http://{host}:{port}/scene/[?scene=<slug_or_id>]`) for the scene canvas.
+    pub fn scene_display_url(&self, scene_id: u32) -> String {
+        self.plugin_url_for_scene("scene", scene_id)
+    }
+
+    /// Build the canonical management URL (`http://{host}:{port}/scene/m[?scene=<slug_or_id>]`) for the scene editor.
+    pub fn scene_manage_url(&self, scene_id: u32) -> String {
+        self.plugin_manage_url_for_scene("scene", scene_id)
+    }
+
+    /// Compute the authoritative global Active **external** plugins snapshot (Single Source of Truth).
+    pub fn active_plugins_snapshot(&self) -> crate::active_plugins::GlobalActivePluginsSnapshot {
+        crate::active_plugins::compute_global_active_plugins(
+            self.active_scene(),
+            &self.scene_store,
+            &self.plugins,
+            &self.instances,
+        )
+    }
+
+    /// Compute the authoritative Active **external** plugins summary for one business Scene (`slug` or numeric ID).
+    pub fn active_plugins_for_scene(
+        &self,
+        scene_ref: &str,
+    ) -> Option<crate::active_plugins::SceneActiveSummaryDto> {
+        crate::active_plugins::compute_scene_active_plugins(
+            scene_ref,
+            self.active_scene(),
+            &self.scene_store,
+            &self.plugins,
+            &self.instances,
+        )
+    }
+
     /// Build the direct URL to the Scene Management overview (`http://{host}:{port}/admin/scene/`).
     pub fn scenes_url(&self) -> String {
         format!("{}/admin/scene/", self.local_http_origin())
@@ -464,6 +499,14 @@ impl DamboRuntime {
         crate::plugin_hub::spawn_instances_watcher(
             Arc::clone(&self.plugin_hub),
             Arc::clone(&self.instances),
+            self.cancel.child_token(),
+        );
+        crate::plugin_hub::spawn_active_plugins_watcher(
+            Arc::clone(&self.plugin_hub),
+            Arc::clone(&self.scene_store),
+            self.plugins.clone(),
+            Arc::clone(&self.instances),
+            Arc::clone(&self.state_store),
             self.cancel.child_token(),
         );
 

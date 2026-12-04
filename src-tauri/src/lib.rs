@@ -22,6 +22,7 @@ use crate::tray::{
     build_tray_menu_excluding, handle_tray_menu_event, refresh_tray_ui, toggle_main_window,
 };
 use dambo_core::DamboRuntime;
+use dambo_core::active_plugins::GlobalActivePluginsSnapshot;
 use dambo_core::api::AclStatus;
 use dambo_core::auth::SendDanmakuError;
 use dambo_core::config::parse_log_level;
@@ -94,6 +95,7 @@ pub(crate) struct ScenesStateDto {
     pub(crate) active_scene: u32,
     pub(crate) active_scene_slug: Option<String>,
     pub(crate) scenes: Vec<SceneSummaryDto>,
+    pub(crate) active_plugins: GlobalActivePluginsSnapshot,
 }
 
 pub(crate) fn build_scenes_state(runtime: &DamboRuntime) -> ScenesStateDto {
@@ -103,23 +105,61 @@ pub(crate) fn build_scenes_state(runtime: &DamboRuntime) -> ScenesStateDto {
         active_scene,
         &runtime.plugins,
         &runtime.plugin_store,
+        &runtime.instances,
     );
+    let active_plugins = runtime.active_plugins_snapshot();
     ScenesStateDto {
         active_scene,
         active_scene_slug,
         scenes,
+        active_plugins,
     }
 }
 
-pub(crate) fn sync_scene_ui_state(app: &AppHandle, runtime: &DamboRuntime) {
+pub(crate) fn sync_scene_ui_state_excluding(
+    app: &AppHandle,
+    runtime: &DamboRuntime,
+    excluding_label: Option<&str>,
+) {
     let payload = build_scenes_state(runtime);
     let _ = app.emit_to("main", "scenes-updated", &payload);
-    sync_plugin_ui_state(app, runtime, None);
+    let _ = app.emit_to("main", "active-plugins-updated", &payload.active_plugins);
+    sync_plugin_ui_state(app, runtime, excluding_label);
+}
+
+pub(crate) fn sync_scene_ui_state(app: &AppHandle, runtime: &DamboRuntime) {
+    sync_scene_ui_state_excluding(app, runtime, None);
 }
 
 #[tauri::command]
 async fn get_scenes(ctx: State<'_, AppContext>) -> Result<ScenesStateDto, String> {
     Ok(build_scenes_state(&ctx.runtime))
+}
+
+#[tauri::command]
+async fn get_active_plugins(
+    scene_ref: Option<String>,
+    ctx: State<'_, AppContext>,
+) -> Result<serde_json::Value, String> {
+    if let Some(raw) = scene_ref
+        && !raw.trim().is_empty()
+    {
+        let trimmed = raw.trim();
+        if trimmed == "0" {
+            return Ok(serde_json::json!({
+                "scene_id": 0,
+                "active_plugin_count": 0,
+                "active_plugins": [],
+            }));
+        }
+        let summary = ctx
+            .runtime
+            .active_plugins_for_scene(trimmed)
+            .ok_or_else(|| format!("Scene '{}' not found", trimmed))?;
+        return serde_json::to_value(summary).map_err(|e| e.to_string());
+    }
+    let snapshot = ctx.runtime.active_plugins_snapshot();
+    serde_json::to_value(snapshot).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -522,7 +562,7 @@ pub fn run(config_path: &str) {
                 let app_c = window.app_handle().clone();
                 let rt_c = rt_win_event.clone();
                 tauri::async_runtime::spawn(async move {
-                    sync_plugin_ui_state(&app_c, &rt_c, Some(&destroyed_label));
+                    sync_scene_ui_state_excluding(&app_c, &rt_c, Some(&destroyed_label));
                 });
             }
             _ => {}
@@ -530,6 +570,7 @@ pub fn run(config_path: &str) {
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
             get_scenes,
+            get_active_plugins,
             set_active_scene,
             open_scenes_manage,
             open_scene_detail,
@@ -754,7 +795,7 @@ pub fn run(config_path: &str) {
                 }
             });
 
-            // 9. Keep main Panel plugin tooltips in sync whenever active open instance counts change
+            // 9. Keep main Panel active plugin counts, scene dropdown & plugin tooltips in sync whenever active open instance counts change
             let mut inst_rx = runtime.instances.subscribe();
             let app_inst = app_handle.clone();
             let rt_inst = runtime.clone();
@@ -762,7 +803,7 @@ pub fn run(config_path: &str) {
                 while inst_rx.changed().await.is_ok() {
                     tokio::time::sleep(Duration::from_millis(80)).await;
                     let _ = *inst_rx.borrow_and_update();
-                    sync_plugin_ui_state(&app_inst, &rt_inst, None);
+                    sync_scene_ui_state(&app_inst, &rt_inst);
                 }
             });
 

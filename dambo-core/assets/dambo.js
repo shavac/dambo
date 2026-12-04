@@ -2302,6 +2302,68 @@
                 return Number((d && d.active_scene) || 0);
             });
         },
+        activePlugins: function (sceneRef) {
+            let path = '/api/v1/active-plugins';
+            if (sceneRef !== undefined && sceneRef !== null) {
+                const raw =
+                    typeof sceneRef === 'object'
+                        ? normalizeSceneRefParam(sceneRef)
+                        : String(sceneRef).trim();
+                if (raw !== '') {
+                    path += '?scene=' + encodeURIComponent(raw);
+                }
+            }
+            return apiFetch('GET', path, undefined, {
+                skipPluginHeader: true,
+            });
+        },
+        create: function (payload) {
+            const body = payload && typeof payload === 'object' ? payload : {};
+            return apiFetch('POST', '/api/v1/scenes', body, {
+                skipPluginHeader: true,
+            }).then(function (data) {
+                const sc = data && data.scene ? data.scene : null;
+                if (sc && sc.id > 0 && typeof sc.slug === 'string' && sc.slug.trim()) {
+                    resolvedSceneMap[sc.slug.trim().toLowerCase()] = Number(sc.id);
+                }
+                return data;
+            });
+        },
+        update: function (sceneRef, payload) {
+            const ref = normalizeSceneRefParam(sceneRef);
+            if (!ref) {
+                return Promise.reject(
+                    new DamboError('Invalid scene reference', {
+                        code: 'INVALID_ARGUMENT',
+                        status: 400,
+                    })
+                );
+            }
+            const body = payload && typeof payload === 'object' ? payload : {};
+            return apiFetch('PUT', '/api/v1/scenes/' + encodeURIComponent(ref), body, {
+                skipPluginHeader: true,
+            }).then(function (data) {
+                const sc = data && data.scene ? data.scene : null;
+                if (sc && sc.id > 0 && typeof sc.slug === 'string' && sc.slug.trim()) {
+                    resolvedSceneMap[sc.slug.trim().toLowerCase()] = Number(sc.id);
+                }
+                return data;
+            });
+        },
+        remove: function (sceneRef) {
+            const ref = normalizeSceneRefParam(sceneRef);
+            if (!ref) {
+                return Promise.reject(
+                    new DamboError('Invalid scene reference', {
+                        code: 'INVALID_ARGUMENT',
+                        status: 400,
+                    })
+                );
+            }
+            return apiFetch('DELETE', '/api/v1/scenes/' + encodeURIComponent(ref), undefined, {
+                skipPluginHeader: true,
+            });
+        },
         onActiveChange: function (cb) {
             if (typeof cb !== 'function') {
                 throw new TypeError('Dambo.scene.onActiveChange callback must be a function');

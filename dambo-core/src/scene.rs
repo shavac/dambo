@@ -196,8 +196,12 @@ pub struct SceneSummaryDto {
     pub created_at: u64,
     pub updated_at: u64,
     pub is_active: bool,
-    /// Number of active **external** plugins associated with this business Scene (excluding built-in `canvas` & `background`).
+    /// Authoritative count of Active **external** plugins in this business Scene
+    /// (scene layout references ∪ active Display instances; excludes built-in `scene` & `background`).
     pub plugin_count: usize,
+    /// Explicit alias matching `plugin_count` from the Active Plugins Single Source of Truth.
+    pub active_plugin_count: usize,
+    pub active_plugins: Vec<crate::active_plugins::SceneActivePluginDto>,
     pub override_count: usize,
     pub plugins: Vec<ScenePluginUsage>,
 }
@@ -428,6 +432,7 @@ impl SceneStore {
     /// starter scenes (`chat`, `game`, `singing`, `watch`) once on first initialization.
     pub fn from_db(db: Arc<Database>) -> Self {
         Self::seed_initial_presets_if_needed(&db);
+        Self::migrate_legacy_canvas_layout_domain(&db);
         let initial = Self::load_all_scenes(&db);
         let (scenes_tx, _) = watch::channel(initial);
         let (config_rev_tx, _) = watch::channel(0u64);
@@ -437,6 +442,44 @@ impl SceneStore {
             scenes_tx,
             config_rev_tx,
         }
+    }
+
+    /// Idempotent startup migration moving legacy `(sid, "canvas@1", "layout")` entries
+    /// to `(sid, "scene@1", "layout")` so users keep all previously composed scene layouts.
+    fn migrate_legacy_canvas_layout_domain(db: &Database) {
+        let Ok(write_txn) = db.begin_write() else {
+            return;
+        };
+        let mut to_migrate: Vec<(u32, Vec<u8>)> = Vec::new();
+        let mut existing_scene_layouts: BTreeSet<u32> = BTreeSet::new();
+        {
+            let Ok(mut table) = write_txn.open_table(SCENE_CONFIGS_TABLE) else {
+                return;
+            };
+            if let Ok(iter) = table.iter() {
+                for item in iter.flatten() {
+                    let (sid, domain, key) = item.0.value();
+                    if key != "layout" {
+                        continue;
+                    }
+                    if domain == "scene@1" {
+                        existing_scene_layouts.insert(sid);
+                    } else if domain == "canvas@1" {
+                        to_migrate.push((sid, item.1.value().to_vec()));
+                    }
+                }
+            }
+            if to_migrate.is_empty() {
+                return;
+            }
+            for (sid, bytes) in &to_migrate {
+                if !existing_scene_layouts.contains(sid) {
+                    let _ = table.insert((*sid, "scene@1", "layout"), bytes.as_slice());
+                }
+                let _ = table.remove((*sid, "canvas@1", "layout"));
+            }
+        }
+        let _ = write_txn.commit();
     }
 
     fn seed_initial_presets_if_needed(db: &Database) {
@@ -1104,7 +1147,7 @@ impl SceneStore {
         Ok(keys_to_remove.len())
     }
 
-    /// Extract unique non-`canvas` `plugin_id`s referenced by a `canvas` `layout` JSON value.
+    /// Extract unique non-`scene`/non-`canvas` `plugin_id`s referenced by a scene `layout` JSON value.
     fn extract_canvas_referenced_plugin_ids(layout_value: &serde_json::Value) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         let Some(layers) = layout_value.get("layers").and_then(|v| v.as_array()) else {
@@ -1115,7 +1158,10 @@ impl SceneStore {
                 continue;
             };
             let pid = raw_pid.trim();
-            if pid.is_empty() || pid.eq_ignore_ascii_case("canvas") {
+            if pid.is_empty()
+                || pid.eq_ignore_ascii_case("scene")
+                || pid.eq_ignore_ascii_case("canvas")
+            {
                 continue;
             }
             out.insert(pid.to_string());
@@ -1123,8 +1169,20 @@ impl SceneStore {
         out
     }
 
-    /// Snapshot grouped custom Scene (`id > 0`) override keys AND `canvas` referenced plugin IDs
-    /// in a single read transaction. `Scene 0` never computes canvas references.
+    /// Return a map of `scene_id -> referenced plugin namedomains` extracted from each business
+    /// Scene's saved `scene` (`scene@*` / legacy `canvas@*`) `layout` configuration.
+    #[must_use]
+    pub fn scene_layout_referenced_domains(
+        &self,
+        plugins: &PluginRegistry,
+    ) -> BTreeMap<u32, BTreeSet<String>> {
+        self.grouped_custom_scene_data(plugins)
+            .map(|snap| snap.canvas_ref_domains)
+            .unwrap_or_default()
+    }
+
+    /// Snapshot grouped custom Scene (`id > 0`) override keys AND scene `layout` referenced plugin
+    /// domains in a single read transaction. `Scene 0` never computes layout references.
     fn grouped_custom_scene_data(
         &self,
         plugins: &PluginRegistry,
@@ -1139,9 +1197,10 @@ impl SceneStore {
             Err(e) => return Err(PluginApiError::internal(e.to_string())),
         };
 
-        let canvas_namedomain = plugins
-            .get("canvas")
-            .or_else(|| plugins.resolve_target(None, "canvas"))
+        let scene_namedomain = plugins
+            .get("scene")
+            .or_else(|| plugins.resolve_target(None, "scene"))
+            .or_else(|| plugins.get("canvas"))
             .map(|p| p.namedomain);
 
         let mut snapshot = CustomSceneSnapshot::default();
@@ -1162,11 +1221,15 @@ impl SceneStore {
                 .or_default()
                 .push(key.to_string());
 
-            let is_canvas_domain = match canvas_namedomain.as_deref() {
-                Some(expected) => domain == expected,
-                None => domain.starts_with("canvas@"),
+            let is_layout_domain = match scene_namedomain.as_deref() {
+                Some(expected) => {
+                    domain == expected
+                        || domain.starts_with("scene@")
+                        || domain.starts_with("canvas@")
+                }
+                None => domain.starts_with("scene@") || domain.starts_with("canvas@"),
             };
-            if is_canvas_domain
+            if is_layout_domain
                 && key == "layout"
                 && let Ok(entry) = serde_json::from_slice::<TypedEntry>(v.value())
             {
@@ -1175,6 +1238,8 @@ impl SceneStore {
                     let target_domains = snapshot.canvas_ref_domains.entry(sid).or_default();
                     for pid in ref_ids {
                         if let Some(info) = plugins.resolve_target(None, &pid)
+                            && !info.plugin_id.eq_ignore_ascii_case("scene")
+                            && !info.name.eq_ignore_ascii_case("scene")
                             && !info.plugin_id.eq_ignore_ascii_case("canvas")
                             && !info.name.eq_ignore_ascii_case("canvas")
                         {
@@ -1246,22 +1311,26 @@ impl SceneStore {
         usages
     }
 
-    fn is_builtin_usage(plugins: &PluginRegistry, usage: &ScenePluginUsage) -> bool {
-        if let Some(ref name) = usage.plugin_name {
-            if let Some(info) = plugins.get(name) {
-                return info.is_builtin;
-            }
-            return matches!(name.as_str(), "canvas" | "background");
-        }
-        usage.namedomain.starts_with("canvas@") || usage.namedomain.starts_with("background@")
-    }
-
     fn build_summaries_internal(
         &self,
         active_scene: u32,
         plugins: &PluginRegistry,
+        instances: &crate::presence::InstanceRegistry,
         mut custom: CustomSceneSnapshot,
     ) -> Vec<SceneSummaryDto> {
+        let active_snap = crate::active_plugins::compute_global_active_plugins(
+            active_scene,
+            self,
+            plugins,
+            instances,
+        );
+        let mut active_by_scene: BTreeMap<u32, crate::active_plugins::SceneActiveSummaryDto> =
+            active_snap
+                .scenes
+                .into_iter()
+                .map(|item| (item.scene_id, item))
+                .collect();
+
         let scenes = self.list();
         let mut out = Vec::with_capacity(scenes.len());
         for s in scenes {
@@ -1270,10 +1339,10 @@ impl SceneStore {
             let canvas_refs = custom.canvas_ref_domains.remove(&s.id).unwrap_or_default();
             let usages = Self::build_custom_scene_usages(plugins, by_domain, canvas_refs);
             let override_count = usages.iter().map(|u| u.override_count).sum();
-            let plugin_count = usages
-                .iter()
-                .filter(|u| !Self::is_builtin_usage(plugins, u))
-                .count();
+            let (active_plugin_count, active_plugins) =
+                active_by_scene.remove(&s.id).map_or((0, Vec::new()), |a| {
+                    (a.active_plugin_count, a.active_plugins)
+                });
             out.push(SceneSummaryDto {
                 id: s.id,
                 name: s.name,
@@ -1285,7 +1354,9 @@ impl SceneStore {
                 created_at: s.created_at,
                 updated_at: s.updated_at,
                 is_active: s.id == active_scene,
-                plugin_count,
+                plugin_count: active_plugin_count,
+                active_plugin_count,
+                active_plugins,
                 override_count,
                 plugins: usages,
             });
@@ -1293,16 +1364,17 @@ impl SceneStore {
         out
     }
 
-    /// Build rich summaries for all real business Scenes (`id >= 1`), including per-Scene configured
-    /// plugin lists and `canvas` plugin references. `plugin_count` counts active external plugins only.
+    /// Build rich summaries for all real business Scenes (`id >= 1`), aligned with the global
+    /// Active Plugins Single Source of Truth (`plugin_count == active_plugin_count`).
     pub async fn list_summaries(
         &self,
         active_scene: u32,
         plugins: &PluginRegistry,
         _plugin_store: &WebStateStore,
+        instances: &crate::presence::InstanceRegistry,
     ) -> Result<Vec<SceneSummaryDto>, PluginApiError> {
         let custom = self.grouped_custom_scene_data(plugins)?;
-        Ok(self.build_summaries_internal(active_scene, plugins, custom))
+        Ok(self.build_summaries_internal(active_scene, plugins, instances, custom))
     }
 
     /// Synchronous summary list for Tauri IPC & tray menu rendering (real business Scenes only).
@@ -1311,9 +1383,10 @@ impl SceneStore {
         active_scene: u32,
         plugins: &PluginRegistry,
         _plugin_store: &WebStateStore,
+        instances: &crate::presence::InstanceRegistry,
     ) -> Vec<SceneSummaryDto> {
         let custom = self.grouped_custom_scene_data(plugins).unwrap_or_default();
-        self.build_summaries_internal(active_scene, plugins, custom)
+        self.build_summaries_internal(active_scene, plugins, instances, custom)
     }
 }
 
@@ -1582,17 +1655,18 @@ mod tests {
 
     #[tokio::test]
     async fn test_canvas_layout_references_and_anti_nesting() {
-        let (dir, database) = temp_db("canvas_refs");
+        let (dir, database) = temp_db("scene_refs");
         let store = SceneStore::from_db(database.clone());
         let plugin_store = db::open_plugin_store_from_db(database.clone()).unwrap();
+        let instances = crate::presence::InstanceRegistry::new();
         let html_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
         let plugins = PluginRegistry::new(html_dir);
-        let canvas = plugins.get("canvas").expect("canvas plugin must exist");
+        let scene_plugin = plugins.get("scene").expect("scene plugin must exist");
 
         let mut rev_rx = store.subscribe_config_rev();
         let initial_rev = *rev_rx.borrow();
 
-        // Save a canvas layout in business Scene #1 referencing `transparent-danmu`, `scoreboard`, `background`, and (maliciously) `canvas`
+        // Save a scene layout in business Scene #1 referencing `transparent-danmu`, `scoreboard`, `background`, and (maliciously) `scene` + legacy `canvas`
         let layout_val = json!({
             "resolution": { "width": 1920, "height": 1080 },
             "layers": [
@@ -1621,10 +1695,17 @@ mod tests {
                 },
                 {
                     "id": "l-self",
-                    "plugin_id": "canvas",
-                    "name": "Illegal Nested Canvas",
+                    "plugin_id": "scene",
+                    "name": "Illegal Nested Scene",
                     "x": 0, "y": 0, "width": 800, "height": 450,
                     "z_index": 3, "scale": 1, "opacity": 1, "visible": true
+                },
+                {
+                    "id": "l-legacy-self",
+                    "plugin_id": "canvas",
+                    "name": "Illegal Legacy Nested Canvas",
+                    "x": 0, "y": 0, "width": 800, "height": 450,
+                    "z_index": 4, "scale": 1, "opacity": 1, "visible": true
                 }
             ]
         });
@@ -1632,33 +1713,34 @@ mod tests {
         store
             .put_scene_entry(
                 1,
-                &canvas.namedomain,
+                &scene_plugin.namedomain,
                 "layout",
                 WriteEntryInput {
                     data_type: Some(DataType::Struct),
-                    value: layout_val,
+                    value: layout_val.clone(),
                     meta: None,
                 },
-                &canvas.parsed_defaults,
+                &scene_plugin.parsed_defaults,
             )
             .unwrap();
         assert!(*rev_rx.borrow_and_update() > initial_rev);
 
         let async_summaries = store
-            .list_summaries(1, &plugins, &plugin_store)
+            .list_summaries(1, &plugins, &plugin_store, &instances)
             .await
             .unwrap();
-        let sync_summaries = store.list_summaries_sync(1, &plugins, &plugin_store);
+        let sync_summaries = store.list_summaries_sync(1, &plugins, &plugin_store, &instances);
 
         for summaries in [&async_summaries, &sync_summaries] {
             // Scene 0 (Default) must NEVER appear in summaries
             assert!(summaries.iter().all(|s| s.id > 0));
 
-            // Scene 1 marks `transparent-danmu`, `scoreboard`, `background` as canvas-referenced, NEVER `canvas` itself
-            // and `plugin_count` counts ONLY external plugins (transparent-danmu + scoreboard = 2, excluding canvas & background)
+            // Scene 1 marks `transparent-danmu`, `scoreboard`, `background` as referenced, NEVER `scene`/`canvas` itself
+            // and `plugin_count == active_plugin_count` counts ONLY external plugins (transparent-danmu + scoreboard = 2)
             let s1 = summaries.iter().find(|s| s.id == 1).unwrap();
             assert_eq!(s1.url_key, "chat");
             assert_eq!(s1.plugin_count, 2);
+            assert_eq!(s1.active_plugin_count, 2);
 
             let danmu_usage = s1
                 .plugins
@@ -1675,19 +1757,40 @@ mod tests {
                 .expect("scoreboard must appear in Scene 1 usages");
             assert!(sb_usage.referenced_by_canvas);
 
-            let canvas_usage = s1
+            let scene_usage = s1
                 .plugins
                 .iter()
-                .find(|u| u.plugin_name.as_deref() == Some("canvas"))
-                .expect("canvas itself has override_count=1 for layout");
-            assert!(!canvas_usage.referenced_by_canvas);
-            assert_eq!(canvas_usage.override_count, 1);
+                .find(|u| u.plugin_name.as_deref() == Some("scene"))
+                .expect("scene itself has override_count=1 for layout");
+            assert!(!scene_usage.referenced_by_canvas);
+            assert_eq!(scene_usage.override_count, 1);
 
-            // Scene 2 has no canvas layout saved -> zero references
+            // Scene 2 has no layout saved -> zero references
             let s2 = summaries.iter().find(|s| s.id == 2).unwrap();
             assert_eq!(s2.plugin_count, 0);
+            assert_eq!(s2.active_plugin_count, 0);
             assert!(s2.plugins.iter().all(|u| !u.referenced_by_canvas));
         }
+
+        // Verify legacy `canvas@1` -> `scene@1` startup migration is idempotent
+        store
+            .put_scene_entry(
+                2,
+                "canvas@1",
+                "layout",
+                WriteEntryInput {
+                    data_type: Some(DataType::Struct),
+                    value: layout_val,
+                    meta: None,
+                },
+                &scene_plugin.parsed_defaults,
+            )
+            .unwrap();
+        let migrated_store = SceneStore::from_db(database.clone());
+        let s2_overrides = migrated_store.get_scene_overrides(2, "scene@1").unwrap();
+        assert!(s2_overrides.contains_key("layout"));
+        let legacy_overrides = migrated_store.get_scene_overrides(2, "canvas@1").unwrap();
+        assert!(legacy_overrides.is_empty());
 
         let _ = fs::remove_dir_all(dir);
     }

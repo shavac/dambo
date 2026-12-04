@@ -2,6 +2,9 @@ use super::auth::{
     ApiError, DamboRouterState, OptionalPeerIp, dambo_web_config, extract_admin_cookie,
     optional_caller_plugin,
 };
+use crate::active_plugins::{
+    GlobalActivePluginsSnapshot, compute_global_active_plugins, compute_scene_active_plugins,
+};
 use crate::auth::SendDanmakuError;
 use crate::contract::{merge_exported_topics, render_plugin_ai_contract_with_topics};
 use crate::db::PLUGIN_CONFIG_NAMESPACE;
@@ -9,7 +12,8 @@ use crate::plugin::{
     PluginApiError, PluginExports, PluginInfo, PluginRegistry, plugin_not_found_error,
 };
 use crate::plugin_hub::{
-    publish_active_scene_changed, publish_scene_config_changed, publish_scenes_changed,
+    publish_active_plugins_changed, publish_active_scene_changed, publish_scene_config_changed,
+    publish_scenes_changed,
 };
 use crate::scene::{
     DEFAULT_SCENE_ID, SceneConfigEntryView, SceneRecord, append_scene_query_ref,
@@ -311,6 +315,7 @@ async fn get_system_status(State(state): State<Arc<AppState>>) -> impl IntoRespo
         .and_then(|s| s.locale())
         .unwrap_or_else(|| "zh-CN".to_string());
     let active_instances = state.instances.snapshot();
+    let active_plugins = build_active_plugins_snapshot(&state);
 
     Json(serde_json::json!({
         "room_state": room_state,
@@ -335,6 +340,7 @@ async fn get_system_status(State(state): State<Arc<AppState>>) -> impl IntoRespo
         "locale": locale,
         "pending_acl_count": pending_acl_count,
         "active_instances": active_instances,
+        "active_plugins": active_plugins,
         "auth": auth_dto.unwrap_or_else(|| serde_json::json!({
             "is_login": false,
             "mid": 0,
@@ -668,6 +674,76 @@ fn resolve_config_write_target(
     Ok((caller, target_info))
 }
 
+fn build_active_plugins_snapshot(state: &AppState) -> GlobalActivePluginsSnapshot {
+    let active_scene = current_active_scene(state);
+    match state.scene_store.as_ref() {
+        Some(store) => {
+            compute_global_active_plugins(active_scene, store, &state.plugins, &state.instances)
+        }
+        None => GlobalActivePluginsSnapshot::default(),
+    }
+}
+
+fn notify_active_plugins_changed(state: &AppState) {
+    let snap = build_active_plugins_snapshot(state);
+    publish_active_plugins_changed(&state.plugin_hub, &snap);
+}
+
+async fn get_active_plugins(
+    Query(query): Query<SceneQuery>,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let active_scene = current_active_scene(&state);
+    let active_scene_slug = state
+        .scene_store
+        .as_ref()
+        .and_then(|s| s.slug_for_id(active_scene));
+    if let Some(raw_ref) = query
+        .scene
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if raw_ref == "0" {
+            return Ok(Json(serde_json::json!({
+                "active_scene": active_scene,
+                "active_scene_slug": active_scene_slug,
+                "scene_id": DEFAULT_SCENE_ID,
+                "active_plugin_count": 0,
+                "active_plugins": [],
+            })));
+        }
+        let scene_store = require_scene_store(&state)?;
+        let Some(summary) = compute_scene_active_plugins(
+            raw_ref,
+            active_scene,
+            scene_store,
+            &state.plugins,
+            &state.instances,
+        ) else {
+            return Err(ApiError(PluginApiError::new(
+                StatusCode::NOT_FOUND,
+                "SCENE_NOT_FOUND",
+                format!("Scene '{}' not found", raw_ref),
+            )));
+        };
+        return Ok(Json(serde_json::json!({
+            "active_scene": active_scene,
+            "active_scene_slug": active_scene_slug,
+            "scene_id": summary.scene_id,
+            "scene_name": summary.scene_name,
+            "slug": summary.slug,
+            "url_key": summary.url_key,
+            "is_active": summary.is_active,
+            "active_plugin_count": summary.active_plugin_count,
+            "active_plugins": summary.active_plugins,
+        })));
+    }
+
+    let snap = build_active_plugins_snapshot(&state);
+    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+}
+
 async fn list_scenes(State(state): State<Arc<AppState>>) -> Result<impl IntoResponse, ApiError> {
     let active_scene = current_active_scene(&state);
     let active_scene_slug = state
@@ -677,7 +753,12 @@ async fn list_scenes(State(state): State<Arc<AppState>>) -> Result<impl IntoResp
     let scenes = match state.scene_store.as_ref() {
         Some(store) => {
             store
-                .list_summaries(active_scene, &state.plugins, &state.plugin_store)
+                .list_summaries(
+                    active_scene,
+                    &state.plugins,
+                    &state.plugin_store,
+                    &state.instances,
+                )
                 .await?
         }
         None => Vec::new(),
@@ -701,6 +782,7 @@ async fn post_scene(
         body.slug.as_deref(),
     )?;
     publish_scenes_changed(&state.plugin_hub);
+    notify_active_plugins_changed(&state);
     Ok((
         StatusCode::CREATED,
         Json(serde_json::json!({ "scene": created })),
@@ -726,6 +808,7 @@ async fn put_scene(
     let updated =
         scene_store.update_scene_with_slug(scene_id, &body.name, &body.description, slug_update)?;
     publish_scenes_changed(&state.plugin_hub);
+    notify_active_plugins_changed(&state);
     Ok(Json(serde_json::json!({ "scene": updated })))
 }
 
@@ -757,6 +840,7 @@ async fn delete_scene(
     if fell_back_to_default {
         publish_active_scene_changed(&state.plugin_hub, &state.plugins, active_scene, None);
     }
+    notify_active_plugins_changed(&state);
 
     let active_scene_slug = scene_store.slug_for_id(active_scene);
     Ok(Json(serde_json::json!({
@@ -811,6 +895,7 @@ async fn put_system_active_scene(
         target_scene_id,
         active_scene_slug.as_deref(),
     );
+    notify_active_plugins_changed(&state);
     Ok(Json(serde_json::json!({
         "ok": true,
         "active_scene": target_scene_id,
@@ -1000,6 +1085,7 @@ async fn put_plugin_config_key(
         std::slice::from_ref(&key),
     );
     publish_scenes_changed(&state.plugin_hub);
+    notify_active_plugins_changed(&state);
     Ok(Json(serde_json::json!({
         "scene": scene_id,
         "scene_slug": scene_slug,
@@ -1065,6 +1151,7 @@ async fn put_plugin_config_batch(
         &keys,
     );
     publish_scenes_changed(&state.plugin_hub);
+    notify_active_plugins_changed(&state);
     Ok(Json(serde_json::json!({
         "scene": scene_id,
         "scene_slug": scene_slug,
@@ -1122,6 +1209,7 @@ async fn delete_plugin_config_key(
             std::slice::from_ref(&key),
         );
         publish_scenes_changed(&state.plugin_hub);
+        notify_active_plugins_changed(&state);
     }
     Ok(Json(serde_json::json!({
         "scene": scene_id,
@@ -1179,6 +1267,7 @@ async fn clear_plugin_config(
             &[],
         );
         publish_scenes_changed(&state.plugin_hub);
+        notify_active_plugins_changed(&state);
     }
     Ok(Json(serde_json::json!({
         "scene": scene_id,
@@ -1354,6 +1443,7 @@ pub fn api_router(state: Arc<AppState>) -> Router {
         .route("/system/auth/qr", post(post_system_auth_qr))
         .route("/system/auth/qr/poll", post(post_system_auth_qr_poll))
         .route("/system/auth/logout", post(post_system_auth_logout))
+        .route("/active-plugins", get(get_active_plugins))
         .route("/scenes", get(list_scenes).post(post_scene))
         .route("/scenes/{scene_id}", put(put_scene).delete(delete_scene))
         .route(

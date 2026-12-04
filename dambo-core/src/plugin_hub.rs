@@ -1,7 +1,10 @@
+use crate::active_plugins::{GlobalActivePluginsSnapshot, compute_global_active_plugins};
 use crate::plugin::{
     PluginApiError, PluginInfo, PluginRegistry, is_valid_plugin_id, plugin_not_found_error,
 };
 use crate::presence::{ActiveInstancesSnapshot, InstanceRegistry};
+use crate::scene::SceneStore;
+use crate::state::StateStore;
 use chrono::Utc;
 use pekv_web::{TenantIdentity, TenantResolver, TypedEntry, WebEventHub};
 use serde::{Deserialize, Serialize};
@@ -69,6 +72,75 @@ pub fn publish_instances_changed(hub: &WebEventHub, snapshot: &ActiveInstancesSn
     if let Ok(data) = serde_json::to_string(snapshot) {
         hub.publish_admin_event("instances.changed", &data);
     }
+}
+
+/// Broadcast an `active_plugins.changed` frame carrying the authoritative
+/// [`GlobalActivePluginsSnapshot`] to active admin SSE subscribers on [`WebEventHub`].
+pub fn publish_active_plugins_changed(hub: &WebEventHub, snapshot: &GlobalActivePluginsSnapshot) {
+    if let Ok(data) = serde_json::to_string(snapshot) {
+        hub.publish_admin_event("active_plugins.changed", &data);
+    }
+}
+
+/// Background task watching all inputs to the Active Plugins Single Source of Truth
+/// (`InstanceRegistry`, `SceneStore`, scene config revisions, `PluginRegistry`, and `StateStore`)
+/// and pushing coalesced `active_plugins.changed` updates over Admin SSE.
+pub fn spawn_active_plugins_watcher(
+    hub: Arc<WebEventHub>,
+    scene_store: Arc<SceneStore>,
+    plugins: Arc<PluginRegistry>,
+    instances: Arc<InstanceRegistry>,
+    state_store: Arc<StateStore>,
+    cancel: CancellationToken,
+) {
+    let mut inst_rx = instances.subscribe();
+    let mut scenes_rx = scene_store.subscribe();
+    let mut cfg_rx = scene_store.subscribe_config_rev();
+    let mut plugins_rx = plugins.subscribe();
+    let mut state_rx = state_store.subscribe();
+
+    tokio::spawn(async move {
+        let mut last_snapshot = compute_global_active_plugins(
+            state_store.active_scene(),
+            &scene_store,
+            &plugins,
+            &instances,
+        );
+        loop {
+            let triggered = tokio::select! {
+                _ = cancel.cancelled() => break,
+                res = inst_rx.changed() => res.is_ok(),
+                res = scenes_rx.changed() => res.is_ok(),
+                res = cfg_rx.changed() => res.is_ok(),
+                res = plugins_rx.changed() => res.is_ok(),
+                res = state_rx.changed() => res.is_ok(),
+            };
+            if !triggered {
+                break;
+            }
+            // Coalesce burst state transitions over 60ms
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(60)) => {}
+            }
+            let _ = *inst_rx.borrow_and_update();
+            let _ = scenes_rx.borrow_and_update();
+            let _ = *cfg_rx.borrow_and_update();
+            let _ = plugins_rx.borrow_and_update();
+            let _ = state_rx.borrow_and_update();
+
+            let next_snapshot = compute_global_active_plugins(
+                state_store.active_scene(),
+                &scene_store,
+                &plugins,
+                &instances,
+            );
+            if next_snapshot != last_snapshot {
+                publish_active_plugins_changed(&hub, &next_snapshot);
+                last_snapshot = next_snapshot;
+            }
+        }
+    });
 }
 
 /// Background task watching [`InstanceRegistry`] changes and pushing coalesced

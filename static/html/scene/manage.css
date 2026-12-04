@@ -128,6 +128,35 @@ body {
   max-width: 150px;
 }
 
+.tb-text-input {
+  height: 30px;
+  width: 124px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-alt);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+.tb-text-input:focus {
+  border-color: var(--accent);
+}
+.tb-text-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.tb-slug-input {
+  width: 108px;
+}
+
+.insp-config-btn {
+  width: 100%;
+  margin-top: 6px;
+  height: 28px;
+  font-size: 11.5px;
+}
+
 .tb-btn {
   display: inline-flex;
   align-items: center;

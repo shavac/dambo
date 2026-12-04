@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <base href="/canvas/" />
-  <title>场景画布 · 可视化编排台</title>
+  <base href="/scene/" />
+  <title>场景管理 · 可视化编排台</title>
   <link rel="stylesheet" href="./manage.css" />
 </head>
 <body>
@@ -18,12 +18,20 @@
             <polyline points="2 12 12 17 22 12"></polyline>
             <polyline points="2 17 12 22 22 17"></polyline>
           </svg>
-          <span class="brand-title" id="ui-brand-title">场景画布</span>
+          <span class="brand-title" id="ui-brand-title">场景管理</span>
         </div>
 
         <div class="toolbar-group">
           <label class="toolbar-label" for="scene-select" id="ui-scene-label">业务场景</label>
           <select id="scene-select" class="tb-select"></select>
+          <button type="button" id="btn-scene-create" class="tb-btn">+ 新建</button>
+          <button type="button" id="btn-scene-delete" class="tb-btn tb-btn-danger">删除</button>
+        </div>
+
+        <div class="toolbar-group toolbar-scene-meta" id="scene-meta-group">
+          <input type="text" id="scene-name-input" class="tb-text-input" maxlength="64" placeholder="场景名称…" aria-label="Scene name" />
+          <input type="text" id="scene-slug-input" class="tb-text-input tb-slug-input mono" maxlength="32" placeholder="slug (如 chat)" aria-label="Scene slug" />
+          <button type="button" id="btn-scene-meta-save" class="tb-btn">保存信息</button>
         </div>
 
         <div class="toolbar-group" id="copy-scene-group">
@@ -157,6 +165,7 @@
               <span id="ui-lbl-use-default">使用插件默认参数</span>
             </label>
             <div class="insp-subhint" id="insp-effective-url">/-</div>
+            <button type="button" id="btn-insp-open-plugin-config" class="tb-btn tb-btn-accent insp-config-btn">配置此插件参数 ↗</button>
           </div>
 
           <div class="insp-grid-2">

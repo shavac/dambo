@@ -669,7 +669,7 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
         let title_i18n = clean_i18n_map(manifest.title_i18n);
         let description_i18n = clean_i18n_map(manifest.description_i18n);
         let has_custom_manage = path.join("manage.html").is_file();
-        let is_builtin = matches!(name, "canvas" | "background");
+        let is_builtin = matches!(name, "scene" | "background");
         let obs = manifest.obs.unwrap_or_default();
         let defaults = parse_defaults_map(manifest.defaults, name);
         let exports = parse_exports_block(manifest.exports, name);
@@ -700,7 +700,7 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
     plugins.sort_by(|a, b| {
         fn rank(name: &str) -> u8 {
             match name {
-                "canvas" => 0,
+                "scene" => 0,
                 "background" => 1,
                 "transparent-danmu" => 2,
                 "list" => 3,
@@ -981,9 +981,9 @@ mod tests {
     fn test_scan_plugins_discovery_reserved_filtering_manifest_fallback_and_sorting() {
         let dir = temp_html_dir("scan");
 
-        // Builtin (canvas) & external (transparent-danmu with plugin.json, list without plugin.json)
-        fs::create_dir_all(dir.join("canvas")).unwrap();
-        fs::write(dir.join("canvas/plugin.html"), "<html>canvas</html>").unwrap();
+        // Builtin (scene) & external (transparent-danmu with plugin.json, list without plugin.json)
+        fs::create_dir_all(dir.join("scene")).unwrap();
+        fs::write(dir.join("scene/plugin.html"), "<html>scene</html>").unwrap();
 
         fs::create_dir_all(dir.join("list")).unwrap();
         fs::write(dir.join("list/plugin.html"), "<html>list</html>").unwrap();
@@ -1048,7 +1048,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "canvas",
+                "scene",
                 "transparent-danmu",
                 "list",
                 "alpha_widget",
@@ -1058,7 +1058,7 @@ mod tests {
         );
 
         assert!(list[0].is_builtin);
-        assert_eq!(list[0].name, "canvas");
+        assert_eq!(list[0].name, "scene");
 
         assert!(!list[1].is_builtin);
         assert_eq!(list[1].route, "/transparent-danmu/");
@@ -1242,7 +1242,7 @@ mod tests {
         let plugins = scan_plugins(&html_dir);
         let names: BTreeSet<&str> = plugins.iter().map(|p| p.name.as_str()).collect();
         for required in [
-            "canvas",
+            "scene",
             "background",
             "transparent-danmu",
             "list",
@@ -1263,11 +1263,15 @@ mod tests {
             !names.contains("default"),
             "Legacy 'default' plugin directory must no longer exist"
         );
+        assert!(
+            !names.contains("canvas"),
+            "Legacy 'canvas' plugin directory must no longer exist"
+        );
 
         for p in &plugins {
             assert!(matches!(
                 p.name.as_str(),
-                "canvas"
+                "scene"
                     | "background"
                     | "transparent-danmu"
                     | "list"
@@ -1276,8 +1280,8 @@ mod tests {
                     | "scoreboard"
                     | "us-stock-hud"
             ));
-            // Strictly only `canvas` and `background` are classified as built-in plugins
-            let expected_builtin = matches!(p.name.as_str(), "canvas" | "background");
+            // Strictly only `scene` and `background` are classified as built-in plugins
+            let expected_builtin = matches!(p.name.as_str(), "scene" | "background");
             assert_eq!(
                 p.is_builtin, expected_builtin,
                 "Plugin '{}' is_builtin mismatch",
@@ -1317,8 +1321,8 @@ mod tests {
     }
 
     #[test]
-    fn test_canvas_plugin_assets_and_security_contract() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/canvas");
+    fn test_scene_plugin_assets_and_security_contract() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/scene");
         for file in [
             "plugin.json",
             "plugin.html",
@@ -1330,29 +1334,29 @@ mod tests {
         ] {
             assert!(
                 dir.join(file).is_file(),
-                "Missing canvas asset file '{}'",
+                "Missing scene asset file '{}'",
                 file
             );
         }
 
         let html_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
         let plugins = scan_plugins(&html_dir);
-        let canvas = plugins
+        let scene = plugins
             .iter()
-            .find(|p| p.name == "canvas")
-            .expect("canvas plugin should be discovered by scan_plugins");
-        assert_eq!(canvas.plugin_id, "canvas");
-        assert_eq!(canvas.version, "1");
-        assert_eq!(canvas.namedomain, "canvas@1");
-        assert!(canvas.is_builtin);
-        assert!(canvas.has_custom_manage);
-        assert_eq!(canvas.obs_width, Some(960));
-        assert_eq!(canvas.obs_height, Some(540));
-        assert_eq!(canvas.display_title_for_locale("zh-CN"), "场景画布");
-        assert_eq!(canvas.display_title_for_locale("en"), "Scene Canvas");
-        assert_eq!(canvas.display_title_for_locale("ja"), "シーンキャンバス");
-        assert!(canvas.defaults.contains_key("layout"));
-        let default_layout = &canvas.parsed_defaults["layout"].value;
+            .find(|p| p.name == "scene")
+            .expect("scene plugin should be discovered by scan_plugins");
+        assert_eq!(scene.plugin_id, "scene");
+        assert_eq!(scene.version, "1");
+        assert_eq!(scene.namedomain, "scene@1");
+        assert!(scene.is_builtin);
+        assert!(scene.has_custom_manage);
+        assert_eq!(scene.obs_width, Some(960));
+        assert_eq!(scene.obs_height, Some(540));
+        assert_eq!(scene.display_title_for_locale("zh-CN"), "场景合成");
+        assert_eq!(scene.display_title_for_locale("en"), "Scene Stage");
+        assert_eq!(scene.display_title_for_locale("ja"), "シーンステージ");
+        assert!(scene.defaults.contains_key("layout"));
+        let default_layout = &scene.parsed_defaults["layout"].value;
         assert_eq!(default_layout["resolution"]["width"], json!(1920));
         assert_eq!(default_layout["resolution"]["height"], json!(1080));
         assert!(default_layout.get("scene_mode").is_none());
@@ -1364,13 +1368,13 @@ mod tests {
         let manage_js = fs::read_to_string(dir.join("manage.js")).unwrap();
 
         assert!(plugin_html.contains("no-referrer"));
-        assert!(plugin_html.contains("<base href=\"/canvas/\""));
+        assert!(plugin_html.contains("<base href=\"/scene/\""));
         assert!(plugin_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
         assert!(plugin_html.contains("./plugin.js"));
 
         assert!(!manage_html.contains("no-referrer"));
         assert!(!manage_html.contains("<a "));
-        assert!(manage_html.contains("<base href=\"/canvas/\""));
+        assert!(manage_html.contains("<base href=\"/scene/\""));
         assert!(manage_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
         assert!(manage_html.contains("./manage.js"));
 
@@ -1384,6 +1388,12 @@ mod tests {
         assert!(manage_js.contains("canvas_preview"));
         assert!(manage_js.contains("Dambo.plugin.unlockManage"));
         assert!(manage_js.contains("setForScene"));
+        assert!(manage_js.contains("Dambo.scene"));
+        assert!(manage_html.contains("btn-scene-create"));
+        assert!(manage_html.contains("btn-scene-delete"));
+        assert!(manage_html.contains("scene-name-input"));
+        assert!(manage_html.contains("scene-slug-input"));
+        assert!(manage_html.contains("btn-insp-open-plugin-config"));
 
         for (name, content) in [
             ("plugin.html", &plugin_html),

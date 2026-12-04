@@ -44,6 +44,8 @@ pub fn dambo_web_config(cfg: &ServerConfig) -> WebConfig {
             "/admin/",
             "/scenes",
             "/scenes/",
+            "/active-plugins",
+            "/active-plugins/",
         ])
 }
 

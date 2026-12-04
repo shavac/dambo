@@ -1546,14 +1546,17 @@
           scene_fallback: '场景 {id}',
           scene_overrides: '{count} 个插件已独立配置',
           scene_no_overrides: '当前场景暂无独立插件配置',
-          canvas_links_title: '场景画布链接',
-          canvas_links_desc: '在直播姬 / OBS 中挂载组合画布，可选择仅展示本场景或随主控端多场景自动切换。',
-          btn_copy_canvas_locked: '复制本场景画布链接',
-          btn_copy_canvas_locked_tip: '始终展示本场景画布，适合粘贴到直播姬 / OBS 的独立场景中',
-          btn_copy_canvas_follow: '复制多场景可变画布链接',
-          btn_copy_canvas_follow_tip: '随 Dambo 主控切换场景自动切换对应画布',
-          btn_open_canvas_editor: '可视化编排画布',
-          badge_canvas_ref: '画布引用',
+          scene_active_plugins: '{count} 个活跃外置插件',
+          scene_no_active_plugins: '0 个活跃外置插件',
+          canvas_links_title: '场景聚合链接 (/scene/)',
+          canvas_links_desc: '在直播姬 / OBS 中挂载场景聚合视图，可选择锁定本场景或随主控端多场景自动切换。',
+          btn_copy_canvas_locked: '复制本场景链接',
+          btn_copy_canvas_locked_tip: '始终展示本场景视图，适合粘贴到直播姬 / OBS 的独立场景中',
+          btn_copy_canvas_follow: '复制多场景随动链接',
+          btn_copy_canvas_follow_tip: '随 Dambo 主控切换场景自动切换对应场景视图',
+          btn_open_canvas_editor: '场景管理与编排 (/scene/m)',
+          badge_canvas_ref: '场景已编排',
+          badge_display_active: '活跃展示',
           btn_scene_detail: '场景配置',
           btn_scene_list: '全部场景',
           pending_title: '共有 {count} 条跨插件权限请求等待审批',
@@ -1650,14 +1653,17 @@
           scene_fallback: 'Scene {id}',
           scene_overrides: '{count} plugin(s) customized',
           scene_no_overrides: 'No scene-specific overrides',
-          canvas_links_title: 'Scene Canvas URLs',
-          canvas_links_desc: 'Mount the composite canvas in LiveHime / OBS for this scene or as a multi-scene auto-switching source.',
-          btn_copy_canvas_locked: 'Copy Scene Canvas URL',
+          scene_active_plugins: '{count} active external plugin(s)',
+          scene_no_active_plugins: '0 active external plugins',
+          canvas_links_title: 'Scene Overlay URLs (/scene/)',
+          canvas_links_desc: 'Mount the composite scene view in LiveHime / OBS for this scene or as a multi-scene auto-switching source.',
+          btn_copy_canvas_locked: 'Copy Scene URL',
           btn_copy_canvas_locked_tip: 'Always renders this scene; ideal for dedicated LiveHime / OBS scenes',
-          btn_copy_canvas_follow: 'Copy Multi-Scene Canvas URL',
-          btn_copy_canvas_follow_tip: 'Automatically switches canvas when the active scene changes in Dambo',
-          btn_open_canvas_editor: 'Open Canvas Editor',
-          badge_canvas_ref: 'In Canvas',
+          btn_copy_canvas_follow: 'Copy Multi-Scene URL',
+          btn_copy_canvas_follow_tip: 'Automatically switches view when the active scene changes in Dambo',
+          btn_open_canvas_editor: 'Scene Layout & Settings (/scene/m)',
+          badge_canvas_ref: 'In Scene',
+          badge_display_active: 'Active Display',
           btn_scene_detail: 'Scene Config',
           btn_scene_list: 'All Scenes',
           pending_title: '{count} cross-plugin permission request(s) pending approval',
@@ -1754,14 +1760,17 @@
           scene_fallback: 'シーン {id}',
           scene_overrides: '{count} 個のプラグインに個別設定あり',
           scene_no_overrides: 'このシーンに個別設定はありません',
-          canvas_links_title: 'シーンキャンバス URL',
-          canvas_links_desc: 'LiveHime / OBS に合成キャンバスを追加します。このシーン専用またはメインパネル連動のマルチシーン切替を選べます。',
-          btn_copy_canvas_locked: 'このシーンのキャンバスURLをコピー',
-          btn_copy_canvas_locked_tip: 'このシーンのキャンバスを表示します（LiveHime / OBS の個別シーンに最適）',
-          btn_copy_canvas_follow: 'マルチシーン切替キャンバスURLをコピー',
+          scene_active_plugins: 'アクティブ外部プラグイン {count} 件',
+          scene_no_active_plugins: 'アクティブ外部プラグイン 0 件',
+          canvas_links_title: 'シーン URL (/scene/)',
+          canvas_links_desc: 'LiveHime / OBS に合成シーンを追加します。このシーン専用またはメインパネル連動のマルチシーン切替を選べます。',
+          btn_copy_canvas_locked: 'このシーンのURLをコピー',
+          btn_copy_canvas_locked_tip: 'このシーンを表示します（LiveHime / OBS の個別シーンに最適）',
+          btn_copy_canvas_follow: 'マルチシーン切替URLをコピー',
           btn_copy_canvas_follow_tip: 'Dambo メインパネルのシーン切替に合わせて自動で切り替わります',
-          btn_open_canvas_editor: 'キャンバスを編集',
-          badge_canvas_ref: 'キャンバス参照',
+          btn_open_canvas_editor: 'シーン管理・編集 (/scene/m)',
+          badge_canvas_ref: 'シーン配置済み',
+          badge_display_active: 'アクティブ表示',
           btn_scene_detail: 'シーン設定',
           btn_scene_list: 'シーン一覧',
           pending_title: '{count} 件のプラグイン間権限リクエストが承認待ちです',
@@ -1847,6 +1856,7 @@
           plugins: []
         },
         pendingAclCount: 0,
+        activePlugins: null,
         plugins: [],
         desktopOpenMap: Object.create(null),
         alwaysOnTop: false,
@@ -2312,6 +2322,67 @@
         return block;
       }
 
+      function getActivePluginSummaryForScene(sceneId) {
+        var sid = Number(sceneId || 0);
+        if (sid <= 0) return null;
+        if (state.activePlugins && Array.isArray(state.activePlugins.scenes)) {
+          return state.activePlugins.scenes.find(function (s) {
+            return s && Number(s.scene_id) === sid;
+          }) || null;
+        }
+        return null;
+      }
+
+      function getActivePluginCountForScene(sceneId) {
+        var sid = Number(sceneId || 0);
+        if (sid <= 0) return 0;
+        var summary = getActivePluginSummaryForScene(sid);
+        if (summary && typeof summary.active_plugin_count === 'number') {
+          return Number(summary.active_plugin_count);
+        }
+        var scene = findSceneById(sid);
+        if (scene) {
+          if (typeof scene.active_plugin_count === 'number') return Number(scene.active_plugin_count);
+          if (typeof scene.plugin_count === 'number') return Number(scene.plugin_count);
+        }
+        return 0;
+      }
+
+      function getActivePluginMapForScene(sceneId) {
+        var map = Object.create(null);
+        var summary = getActivePluginSummaryForScene(sceneId);
+        var items = summary && Array.isArray(summary.active_plugins) ? summary.active_plugins : null;
+        if (!items) {
+          var scene = findSceneById(sceneId);
+          items = scene && Array.isArray(scene.active_plugins) ? scene.active_plugins : [];
+        }
+        items.forEach(function (item) {
+          if (item && item.namedomain) {
+            map[item.namedomain] = item;
+          }
+        });
+        return map;
+      }
+
+      function getCurrentActiveExternalPluginCount() {
+        if (state.activePlugins && typeof state.activePlugins.active_scene_plugin_count === 'number') {
+          return Number(state.activePlugins.active_scene_plugin_count);
+        }
+        return getActivePluginCountForScene(state.activeScene);
+      }
+
+      function applyActivePluginsSnapshot(snap) {
+        if (!snap || typeof snap !== 'object') return;
+        state.activePlugins = snap;
+        if (typeof snap.active_scene === 'number') {
+          state.activeScene = Number(snap.active_scene || 0);
+        }
+        renderOverviewIndex();
+        renderActiveInstances();
+        renderScenes();
+        renderSceneDetail();
+      }
+
       function renderActiveInstances() {
         var snap = state.activeInstances || { total: 0, by_type: {}, plugins: [] };
         var total = Number(snap.total || 0);
@@ -2319,13 +2390,13 @@
         var desktopTotal = Number(snap.desktop_count != null ? snap.desktop_count : (byType.desktop || 0));
         var displayWebTotal = Number(snap.display_web_count != null ? snap.display_web_count : 0);
         var manageTotal = Number(snap.manage_count != null ? snap.manage_count : 0);
-        var activePlugins = Array.isArray(snap.plugins) ? snap.plugins : [];
-        var installedTotal = Array.isArray(state.plugins) && state.plugins.length > 0
-          ? state.plugins.length
+        var externalTotal = Array.isArray(state.plugins) && state.plugins.length > 0
+          ? state.plugins.filter(function (p) { return p && !p.is_builtin; }).length
           : Number((state.status && state.status.plugin_count) || 0);
+        var activeExternalCount = getCurrentActiveExternalPluginCount();
 
         setBadge($('ov-total-instances-badge'), String(total), total > 0 ? 'ok' : '');
-        setText('ov-plugin-summary', t('clients_summary', { active: activePlugins.length, total: installedTotal }));
+        setText('ov-plugin-summary', t('clients_summary', { active: activeExternalCount, total: externalTotal }));
 
         var miniBar = $('ov-source-mini-bar');
         if (miniBar) {
@@ -2590,17 +2661,17 @@
         if (active) {
           setText('ov-scene-id-badge', active.slug ? active.slug : ('#' + active.id));
           setText('ov-scene-name', formatSceneName(active));
-          var pCount = Number(active.plugin_count || 0);
+          var pCount = getActivePluginCountForScene(active.id);
           var descPart = active.description ? (' · ' + active.description) : '';
           setText(
             'ov-scene-meta',
-            (pCount > 0 ? t('scene_overrides', { count: pCount }) : t('scene_no_overrides')) + descPart
+            (pCount > 0 ? t('scene_active_plugins', { count: pCount }) : t('scene_no_active_plugins')) + descPart
           );
           if (detailBtn) detailBtn.style.display = '';
         } else {
           setText('ov-scene-id-badge', '-');
           setText('ov-scene-name', t('scene_general'));
-          setText('ov-scene-meta', t('scene_no_overrides'));
+          setText('ov-scene-meta', t('scene_no_active_plugins'));
           if (detailBtn) detailBtn.style.display = 'none';
         }
         var pluginTotal = Array.isArray(state.plugins) && state.plugins.length > 0
@@ -2798,7 +2869,7 @@
             left.appendChild(actBadge);
           }
 
-          var pCount = Number(scene.plugin_count || 0);
+          var pCount = getActivePluginCountForScene(scene.id);
           if (pCount > 0) {
             var statBadge = document.createElement('span');
             statBadge.className = 'badge accent';
@@ -2979,10 +3050,10 @@
 
         var canvasCard = $('scene-detail-canvas-card');
         if (canvasCard) {
-          var canvasPlugin = (state.plugins || []).find(function (p) {
-            return p && (p.plugin_name === 'canvas' || p.plugin_id === 'canvas');
+          var scenePlugin = (state.plugins || []).find(function (p) {
+            return p && (p.plugin_name === 'scene' || p.plugin_id === 'scene');
           }) || null;
-          if (Number(scene.id) > 0 && canvasPlugin) {
+          if (Number(scene.id) > 0 && scenePlugin) {
             canvasCard.style.display = 'flex';
             setText('scene-detail-canvas-title', t('canvas_links_title'));
             setText('scene-detail-canvas-desc', t('canvas_links_desc'));
@@ -2998,8 +3069,8 @@
               btnFollow.textContent = t('btn_copy_canvas_follow');
               btnFollow.title = t('btn_copy_canvas_follow_tip');
             }
-            var lockedUrl = buildObsPluginUrl(canvasPlugin, scene.id);
-            var followUrl = buildObsPluginUrl(canvasPlugin, 0);
+            var lockedUrl = buildObsPluginUrl(scenePlugin, scene.id);
+            var followUrl = buildObsPluginUrl(scenePlugin, 0);
             setText('scene-detail-canvas-urls', lockedUrl + '  |  ' + followUrl);
           } else {
             canvasCard.style.display = 'none';
@@ -3007,10 +3078,11 @@
         }
 
         var countBadge = $('scene-detail-plugin-count');
-        var pCount = Number(scene.plugin_count || 0);
-        countBadge.textContent = pCount > 0 ? (pCount + ' 个插件') : '';
+        var pCount = getActivePluginCountForScene(scene.id);
+        countBadge.textContent = pCount > 0 ? (pCount + ' 个活跃插件') : '';
         countBadge.style.display = pCount > 0 ? '' : 'none';
 
+        var activePluginMap = getActivePluginMapForScene(scene.id);
         var usageMap = Object.create(null);
         (scene.plugins || []).forEach(function (u) {
           usageMap[u.namedomain] = u;
@@ -3025,6 +3097,7 @@
         installed.forEach(function (plugin) {
           renderedDomains[plugin.namedomain] = true;
           var usage = usageMap[plugin.namedomain] || null;
+          var activeEntry = activePluginMap[plugin.namedomain] || null;
           var overrideCount = usage ? Number(usage.override_count || 0) : 0;
 
           var row = document.createElement('div');
@@ -3045,11 +3118,18 @@
           routeCode.textContent = appendSceneParam('/' + encodeURIComponent(plugin.plugin_name) + '/', scene.id);
           titleRow.appendChild(routeCode);
 
-          if (usage && usage.referenced_by_canvas && Number(scene.id) > 0) {
+          if (((activeEntry && activeEntry.referenced_by_canvas) || (usage && usage.referenced_by_canvas)) && Number(scene.id) > 0) {
             var canvasBadge = document.createElement('span');
             canvasBadge.className = 'badge ok';
             canvasBadge.textContent = t('badge_canvas_ref');
             titleRow.appendChild(canvasBadge);
+          }
+
+          if (activeEntry && activeEntry.has_active_display && Number(scene.id) > 0) {
+            var dispBadge = document.createElement('span');
+            dispBadge.className = 'badge ok';
+            dispBadge.textContent = t('badge_display_active');
+            titleRow.appendChild(dispBadge);
           }
 
           if (overrideCount > 0) {
@@ -4033,6 +4113,15 @@
           } catch (_) {}
         });
 
+        es.addEventListener('active_plugins.changed', function (evt) {
+          try {
+            var snap = JSON.parse(evt.data || '{}');
+            if (snap && typeof snap === 'object') {
+              applyActivePluginsSnapshot(snap);
+            }
+          } catch (_) {}
+        });
+
         es.onerror = function () {
           state.sseConnected = false;
           updateConnSummary();
@@ -4049,6 +4138,9 @@
           if (data && data.active_instances && typeof data.active_instances === 'object') {
             state.activeInstances = data.active_instances;
           }
+          if (data && data.active_plugins && typeof data.active_plugins === 'object') {
+            state.activePlugins = data.active_plugins;
+          }
           if (data && typeof data.pending_acl_count === 'number') {
             state.pendingAclCount = data.pending_acl_count;
           }
@@ -4060,6 +4152,9 @@
             }
           }
           renderStatus();
+          renderOverviewIndex();
+          renderScenes();
+          renderSceneDetail();
         }).catch(function (err) {
           showToast('读取系统状态失败: ' + err.message, 'danger');
         });
@@ -4246,24 +4341,24 @@
         });
         $('btn-scene-detail-copy-canvas-locked').addEventListener('click', function () {
           if (state.detailSceneId === null || Number(state.detailSceneId) <= 0) return;
-          var canvasPlugin = (state.plugins || []).find(function (p) {
-            return p && (p.plugin_name === 'canvas' || p.plugin_id === 'canvas');
-          }) || { plugin_name: 'canvas' };
-          copyObsUrl(buildObsPluginUrl(canvasPlugin, Number(state.detailSceneId)));
+          var scenePlugin = (state.plugins || []).find(function (p) {
+            return p && (p.plugin_name === 'scene' || p.plugin_id === 'scene');
+          }) || { plugin_name: 'scene' };
+          copyObsUrl(buildObsPluginUrl(scenePlugin, Number(state.detailSceneId)));
         });
         $('btn-scene-detail-copy-canvas-follow').addEventListener('click', function () {
-          var canvasPlugin = (state.plugins || []).find(function (p) {
-            return p && (p.plugin_name === 'canvas' || p.plugin_id === 'canvas');
-          }) || { plugin_name: 'canvas' };
-          copyObsUrl(buildObsPluginUrl(canvasPlugin, 0));
+          var scenePlugin = (state.plugins || []).find(function (p) {
+            return p && (p.plugin_name === 'scene' || p.plugin_id === 'scene');
+          }) || { plugin_name: 'scene' };
+          copyObsUrl(buildObsPluginUrl(scenePlugin, 0));
         });
         $('btn-scene-detail-open-canvas').addEventListener('click', function () {
           if (state.detailSceneId === null || Number(state.detailSceneId) <= 0) return;
-          var canvasPlugin = (state.plugins || []).find(function (p) {
-            return p && (p.plugin_name === 'canvas' || p.plugin_id === 'canvas');
+          var scenePlugin = (state.plugins || []).find(function (p) {
+            return p && (p.plugin_name === 'scene' || p.plugin_id === 'scene');
           });
-          if (canvasPlugin) {
-            openPluginDrawer(canvasPlugin, Number(state.detailSceneId));
+          if (scenePlugin) {
+            openPluginDrawer(scenePlugin, Number(state.detailSceneId));
           }
         });
         $('btn-scene-detail-delete').addEventListener('click', function () {

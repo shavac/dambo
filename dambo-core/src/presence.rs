@@ -375,6 +375,29 @@ impl InstanceRegistry {
         }
     }
 
+    /// Aggregate active `PageKind::Display` instances for real business Scenes (`scene > 0`),
+    /// grouped as `scene_id -> plugin_name -> ClientTypeCounts`.
+    ///
+    /// Strictly excludes `scene == 0` fallback instances and `PageKind::Manage` (`/m`) pages.
+    #[must_use]
+    pub fn display_instances_by_scene(&self) -> BTreeMap<u32, BTreeMap<String, ClientTypeCounts>> {
+        let guard = self.entries.lock().expect("InstanceRegistry poisoned");
+        let mut by_scene: BTreeMap<u32, BTreeMap<String, ClientTypeCounts>> = BTreeMap::new();
+        for entry in guard.values() {
+            if entry.scene == crate::scene::DEFAULT_SCENE_ID || entry.page_kind != PageKind::Display
+            {
+                continue;
+            }
+            by_scene
+                .entry(entry.scene)
+                .or_default()
+                .entry(entry.plugin_name.clone())
+                .or_default()
+                .add(entry.client_type, 1);
+        }
+        by_scene
+    }
+
     /// Build a deterministic aggregated snapshot of all currently open plugin instances.
     #[must_use]
     pub fn snapshot(&self) -> ActiveInstancesSnapshot {

@@ -1,5 +1,5 @@
 use crate::os::{open_dir_in_os, open_in_os};
-use crate::{AppContext, active_locale, i18n, sync_plugin_ui_state};
+use crate::{AppContext, active_locale, i18n, sync_scene_ui_state_excluding};
 use dambo_core::DamboRuntime;
 use dambo_core::plugin::PluginInfo;
 use dambo_core::presence::PluginOpenSummary;
@@ -38,6 +38,8 @@ pub(crate) struct PluginDto {
     pub(crate) active_scene: u32,
     pub(crate) scene_override_count: usize,
     pub(crate) canvas_referenced: bool,
+    pub(crate) display_active_in_scene: bool,
+    pub(crate) is_active_in_scene: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) open_instances: Option<PluginOpenSummary>,
 }
@@ -523,13 +525,14 @@ pub(crate) fn is_plugin_desktop_open(
 }
 
 fn desktop_overlay_url(runtime: &DamboRuntime, name: &str, scene_id: u32) -> String {
-    // Canvas Desktop overlay always opens parameterless `/canvas/` so it dynamically follows
+    // Scene composite Desktop overlay always opens parameterless `/scene/` so it dynamically follows
     // the active Scene with zero-flicker in-place diff updates instead of static URL lock.
-    let effective_scene = if name.eq_ignore_ascii_case("canvas") {
-        dambo_core::scene::DEFAULT_SCENE_ID
-    } else {
-        scene_id
-    };
+    let effective_scene =
+        if name.eq_ignore_ascii_case("scene") || name.eq_ignore_ascii_case("canvas") {
+            dambo_core::scene::DEFAULT_SCENE_ID
+        } else {
+            scene_id
+        };
     let scene_ref = runtime.scene_store.url_key_for_id(effective_scene);
     if let Some(loopback) = runtime.local_loopback_host() {
         let port = runtime.config.server.port;
@@ -558,17 +561,30 @@ pub(crate) fn build_plugin_dtos(
         active_scene,
         &runtime.plugins,
         &runtime.plugin_store,
+        &runtime.instances,
     );
-    let usage_map: HashMap<String, (usize, bool)> = summaries
+    let usage_map: HashMap<String, usize> = summaries
         .into_iter()
         .find(|s| s.id == active_scene)
         .map(|s| {
             s.plugins
                 .into_iter()
-                .map(|u| (u.namedomain, (u.override_count, u.referenced_by_canvas)))
+                .map(|u| (u.namedomain, u.override_count))
                 .collect()
         })
         .unwrap_or_default();
+
+    let active_snap = runtime.active_plugins_snapshot();
+    let active_map: HashMap<String, (bool, bool)> = active_snap
+        .active_scene_plugins
+        .into_iter()
+        .map(|p| {
+            (
+                p.plugin_name,
+                (p.referenced_by_canvas, p.has_active_display),
+            )
+        })
+        .collect();
 
     let mut open_map: HashMap<String, PluginOpenSummary> = runtime
         .instances
@@ -580,8 +596,9 @@ pub(crate) fn build_plugin_dtos(
 
     list.iter()
         .map(|p| {
-            let (override_count, canvas_ref) =
-                usage_map.get(&p.namedomain).copied().unwrap_or((0, false));
+            let override_count = usage_map.get(&p.namedomain).copied().unwrap_or(0);
+            let active_flags = active_map.get(&p.name).copied();
+            let (canvas_ref, display_active) = active_flags.unwrap_or((false, false));
             PluginDto {
                 name: p.name.clone(),
                 route: dambo_core::scene::append_scene_query_ref(
@@ -603,7 +620,9 @@ pub(crate) fn build_plugin_dtos(
                 obs_height: p.obs_height,
                 active_scene,
                 scene_override_count: override_count,
-                canvas_referenced: active_scene > dambo_core::scene::DEFAULT_SCENE_ID && canvas_ref,
+                canvas_referenced: canvas_ref,
+                display_active_in_scene: display_active,
+                is_active_in_scene: active_flags.is_some(),
                 open_instances: open_map.remove(&p.name),
             }
         })
@@ -665,8 +684,14 @@ pub(crate) fn open_plugin_desktop_window(
         runtime
             .instances
             .register_desktop(&plugin.name, &plugin.plugin_id, active_scene);
-        sync_plugin_ui_state(app, runtime, None);
+        sync_scene_ui_state_excluding(app, runtime, None);
         return Ok(());
+    }
+
+    if (plugin.name.eq_ignore_ascii_case("scene") || plugin.name.eq_ignore_ascii_case("canvas"))
+        && active_scene == dambo_core::scene::DEFAULT_SCENE_ID
+    {
+        return Err("Select a business scene first".to_string());
     }
 
     let width = f64::from(plugin.obs_width.unwrap_or(420)).max(OVERLAY_MIN_WIDTH);
@@ -695,7 +720,7 @@ pub(crate) fn open_plugin_desktop_window(
         .instances
         .register_desktop(&plugin.name, &plugin.plugin_id, active_scene);
 
-    sync_plugin_ui_state(app, runtime, None);
+    sync_scene_ui_state_excluding(app, runtime, None);
     Ok(())
 }
 
@@ -714,7 +739,7 @@ pub(crate) fn close_plugin_desktop_window(
     {
         win.destroy().map_err(|e| e.to_string())?;
     }
-    sync_plugin_ui_state(app, runtime, Some(&label));
+    sync_scene_ui_state_excluding(app, runtime, Some(&label));
     Ok(())
 }
 
@@ -724,6 +749,24 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
         let Some(plugin_name) = overlay_plugin_name_from_label(&label) else {
             continue;
         };
+        if plugin_name.eq_ignore_ascii_case("scene") || plugin_name.eq_ignore_ascii_case("canvas") {
+            if scene_id == dambo_core::scene::DEFAULT_SCENE_ID {
+                let _ = close_plugin_desktop_window(app, runtime, plugin_name);
+                continue;
+            }
+            let plugin_id = runtime
+                .plugins
+                .get(plugin_name)
+                .map_or_else(|| plugin_name.to_string(), |p| p.plugin_id);
+            runtime
+                .instances
+                .register_desktop(plugin_name, &plugin_id, scene_id);
+            let script = format!(
+                "window.dispatchEvent(new CustomEvent('dambo-active-scene',{{detail:{{active_scene:{scene_id}}}}}));"
+            );
+            let _ = win.eval(&script);
+            continue;
+        }
         let plugin_id = runtime
             .plugins
             .get(plugin_name)
@@ -731,15 +774,6 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
         runtime
             .instances
             .register_desktop(plugin_name, &plugin_id, scene_id);
-        // Canvas handles active Scene switches in-place via zero-flicker diff updates.
-        // Dispatch an immediate DOM event so the Desktop overlay switches without waiting on network.
-        if plugin_name.eq_ignore_ascii_case("canvas") {
-            let script = format!(
-                "window.dispatchEvent(new CustomEvent('dambo-active-scene',{{detail:{{active_scene:{scene_id}}}}}));"
-            );
-            let _ = win.eval(&script);
-            continue;
-        }
         let raw_url = desktop_overlay_url(runtime, plugin_name, scene_id);
         match raw_url.parse::<tauri::Url>() {
             Ok(parsed) => {

@@ -9,8 +9,8 @@
     const debugBannerEl = document.getElementById('canvas-debug-banner');
 
     // URL determines behavior strictly:
-    // - `/canvas/` (no `?scene=`): dynamically follows Dambo's active Scene
-    // - `/canvas/?scene=<slug_or_id>`: statically bound to that business Scene
+    // - `/scene/` (no `?scene=`): dynamically follows Dambo's active Scene
+    // - `/scene/?scene=<slug_or_id>`: statically bound to that business Scene
     const explicitSceneKey =
         Dambo.scene && typeof Dambo.scene.key === 'string' && Dambo.scene.key.trim()
             ? Dambo.scene.key.trim()
@@ -104,7 +104,8 @@
     }
 
     function isSelfCanvasId(rawId) {
-        return String(rawId || '').trim().toLowerCase() === 'canvas';
+        const lower = String(rawId || '').trim().toLowerCase();
+        return lower === 'scene' || lower === 'canvas';
     }
 
     function clampNum(val, min, max, fallback) {
