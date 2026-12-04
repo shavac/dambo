@@ -1,0 +1,118 @@
+{
+  "plugin_id": "danmu-sender",
+  "version": "1.0.0",
+  "name": "弹幕输入器",
+  "description": "紧凑型悬浮弹幕发送器与手机无线遥控器：支持向已连接直播间发送真实弹幕、向内部事件总线注入本地模拟调试弹幕（含自定义昵称/勋章/舰长与测试表情），以及按场景配置快捷常用语。",
+  "title_i18n": {
+    "zh-CN": "弹幕输入器",
+    "en": "Danmaku Sender",
+    "ja": "弾幕送信ツール"
+  },
+  "description_i18n": {
+    "zh-CN": "紧凑型悬浮弹幕发送器与手机无线遥控器：支持向已连接直播间发送真实弹幕、向内部事件总线注入本地模拟调试弹幕（含自定义昵称/勋章/舰长与测试表情），以及按场景配置快捷常用语。",
+    "en": "Compact floating danmaku sender & LAN mobile remote: send real live room danmaku or inject local simulated debug events (custom nickname, medal, guard level, test stickers) with scene-scoped quick phrases.",
+    "ja": "コンパクトな浮遊弾幕送信＆スマホリモコン：配信ルームへの実弾幕送信、ローカル模擬デバッグ弾幕注入（ニックネーム/バッジ/艦長/スタンプ対応）、シーン別定型文に対応。"
+  },
+  "obs": {
+    "width": 440,
+    "height": 280
+  },
+  "defaults": {
+    "default_mode": {
+      "type": "enum",
+      "value": "real",
+      "meta": {
+        "label": "默认发送模式",
+        "options": [
+          { "value": "real", "label": "真实直播间弹幕" },
+          { "value": "simulate", "label": "本地模拟调试" }
+        ]
+      }
+    },
+    "quick_phrases": {
+      "type": "list",
+      "value": [
+        "晚上好！",
+        "666666",
+        "欢迎新来的小伙伴~",
+        "感谢投喂！",
+        "休息一下马上回来"
+      ],
+      "meta": {
+        "label": "快捷常用语",
+        "max_items": 30,
+        "item": {
+          "type": "string",
+          "meta": {
+            "max_length": 40
+          }
+        }
+      }
+    },
+    "sim_uname": {
+      "type": "string",
+      "value": "测试观众",
+      "meta": {
+        "max_length": 40,
+        "label": "模拟发送者昵称"
+      }
+    },
+    "sim_medal_name": {
+      "type": "string",
+      "value": "星光团",
+      "meta": {
+        "max_length": 20,
+        "label": "模拟粉丝勋章名称"
+      }
+    },
+    "sim_medal_level": {
+      "type": "number",
+      "value": 20,
+      "meta": {
+        "min": 0,
+        "max": 240,
+        "step": 1,
+        "format": "integer",
+        "label": "模拟粉丝勋章等级"
+      }
+    },
+    "sim_guard_level": {
+      "type": "enum",
+      "value": "0",
+      "meta": {
+        "label": "模拟大航海身份",
+        "options": [
+          { "value": "0", "label": "普通观众" },
+          { "value": "3", "label": "舰长" },
+          { "value": "2", "label": "提督" },
+          { "value": "1", "label": "总督" }
+        ]
+      }
+    },
+    "show_quick_phrases": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "显示快捷常用语栏"
+      }
+    },
+    "clear_after_send": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "发送后自动清空输入框"
+      }
+    },
+    "compact_opacity": {
+      "type": "number",
+      "value": 0.88,
+      "meta": {
+        "min": 0.3,
+        "max": 1,
+        "step": 0.05,
+        "format": "slider",
+        "label": "悬浮面板背景不透明度"
+      }
+    }
+  }
+}

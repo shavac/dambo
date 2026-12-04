@@ -2301,10 +2301,16 @@
           "markdownDescription": "Denies the unminimize command without any pre-configured scope."
         },
         {
-          "description": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-get-pin-passthrough`\n- `allow-set-pin-passthrough`\n- `allow-open-manage`\n- `allow-set-interacting`",
+          "description": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-get-pin-passthrough`\n- `allow-set-pin-passthrough`\n- `allow-open-manage`\n- `allow-set-interacting`\n- `allow-get-overlay-meta`",
           "type": "string",
           "const": "dambo-overlay:default",
-          "markdownDescription": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-get-pin-passthrough`\n- `allow-set-pin-passthrough`\n- `allow-open-manage`\n- `allow-set-interacting`"
+          "markdownDescription": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-get-pin-passthrough`\n- `allow-set-pin-passthrough`\n- `allow-open-manage`\n- `allow-set-interacting`\n- `allow-get-overlay-meta`"
+        },
+        {
+          "description": "Enables the get_overlay_meta command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:allow-get-overlay-meta",
+          "markdownDescription": "Enables the get_overlay_meta command without any pre-configured scope."
         },
         {
           "description": "Enables the get_pin_passthrough command without any pre-configured scope.",
@@ -2329,6 +2335,12 @@
           "type": "string",
           "const": "dambo-overlay:allow-set-pin-passthrough",
           "markdownDescription": "Enables the set_pin_passthrough command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_overlay_meta command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:deny-get-overlay-meta",
+          "markdownDescription": "Denies the get_overlay_meta command without any pre-configured scope."
         },
         {
           "description": "Denies the get_pin_passthrough command without any pre-configured scope.",

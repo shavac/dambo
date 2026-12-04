@@ -1246,6 +1246,7 @@ mod tests {
             "background",
             "transparent-danmu",
             "clean-overlay-danmu",
+            "danmu-sender",
             "list",
             "sc-ticker",
             "game24",
@@ -1276,6 +1277,7 @@ mod tests {
                     | "background"
                     | "transparent-danmu"
                     | "clean-overlay-danmu"
+                    | "danmu-sender"
                     | "list"
                     | "sc-ticker"
                     | "game24"

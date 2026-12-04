@@ -1,11 +1,30 @@
 (function () {
+    const overlayLayout = document.querySelector('.overlay-layout');
     const scPinBar = document.getElementById('sc-pin-bar');
     const container = document.getElementById('danmaku-container');
     const enterDock = document.getElementById('enter-dock');
 
+    const FONT_STACKS = {
+        system: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif',
+        sans: '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif',
+        rounded: '"SF Pro Rounded", "Hiragino Maru Gothic ProN", "YouYuan", "PingFang SC", "Microsoft YaHei", ui-rounded, sans-serif',
+        serif: '"Songti SC", "Noto Serif CJK SC", "STSong", "SimSun", Georgia, "Times New Roman", serif',
+        mono: '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+    };
+
     const searchParams = new URLSearchParams(window.location.search);
     const hasQueryOverride = {
         bg_opacity: searchParams.has('bg_opacity') || searchParams.has('opacity'),
+        font_family: searchParams.has('font_family'),
+        custom_font: searchParams.has('custom_font'),
+        font_weight: searchParams.has('font_weight'),
+        text_color: searchParams.has('text_color'),
+        name_color_mode: searchParams.has('name_color_mode'),
+        name_color: searchParams.has('name_color'),
+        stroke_color: searchParams.has('stroke_color'),
+        stroke_strength: searchParams.has('stroke_strength'),
+        font_scale: searchParams.has('font_scale'),
+        spacing_scale: searchParams.has('spacing_scale'),
         show_like: searchParams.has('show_like'),
         max_items: searchParams.has('max_items'),
         max_pin_cards: searchParams.has('max_pin_cards'),
@@ -14,16 +33,102 @@
         show_avatar: searchParams.has('show_avatar'),
         show_medal: searchParams.has('show_medal'),
     };
-    function clampOpacity(raw, fallback) {
+
+    function clampNum(raw, min, max, fallback) {
         const n = Number(raw);
         if (!Number.isFinite(n)) return fallback;
-        return Math.max(0, Math.min(1, n));
+        return Math.max(min, Math.min(max, n));
     }
+
+    function normalizeHexColor(raw, fallback) {
+        const str = String(raw || '').trim();
+        if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(str)) {
+            if (str.length === 4) {
+                return (
+                    '#' +
+                    str[1] + str[1] +
+                    str[2] + str[2] +
+                    str[3] + str[3]
+                ).toLowerCase();
+            }
+            return str.toLowerCase();
+        }
+        return fallback;
+    }
+
+    function hexToRgba(hex, alpha) {
+        const norm = normalizeHexColor(hex, '#000000');
+        const r = parseInt(norm.slice(1, 3), 16);
+        const g = parseInt(norm.slice(3, 5), 16);
+        const b = parseInt(norm.slice(5, 7), 16);
+        return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(2)})`;
+    }
+
+    function resolveFontFamily(preset, customFont) {
+        if (preset === 'custom') {
+            const parts = String(customFont || '')
+                .split(',')
+                .map((s) => s.trim().replace(/^["']+|["']+$/g, '').replace(/[;"'\\]/g, ''))
+                .filter(Boolean)
+                .map((name) => (/^[a-zA-Z0-9_-]+$/.test(name) ? name : `"${name}"`));
+            if (parts.length > 0) {
+                return `${parts.join(', ')}, ${FONT_STACKS.system}`;
+            }
+        }
+        return FONT_STACKS[preset] || FONT_STACKS.system;
+    }
+
+    function buildTextStrokeAndShadow(strengthRaw, colorHex) {
+        const s = clampNum(strengthRaw, 0, 4, 1);
+        const hex = normalizeHexColor(colorHex, '#000000');
+        if (s <= 0.01) {
+            return { stroke: '0px transparent', shadow: 'none' };
+        }
+        if (s <= 1.05) {
+            const a1 = (0.78 * s).toFixed(2);
+            const a2 = (0.45 * s).toFixed(2);
+            return {
+                stroke: '0px transparent',
+                shadow: `0 1px ${(2 * s).toFixed(1)}px ${hexToRgba(hex, Number(a1))}, 0 0 ${(6 * s).toFixed(1)}px ${hexToRgba(hex, Number(a2))}`,
+            };
+        }
+        const outline = Math.min(3.6, (s - 0.6) * 0.85);
+        const r = Math.min(3.5, Math.max(0.8, (s - 0.5) * 0.65));
+        const d = (r * 0.72).toFixed(2);
+        const rStr = r.toFixed(2);
+        const shadowParts = [
+            `${rStr}px 0 0 ${hex}`,
+            `-${rStr}px 0 0 ${hex}`,
+            `0 ${rStr}px 0 ${hex}`,
+            `0 -${rStr}px 0 ${hex}`,
+            `${d}px ${d}px 0 ${hex}`,
+            `-${d}px ${d}px 0 ${hex}`,
+            `${d}px -${d}px 0 ${hex}`,
+            `-${d}px -${d}px 0 ${hex}`,
+            `0 ${Math.round(s + 1)}px ${Math.round(s * 2.5 + 2)}px ${hexToRgba(hex, 0.58)}`,
+        ];
+        return {
+            stroke: `${outline.toFixed(2)}px ${hex}`,
+            shadow: shadowParts.join(', '),
+        };
+    }
+
     const rawQueryOpacity = searchParams.has('bg_opacity')
         ? searchParams.get('bg_opacity')
         : searchParams.get('opacity');
+    const rawQueryFont = Dambo.utils.getQueryParam('font_family', 'system');
     const runtimeConfig = {
-        bgOpacity: hasQueryOverride.bg_opacity ? clampOpacity(rawQueryOpacity, 0.75) : 0.75,
+        bgOpacity: hasQueryOverride.bg_opacity ? clampNum(rawQueryOpacity, 0, 1, 0.75) : 0.75,
+        fontFamily: (rawQueryFont && (rawQueryFont in FONT_STACKS || rawQueryFont === 'custom')) ? rawQueryFont : 'system',
+        customFont: String(Dambo.utils.getQueryParam('custom_font', '') || ''),
+        fontWeight: Dambo.utils.getQueryParam('font_weight', 'normal') === 'bold' ? 'bold' : 'normal',
+        textColor: normalizeHexColor(Dambo.utils.getQueryParam('text_color', '#f8fafc'), '#f8fafc'),
+        nameColorMode: Dambo.utils.getQueryParam('name_color_mode', 'identity') === 'custom' ? 'custom' : 'identity',
+        nameColor: normalizeHexColor(Dambo.utils.getQueryParam('name_color', '#94a3b8'), '#94a3b8'),
+        strokeColor: normalizeHexColor(Dambo.utils.getQueryParam('stroke_color', '#000000'), '#000000'),
+        strokeStrength: clampNum(Dambo.utils.getQueryParam('stroke_strength', '1'), 0, 4, 1),
+        fontScale: clampNum(Dambo.utils.getQueryParam('font_scale', '1'), 0.5, 2.5, 1),
+        spacingScale: clampNum(Dambo.utils.getQueryParam('spacing_scale', '1'), 0.4, 2.5, 1),
         showLike: Dambo.utils.getQueryBool('show_like', false),
         maxItems: Math.max(10, Math.min(200, Number(Dambo.utils.getQueryParam('max_items', '60')) || 60)),
         maxPinCards: Math.max(0, Math.min(10, Number(Dambo.utils.getQueryParam('max_pin_cards', '4')) || 4)),
@@ -39,7 +144,7 @@
     const FADE_MS = 280;
 
     const INTERACT_ICONS = {
-        guard_enter: '⚓',
+        guard_enter: '',
         follow: '❤️',
         special_follow: '⭐',
         mutual_follow: '🤝',
@@ -68,13 +173,30 @@
     function applyVisualConfig() {
         const rootStyle = document.documentElement && document.documentElement.style;
         if (rootStyle) {
-            const alpha = clampOpacity(runtimeConfig.bgOpacity, 0.75);
+            const alpha = clampNum(runtimeConfig.bgOpacity, 0, 1, 0.75);
             const borderAlpha = Math.min(0.24, alpha * 0.16);
             const dividerAlpha = Math.min(0.2, alpha * (0.1 / 0.75));
+            const isBold = runtimeConfig.fontWeight === 'bold';
+            const fx = buildTextStrokeAndShadow(runtimeConfig.strokeStrength, runtimeConfig.strokeColor);
+
             rootStyle.setProperty('--capsule-bg', `rgba(18, 20, 26, ${alpha.toFixed(3)})`);
             rootStyle.setProperty('--capsule-border', `rgba(255, 255, 255, ${borderAlpha.toFixed(3)})`);
             rootStyle.setProperty('--hairline-divider', `rgba(255, 255, 255, ${dividerAlpha.toFixed(3)})`);
             rootStyle.setProperty('--capsule-blur', alpha > 0.001 ? 'blur(8px)' : 'none');
+
+            rootStyle.setProperty('--td-font-family', resolveFontFamily(runtimeConfig.fontFamily, runtimeConfig.customFont));
+            rootStyle.setProperty('--td-font-weight', isBold ? '700' : '400');
+            rootStyle.setProperty('--td-name-weight', isBold ? '700' : '500');
+            rootStyle.setProperty('--td-strong-weight', isBold ? '800' : '700');
+            rootStyle.setProperty('--td-text-color', runtimeConfig.textColor);
+            rootStyle.setProperty('--td-name-color', runtimeConfig.nameColor);
+            rootStyle.setProperty('--td-text-stroke', fx.stroke);
+            rootStyle.setProperty('--td-text-shadow', fx.shadow);
+            rootStyle.setProperty('--td-font-scale', String(runtimeConfig.fontScale));
+            rootStyle.setProperty('--td-spacing-scale', String(runtimeConfig.spacingScale));
+        }
+        if (overlayLayout) {
+            overlayLayout.classList.toggle('custom-name-color', runtimeConfig.nameColorMode === 'custom');
         }
         if (enterDock) {
             enterDock.classList.toggle('hidden', !runtimeConfig.showEnter);
@@ -84,7 +206,39 @@
     function applyPlatformConfig(cfg) {
         if (!cfg || typeof cfg !== 'object') return;
         if (!hasQueryOverride.bg_opacity && typeof cfg.bg_opacity === 'number' && Number.isFinite(cfg.bg_opacity)) {
-            runtimeConfig.bgOpacity = clampOpacity(cfg.bg_opacity, 0.75);
+            runtimeConfig.bgOpacity = clampNum(cfg.bg_opacity, 0, 1, 0.75);
+        }
+        if (!hasQueryOverride.font_family && typeof cfg.font_family === 'string') {
+            runtimeConfig.fontFamily = (cfg.font_family in FONT_STACKS || cfg.font_family === 'custom')
+                ? cfg.font_family
+                : 'system';
+        }
+        if (!hasQueryOverride.custom_font && typeof cfg.custom_font === 'string') {
+            runtimeConfig.customFont = cfg.custom_font;
+        }
+        if (!hasQueryOverride.font_weight && typeof cfg.font_weight === 'string') {
+            runtimeConfig.fontWeight = cfg.font_weight === 'bold' ? 'bold' : 'normal';
+        }
+        if (!hasQueryOverride.text_color && typeof cfg.text_color === 'string') {
+            runtimeConfig.textColor = normalizeHexColor(cfg.text_color, '#f8fafc');
+        }
+        if (!hasQueryOverride.name_color_mode && typeof cfg.name_color_mode === 'string') {
+            runtimeConfig.nameColorMode = cfg.name_color_mode === 'custom' ? 'custom' : 'identity';
+        }
+        if (!hasQueryOverride.name_color && typeof cfg.name_color === 'string') {
+            runtimeConfig.nameColor = normalizeHexColor(cfg.name_color, '#94a3b8');
+        }
+        if (!hasQueryOverride.stroke_color && typeof cfg.stroke_color === 'string') {
+            runtimeConfig.strokeColor = normalizeHexColor(cfg.stroke_color, '#000000');
+        }
+        if (!hasQueryOverride.stroke_strength && typeof cfg.stroke_strength === 'number' && Number.isFinite(cfg.stroke_strength)) {
+            runtimeConfig.strokeStrength = clampNum(cfg.stroke_strength, 0, 4, 1);
+        }
+        if (!hasQueryOverride.font_scale && typeof cfg.font_scale === 'number' && Number.isFinite(cfg.font_scale)) {
+            runtimeConfig.fontScale = clampNum(cfg.font_scale, 0.5, 2.5, 1);
+        }
+        if (!hasQueryOverride.spacing_scale && typeof cfg.spacing_scale === 'number' && Number.isFinite(cfg.spacing_scale)) {
+            runtimeConfig.spacingScale = clampNum(cfg.spacing_scale, 0.4, 2.5, 1);
         }
         if (!hasQueryOverride.show_like && typeof cfg.show_like === 'boolean') {
             runtimeConfig.showLike = cfg.show_like;
@@ -155,7 +309,6 @@
     function replayClassAnimation(el, className) {
         if (!el) return;
         el.classList.remove(className);
-        // Force synchronous reflow so consecutive updates restart CSS animation
         void el.offsetWidth;
         el.classList.add(className);
     }
@@ -197,12 +350,12 @@
                 appendSpan(
                     identity,
                     `guard-role-badge guard-level-${Number(item.guard_level)}`,
-                    `⚓ ${guardName}`
+                    guardName
                 );
             }
         }
 
-        if (options.extraBadge) {
+        if (options.extraBadge && options.extraBadge.text) {
             appendSpan(identity, options.extraBadge.className, options.extraBadge.text);
         }
 
@@ -284,7 +437,7 @@
         header.appendChild(buildUserIdentity(item, { showAvatar: true, showGuard: !isGuard }));
         const cnyText = Dambo.utils.formatPrice(item.price);
         const badgeText = isGuard
-            ? (cnyText ? `⚓ ${guardInfo.badgeLabel} ${cnyText}` : `⚓ ${guardInfo.badgeLabel}`)
+            ? (cnyText ? `${guardInfo.badgeLabel} ${cnyText}` : guardInfo.badgeLabel)
             : `SC ${cnyText || '¥0'}`;
         appendSpan(header, 'price-badge price-sc', badgeText);
         card.appendChild(header);
@@ -459,7 +612,7 @@
         div.appendChild(
             buildUserIdentity(item, {
                 showGuard: false,
-                extraBadge: { className: 'event-badge badge-guard', text: `⚓ ${guardInfo.badgeLabel}` },
+                extraBadge: { className: 'event-badge badge-guard', text: guardInfo.badgeLabel },
             })
         );
         if (guardInfo.actionText) {
@@ -498,14 +651,10 @@
         const div = document.createElement('div');
         div.className = `danmaku-item item-interaction item-${kind}`;
 
-        const icon = INTERACT_ICONS[kind] || '👋';
-        const skipDuplicateGuardIcon =
-            kind === 'guard_enter' && Boolean(Dambo.utils.guardLevelName(item?.guard_level));
+        const icon = INTERACT_ICONS[kind] || '';
         div.appendChild(
             buildUserIdentity(item, {
-                extraBadge: skipDuplicateGuardIcon
-                    ? null
-                    : { className: 'event-icon', text: icon },
+                extraBadge: icon ? { className: 'event-icon', text: icon } : null,
             })
         );
         const actionText =

@@ -2957,6 +2957,25 @@
     };
 
     const systemApi = {
+        status: function () {
+            return apiFetch('GET', '/api/v1/system/status', undefined, {
+                skipPluginHeader: true,
+            });
+        },
+        sendDanmaku: function (msg) {
+            return apiFetch(
+                'POST',
+                '/api/v1/system/danmaku',
+                { msg: String(msg || '') },
+                { skipPluginHeader: true }
+            );
+        },
+        simulateEvent: function (payload) {
+            const body = payload && typeof payload === 'object' ? payload : { content: String(payload || '') };
+            return apiFetch('POST', '/api/v1/system/simulate', body, {
+                skipPluginHeader: true,
+            });
+        },
         lanUrls: function (path) {
             const qs = (path !== undefined && path !== null && String(path).trim() !== '')
                 ? ('?path=' + encodeURIComponent(String(path)))

@@ -17,6 +17,7 @@ fn main() {
                     "set_pin_passthrough",
                     "open_manage",
                     "set_interacting",
+                    "get_overlay_meta",
                 ])
                 .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
         ),

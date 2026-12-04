@@ -42,6 +42,7 @@ use pekv_web::{WebRouterState, router::handle_auth_manage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Global maximum JSON body size for `/api/v1/*` requests (2 MiB).
 pub const API_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -193,6 +194,38 @@ pub(super) struct LanUrlsQuery {
 #[derive(Deserialize)]
 struct SystemDanmakuBody {
     msg: String,
+}
+
+fn default_sim_kind() -> String {
+    "chat".to_string()
+}
+
+#[derive(Deserialize)]
+struct SystemSimulateBody {
+    #[serde(default = "default_sim_kind")]
+    kind: String,
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    uid: Option<u64>,
+    #[serde(default)]
+    uname: Option<String>,
+    #[serde(default)]
+    face: Option<String>,
+    #[serde(default)]
+    medal_name: Option<String>,
+    #[serde(default)]
+    medal_level: Option<u32>,
+    #[serde(default)]
+    guard_level: Option<u8>,
+    #[serde(default)]
+    emoticon: Option<String>,
+    #[serde(default)]
+    emots: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    price: Option<u64>,
+    #[serde(default)]
+    num: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -400,6 +433,248 @@ async fn post_system_danmaku(
         })?;
 
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+static SIMULATE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+const MAX_SIM_CONTENT_CHARS: usize = 200;
+const MAX_SIM_UNAME_CHARS: usize = 40;
+const MAX_SIM_MEDAL_CHARS: usize = 20;
+const MAX_SIM_URL_BYTES: usize = 16 * 1024;
+const MAX_SIM_EMOTS_COUNT: usize = 16;
+
+fn is_allowed_sim_image_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_SIM_URL_BYTES {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("data:image/svg+xml")
+        || lower.starts_with("data:image/png")
+        || lower.starts_with("data:image/webp")
+        || lower.starts_with("data:image/gif")
+        || lower.starts_with("data:image/jpeg")
+}
+
+fn deterministic_mock_uid(uname: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in uname.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    900_000_001 + (hash % 99_999_998)
+}
+
+async fn post_system_simulate(
+    _: AdminGuard,
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SystemSimulateBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    let kind = body.kind.trim().to_ascii_lowercase();
+    if !matches!(
+        kind.as_str(),
+        "chat" | "superchat" | "gift" | "guard" | "enter" | "like" | "follow"
+    ) {
+        return Err(ApiError(PluginApiError::invalid_argument(format!(
+            "Unsupported simulated event kind '{}'",
+            body.kind.trim()
+        ))));
+    }
+
+    let content = body.content.trim().to_string();
+    if content.chars().count() > MAX_SIM_CONTENT_CHARS {
+        return Err(ApiError(PluginApiError::invalid_argument(format!(
+            "Simulated content exceeds maximum {} characters",
+            MAX_SIM_CONTENT_CHARS
+        ))));
+    }
+
+    let emoticon = match body.emoticon.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(url) if is_allowed_sim_image_url(url) => Some(url.to_string()),
+        Some(_) => {
+            return Err(ApiError(PluginApiError::invalid_argument(
+                "Invalid emoticon image URL",
+            )));
+        }
+        None => None,
+    };
+
+    if matches!(kind.as_str(), "chat" | "superchat") && content.is_empty() && emoticon.is_none() {
+        return Err(ApiError(PluginApiError::invalid_argument(
+            "Simulated chat message requires non-empty content or emoticon",
+        )));
+    }
+
+    let face = match body.face.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(url) if is_allowed_sim_image_url(url) => Some(url.to_string()),
+        Some(_) => {
+            return Err(ApiError(PluginApiError::invalid_argument(
+                "Invalid avatar face URL",
+            )));
+        }
+        None => None,
+    };
+
+    let emots = match body.emots {
+        Some(map) if !map.is_empty() => {
+            if map.len() > MAX_SIM_EMOTS_COUNT {
+                return Err(ApiError(PluginApiError::invalid_argument(format!(
+                    "Too many inline emots (max {})",
+                    MAX_SIM_EMOTS_COUNT
+                ))));
+            }
+            let mut clean = BTreeMap::new();
+            for (k, v) in map {
+                let key = k.trim();
+                let val = v.trim();
+                if key.is_empty() || key.chars().count() > 24 || !is_allowed_sim_image_url(val) {
+                    return Err(ApiError(PluginApiError::invalid_argument(
+                        "Invalid inline emots entry",
+                    )));
+                }
+                clean.insert(key.to_string(), val.to_string());
+            }
+            Some(clean)
+        }
+        _ => None,
+    };
+
+    let uname = body
+        .uname
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("测试观众")
+        .to_string();
+    if uname.chars().count() > MAX_SIM_UNAME_CHARS {
+        return Err(ApiError(PluginApiError::invalid_argument(format!(
+            "Simulated uname exceeds maximum {} characters",
+            MAX_SIM_UNAME_CHARS
+        ))));
+    }
+
+    let medal_name = body
+        .medal_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    if medal_name
+        .as_deref()
+        .is_some_and(|m| m.chars().count() > MAX_SIM_MEDAL_CHARS)
+    {
+        return Err(ApiError(PluginApiError::invalid_argument(format!(
+            "Simulated medal_name exceeds maximum {} characters",
+            MAX_SIM_MEDAL_CHARS
+        ))));
+    }
+    let medal_level = if medal_name.is_some() {
+        Some(body.medal_level.unwrap_or(1).clamp(1, 240))
+    } else {
+        None
+    };
+
+    let guard_level = match body.guard_level {
+        None | Some(0) => None,
+        Some(lvl @ 1..=3) => Some(lvl),
+        Some(other) => {
+            return Err(ApiError(PluginApiError::invalid_argument(format!(
+                "Invalid guard_level '{}' (expected 0..=3)",
+                other
+            ))));
+        }
+    };
+
+    let uid = body
+        .uid
+        .filter(|&id| id > 0)
+        .unwrap_or_else(|| deterministic_mock_uid(&uname));
+
+    let msg_type = match kind.as_str() {
+        "enter" => Some(1),
+        "follow" => Some(2),
+        _ => None,
+    };
+
+    let effective_content = if content.is_empty() {
+        match kind.as_str() {
+            "enter" => "进入了直播间".to_string(),
+            "like" => "为主播点赞了".to_string(),
+            "follow" => "关注了直播间".to_string(),
+            "guard" => match guard_level {
+                Some(1) => "开通了总督".to_string(),
+                Some(2) => "开通了提督".to_string(),
+                _ => "开通了舰长".to_string(),
+            },
+            "gift" => "小花花 x1".to_string(),
+            _ => content,
+        }
+    } else {
+        content
+    };
+
+    let price = body.price.unwrap_or(match kind.as_str() {
+        "superchat" => 30_000,
+        "guard" => match guard_level {
+            Some(1) => 19_998_000,
+            Some(2) => 1_998_000,
+            _ => 198_000,
+        },
+        _ => 0,
+    });
+    let num = body.num.or(match kind.as_str() {
+        "gift" | "guard" => Some(1),
+        _ => None,
+    });
+
+    let room_state = state.hub.room_state();
+    let timestamp = crate::model::now_unix_ms();
+    let seq = SIMULATE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dm_type = (kind == "chat").then_some(if emoticon.is_some() { 1 } else { 0 });
+
+    let ev = crate::model::RawBiliEvent {
+        seq,
+        offset_ms: 0,
+        timestamp,
+        room_id: room_state.room_id,
+        room_uname: room_state.room_uname,
+        kind: kind.clone(),
+        msg_type,
+        uid,
+        uname: uname.clone(),
+        face,
+        medal_name,
+        medal_level,
+        content: effective_content.clone(),
+        dm_type,
+        emoticon,
+        emots,
+        price,
+        num,
+        guard_level,
+        raw_cmd: "DAMBO_SIMULATE".to_string(),
+        ..Default::default()
+    };
+
+    // Inject into both Channel A (/ws) and Channel B (/ws/ev) WITHOUT writing to live JSONL recordings.
+    state.hub.push_event(&ev);
+    if let Some(engine) = state.event_engine.as_ref() {
+        engine.enqueue(ev.sanitized_for_standard_stream());
+    }
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "event": {
+            "seq": seq,
+            "kind": kind,
+            "uid": uid,
+            "uname": uname,
+            "content": effective_content,
+            "timestamp": timestamp,
+        }
+    })))
 }
 
 async fn get_system_room_options(
@@ -1441,6 +1716,7 @@ pub fn api_router(state: Arc<AppState>) -> Router {
         .route("/system/status", get(get_system_status))
         .route("/system/skills/{kind}", get(get_system_skill_wizard))
         .route("/system/danmaku", post(post_system_danmaku))
+        .route("/system/simulate", post(post_system_simulate))
         .route("/system/lan-urls", get(get_system_lan_urls))
         .route("/system/room/options", get(get_system_room_options))
         .route("/system/room/connect", post(post_system_room_connect))

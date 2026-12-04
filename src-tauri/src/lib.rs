@@ -79,6 +79,7 @@ pub(crate) fn apply_locale_change(
     if let Some(qr_win) = app.get_webview_window("bili-qr-login") {
         let _ = qr_win.set_title(i18n::t(norm, "qr.window_title"));
     }
+    overlay::refresh_open_overlay_meta(app, runtime);
 
     let payload = i18n::build_payload(norm);
     let _ = app.emit("i18n-updated", &payload);
@@ -608,6 +609,9 @@ pub fn run(config_path: &str) {
         ])
         .setup(move |app| {
             let app_handle = app.handle().clone();
+            if let Some(main_win) = app_handle.get_webview_window("main") {
+                let _ = main_win.set_shadow(false);
+            }
 
             // 1. Start dambo-core pipeline, plugin watcher & Axum dual-channel server;
             //    abort with an explicit error dialog and exit if binding the HTTP port fails.

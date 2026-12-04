@@ -4258,3 +4258,196 @@ async fn test_plugin_assets_sandbox_upload_isolation_and_manage_only_enforcement
 
     srv.shutdown().await;
 }
+
+#[tokio::test]
+async fn test_system_simulate_validation_auth_and_dual_channel_dispatch() {
+    use crate::config::EventConfig;
+    use crate::event_engine::EventEngine;
+    use crate::model::{ChannelAMessage, ChannelBMessage};
+
+    // 1. Strict mode rejects unauthenticated simulate calls
+    let strict_srv = TestServer::start_with_config(
+        |_html_dir, cfg| {
+            cfg.server.host = "127.0.0.1".to_string();
+            cfg.server.security_mode = SecurityMode::Strict;
+            cfg.server.admin_token = Some("sim-secret".to_string());
+        },
+        "127.0.0.1:0",
+    )
+    .await;
+    let unauth = strict_srv
+        .client
+        .post(format!("{}/api/v1/system/simulate", strict_srv.base_url))
+        .json(&json!({ "content": "hello" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+    strict_srv.shutdown().await;
+
+    // 2. Open mode allows loopback simulate with validation and dual-channel dispatch
+    let id = API_TEST_ID.fetch_add(1, Ordering::Relaxed);
+    let temp_dir =
+        std::env::temp_dir().join(format!("dambo_sim_test_{}_{}", std::process::id(), id));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let html_dir = temp_dir.join("html");
+    fs::create_dir_all(&html_dir).unwrap();
+
+    let mut cfg = Config::default();
+    cfg.server.host = "127.0.0.1".to_string();
+    cfg.server.security_mode = SecurityMode::Open;
+    cfg.server.html_dir = html_dir.to_string_lossy().to_string();
+
+    let plugins = Arc::new(PluginRegistry::new(html_dir.clone()));
+    let db = crate::db::open_database(&temp_dir.join("plugins.redb")).unwrap();
+    let state_store = Arc::new(crate::state::StateStore::from_db(db.clone(), None));
+    let scene_store = Arc::new(crate::scene::SceneStore::from_db(db.clone()));
+    let plugin_store = crate::db::open_plugin_store_from_db(db).unwrap();
+    let plugin_hub = Arc::new(WebEventHub::new());
+    let admin_sessions = Arc::new(AdminSessionStore::new());
+    let hub = Arc::new(StateHub::new(&FeedConfig::default()));
+    let engine = Arc::new(EventEngine::new(&EventConfig {
+        window_ms: 80,
+        dedup_enabled: false,
+        buffer_capacity: 64,
+        min_passthrough_chars: 2,
+        max_combo_wait_secs: 1,
+    }));
+    let cancel = CancellationToken::new();
+    let eng_runner = Arc::clone(&engine);
+    let eng_cancel = cancel.child_token();
+    let eng_handle = tokio::spawn(async move {
+        eng_runner.run(eng_cancel).await;
+    });
+
+    let asset_store = Arc::new(crate::assets::AssetStore::new(
+        temp_dir.join("assets"),
+        crate::assets::AssetQuotaConfig {
+            max_file_bytes: cfg.server.asset_max_file_bytes,
+            max_plugin_bytes: cfg.server.asset_max_plugin_bytes,
+            max_plugin_count: cfg.server.asset_max_plugin_count,
+        },
+    ));
+    let state = Arc::new(AppState {
+        config: Arc::new(cfg),
+        plugins,
+        plugin_store,
+        asset_store,
+        plugin_hub,
+        instances: Arc::new(crate::presence::InstanceRegistry::new()),
+        admin_sessions,
+        hub: Arc::clone(&hub),
+        event_tx: engine.sender(),
+        recorder: None,
+        auth: None,
+        collector: None,
+        event_engine: Some(Arc::clone(&engine)),
+        state_store: Some(state_store),
+        scene_store: Some(scene_store),
+        last_danmaku_sent_at: Arc::new(std::sync::Mutex::new(None)),
+        started_at: std::time::Instant::now(),
+        started_at_ms: 0,
+        html_dir,
+        cancel: cancel.clone(),
+    });
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{}", addr);
+    let make_svc =
+        build_router(Arc::clone(&state)).into_make_service_with_connect_info::<SocketAddr>();
+    let srv_cancel = cancel.clone();
+    let srv_handle = tokio::spawn(async move {
+        axum::serve(listener, make_svc)
+            .with_graceful_shutdown(srv_cancel.cancelled_owned())
+            .await
+            .unwrap();
+    });
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mut ws_a_rx = hub.subscribe_ws();
+    let mut ws_b_rx = engine.subscribe();
+
+    // Validation errors
+    let bad_kind = client
+        .post(format!("{}/api/v1/system/simulate", base_url))
+        .json(&json!({ "kind": "unknown_kind", "content": "hi" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_kind.status(), StatusCode::BAD_REQUEST);
+
+    let empty_chat = client
+        .post(format!("{}/api/v1/system/simulate", base_url))
+        .json(&json!({ "kind": "chat", "content": "   " }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty_chat.status(), StatusCode::BAD_REQUEST);
+
+    let bad_url = client
+        .post(format!("{}/api/v1/system/simulate", base_url))
+        .json(&json!({ "kind": "chat", "content": "hi", "emoticon": "javascript:alert(1)" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_url.status(), StatusCode::BAD_REQUEST);
+
+    // Valid simulated chat with medal, guard level, and inline emote
+    let ok_res = client
+        .post(format!("{}/api/v1/system/simulate", base_url))
+        .json(&json!({
+            "kind": "chat",
+            "content": "测试24点 (3+3)*(2+2) [比心]",
+            "uname": "本地调试舰长",
+            "medal_name": "星光团",
+            "medal_level": 24,
+            "guard_level": 3,
+            "emots": { "[比心]": "data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C/svg%3E" }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_res.status(), StatusCode::OK);
+    let body: Value = ok_res.json().await.unwrap();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["event"]["uname"], "本地调试舰长");
+    assert!(body["event"]["uid"].as_u64().unwrap() >= 900_000_001);
+
+    // Channel A (/ws) receives full visual item with medal, guard, emots
+    let ch_a = tokio::time::timeout(Duration::from_secs(2), ws_a_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    match ch_a {
+        ChannelAMessage::Event(item) => {
+            assert_eq!(item.kind, "chat");
+            assert_eq!(item.uname, "本地调试舰长");
+            assert_eq!(item.medal_name.as_deref(), Some("星光团"));
+            assert_eq!(item.medal_level, Some(24));
+            assert_eq!(item.guard_level, Some(3));
+            assert!(item.emots.as_ref().is_some_and(|m| m.contains_key("[比心]")));
+        }
+        other => panic!("expected ChannelAMessage::Event, got {other:?}"),
+    }
+
+    // Channel B (/ws/ev) receives shaped batch
+    let ch_b = tokio::time::timeout(Duration::from_secs(2), ws_b_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    match ch_b {
+        ChannelBMessage::EventBatch(batch) => {
+            assert_eq!(batch.events.len(), 1);
+            assert_eq!(batch.events[0].uname, "本地调试舰长");
+            assert_eq!(batch.events[0].medal_level, 24);
+            assert_eq!(batch.events[0].guard_level, Some(3));
+        }
+        other => panic!("expected ChannelBMessage::EventBatch, got {other:?}"),
+    }
+
+    cancel.cancel();
+    let _ = srv_handle.await;
+    let _ = eng_handle.await;
+    let _ = fs::remove_dir_all(&temp_dir);
+}

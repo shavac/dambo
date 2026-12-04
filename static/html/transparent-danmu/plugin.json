@@ -30,6 +30,112 @@
         "description": "控制弹幕容器底色与边框的不透明度（0 为完全透明，1 为完全不透明）"
       }
     },
+    "font_family": {
+      "type": "enum",
+      "value": "system",
+      "meta": {
+        "label": "字体",
+        "options": [
+          { "value": "system", "label": "系统默认" },
+          { "value": "sans", "label": "无衬线黑体" },
+          { "value": "rounded", "label": "圆体" },
+          { "value": "serif", "label": "宋体 / 衬线" },
+          { "value": "mono", "label": "等宽字体" },
+          { "value": "custom", "label": "自定义字体" }
+        ]
+      }
+    },
+    "custom_font": {
+      "type": "string",
+      "value": "",
+      "meta": {
+        "max_length": 120,
+        "label": "自定义字体名称",
+        "placeholder": "如 LXGW WenKai, HarmonyOS Sans SC"
+      }
+    },
+    "font_weight": {
+      "type": "enum",
+      "value": "normal",
+      "meta": {
+        "label": "字体粗细",
+        "options": [
+          { "value": "normal", "label": "常规" },
+          { "value": "bold", "label": "加粗" }
+        ]
+      }
+    },
+    "text_color": {
+      "type": "string",
+      "value": "#f8fafc",
+      "meta": {
+        "format": "color",
+        "label": "弹幕正文字体颜色"
+      }
+    },
+    "name_color_mode": {
+      "type": "enum",
+      "value": "identity",
+      "meta": {
+        "label": "用户名颜色模式",
+        "options": [
+          { "value": "identity", "label": "跟随身份色" },
+          { "value": "custom", "label": "自定义颜色" }
+        ]
+      }
+    },
+    "name_color": {
+      "type": "string",
+      "value": "#94a3b8",
+      "meta": {
+        "format": "color",
+        "label": "用户名字体颜色"
+      }
+    },
+    "stroke_color": {
+      "type": "string",
+      "value": "#000000",
+      "meta": {
+        "format": "color",
+        "label": "文字描边 / 投影颜色"
+      }
+    },
+    "stroke_strength": {
+      "type": "number",
+      "value": 1,
+      "meta": {
+        "min": 0,
+        "max": 4,
+        "step": 0.25,
+        "format": "slider",
+        "label": "描边 / 投影强度",
+        "description": "0 为关闭，1 为柔和投影，更高值叠加清晰外描边"
+      }
+    },
+    "font_scale": {
+      "type": "number",
+      "value": 1,
+      "meta": {
+        "min": 0.5,
+        "max": 2.5,
+        "step": 0.05,
+        "format": "slider",
+        "label": "字体缩放比例",
+        "description": "等比作用于用户名、勋章、头像与弹幕正文"
+      }
+    },
+    "spacing_scale": {
+      "type": "number",
+      "value": 1,
+      "meta": {
+        "min": 0.4,
+        "max": 2.5,
+        "step": 0.05,
+        "format": "slider",
+        "label": "间距缩放比例",
+        "description": "控制弹幕条目间距与内边距"
+      }
+    },
     "max_items": {
       "type": "number",
       "value": 60,

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <base href="/danmu-sender/" />
+  <title>弹幕输入器</title>
+  <link rel="stylesheet" href="./plugin.css" />
+</head>
+<body>
+  <main id="sender-shell" class="sender-shell">
+    <div id="sender-card" class="sender-card">
+      <!-- Top Row: Mode Switcher + Live Room / Local Bus Status -->
+      <header class="sender-header">
+        <div class="mode-switch" role="tablist" aria-label="Send Mode">
+          <button type="button" id="btn-mode-real" class="mode-btn active" role="tab" aria-selected="true" data-mode="real">真实发送</button>
+          <button type="button" id="btn-mode-sim" class="mode-btn" role="tab" aria-selected="false" data-mode="simulate">模拟调试</button>
+        </div>
+
+        <div id="status-pill" class="status-pill" title="">
+          <span id="status-dot" class="status-dot dot-off" aria-hidden="true"></span>
+          <span id="status-text" class="status-text">未连接</span>
+        </div>
+      </header>
+
+      <!-- Simulate Identity & Emotes Strip (visible only in simulate mode) -->
+      <section id="sim-panel" class="sim-panel hidden" aria-label="Simulated identity">
+        <div class="sim-grid">
+          <input type="text" id="sim-uname" class="mini-input" maxlength="40" placeholder="昵称" autocomplete="off" />
+          <input type="text" id="sim-medal-name" class="mini-input" maxlength="20" placeholder="勋章名（可空）" autocomplete="off" />
+          <input type="number" id="sim-medal-level" class="mini-input mini-num" min="0" max="240" step="1" value="20" placeholder="Lv" />
+          <select id="sim-guard-level" class="mini-select" aria-label="Guard level">
+            <option value="0" id="opt-guard-0">无大航海</option>
+            <option value="3" id="opt-guard-3">舰长</option>
+            <option value="2" id="opt-guard-2">提督</option>
+            <option value="1" id="opt-guard-1">总督</option>
+          </select>
+        </div>
+        <div class="sim-emotes-row">
+          <span id="lbl-test-emotes" class="sim-emotes-label">测试表情</span>
+          <button type="button" class="emote-chip" data-insert-emot="[比心]">+ [比心]</button>
+          <button type="button" class="emote-chip" data-insert-emot="[打call]">+ [打call]</button>
+          <button type="button" class="emote-chip emote-chip-sticker" id="btn-sticker-call" data-send-sticker="call">大图: 打CALL!</button>
+          <button type="button" class="emote-chip emote-chip-sticker" id="btn-sticker-heart" data-send-sticker="heart">大图: 爱心</button>
+        </div>
+      </section>
+
+      <!-- Quick Phrases Bar -->
+      <section id="phrases-bar" class="phrases-bar" aria-label="Quick phrases"></section>
+
+      <!-- Main Input + Send Bar -->
+      <form id="send-form" class="send-form">
+        <div class="input-wrap">
+          <input
+            type="text"
+            id="danmu-input"
+            class="danmu-input"
+            maxlength="40"
+            placeholder="输入弹幕，回车发送…"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <span id="char-count" class="char-count">0/40</span>
+        </div>
+        <button type="submit" id="btn-send" class="send-btn">发送</button>
+      </form>
+
+      <!-- Feedback Footer -->
+      <div id="feedback-bar" class="feedback-bar hidden" role="status" aria-live="polite"></div>
+    </div>
+  </main>
+
+  <script src="/sdk/dambo.js"></script>
+  <script src="./plugin.js"></script>
+</body>
+</html>
