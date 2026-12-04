@@ -307,9 +307,8 @@ impl OverlayRegistry {
         }
     }
 
-    pub(crate) fn set_pin_passthrough(
+    pub(crate) fn set_always_on_top(
         &self,
-        app: &AppHandle,
         window: &tauri::WebviewWindow,
         enabled: bool,
     ) -> Result<OverlayPinStateDto, String> {
@@ -322,47 +321,68 @@ impl OverlayRegistry {
             .set_always_on_top(enabled)
             .map_err(|e| e.to_string())?;
 
+        let state = if let Ok(mut guard) = self.inner.lock() {
+            let st = guard.windows.entry(label.to_string()).or_default();
+            st.pinned = enabled;
+            st.pin_state()
+        } else {
+            OverlayPinStateDto {
+                pinned: enabled,
+                passthrough: false,
+            }
+        };
+
+        Ok(state)
+    }
+
+    pub(crate) fn set_passthrough(
+        &self,
+        app: &AppHandle,
+        window: &tauri::WebviewWindow,
+        enabled: bool,
+    ) -> Result<OverlayPinStateDto, String> {
+        let label = window.label();
+        if overlay_plugin_name_from_label(label).is_none() {
+            return Err("Command is restricted to plugin overlay windows".to_string());
+        }
+
         if !enabled {
-            if let Ok(mut guard) = self.inner.lock() {
+            let state = if let Ok(mut guard) = self.inner.lock() {
                 let st = guard.windows.entry(label.to_string()).or_default();
-                st.pinned = false;
                 st.passthrough = false;
                 st.ignoring_cursor = false;
                 st.hotzone_visible = false;
                 st.top_bar_hot = false;
                 st.touch_interacting = false;
                 st.interacting_until = None;
-            }
+                st.pin_state()
+            } else {
+                OverlayPinStateDto::default()
+            };
             let _ = window.set_ignore_cursor_events(false);
             set_overlay_hotzone_ui(window, false, false);
-            return Ok(OverlayPinStateDto {
-                pinned: false,
-                passthrough: false,
-            });
+            return Ok(state);
         }
 
         if is_linux_wayland_session() {
-            let should_warn = if let Ok(mut guard) = self.inner.lock() {
+            let (should_warn, state) = if let Ok(mut guard) = self.inner.lock() {
                 let st = guard.windows.entry(label.to_string()).or_default();
-                st.pinned = true;
                 st.passthrough = false;
                 st.ignoring_cursor = false;
                 st.hotzone_visible = false;
                 st.top_bar_hot = false;
-                !std::mem::replace(&mut guard.wayland_warned, true)
+                let state = st.pin_state();
+                (!std::mem::replace(&mut guard.wayland_warned, true), state)
             } else {
-                false
+                (false, OverlayPinStateDto::default())
             };
             if should_warn {
                 log::warn!(
-                    "Linux Wayland session detected: global cursor coordinates are unavailable for click-through hotzones; keeping Always on Top enabled without mouse passthrough"
+                    "Linux Wayland session detected: global cursor coordinates are unavailable for click-through hotzones; keeping mouse passthrough disabled"
                 );
             }
             let _ = window.set_ignore_cursor_events(false);
-            return Ok(OverlayPinStateDto {
-                pinned: true,
-                passthrough: false,
-            });
+            return Ok(state);
         }
 
         let cursor_scale = primary_cursor_scale(app);
@@ -376,16 +396,22 @@ impl OverlayRegistry {
             });
         let want_ignore = !hit.in_hotzone;
 
-        let spawn_monitor = if let Ok(mut guard) = self.inner.lock() {
+        let (spawn_monitor, state) = if let Ok(mut guard) = self.inner.lock() {
             let st = guard.windows.entry(label.to_string()).or_default();
-            st.pinned = true;
             st.passthrough = true;
             st.ignoring_cursor = want_ignore;
             st.hotzone_visible = !want_ignore;
             st.top_bar_hot = hit.in_top_bar;
-            !std::mem::replace(&mut guard.monitor_running, true)
+            let state = st.pin_state();
+            (!std::mem::replace(&mut guard.monitor_running, true), state)
         } else {
-            false
+            (
+                false,
+                OverlayPinStateDto {
+                    pinned: false,
+                    passthrough: true,
+                },
+            )
         };
 
         let _ = window.set_ignore_cursor_events(want_ignore);
@@ -395,10 +421,7 @@ impl OverlayRegistry {
             self.spawn_hotzone_monitor(app.clone());
         }
 
-        Ok(OverlayPinStateDto {
-            pinned: true,
-            passthrough: true,
-        })
+        Ok(state)
     }
 
     fn spawn_hotzone_monitor(&self, app: AppHandle) {
@@ -493,7 +516,7 @@ impl OverlayRegistry {
 }
 
 #[tauri::command]
-async fn get_pin_passthrough(
+async fn get_overlay_state(
     window: tauri::WebviewWindow,
     ctx: State<'_, AppContext>,
 ) -> Result<OverlayPinStateDto, String> {
@@ -504,13 +527,22 @@ async fn get_pin_passthrough(
 }
 
 #[tauri::command]
-async fn set_pin_passthrough(
+async fn set_always_on_top(
+    window: tauri::WebviewWindow,
+    enabled: bool,
+    ctx: State<'_, AppContext>,
+) -> Result<OverlayPinStateDto, String> {
+    ctx.overlays.set_always_on_top(&window, enabled)
+}
+
+#[tauri::command]
+async fn set_passthrough(
     window: tauri::WebviewWindow,
     enabled: bool,
     ctx: State<'_, AppContext>,
 ) -> Result<OverlayPinStateDto, String> {
     ctx.overlays
-        .set_pin_passthrough(window.app_handle(), &window, enabled)
+        .set_passthrough(window.app_handle(), &window, enabled)
 }
 
 #[tauri::command]
@@ -552,8 +584,9 @@ async fn get_overlay_meta(
 pub(crate) fn init_overlay_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("dambo-overlay")
         .invoke_handler(tauri::generate_handler![
-            get_pin_passthrough,
-            set_pin_passthrough,
+            get_overlay_state,
+            set_always_on_top,
+            set_passthrough,
             open_manage,
             set_interacting,
             get_overlay_meta,
@@ -755,11 +788,19 @@ pub(crate) fn build_overlay_control_script(
         )
         .replace(
             "__DAMBO_PIN_TITLE__",
-            &json_title("overlay.pin_title", "\"Pin on top & enable click-through\""),
+            &json_title("overlay.pin_title", "\"Always on top\""),
         )
         .replace(
             "__DAMBO_UNPIN_TITLE__",
-            &json_title("overlay.unpin_title", "\"Unpin & disable click-through\""),
+            &json_title("overlay.unpin_title", "\"Disable always on top\""),
+        )
+        .replace(
+            "__DAMBO_PASSTHROUGH_TITLE__",
+            &json_title("overlay.passthrough_title", "\"Enable click-through\""),
+        )
+        .replace(
+            "__DAMBO_UNPASSTHROUGH_TITLE__",
+            &json_title("overlay.unpassthrough_title", "\"Disable click-through\""),
         )
         .replace(
             "__DAMBO_CLOSE_TITLE__",
@@ -991,8 +1032,9 @@ mod tests {
         assert!(zh_script.contains("plugin:window|scale_factor"));
         assert!(zh_script.contains("plugin:window|set_position"));
         assert!(zh_script.contains("plugin:window|close"));
-        assert!(zh_script.contains("plugin:dambo-overlay|get_pin_passthrough"));
-        assert!(zh_script.contains("plugin:dambo-overlay|set_pin_passthrough"));
+        assert!(zh_script.contains("plugin:dambo-overlay|get_overlay_state"));
+        assert!(zh_script.contains("plugin:dambo-overlay|set_always_on_top"));
+        assert!(zh_script.contains("plugin:dambo-overlay|set_passthrough"));
         assert!(zh_script.contains("plugin:dambo-overlay|open_manage"));
         assert!(zh_script.contains("plugin:dambo-overlay|set_interacting"));
         assert!(zh_script.contains("plugin:dambo-overlay|get_overlay_meta"));
@@ -1001,13 +1043,15 @@ mod tests {
         assert!(zh_script.contains("dambo-topbar"));
         assert!(!zh_script.contains("dambo-drag-btn"));
         assert!(zh_script.contains("dambo-pin-btn"));
+        assert!(zh_script.contains("dambo-passthrough-btn"));
         assert!(zh_script.contains("dambo-settings-btn"));
         assert!(zh_script.contains("dambo-close-btn"));
-        // Strict right-side order: Pin -> Setup -> Close
+        // Strict right-side order: Pin -> Passthrough -> Setup -> Close
         let pin_pos = zh_script.find("id=\"dambo-pin-btn\"").unwrap();
+        let passthrough_pos = zh_script.find("id=\"dambo-passthrough-btn\"").unwrap();
         let setup_pos = zh_script.find("id=\"dambo-settings-btn\"").unwrap();
         let close_pos = zh_script.find("id=\"dambo-close-btn\"").unwrap();
-        assert!(pin_pos < setup_pos && setup_pos < close_pos);
+        assert!(pin_pos < passthrough_pos && passthrough_pos < setup_pos && setup_pos < close_pos);
         assert!(zh_script.contains("dambo-hotzone"));
         assert!(zh_script.contains("dambo-overlay-meta"));
         assert!(zh_script.contains("rotate(45deg)"));
@@ -1016,15 +1060,19 @@ mod tests {
         assert!(zh_script.contains("杂谈"));
         assert!(zh_script.contains("拖动窗口"));
         assert!(zh_script.contains("插件设置"));
-        assert!(zh_script.contains("置顶并开启鼠标穿透"));
-        assert!(zh_script.contains("取消置顶与鼠标穿透"));
+        assert!(zh_script.contains("置顶窗口"));
+        assert!(zh_script.contains("取消置顶"));
+        assert!(zh_script.contains("开启鼠标穿透"));
+        assert!(zh_script.contains("关闭鼠标穿透"));
         assert!(zh_script.contains("关闭窗口 (Esc)"));
 
         let ja_script = build_overlay_control_script(i18n::LOCALE_JA, "透過弾幕", "雑談");
         assert!(ja_script.contains("ウィンドウをドラッグ"));
         assert!(ja_script.contains("プラグイン設定"));
-        assert!(ja_script.contains("最前面固定＋マウス透過をオン"));
-        assert!(ja_script.contains("最前面固定とマウス透過を解除"));
+        assert!(ja_script.contains("常に手前に表示"));
+        assert!(ja_script.contains("最前面表示を解除"));
+        assert!(ja_script.contains("マウス透過をオン"));
+        assert!(ja_script.contains("マウス透過をオフ"));
         assert!(ja_script.contains("ウィンドウを閉じる (Esc)"));
     }
 

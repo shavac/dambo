@@ -8,6 +8,8 @@
   const SETTINGS_TITLE = __DAMBO_SETTINGS_TITLE__;
   const PIN_TITLE = __DAMBO_PIN_TITLE__;
   const UNPIN_TITLE = __DAMBO_UNPIN_TITLE__;
+  const PASSTHROUGH_TITLE = __DAMBO_PASSTHROUGH_TITLE__;
+  const UNPASSTHROUGH_TITLE = __DAMBO_UNPASSTHROUGH_TITLE__;
   const CLOSE_TITLE = __DAMBO_CLOSE_TITLE__;
   const INITIAL_PLUGIN_TITLE = __DAMBO_PLUGIN_TITLE__;
   const INITIAL_SCENE_LABEL = __DAMBO_SCENE_LABEL__;
@@ -17,11 +19,14 @@
   }
 
   function invokeOverlayCmd(cmd, args) {
-    if (cmd === 'get_pin_passthrough') {
-      return invokeRaw('plugin:dambo-overlay|get_pin_passthrough');
+    if (cmd === 'get_overlay_state') {
+      return invokeRaw('plugin:dambo-overlay|get_overlay_state');
     }
-    if (cmd === 'set_pin_passthrough') {
-      return invokeRaw('plugin:dambo-overlay|set_pin_passthrough', { enabled: Boolean(args?.enabled) });
+    if (cmd === 'set_always_on_top') {
+      return invokeRaw('plugin:dambo-overlay|set_always_on_top', { enabled: Boolean(args?.enabled) });
+    }
+    if (cmd === 'set_passthrough') {
+      return invokeRaw('plugin:dambo-overlay|set_passthrough', { enabled: Boolean(args?.enabled) });
     }
     if (cmd === 'open_manage') {
       return invokeRaw('plugin:dambo-overlay|open_manage');
@@ -291,6 +296,18 @@
         .dambo-pin.pinned .dambo-pin-icon {
           transform: rotate(0deg);
         }
+        .dambo-passthrough:not(.active) {
+          color: rgba(245, 247, 250, 0.68);
+        }
+        .dambo-passthrough.active {
+          color: #c4b5fd;
+          background: rgba(124, 58, 237, 0.45);
+          border-color: rgba(167, 139, 250, 0.62);
+        }
+        .dambo-passthrough.active:hover {
+          background: rgba(124, 58, 237, 0.64);
+          color: #ede9fe;
+        }
         .dambo-close:hover {
           background: rgba(239, 68, 68, 0.88);
           border-color: rgba(248, 113, 113, 0.75);
@@ -318,6 +335,12 @@
                 <path d="M16 4V5L14 7V12L17 15V17H13V22H11V17H7V15L10 12V7L8 5V4H16Z" />
               </svg>
             </button>
+            <button type="button" id="dambo-passthrough-btn" class="dambo-btn dambo-passthrough" aria-pressed="false">
+              <svg class="dambo-passthrough-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="14" height="14" rx="3" stroke-dasharray="3 3" />
+                <path d="M12 12l8 3.2-3.5 1.3-1.3 3.5L12 12z" fill="currentColor" stroke="none" />
+              </svg>
+            </button>
             <button type="button" id="dambo-settings-btn" class="dambo-btn dambo-settings">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="3" />
@@ -340,6 +363,7 @@
     const titleEl = shadow.getElementById('dambo-plugin-title');
     const sceneTagEl = shadow.getElementById('dambo-scene-tag');
     const pinBtn = shadow.getElementById('dambo-pin-btn');
+    const passthroughBtn = shadow.getElementById('dambo-passthrough-btn');
     const settingsBtn = shadow.getElementById('dambo-settings-btn');
     const closeBtn = shadow.getElementById('dambo-close-btn');
     const resizeHandles = shadow.querySelectorAll('.dambo-resize');
@@ -403,28 +427,36 @@
       topBarEl.classList.remove('dragging');
     };
 
-    const renderPinState = (state) => {
-      const pinned = Boolean(state && typeof state === 'object' ? state.pinned : state);
+    const renderOverlayState = (state) => {
+      const pinned = Boolean(state && typeof state === 'object' ? state.pinned : false);
       const passthrough = Boolean(state && typeof state === 'object' ? state.passthrough : false);
       isPinned = pinned;
-      isPassthrough = pinned && passthrough;
+      isPassthrough = passthrough;
+
       pinBtn.classList.toggle('pinned', isPinned);
-      const title = isPinned ? UNPIN_TITLE : PIN_TITLE;
-      pinBtn.title = title;
-      pinBtn.setAttribute('aria-label', title);
+      const pinTitle = isPinned ? UNPIN_TITLE : PIN_TITLE;
+      pinBtn.title = pinTitle;
+      pinBtn.setAttribute('aria-label', pinTitle);
       pinBtn.setAttribute('aria-pressed', String(isPinned));
+
+      passthroughBtn.classList.toggle('active', isPassthrough);
+      const ptTitle = isPassthrough ? UNPASSTHROUGH_TITLE : PASSTHROUGH_TITLE;
+      passthroughBtn.title = ptTitle;
+      passthroughBtn.setAttribute('aria-label', ptTitle);
+      passthroughBtn.setAttribute('aria-pressed', String(isPassthrough));
+
       if (!isPassthrough) {
         rootEl.classList.remove('topbar-hot');
       } else if (!hotzoneActive) {
         hideControls();
       }
     };
-    renderPinState({ pinned: false, passthrough: false });
+    renderOverlayState({ pinned: false, passthrough: false });
 
-    Promise.resolve(invokeOverlayCmd('get_pin_passthrough'))
+    Promise.resolve(invokeOverlayCmd('get_overlay_state'))
       .then((state) => {
         if (state && typeof state === 'object') {
-          renderPinState(state);
+          renderOverlayState(state);
         }
       })
       .catch(() => {});
@@ -647,12 +679,13 @@
       e.stopPropagation();
       e.preventDefault();
       const next = !isPinned;
-      Promise.resolve(invokeOverlayCmd('set_pin_passthrough', { enabled: next }))
+      Promise.resolve(invokeOverlayCmd('set_always_on_top', { enabled: next }))
         .then((state) => {
-          const resolved = state && typeof state === 'object' ? state : { pinned: next, passthrough: false };
-          hotzoneActive = Boolean(resolved.pinned && resolved.passthrough);
-          renderPinState(resolved);
-          if (resolved.pinned && resolved.passthrough) {
+          const resolved =
+            state && typeof state === 'object' ? state : { pinned: next, passthrough: isPassthrough };
+          renderOverlayState(resolved);
+          if (resolved.passthrough) {
+            hotzoneActive = true;
             showControls(0);
             rootEl.classList.add('topbar-hot');
           } else if (e.pointerType && e.pointerType !== 'mouse') {
@@ -662,7 +695,33 @@
           }
         })
         .catch((err) => {
-          console.error('[dambo overlay] set_pin_passthrough failed:', err);
+          console.error('[dambo overlay] set_always_on_top failed:', err);
+        });
+    });
+
+    passthroughBtn.addEventListener('pointerdown', stopBubble);
+    passthroughBtn.addEventListener('mousedown', stopBubble);
+    passthroughBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      const next = !isPassthrough;
+      Promise.resolve(invokeOverlayCmd('set_passthrough', { enabled: next }))
+        .then((state) => {
+          const resolved =
+            state && typeof state === 'object' ? state : { pinned: isPinned, passthrough: false };
+          hotzoneActive = Boolean(resolved.passthrough);
+          renderOverlayState(resolved);
+          if (resolved.passthrough) {
+            showControls(0);
+            rootEl.classList.add('topbar-hot');
+          } else if (e.pointerType && e.pointerType !== 'mouse') {
+            showControls(4000);
+          } else {
+            showControls(0);
+          }
+        })
+        .catch((err) => {
+          console.error('[dambo overlay] set_passthrough failed:', err);
         });
     });
 

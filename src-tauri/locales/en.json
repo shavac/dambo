@@ -166,8 +166,10 @@
 
   "overlay.drag_title": "Drag window",
   "overlay.settings_title": "Plugin settings",
-  "overlay.pin_title": "Pin on top & enable click-through",
-  "overlay.unpin_title": "Unpin & disable click-through",
+  "overlay.pin_title": "Always on top",
+  "overlay.unpin_title": "Disable always on top",
+  "overlay.passthrough_title": "Enable click-through",
+  "overlay.unpassthrough_title": "Disable click-through",
   "overlay.close_title": "Close window (Esc)",
 
   "danmaku.toggle_title": "Send danmaku",

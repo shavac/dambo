@@ -166,8 +166,10 @@
 
   "overlay.drag_title": "ウィンドウをドラッグ",
   "overlay.settings_title": "プラグイン設定",
-  "overlay.pin_title": "最前面固定＋マウス透過をオン",
-  "overlay.unpin_title": "最前面固定とマウス透過を解除",
+  "overlay.pin_title": "常に手前に表示",
+  "overlay.unpin_title": "最前面表示を解除",
+  "overlay.passthrough_title": "マウス透過をオン",
+  "overlay.unpassthrough_title": "マウス透過をオフ",
   "overlay.close_title": "ウィンドウを閉じる (Esc)",
 
   "danmaku.toggle_title": "弾幕を送信",

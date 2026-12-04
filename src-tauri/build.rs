@@ -13,8 +13,9 @@ fn main() {
             "dambo-overlay",
             tauri_build::InlinedPlugin::new()
                 .commands(&[
-                    "get_pin_passthrough",
-                    "set_pin_passthrough",
+                    "get_overlay_state",
+                    "set_always_on_top",
+                    "set_passthrough",
                     "open_manage",
                     "set_interacting",
                     "get_overlay_meta",
