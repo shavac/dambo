@@ -2624,45 +2624,46 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     )
     .await;
 
-    // 1. Direct route /admin/scene/ serves admin console & mints loopback cookie;
-    //    /admin/scene -> 301 /admin/scene/, /admin/scene/general -> 301 /admin/scene/0,
-    //    /admin/scene/new & /admin/scene/0 & /admin/plugins serve 200; invalid scene id -> 404
-    let scenes_page = srv
+    // 1. Root `/` serves admin console & mints loopback cookie;
+    //    `/admin/scene*` redirects (302) cleanly to `/canvas/m*`;
+    //    `/admin/scene/0` & `/admin/scene/general` & unknown slugs strictly return 404 without minting cookies.
+    let admin_root = srv
         .client
-        .get(format!("{}/admin/scene/", srv.base_url))
+        .get(format!("{}/", srv.base_url))
         .header("Sec-Fetch-Dest", "document")
         .send()
         .await
         .unwrap();
-    assert_eq!(scenes_page.status(), StatusCode::OK);
-    let cookie_pair = scenes_page
+    assert_eq!(admin_root.status(), StatusCode::OK);
+    let cookie_pair = admin_root
         .headers()
         .get(header::SET_COOKIE)
-        .expect("GET /admin/scene/ should mint loopback admin cookie")
+        .expect("GET / should mint loopback admin cookie")
         .to_str()
         .unwrap()
         .split(';')
         .next()
         .unwrap()
         .to_string();
-    let scenes_html = scenes_page.text().await.unwrap();
-    assert!(scenes_html.contains("id=\"dambo-admin-root\""));
-    assert!(scenes_html.contains("id=\"view-scenes\""));
+    let admin_html = admin_root.text().await.unwrap();
+    assert!(admin_html.contains("id=\"dambo-admin-root\""));
+    assert!(admin_html.contains("/canvas/m"));
 
-    let scene_noslash = srv
-        .client
-        .get(format!("{}/admin/scene", srv.base_url))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(scene_noslash.status(), StatusCode::MOVED_PERMANENTLY);
-    assert_eq!(
-        scene_noslash
-            .headers()
-            .get(header::LOCATION)
-            .and_then(|v| v.to_str().ok()),
-        Some("/admin/scene/")
-    );
+    for redir_path in ["/admin/scene", "/admin/scene/"] {
+        let res = srv
+            .client
+            .get(format!("{}{}", srv.base_url, redir_path))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FOUND);
+        assert_eq!(
+            res.headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/canvas/m")
+        );
+    }
 
     // Default scene (0 / general) does NOT exist as a live scene and must return 404 without minting cookies
     for forbidden_path in [
@@ -2693,44 +2694,31 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         .send()
         .await
         .unwrap();
-    assert_eq!(scene_new_page.status(), StatusCode::OK);
-
-    // Business scene detail pages work with BOTH English slug (case-insensitive) and numeric ID
-    let scene_detail_by_slug = srv
-        .client
-        .get(format!("{}/admin/scene/chat", srv.base_url))
-        .header("Sec-Fetch-Dest", "document")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(scene_detail_by_slug.status(), StatusCode::OK);
-
-    let scene_detail_by_id = srv
-        .client
-        .get(format!("{}/admin/scene/1", srv.base_url))
-        .header("Sec-Fetch-Dest", "document")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(scene_detail_by_id.status(), StatusCode::OK);
-
-    let scene_detail_slash_redir = srv
-        .client
-        .get(format!("{}/admin/scene/CHAT/", srv.base_url))
-        .send()
-        .await
-        .unwrap();
+    assert_eq!(scene_new_page.status(), StatusCode::FOUND);
     assert_eq!(
-        scene_detail_slash_redir.status(),
-        StatusCode::MOVED_PERMANENTLY
-    );
-    assert_eq!(
-        scene_detail_slash_redir
+        scene_new_page
             .headers()
             .get(header::LOCATION)
             .and_then(|v| v.to_str().ok()),
-        Some("/admin/scene/chat")
+        Some("/canvas/m?action=new")
     );
+
+    // Business scene detail routes redirect to canonical `/canvas/m?scene=<slug>`
+    for scene_path in ["/admin/scene/chat", "/admin/scene/1", "/admin/scene/CHAT/"] {
+        let res = srv
+            .client
+            .get(format!("{}{}", srv.base_url, scene_path))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FOUND);
+        assert_eq!(
+            res.headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/canvas/m?scene=chat")
+        );
+    }
 
     let scene_invalid_page = srv
         .client
@@ -3077,7 +3065,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         .unwrap();
     assert_eq!(put_again.status(), StatusCode::OK);
 
-    // 8. Delete Scene #1 -> cascade deletes overrides, resets active_scene to 0
+    // 8. Delete active Scene #1 -> cascade deletes overrides, auto-switches active_scene to smallest remaining ID (2 / game)
     let del_s1 = srv
         .client
         .delete(format!("{}/api/v1/scenes/1", srv.base_url))
@@ -3098,7 +3086,8 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
             .len(),
         1
     );
-    assert_eq!(del_s1_body["active_scene"], 0);
+    assert_eq!(del_s1_body["active_scene"], 2);
+    assert_eq!(del_s1_body["active_scene_slug"], "game");
 
     // Reading deleted Scene #1 falls back to default (scene=0); writing returns 404 SCENE_NOT_FOUND
     let meta_deleted: Value = srv
@@ -3591,7 +3580,7 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     use futures_util::StreamExt;
 
     let repo_scene_json = fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/scene/plugin.json"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/canvas/plugin.json"),
     )
     .unwrap();
 
@@ -3599,9 +3588,9 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
         move |html_dir, cfg| {
             cfg.server.host = "127.0.0.1".to_string();
             cfg.server.security_mode = SecurityMode::Open;
-            fs::create_dir_all(html_dir.join("scene")).unwrap();
-            fs::write(html_dir.join("scene/plugin.html"), "<html>scene</html>").unwrap();
-            fs::write(html_dir.join("scene/plugin.json"), &repo_scene_json).unwrap();
+            fs::create_dir_all(html_dir.join("canvas")).unwrap();
+            fs::write(html_dir.join("canvas/plugin.html"), "<html>canvas</html>").unwrap();
+            fs::write(html_dir.join("canvas/plugin.json"), &repo_scene_json).unwrap();
             fs::create_dir_all(html_dir.join("transparent-danmu")).unwrap();
             fs::write(
                 html_dir.join("transparent-danmu/plugin.html"),
@@ -3624,7 +3613,7 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     // 1. Connect `/ws/hb` WebSocket -> receives initial `connected` with `active_scene: 0`
     let ws_base = format!("ws://127.0.0.1:{}", srv.addr.port());
     let (mut ws_pres, _) = tokio_tungstenite::connect_async(format!(
-        "{}/ws/hb?plugin=scene&scene=0&page_kind=display&instance_id=scene-ws-1",
+        "{}/ws/hb?plugin=canvas&scene=0&page_kind=display&instance_id=canvas-ws-1",
         ws_base
     ))
     .await
@@ -3661,7 +3650,7 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
         .client
         .get(format!("{}/api/v1/events", srv.base_url))
         .query(&[
-            ("plugin", "scene"),
+            ("plugin", "canvas"),
             ("mode", "view"),
             ("topics", topics_query.as_str()),
         ])
@@ -3704,8 +3693,8 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
             "{}/api/v1/plugins/@self/config/layout?scene=1",
             srv.base_url
         ))
-        .header("X-Dambo-Plugin", "scene")
-        .header(header::REFERER, format!("{}/scene/m", srv.base_url))
+        .header("X-Dambo-Plugin", "canvas")
+        .header(header::REFERER, format!("{}/canvas/m", srv.base_url))
         .json(&json!({
             "value": {
                 "resolution": { "width": 1920, "height": 1080 },
@@ -3756,7 +3745,7 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     let meta_s1: Value = srv
         .client
         .get(format!("{}/api/v1/plugins/@self?scene=1", srv.base_url))
-        .header("X-Dambo-Plugin", "scene")
+        .header("X-Dambo-Plugin", "canvas")
         .send()
         .await
         .unwrap()
@@ -3772,7 +3761,7 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     let meta_s2: Value = srv
         .client
         .get(format!("{}/api/v1/plugins/@self?scene=2", srv.base_url))
-        .header("X-Dambo-Plugin", "scene")
+        .header("X-Dambo-Plugin", "canvas")
         .send()
         .await
         .unwrap()
@@ -3882,12 +3871,12 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     assert!(
         !s1_plugins
             .iter()
-            .any(|p| p["plugin_name"] == "scene" && p["referenced_by_canvas"] == true)
+            .any(|p| p["plugin_name"] == "canvas" && p["referenced_by_canvas"] == true)
     );
     assert_eq!(s1["plugin_count"], 3);
     assert_eq!(s1["active_plugin_count"], 3);
 
-    // 9. Verify `/api/v1/plugins` exposes trilingual `title_i18n` for `scene`
+    // 9. Verify `/api/v1/plugins` exposes trilingual `title_i18n` for `canvas`
     let plugins_json: Value = srv
         .client
         .get(format!("{}/api/v1/plugins", srv.base_url))
@@ -3897,15 +3886,15 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
         .json()
         .await
         .unwrap();
-    let scene_dto = plugins_json["plugins"]
+    let canvas_dto = plugins_json["plugins"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|p| p["plugin_name"] == "scene")
+        .find(|p| p["plugin_name"] == "canvas")
         .unwrap();
-    assert_eq!(scene_dto["title_i18n"]["zh-CN"], "场景合成");
-    assert_eq!(scene_dto["title_i18n"]["en"], "Scene Stage");
-    assert_eq!(scene_dto["title_i18n"]["ja"], "シーンステージ");
+    assert_eq!(canvas_dto["title_i18n"]["zh-CN"], "场景画布");
+    assert_eq!(canvas_dto["title_i18n"]["en"], "Scene Canvas");
+    assert_eq!(canvas_dto["title_i18n"]["ja"], "シーンキャンバス");
 
     let _ = ws_list_disp.close(None).await;
     drop(ws_list_disp);
@@ -3948,7 +3937,7 @@ async fn test_plugin_assets_sandbox_upload_isolation_and_manage_only_enforcement
     let srv = TestServer::start_with_config(
         move |html_dir, cfg| {
             cfg.server.security_mode = SecurityMode::Strict;
-            for name in ["background", "other", "scene"] {
+            for name in ["background", "other", "canvas"] {
                 fs::create_dir_all(html_dir.join(name)).unwrap();
                 fs::write(
                     html_dir.join(name).join("plugin.html"),
@@ -4198,18 +4187,18 @@ async fn test_plugin_assets_sandbox_upload_isolation_and_manage_only_enforcement
         .unwrap();
     assert_eq!(hotlink.status(), StatusCode::FORBIDDEN);
 
-    // Scene composition Referer is allowed
-    let scene_ref = srv
+    // Canvas composition Referer is allowed
+    let canvas_ref = srv
         .client
         .get(format!(
             "{}/background/_assets/{}",
             srv.base_url, uploaded_filename
         ))
-        .header(header::REFERER, format!("{}/scene/", srv.base_url))
+        .header(header::REFERER, format!("{}/canvas/", srv.base_url))
         .send()
         .await
         .unwrap();
-    assert_eq!(scene_ref.status(), StatusCode::OK);
+    assert_eq!(canvas_ref.status(), StatusCode::OK);
 
     // 8. Deleting bundled preset is rejected with 403 READONLY_ASSET
     let del_preset = srv

@@ -49,10 +49,9 @@ static/html/<plugin-name>/
 Host Console & Management Routes:
 - `/` — Live status overview & module index
 - `/admin/plugins` — Global plugin manager, wizard copy, & AI contract export
-- `/admin/scene/` — All-Scene overview (real business scenes only: presets `chat`/`game`/`singing`/`watch` & custom scenes)
-- `/admin/scene/<slug_or_id>` — Individual business Scene settings (English `slug` preferred; numeric ID supported)
-- `/admin/scene/new` — Auto-allocates smallest unused positive integer Scene ID and redirects to `/admin/scene/<slug_or_id>`
-- `/scene/` & `/scene/m?scene=<slug_or_id>` — Built-in composite Scene overlay (follow active scene or `?scene=<slug_or_id>` locked) and visual Scene layout/metadata manager
+- `/canvas/` — Built-in Scene Canvas entity (follow active scene or `?scene=<slug_or_id>` locked)
+- `/canvas/m` — Unified Scene lifecycle & visual Canvas layout manager (`/canvas/m?scene=<slug_or_id>`, `/canvas/m?action=new`)
+- `/admin/scene/*` — Redirects (`302`) to `/canvas/m` (`/admin/scene/new` → `/canvas/m?action=new`, `/admin/scene/<slug_or_id>` → `/canvas/m?scene=<slug_or_id>`; `0`/`general` → `404`)
 - `/admin/acl` — Cross-plugin ACL approval center
 - `/admin/data` — KV data inspector & Topic test publisher
 

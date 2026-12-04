@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <base href="/scene/" />
-  <title>场景管理 · 可视化编排台</title>
+  <base href="/canvas/" />
+  <title>场景画布 · 场景管理与可视化编排台</title>
   <link rel="stylesheet" href="./manage.css" />
 </head>
 <body>
@@ -18,13 +18,13 @@
             <polyline points="2 12 12 17 22 12"></polyline>
             <polyline points="2 17 12 22 22 17"></polyline>
           </svg>
-          <span class="brand-title" id="ui-brand-title">场景管理</span>
+          <span class="brand-title" id="ui-brand-title">场景画布</span>
         </div>
 
         <div class="toolbar-group">
           <label class="toolbar-label" for="scene-select" id="ui-scene-label">业务场景</label>
           <select id="scene-select" class="tb-select"></select>
-          <button type="button" id="btn-scene-create" class="tb-btn">+ 新建</button>
+          <button type="button" id="btn-scene-create" class="tb-btn">+ 新建场景</button>
           <button type="button" id="btn-scene-delete" class="tb-btn tb-btn-danger">删除</button>
         </div>
 
@@ -242,6 +242,28 @@
         </div>
       </aside>
     </main>
+  </div>
+
+  <!-- Create Business Scene Modal -->
+  <div id="create-scene-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ui-create-scene-title">
+    <form id="create-scene-form" class="modal-card">
+      <h3 id="ui-create-scene-title">新建业务场景</h3>
+      <p class="modal-desc" id="ui-create-scene-desc">输入场景名称与英文标识，系统将自动分配未使用的最小正整数 ID，新建后初始沿用 canvas 默认布局。</p>
+      <div class="insp-field">
+        <label class="insp-label" for="create-scene-name-input" id="ui-create-scene-name-label">场景名称</label>
+        <input type="text" id="create-scene-name-input" class="insp-input" maxlength="64" autocomplete="off" required />
+      </div>
+      <div class="insp-field">
+        <label class="insp-label" for="create-scene-slug-input" id="ui-create-scene-slug-label">英文标识 (Slug)</label>
+        <input type="text" id="create-scene-slug-input" class="insp-input mono" maxlength="32" autocomplete="off" placeholder="如 talk、fps、singing" />
+        <div class="insp-subhint" id="ui-create-scene-slug-hint">仅支持小写字母开头，含字母/数字/短横线/下划线（1–32 字符，选填）</div>
+      </div>
+      <div id="create-scene-error-text" class="modal-error hidden"></div>
+      <div class="modal-actions">
+        <button type="button" id="btn-create-scene-cancel" class="tb-btn">取消</button>
+        <button type="submit" id="btn-create-scene-submit" class="tb-btn tb-btn-primary">创建并进入编排</button>
+      </div>
+    </form>
   </div>
 
   <!-- Strict Mode Auth Modal -->

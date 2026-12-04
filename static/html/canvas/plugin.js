@@ -9,14 +9,18 @@
     const debugBannerEl = document.getElementById('canvas-debug-banner');
 
     // URL determines behavior strictly:
-    // - `/scene/` (no `?scene=`): dynamically follows Dambo's active Scene
-    // - `/scene/?scene=<slug_or_id>`: statically bound to that business Scene
+    // - `/canvas/` (no `?scene=`): dynamically follows Dambo's active Scene
+    // - `/canvas/?scene=<slug_or_id>`: statically bound to that business Scene in OBS/browser
+    //   (Desktop transparent overlays also accept live `dambo-active-scene` switches with URL sync)
     const explicitSceneKey =
         Dambo.scene && typeof Dambo.scene.key === 'string' && Dambo.scene.key.trim()
             ? Dambo.scene.key.trim()
             : Dambo.scene.id > 0
               ? String(Dambo.scene.id)
               : '';
+    const isDesktopOverlay = Boolean(
+        typeof window !== 'undefined' && window.__DAMBO_OVERLAY_CTRL__
+    );
     const isStaticLocked = Boolean(explicitSceneKey);
     const isDebugMode = Dambo.utils.getQueryBool('debug', false);
 
@@ -429,6 +433,29 @@
             });
         } catch (err) {
             console.warn('[canvas] watchAllScenes unavailable:', err);
+        }
+
+        // Desktop transparent overlay: sync `/canvas/?scene=<slug_or_id>` in-place when active scene switches
+        if (isDesktopOverlay && isStaticLocked) {
+            window.addEventListener('dambo-active-scene', function (ev) {
+                const detail = (ev && ev.detail) || {};
+                const nextId = Number(detail.active_scene || 0);
+                const explicitKey =
+                    typeof detail.scene_url_key === 'string' ? detail.scene_url_key.trim() : '';
+                const matched = nextId > 0 ? findSceneInDir(nextId) : null;
+                const nextKey = explicitKey || sceneUrlKey(matched) || (nextId > 0 ? String(nextId) : '');
+                try {
+                    if (window.history && typeof window.history.replaceState === 'function') {
+                        const nextUrl = nextKey
+                            ? '/canvas/?scene=' + encodeURIComponent(nextKey)
+                            : '/canvas/';
+                        window.history.replaceState(null, '', nextUrl);
+                    }
+                } catch (_) {}
+                if (nextId !== targetSceneId || nextKey !== targetSceneUrlKey) {
+                    scheduleReload(nextKey || nextId);
+                }
+            });
         }
 
         // Dynamic follow mode (`/canvas/`): follow global active Scene changes in real time

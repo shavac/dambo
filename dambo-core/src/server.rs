@@ -304,12 +304,19 @@ async fn redirect_admin_data_slash(uri: Uri) -> Response {
     redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/data", &uri)
 }
 
-async fn redirect_admin_scene_root(uri: Uri) -> Response {
-    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scene/", &uri)
+async fn redirect_admin_scene_to_canvas_manage(uri: Uri) -> Response {
+    redirect_with_query(StatusCode::FOUND, "/canvas/m", &uri)
 }
 
-async fn redirect_admin_scene_new_slash(uri: Uri) -> Response {
-    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/scene/new", &uri)
+async fn redirect_admin_scene_new_to_canvas_manage() -> Response {
+    (
+        StatusCode::FOUND,
+        [(
+            header::LOCATION,
+            HeaderValue::from_static("/canvas/m?action=new"),
+        )],
+    )
+        .into_response()
 }
 
 fn resolve_admin_scene_path_canonical(state: &AppState, raw_seg: &str) -> Option<String> {
@@ -327,31 +334,19 @@ fn resolve_admin_scene_path_canonical(state: &AppState, raw_seg: &str) -> Option
     crate::scene::is_valid_scene_slug_syntax(seg).then(|| seg.to_ascii_lowercase())
 }
 
-async fn serve_admin_scene_detail(
+async fn redirect_admin_scene_detail_to_canvas_manage(
     AxumPath(scene_ref): AxumPath<String>,
-    peer_ip: api::OptionalPeerIp,
-    headers: HeaderMap,
-    state: State<Arc<AppState>>,
-) -> Response {
-    if resolve_admin_scene_path_canonical(&state, &scene_ref).is_none() {
-        return (StatusCode::NOT_FOUND, "Scene not found").into_response();
-    }
-    serve_admin_page(peer_ip, headers, state).await
-}
-
-async fn redirect_admin_scene_detail_slash(
-    AxumPath(scene_ref): AxumPath<String>,
-    uri: Uri,
     State(state): State<Arc<AppState>>,
 ) -> Response {
     let Some(canonical_key) = resolve_admin_scene_path_canonical(&state, &scene_ref) else {
         return (StatusCode::NOT_FOUND, "Scene not found").into_response();
     };
-    redirect_with_query(
-        StatusCode::MOVED_PERMANENTLY,
-        &format!("/admin/scene/{}", canonical_key),
-        &uri,
-    )
+    let target = format!("/canvas/m?scene={}", canonical_key);
+    let mut res = StatusCode::FOUND.into_response();
+    if let Ok(val) = HeaderValue::from_str(&target) {
+        res.headers_mut().insert(header::LOCATION, val);
+    }
+    res
 }
 
 async fn redirect_plugin_root(
@@ -774,8 +769,8 @@ async fn handle_ws_b(mut socket: WebSocket, state: Arc<AppState>) {
 }
 
 /// Build the unified Axum router serving `/` (status & index), `/admin` (301 -> `/`),
-/// `/admin/plugins`, `/admin/acl`, `/admin/data`, `/admin/scene/`, `/admin/scene/new`,
-/// `/admin/scene/{id}`, `/sdk/dambo.js`, `/ws`, `/ws/ev`, `/ws/hb`, `/api/v1/*`,
+/// `/admin/plugins`, `/admin/acl`, `/admin/data`, `/admin/scene*` (302 -> `/canvas/m`),
+/// `/sdk/dambo.js`, `/ws`, `/ws/ev`, `/ws/hb`, `/api/v1/*`,
 /// `/{plugin}` (301), `/{plugin}/`, `/{plugin}/m`, `/{plugin}/m/` (301), and `/{plugin}/{*path}`.
 pub fn build_router(state: Arc<AppState>) -> Router {
     let api = api::api_router(state.clone());
@@ -789,12 +784,24 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/admin/acl/", get(redirect_admin_acl_slash))
         .route("/admin/data", get(serve_admin_page))
         .route("/admin/data/", get(redirect_admin_data_slash))
-        .route("/admin/scene", get(redirect_admin_scene_root))
-        .route("/admin/scene/", get(serve_admin_page))
-        .route("/admin/scene/new", get(serve_admin_page))
-        .route("/admin/scene/new/", get(redirect_admin_scene_new_slash))
-        .route("/admin/scene/{id}", get(serve_admin_scene_detail))
-        .route("/admin/scene/{id}/", get(redirect_admin_scene_detail_slash))
+        .route("/admin/scene", get(redirect_admin_scene_to_canvas_manage))
+        .route("/admin/scene/", get(redirect_admin_scene_to_canvas_manage))
+        .route(
+            "/admin/scene/new",
+            get(redirect_admin_scene_new_to_canvas_manage),
+        )
+        .route(
+            "/admin/scene/new/",
+            get(redirect_admin_scene_new_to_canvas_manage),
+        )
+        .route(
+            "/admin/scene/{id}",
+            get(redirect_admin_scene_detail_to_canvas_manage),
+        )
+        .route(
+            "/admin/scene/{id}/",
+            get(redirect_admin_scene_detail_to_canvas_manage),
+        )
         .route("/sdk/dambo.js", get(serve_sdk_js))
         .route("/ws", get(ws_channel_a))
         .route("/ws/ev", get(ws_channel_b))
@@ -1170,19 +1177,28 @@ mod tests {
         );
 
         let admin_scene_noslash = http_get_raw(addr, "/admin/scene").await;
-        assert!(admin_scene_noslash.contains("301 Moved Permanently"));
+        assert!(admin_scene_noslash.contains("302 Found"));
         assert!(
             admin_scene_noslash
                 .to_lowercase()
-                .contains("location: /admin/scene/\r\n")
+                .contains("location: /canvas/m\r\n")
         );
 
         let admin_scene_index = http_get_raw(addr, "/admin/scene/").await;
-        assert!(admin_scene_index.contains("200 OK"));
-        assert!(admin_scene_index.contains("id=\"dambo-admin-root\""));
+        assert!(admin_scene_index.contains("302 Found"));
+        assert!(
+            admin_scene_index
+                .to_lowercase()
+                .contains("location: /canvas/m\r\n")
+        );
 
         let admin_scene_new = http_get_raw(addr, "/admin/scene/new").await;
-        assert!(admin_scene_new.contains("200 OK"));
+        assert!(admin_scene_new.contains("302 Found"));
+        assert!(
+            admin_scene_new
+                .to_lowercase()
+                .contains("location: /canvas/m?action=new\r\n")
+        );
 
         let admin_scene_0 = http_get_raw(addr, "/admin/scene/0").await;
         assert!(admin_scene_0.contains("404 Not Found"));
@@ -1193,15 +1209,25 @@ mod tests {
         assert!(!admin_scene_general.to_lowercase().contains("set-cookie:"));
 
         let admin_scene_slug = http_get_raw(addr, "/admin/scene/chat").await;
-        assert!(admin_scene_slug.contains("200 OK"));
+        assert!(admin_scene_slug.contains("302 Found"));
+        assert!(
+            admin_scene_slug
+                .to_lowercase()
+                .contains("location: /canvas/m?scene=chat\r\n")
+        );
         let admin_scene_id = http_get_raw(addr, "/admin/scene/1").await;
-        assert!(admin_scene_id.contains("200 OK"));
+        assert!(admin_scene_id.contains("302 Found"));
+        assert!(
+            admin_scene_id
+                .to_lowercase()
+                .contains("location: /canvas/m?scene=1\r\n")
+        );
         let admin_scene_slash = http_get_raw(addr, "/admin/scene/CHAT/").await;
-        assert!(admin_scene_slash.contains("301 Moved Permanently"));
+        assert!(admin_scene_slash.contains("302 Found"));
         assert!(
             admin_scene_slash
                 .to_lowercase()
-                .contains("location: /admin/scene/chat\r\n")
+                .contains("location: /canvas/m?scene=chat\r\n")
         );
 
         let admin_scene_bad = http_get_raw(addr, "/admin/scene/bad!slug").await;
@@ -1487,8 +1513,8 @@ mod tests {
         assert!(ADMIN_CONSOLE_HTML.contains("btn-scene-detail-copy-canvas-locked"));
         assert!(ADMIN_CONSOLE_HTML.contains("btn-scene-detail-copy-canvas-follow"));
         assert!(ADMIN_CONSOLE_HTML.contains("/admin/plugins"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/admin/scene/"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/admin/scene/new"));
+        assert!(ADMIN_CONSOLE_HTML.contains("/canvas/m"));
+        assert!(ADMIN_CONSOLE_HTML.contains("resolveCanvasManageRedirect"));
         assert!(ADMIN_CONSOLE_HTML.contains("view-scene-detail"));
         assert!(ADMIN_CONSOLE_HTML.contains("view-scene-new"));
         assert!(ADMIN_CONSOLE_HTML.contains("plugin-origin-filter"));

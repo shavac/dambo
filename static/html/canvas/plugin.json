@@ -1,17 +1,17 @@
 {
-  "plugin_id": "scene",
+  "plugin_id": "canvas",
   "version": "1.0.0",
-  "name": "场景合成",
+  "name": "场景画布",
   "title_i18n": {
-    "zh-CN": "场景合成",
-    "en": "Scene Stage",
-    "ja": "シーンステージ"
+    "zh-CN": "场景画布",
+    "en": "Scene Canvas",
+    "ja": "シーンキャンバス"
   },
-  "description": "多插件同屏透明合成场景，支持按业务 Scene 隔离编排、自定义分辨率缩放与无闪烁 Diff 热更新。",
+  "description": "场景的外在画布实体，支持按业务场景隔离编排多插件图层、场景生命周期管理、自定义分辨率缩放与无闪烁热更新。",
   "description_i18n": {
-    "zh-CN": "多插件同屏透明合成场景，支持按业务 Scene 隔离编排、自定义分辨率缩放与无闪烁 Diff 热更新。",
-    "en": "Multi-plugin transparent composite scene with per-Scene visual layout editing, custom resolution scaling, and flicker-free live diff updates.",
-    "ja": "複数プラグインを同一画面に透過合成できるシーンステージ。シーン別レイアウト編集・カスタム解像度・無ちらつき差分更新に対応。"
+    "zh-CN": "场景的外在画布实体，支持按业务场景隔离编排多插件图层、场景生命周期管理、自定义分辨率缩放与无闪烁热更新。",
+    "en": "Visual canvas entity for each business Scene, supporting multi-plugin layer composition, Scene lifecycle management, custom resolution scaling, and flicker-free live diff updates.",
+    "ja": "各ビジネスシーンのキャンバス実体。複数プラグインのレイヤー合成・シーン管理・カスタム解像度・無ちらつき差分更新に対応。"
   },
   "obs": {
     "width": 960,

@@ -287,14 +287,14 @@ impl DamboRuntime {
         self.plugin_manage_url_for_scene(name, scene::DEFAULT_SCENE_ID)
     }
 
-    /// Build the canonical display URL (`http://{host}:{port}/scene/[?scene=<slug_or_id>]`) for the scene canvas.
-    pub fn scene_display_url(&self, scene_id: u32) -> String {
-        self.plugin_url_for_scene("scene", scene_id)
+    /// Build the canonical display URL (`http://{host}:{port}/canvas/[?scene=<slug_or_id>]`) for a Scene's canvas entity.
+    pub fn canvas_display_url(&self, scene_id: u32) -> String {
+        self.plugin_url_for_scene("canvas", scene_id)
     }
 
-    /// Build the canonical management URL (`http://{host}:{port}/scene/m[?scene=<slug_or_id>]`) for the scene editor.
-    pub fn scene_manage_url(&self, scene_id: u32) -> String {
-        self.plugin_manage_url_for_scene("scene", scene_id)
+    /// Build the canonical management URL (`http://{host}:{port}/canvas/m[?scene=<slug_or_id>]`) for the unified Scene & Canvas manager.
+    pub fn canvas_manage_url(&self, scene_id: u32) -> String {
+        self.plugin_manage_url_for_scene("canvas", scene_id)
     }
 
     /// Compute the authoritative global Active **external** plugins snapshot (Single Source of Truth).
@@ -321,23 +321,20 @@ impl DamboRuntime {
         )
     }
 
-    /// Build the direct URL to the Scene Management overview (`http://{host}:{port}/admin/scene/`).
+    /// Build the direct URL to the unified Scene & Canvas manager (`http://{host}:{port}/canvas/m`).
     pub fn scenes_url(&self) -> String {
-        format!("{}/admin/scene/", self.local_http_origin())
+        format!("{}/canvas/m", self.local_http_origin())
     }
 
-    /// Build the direct URL to an individual business Scene detail page (`http://{host}:{port}/admin/scene/{slug_or_id}`).
-    /// Falls back to `/admin/scene/` if `scene_id == 0`.
+    /// Build the direct URL to manage a specific business Scene (`http://{host}:{port}/canvas/m?scene={slug_or_id}`).
+    /// Falls back to `/canvas/m` if `scene_id == 0`.
     pub fn scene_detail_url(&self, scene_id: u32) -> String {
-        match self.scene_store.url_key_for_id(scene_id) {
-            Some(key) => format!("{}/admin/scene/{}", self.local_http_origin(), key),
-            None => self.scenes_url(),
-        }
+        self.canvas_manage_url(scene_id)
     }
 
-    /// Build the direct URL to create a new Scene (`http://{host}:{port}/admin/scene/new`).
+    /// Build the direct URL to create a new Scene inside `/canvas/m` (`http://{host}:{port}/canvas/m?action=new`).
     pub fn scene_new_url(&self) -> String {
-        format!("{}/admin/scene/new", self.local_http_origin())
+        format!("{}/canvas/m?action=new", self.local_http_origin())
     }
 
     /// Build the unified control-panel URL (`http://{host}:{port}/` or `/admin/<module>`),
@@ -346,7 +343,7 @@ impl DamboRuntime {
         let origin = self.local_http_origin();
         match view.map(str::trim) {
             Some("plugins") => format!("{}/admin/plugins", origin),
-            Some("scene" | "scenes") => format!("{}/admin/scene/", origin),
+            Some("scene" | "scenes") => self.scenes_url(),
             Some("acl") => format!("{}/admin/acl", origin),
             Some("data") => format!("{}/admin/data", origin),
             _ => format!("{}/", origin),
@@ -1401,20 +1398,31 @@ mod tests {
             rt.admin_url(Some("data")),
             "http://localhost:3948/admin/data"
         );
-        assert_eq!(rt.scenes_url(), "http://localhost:3948/admin/scene/");
-        // Scene 0 is not a business scene -> falls back to `/admin/scene/`
-        assert_eq!(rt.scene_detail_url(0), "http://localhost:3948/admin/scene/");
+        assert_eq!(rt.scenes_url(), "http://localhost:3948/canvas/m");
+        assert_eq!(
+            rt.admin_url(Some("scenes")),
+            "http://localhost:3948/canvas/m"
+        );
+        // Scene 0 is not a business scene -> falls back to `/canvas/m`
+        assert_eq!(rt.scene_detail_url(0), "http://localhost:3948/canvas/m");
         assert_eq!(
             rt.scene_detail_url(3),
-            "http://localhost:3948/admin/scene/singing"
+            "http://localhost:3948/canvas/m?scene=singing"
+        );
+        assert_eq!(
+            rt.canvas_display_url(3),
+            "http://localhost:3948/canvas/?scene=singing"
         );
         // Custom scene without slug falls back to numeric ID
         let custom_scene = rt.scene_store.create_scene("Custom No Slug", "").unwrap();
         assert_eq!(
             rt.scene_detail_url(custom_scene.id),
-            format!("http://localhost:3948/admin/scene/{}", custom_scene.id)
+            format!("http://localhost:3948/canvas/m?scene={}", custom_scene.id)
         );
-        assert_eq!(rt.scene_new_url(), "http://localhost:3948/admin/scene/new");
+        assert_eq!(
+            rt.scene_new_url(),
+            "http://localhost:3948/canvas/m?action=new"
+        );
         assert_eq!(rt.admin_url(Some("invalid")), "http://localhost:3948/");
 
         rt.shutdown_and_wait().await;

@@ -415,7 +415,7 @@ function getActiveBusinessScene() {
 }
 
 function getScenePluginDto() {
-    return pluginList.find((p) => p && (p.name === 'scene' || p.name === 'canvas')) || null;
+    return pluginList.find((p) => p && (p.name === 'canvas' || p.name === 'scene')) || null;
 }
 
 function getSceneActivePluginCount(sceneId) {
@@ -677,26 +677,9 @@ function renderScenes(payload) {
         listEl.appendChild(row);
     });
 
-    // Bottom action row: "+ New Scene" & "Manage All Scenes"
+    // Bottom action row: "+ New / Manage Scenes" -> /canvas/m
     const footerRow = document.createElement('div');
     footerRow.className = 'hub-scene-popover-footer';
-
-    const newBtn = document.createElement('button');
-    newBtn.type = 'button';
-    newBtn.className = 'hub-scene-footer-btn';
-    newBtn.textContent = t('hub.scene_new');
-    newBtn.onclick = async (e) => {
-        e.stopPropagation();
-        if (!invoke) return;
-        setPluginMenuOpen(false);
-        try {
-            await invoke('open_scene_new');
-            showToast(t('toast.opened_scene_new'));
-        } catch (err) {
-            console.error('open_scene_new failed:', err);
-            showToast(t('toast.error_prefix', { error: String(err) }));
-        }
-    };
 
     const manageAllBtn = document.createElement('button');
     manageAllBtn.type = 'button';
@@ -715,7 +698,6 @@ function renderScenes(payload) {
         }
     };
 
-    footerRow.appendChild(newBtn);
     footerRow.appendChild(manageAllBtn);
     listEl.appendChild(footerRow);
 
@@ -2554,14 +2536,14 @@ document.getElementById('scene-settings-btn')?.addEventListener('click', async (
     e.stopPropagation();
     const activeScene = getActiveBusinessScene();
     if (!activeScene || !invoke) return;
-    const scenePlugin = getScenePluginDto();
-    const pluginName = scenePlugin ? scenePlugin.name : 'scene';
+    const canvasPlugin = getScenePluginDto();
+    const pluginName = canvasPlugin ? canvasPlugin.name : 'canvas';
     setPluginMenuOpen(false);
     try {
         await invoke('open_plugin_manage', { pluginName });
         showToast(t('toast.opened_scene_manage', { name: formatSceneDisplayName(activeScene) }));
     } catch (err) {
-        console.error('open_plugin_manage(scene) failed:', err);
+        console.error('open_plugin_manage(canvas) failed:', err);
         showToast(t('toast.error_prefix', { error: String(err) }));
     }
 });

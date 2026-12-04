@@ -525,21 +525,13 @@ pub(crate) fn is_plugin_desktop_open(
 }
 
 fn desktop_overlay_url(runtime: &DamboRuntime, name: &str, scene_id: u32) -> String {
-    // Scene composite Desktop overlay always opens parameterless `/scene/` so it dynamically follows
-    // the active Scene with zero-flicker in-place diff updates instead of static URL lock.
-    let effective_scene =
-        if name.eq_ignore_ascii_case("scene") || name.eq_ignore_ascii_case("canvas") {
-            dambo_core::scene::DEFAULT_SCENE_ID
-        } else {
-            scene_id
-        };
-    let scene_ref = runtime.scene_store.url_key_for_id(effective_scene);
+    let scene_ref = runtime.scene_store.url_key_for_id(scene_id);
     if let Some(loopback) = runtime.local_loopback_host() {
         let port = runtime.config.server.port;
         let base = format!("http://{}:{}/{}/", loopback, port, name);
         dambo_core::scene::append_scene_query_ref(&base, scene_ref.as_deref())
     } else {
-        let fallback = runtime.plugin_url_for_scene(name, effective_scene);
+        let fallback = runtime.plugin_url_for_scene(name, scene_id);
         log::warn!(
             "Companion loopback listener unavailable for '{}'; opening overlay via {} (window controls require localhost/127.0.0.1 capability)",
             name,
@@ -749,7 +741,7 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
         let Some(plugin_name) = overlay_plugin_name_from_label(&label) else {
             continue;
         };
-        if plugin_name.eq_ignore_ascii_case("scene") || plugin_name.eq_ignore_ascii_case("canvas") {
+        if plugin_name.eq_ignore_ascii_case("canvas") || plugin_name.eq_ignore_ascii_case("scene") {
             if scene_id == dambo_core::scene::DEFAULT_SCENE_ID {
                 let _ = close_plugin_desktop_window(app, runtime, plugin_name);
                 continue;
@@ -761,8 +753,14 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
             runtime
                 .instances
                 .register_desktop(plugin_name, &plugin_id, scene_id);
+            let scene_url_key = runtime
+                .scene_store
+                .url_key_for_id(scene_id)
+                .unwrap_or_else(|| scene_id.to_string());
+            let key_json =
+                serde_json::to_string(&scene_url_key).unwrap_or_else(|_| "\"\"".to_string());
             let script = format!(
-                "window.dispatchEvent(new CustomEvent('dambo-active-scene',{{detail:{{active_scene:{scene_id}}}}}));"
+                "window.dispatchEvent(new CustomEvent('dambo-active-scene',{{detail:{{active_scene:{scene_id},scene_url_key:{key_json}}}}}));"
             );
             let _ = win.eval(&script);
             continue;

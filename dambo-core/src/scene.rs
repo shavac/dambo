@@ -432,7 +432,7 @@ impl SceneStore {
     /// starter scenes (`chat`, `game`, `singing`, `watch`) once on first initialization.
     pub fn from_db(db: Arc<Database>) -> Self {
         Self::seed_initial_presets_if_needed(&db);
-        Self::migrate_legacy_canvas_layout_domain(&db);
+        Self::migrate_legacy_scene_layout_domain(&db);
         let initial = Self::load_all_scenes(&db);
         let (scenes_tx, _) = watch::channel(initial);
         let (config_rev_tx, _) = watch::channel(0u64);
@@ -444,14 +444,14 @@ impl SceneStore {
         }
     }
 
-    /// Idempotent startup migration moving legacy `(sid, "canvas@1", "layout")` entries
-    /// to `(sid, "scene@1", "layout")` so users keep all previously composed scene layouts.
-    fn migrate_legacy_canvas_layout_domain(db: &Database) {
+    /// Idempotent startup migration moving legacy `(sid, "scene@1", "layout")` entries
+    /// to `(sid, "canvas@1", "layout")` so users keep all previously composed layouts.
+    fn migrate_legacy_scene_layout_domain(db: &Database) {
         let Ok(write_txn) = db.begin_write() else {
             return;
         };
         let mut to_migrate: Vec<(u32, Vec<u8>)> = Vec::new();
-        let mut existing_scene_layouts: BTreeSet<u32> = BTreeSet::new();
+        let mut existing_canvas_layouts: BTreeSet<u32> = BTreeSet::new();
         {
             let Ok(mut table) = write_txn.open_table(SCENE_CONFIGS_TABLE) else {
                 return;
@@ -462,9 +462,9 @@ impl SceneStore {
                     if key != "layout" {
                         continue;
                     }
-                    if domain == "scene@1" {
-                        existing_scene_layouts.insert(sid);
-                    } else if domain == "canvas@1" {
+                    if domain == "canvas@1" {
+                        existing_canvas_layouts.insert(sid);
+                    } else if domain == "scene@1" {
                         to_migrate.push((sid, item.1.value().to_vec()));
                     }
                 }
@@ -473,10 +473,10 @@ impl SceneStore {
                 return;
             }
             for (sid, bytes) in &to_migrate {
-                if !existing_scene_layouts.contains(sid) {
-                    let _ = table.insert((*sid, "scene@1", "layout"), bytes.as_slice());
+                if !existing_canvas_layouts.contains(sid) {
+                    let _ = table.insert((*sid, "canvas@1", "layout"), bytes.as_slice());
                 }
-                let _ = table.remove((*sid, "canvas@1", "layout"));
+                let _ = table.remove((*sid, "scene@1", "layout"));
             }
         }
         let _ = write_txn.commit();
@@ -1197,10 +1197,10 @@ impl SceneStore {
             Err(e) => return Err(PluginApiError::internal(e.to_string())),
         };
 
-        let scene_namedomain = plugins
-            .get("scene")
-            .or_else(|| plugins.resolve_target(None, "scene"))
-            .or_else(|| plugins.get("canvas"))
+        let canvas_namedomain = plugins
+            .get("canvas")
+            .or_else(|| plugins.resolve_target(None, "canvas"))
+            .or_else(|| plugins.get("scene"))
             .map(|p| p.namedomain);
 
         let mut snapshot = CustomSceneSnapshot::default();
@@ -1221,13 +1221,13 @@ impl SceneStore {
                 .or_default()
                 .push(key.to_string());
 
-            let is_layout_domain = match scene_namedomain.as_deref() {
+            let is_layout_domain = match canvas_namedomain.as_deref() {
                 Some(expected) => {
                     domain == expected
-                        || domain.starts_with("scene@")
                         || domain.starts_with("canvas@")
+                        || domain.starts_with("scene@")
                 }
-                None => domain.starts_with("scene@") || domain.starts_with("canvas@"),
+                None => domain.starts_with("canvas@") || domain.starts_with("scene@"),
             };
             if is_layout_domain
                 && key == "layout"
@@ -1661,7 +1661,7 @@ mod tests {
         let instances = crate::presence::InstanceRegistry::new();
         let html_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
         let plugins = PluginRegistry::new(html_dir);
-        let scene_plugin = plugins.get("scene").expect("scene plugin must exist");
+        let canvas_plugin = plugins.get("canvas").expect("canvas plugin must exist");
 
         let mut rev_rx = store.subscribe_config_rev();
         let initial_rev = *rev_rx.borrow();
@@ -1713,14 +1713,14 @@ mod tests {
         store
             .put_scene_entry(
                 1,
-                &scene_plugin.namedomain,
+                &canvas_plugin.namedomain,
                 "layout",
                 WriteEntryInput {
                     data_type: Some(DataType::Struct),
                     value: layout_val.clone(),
                     meta: None,
                 },
-                &scene_plugin.parsed_defaults,
+                &canvas_plugin.parsed_defaults,
             )
             .unwrap();
         assert!(*rev_rx.borrow_and_update() > initial_rev);
@@ -1757,13 +1757,13 @@ mod tests {
                 .expect("scoreboard must appear in Scene 1 usages");
             assert!(sb_usage.referenced_by_canvas);
 
-            let scene_usage = s1
+            let canvas_usage = s1
                 .plugins
                 .iter()
-                .find(|u| u.plugin_name.as_deref() == Some("scene"))
-                .expect("scene itself has override_count=1 for layout");
-            assert!(!scene_usage.referenced_by_canvas);
-            assert_eq!(scene_usage.override_count, 1);
+                .find(|u| u.plugin_name.as_deref() == Some("canvas"))
+                .expect("canvas itself has override_count=1 for layout");
+            assert!(!canvas_usage.referenced_by_canvas);
+            assert_eq!(canvas_usage.override_count, 1);
 
             // Scene 2 has no layout saved -> zero references
             let s2 = summaries.iter().find(|s| s.id == 2).unwrap();
@@ -1772,24 +1772,24 @@ mod tests {
             assert!(s2.plugins.iter().all(|u| !u.referenced_by_canvas));
         }
 
-        // Verify legacy `canvas@1` -> `scene@1` startup migration is idempotent
+        // Verify legacy `scene@1` -> `canvas@1` startup migration is idempotent
         store
             .put_scene_entry(
                 2,
-                "canvas@1",
+                "scene@1",
                 "layout",
                 WriteEntryInput {
                     data_type: Some(DataType::Struct),
                     value: layout_val,
                     meta: None,
                 },
-                &scene_plugin.parsed_defaults,
+                &canvas_plugin.parsed_defaults,
             )
             .unwrap();
         let migrated_store = SceneStore::from_db(database.clone());
-        let s2_overrides = migrated_store.get_scene_overrides(2, "scene@1").unwrap();
+        let s2_overrides = migrated_store.get_scene_overrides(2, "canvas@1").unwrap();
         assert!(s2_overrides.contains_key("layout"));
-        let legacy_overrides = migrated_store.get_scene_overrides(2, "canvas@1").unwrap();
+        let legacy_overrides = migrated_store.get_scene_overrides(2, "scene@1").unwrap();
         assert!(legacy_overrides.is_empty());
 
         let _ = fs::remove_dir_all(dir);

@@ -17,14 +17,20 @@
 
     const I18N = {
         'zh-CN': {
-            page_title: '场景管理 · 可视化编排台',
-            brand_title: '场景管理',
+            page_title: '场景画布 · 场景管理与可视化编排台',
+            brand_title: '场景画布',
             scene_label: '业务场景',
-            btn_scene_create: '+ 新建',
+            btn_scene_create: '+ 新建场景',
             btn_scene_delete: '删除',
             scene_name_placeholder: '场景名称…',
             scene_slug_placeholder: '英文标识 (如 chat)',
             btn_scene_meta_save: '保存信息',
+            create_scene_title: '新建业务场景',
+            create_scene_desc: '输入场景名称与英文标识，系统自动分配最小未使用正整数 ID，初始沿用 canvas 默认画布配置。',
+            create_scene_name_label: '场景名称',
+            create_scene_slug_label: '英文标识 (Slug)',
+            create_scene_slug_hint: '须以英文字母开头，仅限字母、数字、-、_（1–32 字符，唯一且选填）',
+            create_scene_submit: '创建并进入编排',
             copy_from_placeholder: '选择源场景…',
             btn_copy_from_scene: '复制布局',
             res_label: '分辨率',
@@ -37,14 +43,14 @@
             bg_checker: '棋盘格',
             bg_dark: '深色底',
             bg_light: '浅色底',
-            btn_copy_locked: '复制本场景链接',
-            btn_copy_locked_tip: '始终展示本场景，适合粘贴到直播姬 / OBS 的独立场景中',
-            btn_copy_follow: '复制多场景可变链接',
-            btn_copy_follow_tip: '随 Dambo 主控切换场景自动切换对应画面',
+            btn_copy_locked: '复制本场景画布链接',
+            btn_copy_locked_tip: '始终展示本场景画布，适合粘贴到直播姬 / OBS 的独立场景中',
+            btn_copy_follow: '复制多场景可变画布链接',
+            btn_copy_follow_tip: '随 Dambo 主控切换场景自动切换对应画布',
             btn_save: '保存并同步',
             btn_saving: '保存中…',
             plugins_title: '插件库',
-            plugins_hint: '点击插件添加到场景（支持多实例，已排除 scene）',
+            plugins_hint: '点击插件添加到画布（支持多实例，已排除 canvas）',
             plugin_add: '+ 添加',
             plugins_empty: '暂无可添加的子插件',
             layers_title: '图层列表',
@@ -106,18 +112,27 @@
             toast_scene_created: '已新建场景：{name}',
             toast_scene_meta_saved: '已更新场景信息：{name}',
             toast_scene_deleted: '已删除场景：{name}',
-            confirm_delete_scene: '确定删除当前场景「{name}」及其全部布局与配置吗？此操作不可撤销。',
+            confirm_delete_scene: '确定删除当前场景「{name}」及其全部布局与专属配置吗？此操作不可撤销。',
             err_scene_name_empty: '场景名称不能为空',
+            err_scene_slug_invalid: '英文标识须以字母开头，仅含字母/数字/-/_（1–32 字符）',
+            err_scene_slug_reserved: '英文标识不能使用保留字（如 general / new）',
+            err_scene_slug_conflict: '英文标识「{slug}」已被其他场景占用',
         },
         'en': {
-            page_title: 'Scene Manager · Visual Composer',
-            brand_title: 'Scene Manager',
+            page_title: 'Scene Canvas · Scene & Layout Manager',
+            brand_title: 'Scene Canvas',
             scene_label: 'Scene',
-            btn_scene_create: '+ New',
+            btn_scene_create: '+ New Scene',
             btn_scene_delete: 'Delete',
             scene_name_placeholder: 'Scene name…',
             scene_slug_placeholder: 'Slug (e.g. chat)',
             btn_scene_meta_save: 'Save Info',
+            create_scene_title: 'Create Business Scene',
+            create_scene_desc: 'Enter a display name and optional URL-safe slug. The smallest unused positive integer ID is assigned automatically and inherits canvas defaults.',
+            create_scene_name_label: 'Scene Name',
+            create_scene_slug_label: 'English Slug',
+            create_scene_slug_hint: 'Must start with a letter; letters, digits, -, _ only (1–32 chars, unique, optional)',
+            create_scene_submit: 'Create & Edit Canvas',
             copy_from_placeholder: 'Copy from scene…',
             btn_copy_from_scene: 'Copy Layout',
             res_label: 'Resolution',
@@ -130,14 +145,14 @@
             bg_checker: 'Checker',
             bg_dark: 'Dark',
             bg_light: 'Light',
-            btn_copy_locked: 'Copy Scene URL',
-            btn_copy_locked_tip: 'Always renders this scene; ideal for dedicated LiveHime / OBS scenes',
-            btn_copy_follow: 'Copy Multi-Scene URL',
-            btn_copy_follow_tip: 'Automatically switches stage when the active scene changes in Dambo',
+            btn_copy_locked: 'Copy Scene Canvas URL',
+            btn_copy_locked_tip: 'Always renders this scene canvas; ideal for dedicated LiveHime / OBS scenes',
+            btn_copy_follow: 'Copy Multi-Scene Canvas URL',
+            btn_copy_follow_tip: 'Automatically switches canvas when the active scene changes in Dambo',
             btn_save: 'Save & Sync',
             btn_saving: 'Saving…',
             plugins_title: 'Plugin Library',
-            plugins_hint: 'Click to add layer (multi-instance supported; scene excluded)',
+            plugins_hint: 'Click to add layer (multi-instance supported; canvas excluded)',
             plugin_add: '+ Add',
             plugins_empty: 'No available child plugins',
             layers_title: 'Layers',
@@ -201,16 +216,25 @@
             toast_scene_deleted: 'Deleted scene: {name}',
             confirm_delete_scene: 'Delete scene "{name}" and all its layout/config overrides? This cannot be undone.',
             err_scene_name_empty: 'Scene name cannot be empty',
+            err_scene_slug_invalid: 'Slug must start with a letter and use only letters, digits, - or _ (1–32 chars)',
+            err_scene_slug_reserved: 'Slug cannot use a reserved keyword (e.g. general, new)',
+            err_scene_slug_conflict: 'Slug "{slug}" is already used by another scene',
         },
         'ja': {
-            page_title: 'シーン管理 · ビジュアル編集',
-            brand_title: 'シーン管理',
+            page_title: 'シーンキャンバス · シーン管理と編集',
+            brand_title: 'シーンキャンバス',
             scene_label: 'シーン',
-            btn_scene_create: '+ 新規',
+            btn_scene_create: '+ 新規シーン',
             btn_scene_delete: '削除',
             scene_name_placeholder: 'シーン名…',
             scene_slug_placeholder: '英字ID (例: chat)',
             btn_scene_meta_save: '情報を保存',
+            create_scene_title: '新規ビジネスシーンを作成',
+            create_scene_desc: '表示名と英字IDを入力します。未使用の最小正整数IDが自動割当され、canvasのデフォルト設定を引き継ぎます。',
+            create_scene_name_label: 'シーン名',
+            create_scene_slug_label: '英字ID (Slug)',
+            create_scene_slug_hint: '英字で始まり、英数字・-・_のみ（1〜32文字・重複不可・任意）',
+            create_scene_submit: '作成して編集へ',
             copy_from_placeholder: 'コピー元シーン…',
             btn_copy_from_scene: 'レイアウト複製',
             res_label: '解像度',
@@ -230,7 +254,7 @@
             btn_save: '保存して同期',
             btn_saving: '保存中…',
             plugins_title: 'プラグイン一覧',
-            plugins_hint: 'クリックしてレイヤー追加（複数追加可・sceneは除外）',
+            plugins_hint: 'クリックしてレイヤー追加（複数追加可・canvasは除外）',
             plugin_add: '+ 追加',
             plugins_empty: '追加可能なプラグインがありません',
             layers_title: 'レイヤー一覧',
@@ -294,6 +318,9 @@
             toast_scene_deleted: 'シーンを削除しました：{name}',
             confirm_delete_scene: '現在のシーン「{name}」を削除しますか？レイアウトと個別設定も削除されます。',
             err_scene_name_empty: 'シーン名を入力してください',
+            err_scene_slug_invalid: '英字IDは英字で始まり、英数字・-・_のみ使用できます（1〜32文字）',
+            err_scene_slug_reserved: '予約語（general / new など）は使用できません',
+            err_scene_slug_conflict: '英字ID「{slug}」は既に使用されています',
         },
     };
 
@@ -404,6 +431,14 @@
     const inspOpacityValEl = $('insp-opacity-val');
     const inspVisibleEl = $('insp-visible');
     const inspLockedEl = $('insp-locked');
+
+    const createSceneModalEl = $('create-scene-modal');
+    const createSceneFormEl = $('create-scene-form');
+    const createSceneNameInputEl = $('create-scene-name-input');
+    const createSceneSlugInputEl = $('create-scene-slug-input');
+    const createSceneErrorEl = $('create-scene-error-text');
+    const btnCreateSceneCancelEl = $('btn-create-scene-cancel');
+    const btnCreateSceneSubmitEl = $('btn-create-scene-submit');
 
     const authModalEl = $('auth-modal');
     const authFormEl = $('auth-form');
@@ -588,7 +623,7 @@
             window.location && window.location.origin
                 ? window.location.origin
                 : '';
-        const base = origin + '/scene/';
+        const base = origin + '/canvas/';
         if (sceneId <= 0) return base;
         const matched = findBusinessSceneByRef(sceneId);
         const key = sceneUrlKey(matched) || String(sceneId);
@@ -852,6 +887,16 @@
         setText('btn-layer-front', t('btn_front'));
         setText('btn-layer-back', t('btn_back'));
         setText('btn-layer-delete', t('btn_delete'));
+
+        setText('ui-create-scene-title', t('create_scene_title'));
+        setText('ui-create-scene-desc', t('create_scene_desc'));
+        setText('ui-create-scene-name-label', t('create_scene_name_label'));
+        setText('ui-create-scene-slug-label', t('create_scene_slug_label'));
+        setText('ui-create-scene-slug-hint', t('create_scene_slug_hint'));
+        if (createSceneNameInputEl) createSceneNameInputEl.placeholder = t('scene_name_placeholder');
+        if (createSceneSlugInputEl) createSceneSlugInputEl.placeholder = t('scene_slug_placeholder');
+        setText('btn-create-scene-cancel', t('auth_cancel'));
+        setText('btn-create-scene-submit', t('create_scene_submit'));
 
         setText('ui-auth-title', t('auth_title'));
         setText('ui-auth-desc', t('auth_desc'));
@@ -1765,18 +1810,86 @@
         });
     }
 
-    function createNewScene() {
+    function validateSceneSlugInput(rawSlug, excludeSceneId) {
+        const slug = String(rawSlug || '').trim().toLowerCase();
+        if (!slug) return { ok: true, slug: '' };
+        if (!/^[a-z][a-z0-9_-]{0,31}$/.test(slug)) {
+            return { ok: false, error: t('err_scene_slug_invalid') };
+        }
+        if (slug === 'general' || slug === 'new' || slug === 'default' || slug === '0') {
+            return { ok: false, error: t('err_scene_slug_reserved') };
+        }
+        const conflict = businessScenes.some(function (s) {
+            return (
+                s &&
+                Number(s.id) !== Number(excludeSceneId || 0) &&
+                typeof s.slug === 'string' &&
+                s.slug.trim().toLowerCase() === slug
+            );
+        });
+        if (conflict) {
+            return { ok: false, error: t('err_scene_slug_conflict', { slug: slug }) };
+        }
+        return { ok: true, slug: slug };
+    }
+
+    function openCreateSceneModal() {
         if (dirty && !window.confirm(t('toast_unsaved_confirm'))) return;
-        if (btnSceneCreateEl) btnSceneCreateEl.disabled = true;
+        if (!createSceneModalEl) return;
+        if (createSceneErrorEl) {
+            createSceneErrorEl.textContent = '';
+            createSceneErrorEl.classList.add('hidden');
+        }
+        if (createSceneNameInputEl) createSceneNameInputEl.value = '';
+        if (createSceneSlugInputEl) createSceneSlugInputEl.value = '';
+        createSceneModalEl.classList.remove('hidden');
+        if (createSceneNameInputEl) createSceneNameInputEl.focus();
+    }
+
+    function closeCreateSceneModal() {
+        if (createSceneModalEl) {
+            createSceneModalEl.classList.add('hidden');
+        }
+    }
+
+    function submitCreateScene(nameVal, slugVal) {
+        const cleanName = String(nameVal || '').trim();
+        if (!cleanName) {
+            if (createSceneErrorEl) {
+                createSceneErrorEl.textContent = t('err_scene_name_empty');
+                createSceneErrorEl.classList.remove('hidden');
+            }
+            if (createSceneNameInputEl) createSceneNameInputEl.focus();
+            return;
+        }
+        const slugCheck = validateSceneSlugInput(slugVal, 0);
+        if (!slugCheck.ok) {
+            if (createSceneErrorEl) {
+                createSceneErrorEl.textContent = slugCheck.error;
+                createSceneErrorEl.classList.remove('hidden');
+            }
+            if (createSceneSlugInputEl) createSceneSlugInputEl.focus();
+            return;
+        }
+        if (createSceneErrorEl) {
+            createSceneErrorEl.textContent = '';
+            createSceneErrorEl.classList.add('hidden');
+        }
+        if (btnCreateSceneSubmitEl) btnCreateSceneSubmitEl.disabled = true;
+        const payload = { name: cleanName };
+        if (slugCheck.slug) {
+            payload.slug = slugCheck.slug;
+        }
         Dambo.scene
-            .create({})
+            .create(payload)
             .then(
                 function (res) {
+                    closeCreateSceneModal();
                     const created = res && res.scene ? res.scene : null;
                     const createdId = created ? Number(created.id || 0) : 0;
                     showToast(
                         t('toast_scene_created', {
-                            name: created ? created.name || ('#' + createdId) : '',
+                            name: created ? formatSceneLabelWithKey(created) : cleanName,
                         }),
                         'ok'
                     );
@@ -1784,15 +1897,28 @@
                 },
                 function (err) {
                     if (err && (err.status === 401 || err.status === 403)) {
-                        openAuthModal(createNewScene);
+                        closeCreateSceneModal();
+                        openAuthModal(function () {
+                            submitCreateScene(cleanName, slugCheck.slug);
+                        });
                         return;
                     }
-                    showToast(String((err && err.message) || err), 'danger');
+                    const msg = String((err && err.message) || err);
+                    if (createSceneErrorEl) {
+                        createSceneErrorEl.textContent = msg;
+                        createSceneErrorEl.classList.remove('hidden');
+                    } else {
+                        showToast(msg, 'danger');
+                    }
                 }
             )
             .finally(function () {
-                if (btnSceneCreateEl) btnSceneCreateEl.disabled = false;
+                if (btnCreateSceneSubmitEl) btnCreateSceneSubmitEl.disabled = false;
             });
+    }
+
+    function createNewScene() {
+        openCreateSceneModal();
     }
 
     function saveCurrentSceneMeta() {
@@ -1800,10 +1926,16 @@
         const activeScene = findBusinessSceneByRef(editingSceneId);
         if (!activeScene) return;
         const nextName = sceneNameInputEl ? sceneNameInputEl.value.trim() : '';
-        const nextSlug = sceneSlugInputEl ? sceneSlugInputEl.value.trim() : '';
+        const nextSlugRaw = sceneSlugInputEl ? sceneSlugInputEl.value.trim() : '';
         if (!nextName) {
             showToast(t('err_scene_name_empty'), 'warn');
             if (sceneNameInputEl) sceneNameInputEl.focus();
+            return;
+        }
+        const slugCheck = validateSceneSlugInput(nextSlugRaw, editingSceneId);
+        if (!slugCheck.ok) {
+            showToast(slugCheck.error, 'warn');
+            if (sceneSlugInputEl) sceneSlugInputEl.focus();
             return;
         }
         if (btnSceneMetaSaveEl) btnSceneMetaSaveEl.disabled = true;
@@ -1811,7 +1943,7 @@
             .update(editingSceneId, {
                 name: nextName,
                 description: activeScene.description || '',
-                slug: nextSlug,
+                slug: slugCheck.slug,
             })
             .then(
                 function (res) {
@@ -2178,6 +2310,26 @@
         });
 
         // Strict-mode unlock modal
+        if (btnCreateSceneCancelEl) {
+            btnCreateSceneCancelEl.addEventListener('click', closeCreateSceneModal);
+        }
+        if (createSceneModalEl) {
+            createSceneModalEl.addEventListener('click', function (ev) {
+                if (ev.target === createSceneModalEl) {
+                    closeCreateSceneModal();
+                }
+            });
+        }
+        if (createSceneFormEl) {
+            createSceneFormEl.addEventListener('submit', function (ev) {
+                ev.preventDefault();
+                submitCreateScene(
+                    createSceneNameInputEl ? createSceneNameInputEl.value : '',
+                    createSceneSlugInputEl ? createSceneSlugInputEl.value : ''
+                );
+            });
+        }
+
         $('btn-auth-cancel').addEventListener('click', closeAuthModal);
         authFormEl.addEventListener('submit', function (ev) {
             ev.preventDefault();
@@ -2252,7 +2404,20 @@
                 }
 
                 renderPluginLibrary();
-                return loadEditingScene(initialSceneId);
+                return loadEditingScene(initialSceneId).then(function () {
+                    try {
+                        const params = new URLSearchParams(window.location.search || '');
+                        if (params.get('action') === 'new') {
+                            params.delete('action');
+                            const qs = params.toString();
+                            const cleanUrl = window.location.pathname + (qs ? '?' + qs : '');
+                            if (window.history && typeof window.history.replaceState === 'function') {
+                                window.history.replaceState(null, '', cleanUrl);
+                            }
+                            openCreateSceneModal();
+                        }
+                    } catch (_) {}
+                });
             },
             function (err) {
                 console.error('[canvas/m] bootstrap failed:', err);

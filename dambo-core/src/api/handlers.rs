@@ -822,27 +822,38 @@ async fn delete_scene(
     let deleted = scene_store.delete_scene_cascade(scene_id)?;
 
     let mut active_scene = current_active_scene(&state);
-    let mut fell_back_to_default = false;
+    let mut active_scene_changed = false;
     if let Some(state_store) = state.state_store.as_ref()
         && state_store.active_scene() == scene_id
     {
+        // Auto-switch to the smallest-ID remaining business scene; fall back to unselected (0) only when none remain
+        let next_scene = scene_store
+            .list()
+            .into_iter()
+            .next()
+            .map_or(DEFAULT_SCENE_ID, |s| s.id);
         state_store
-            .set_active_scene(DEFAULT_SCENE_ID)
+            .set_active_scene(next_scene)
             .map_err(|e| ApiError(PluginApiError::internal(e.to_string())))?;
-        active_scene = DEFAULT_SCENE_ID;
-        fell_back_to_default = true;
+        active_scene = next_scene;
+        active_scene_changed = true;
     }
 
     for domain in &deleted.affected_namedomains {
         publish_scene_config_changed(&state.plugin_hub, domain, scene_id, None, "clear", &[]);
     }
     publish_scenes_changed(&state.plugin_hub);
-    if fell_back_to_default {
-        publish_active_scene_changed(&state.plugin_hub, &state.plugins, active_scene, None);
+    let active_scene_slug = scene_store.slug_for_id(active_scene);
+    if active_scene_changed {
+        publish_active_scene_changed(
+            &state.plugin_hub,
+            &state.plugins,
+            active_scene,
+            active_scene_slug.as_deref(),
+        );
     }
     notify_active_plugins_changed(&state);
 
-    let active_scene_slug = scene_store.slug_for_id(active_scene);
     Ok(Json(serde_json::json!({
         "ok": true,
         "deleted_scene_id": deleted.scene_id,

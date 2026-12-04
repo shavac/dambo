@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Single **external** plugin's authoritative active status within a real business Scene (`scene_id >= 1`).
 ///
-/// Built-in plugins (`scene` / legacy `canvas`) are strictly excluded.
+/// Built-in plugins (`canvas` / legacy `scene`) are strictly excluded.
 /// All other plugins (including `background`) are external plugins.
 /// A plugin is considered Active in a business Scene iff:
-/// - it is referenced as a layer in that Scene's saved `scene` layout (`referenced_by_canvas == true`), OR
+/// - it is referenced as a layer in that Scene's saved `canvas` layout (`referenced_by_canvas == true`), OR
 /// - it has at least one live `PageKind::Display` instance mounted under that Scene (`has_active_display == true`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SceneActivePluginDto {
@@ -19,7 +19,7 @@ pub struct SceneActivePluginDto {
     pub name: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub title_i18n: BTreeMap<String, String>,
-    /// Referenced in this Scene's saved layout (`/scene/m`).
+    /// Referenced in this Scene's saved layout (`/canvas/m`).
     pub referenced_by_canvas: bool,
     /// Has >= 1 active `PageKind::Display` instance mounted under this Scene.
     pub has_active_display: bool,
@@ -275,7 +275,7 @@ mod tests {
     fn test_active_plugins_ssot_excludes_builtins_overrides_manage_and_scene_zero() {
         let root = temp_dir("ssot");
         let html_dir = root.join("html");
-        write_plugin(&html_dir, "scene", "场景编排");
+        write_plugin(&html_dir, "canvas", "场景画布");
         write_plugin(&html_dir, "background", "背景与边框");
         write_plugin(&html_dir, "transparent-danmu", "透明弹幕");
         write_plugin(&html_dir, "scoreboard", "积分榜");
@@ -287,13 +287,13 @@ mod tests {
         let instances = Arc::new(InstanceRegistry::new());
 
         // 1. Save layout on Scene #1 (`chat`) referencing:
-        //    - `background` (built-in -> MUST be excluded)
-        //    - `scene` (self nesting -> MUST be excluded)
+        //    - `background` (external -> MUST be included)
+        //    - `canvas` (self nesting -> MUST be excluded)
         //    - `transparent-danmu` (external -> MUST be included)
         scene_store
             .put_scene_entry(
                 1,
-                "scene@1",
+                "canvas@1",
                 "layout",
                 WriteEntryInput {
                     data_type: None,
@@ -301,7 +301,7 @@ mod tests {
                         "resolution": { "width": 1920, "height": 1080 },
                         "layers": [
                             { "id": "l1", "plugin_id": "background" },
-                            { "id": "l2", "plugin_id": "scene" },
+                            { "id": "l2", "plugin_id": "canvas" },
                             { "id": "l3", "plugin_id": "transparent-danmu" }
                         ]
                     }),
@@ -358,7 +358,7 @@ mod tests {
             PageKind::Display,
             ClientType::Obs,
         );
-        instances.register_desktop("scene", "scene", 1);
+        instances.register_desktop("canvas", "canvas", 1);
         let _g4 = instances.connect_web(
             Some("m-g24"),
             "game24",
@@ -400,7 +400,7 @@ mod tests {
         assert!(s1_names.contains(&"scoreboard"));
         assert!(s1_names.contains(&"background"));
         assert!(!s1_names.contains(&"game24"));
-        assert!(!s1_names.contains(&"scene"));
+        assert!(!s1_names.contains(&"canvas"));
 
         let td = s1
             .active_plugins
