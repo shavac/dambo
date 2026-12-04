@@ -206,7 +206,7 @@
     }
 
     function sceneDisplayLabel(s) {
-        if (!s) return '暂无业务场景';
+        if (!s) return '暂无直播场景';
         const slug = String(s.slug || '').trim();
         return slug ? (s.name + ' (' + slug + ')') : (s.name + ' (#' + s.id + ')');
     }
@@ -241,9 +241,9 @@
                 sceneSelectEl.disabled = true;
                 const emptyOpt = document.createElement('option');
                 emptyOpt.value = '';
-                emptyOpt.textContent = '暂无业务场景';
+                emptyOpt.textContent = '暂无直播场景';
                 sceneSelectEl.appendChild(emptyOpt);
-                if (sceneContextBadgeEl) sceneContextBadgeEl.textContent = '暂无业务场景';
+                if (sceneContextBadgeEl) sceneContextBadgeEl.textContent = '暂无直播场景';
                 return;
             }
             sceneSelectEl.disabled = false;

@@ -7,9 +7,9 @@
     "en": "Scene Canvas",
     "ja": "シーンキャンバス"
   },
-  "description": "场景的外在画布实体，支持按业务场景隔离编排多插件图层、场景生命周期管理、自定义分辨率缩放与无闪烁热更新。",
+  "description": "场景的外在画布实体，支持按直播场景隔离编排多插件图层、场景生命周期管理、自定义分辨率缩放与无闪烁热更新。",
   "description_i18n": {
-    "zh-CN": "场景的外在画布实体，支持按业务场景隔离编排多插件图层、场景生命周期管理、自定义分辨率缩放与无闪烁热更新。",
+    "zh-CN": "场景的外在画布实体，支持按直播场景隔离编排多插件图层、场景生命周期管理、自定义分辨率缩放与无闪烁热更新。",
     "en": "Visual canvas entity for each business Scene, supporting multi-plugin layer composition, Scene lifecycle management, custom resolution scaling, and flicker-free live diff updates.",
     "ja": "各ビジネスシーンのキャンバス実体。複数プラグインのレイヤー合成・シーン管理・カスタム解像度・無ちらつき差分更新に対応。"
   },

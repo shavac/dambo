@@ -99,7 +99,7 @@
   "hub.scene_desktop_close_title": "关闭场景画布桌面悬浮窗",
   "hub.scene_copy_url_title": "复制当前场景画布链接 (/canvas/?scene=…)",
   "hub.scene_settings_title": "场景画布管理与编排 (/canvas/m)",
-  "hub.scene_controls_disabled": "请先选择一个业务场景",
+  "hub.scene_controls_disabled": "请先选择一个直播场景",
   "hub.plugin_desktop_on": "悬浮中",
   "hub.plugin_desktop_off": "桌面窗",
   "hub.plugin_more_title": "更多操作",

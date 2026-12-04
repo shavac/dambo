@@ -89,7 +89,7 @@
         if (reason === 'no_scene') {
             if (locale === 'en') return 'No active Scene selected (Default / empty canvas)';
             if (locale === 'ja') return 'シーン未選択（デフォルト状態 / 空キャンバス）';
-            return '当前未选择业务场景（默认状态 / 空画布）';
+            return '当前未选择直播场景（默认状态 / 空画布）';
         }
         if (locale === 'en') return 'Scene #' + sceneId + ' canvas is empty';
         if (locale === 'ja') return 'シーン #' + sceneId + ' のキャンバスは空です';

@@ -1390,13 +1390,15 @@ mod tests {
         assert!(manage_js.contains("setForScene"));
         assert!(manage_js.contains("Dambo.scene"));
         assert!(manage_html.contains("btn-scene-create"));
+        assert!(manage_html.contains("btn-scene-edit"));
         assert!(manage_html.contains("btn-scene-delete"));
-        assert!(manage_html.contains("create-scene-modal"));
-        assert!(manage_html.contains("create-scene-name-input"));
-        assert!(manage_html.contains("create-scene-slug-input"));
-        assert!(manage_html.contains("scene-name-input"));
-        assert!(manage_html.contains("scene-slug-input"));
+        assert!(manage_html.contains("scene-modal"));
+        assert!(manage_html.contains("scene-modal-name-input"));
+        assert!(manage_html.contains("scene-modal-slug-input"));
         assert!(manage_html.contains("btn-insp-open-plugin-config"));
+        assert!(!manage_html.contains("scene-meta-group"));
+        assert!(!manage_html.contains("copy-source-select"));
+        assert!(!manage_html.contains("btn-copy-from-scene"));
 
         for (name, content) in [
             ("plugin.html", &plugin_html),

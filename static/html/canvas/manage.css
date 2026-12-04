@@ -128,28 +128,6 @@ body {
   max-width: 150px;
 }
 
-.tb-text-input {
-  height: 30px;
-  width: 124px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  background: var(--panel-alt);
-  color: var(--text);
-  font-size: 12px;
-  outline: none;
-}
-.tb-text-input:focus {
-  border-color: var(--accent);
-}
-.tb-text-input:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.tb-slug-input {
-  width: 108px;
-}
-
 .insp-config-btn {
   width: 100%;
   margin-top: 6px;
@@ -186,15 +164,16 @@ body {
 }
 
 .tb-btn-primary {
-  background: #0284c7;
+  background: #0369a1;
   border-color: #38bdf8;
-  color: #fff;
+  color: #ffffff;
   font-weight: 600;
 }
 
 .tb-btn-primary:hover:not(:disabled) {
-  background: #0369a1;
+  background: #075985;
   border-color: #7dd3fc;
+  color: #ffffff;
 }
 
 .tb-btn-accent {
