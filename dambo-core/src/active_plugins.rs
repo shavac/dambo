@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Single **external** plugin's authoritative active status within a real business Scene (`scene_id >= 1`).
 ///
-/// Built-in plugins (`scene`, `background`) are strictly excluded.
+/// Built-in plugins (`scene` / legacy `canvas`) are strictly excluded.
+/// All other plugins (including `background`) are external plugins.
 /// A plugin is considered Active in a business Scene iff:
 /// - it is referenced as a layer in that Scene's saved `scene` layout (`referenced_by_canvas == true`), OR
 /// - it has at least one live `PageKind::Display` instance mounted under that Scene (`has_active_display == true`).
@@ -64,10 +65,8 @@ fn is_external_plugin(info: &PluginInfo) -> bool {
     !info.is_builtin
         && !info.name.eq_ignore_ascii_case("scene")
         && !info.name.eq_ignore_ascii_case("canvas")
-        && !info.name.eq_ignore_ascii_case("background")
         && !info.plugin_id.eq_ignore_ascii_case("scene")
         && !info.plugin_id.eq_ignore_ascii_case("canvas")
-        && !info.plugin_id.eq_ignore_ascii_case("background")
 }
 
 fn build_scene_active_summary(
@@ -383,23 +382,24 @@ mod tests {
         assert_eq!(snap_unselected.active_scene_plugin_count, 0);
         assert!(snap_unselected.active_scene_plugins.is_empty());
 
-        // Scene #1 (`chat`) inside scenes list MUST still accurately report 2 external active plugins
+        // Scene #1 (`chat`) inside scenes list MUST accurately report 3 external active plugins
+        // (`transparent-danmu`, `scoreboard`, and `background`), strictly excluding `scene` and non-active `game24`
         let s1 = snap_unselected
             .scenes
             .iter()
             .find(|s| s.scene_id == 1)
             .unwrap();
-        assert_eq!(s1.active_plugin_count, 2);
+        assert_eq!(s1.active_plugin_count, 3);
         let s1_names: Vec<&str> = s1
             .active_plugins
             .iter()
             .map(|p| p.plugin_name.as_str())
             .collect();
-        assert_eq!(s1_names.len(), 2);
+        assert_eq!(s1_names.len(), 3);
         assert!(s1_names.contains(&"transparent-danmu"));
         assert!(s1_names.contains(&"scoreboard"));
+        assert!(s1_names.contains(&"background"));
         assert!(!s1_names.contains(&"game24"));
-        assert!(!s1_names.contains(&"background"));
         assert!(!s1_names.contains(&"scene"));
 
         let td = s1
@@ -424,14 +424,14 @@ mod tests {
         let snap_chat = compute_global_active_plugins(1, &scene_store, &plugins, &instances);
         assert_eq!(snap_chat.active_scene, 1);
         assert_eq!(snap_chat.active_scene_slug.as_deref(), Some("chat"));
-        assert_eq!(snap_chat.active_scene_plugin_count, 2);
+        assert_eq!(snap_chat.active_scene_plugin_count, 3);
         assert_eq!(snap_chat.active_scene_plugins, s1.active_plugins);
 
         // Single-scene query by case-insensitive slug works identically
         let by_slug =
             compute_scene_active_plugins("CHAT", 1, &scene_store, &plugins, &instances).unwrap();
         assert_eq!(by_slug.scene_id, 1);
-        assert_eq!(by_slug.active_plugin_count, 2);
+        assert_eq!(by_slug.active_plugin_count, 3);
         assert!(
             compute_scene_active_plugins("general", 1, &scene_store, &plugins, &instances)
                 .is_none()

@@ -1736,11 +1736,11 @@ mod tests {
             assert!(summaries.iter().all(|s| s.id > 0));
 
             // Scene 1 marks `transparent-danmu`, `scoreboard`, `background` as referenced, NEVER `scene`/`canvas` itself
-            // and `plugin_count == active_plugin_count` counts ONLY external plugins (transparent-danmu + scoreboard = 2)
+            // and `plugin_count == active_plugin_count` counts ONLY external plugins (background + transparent-danmu + scoreboard = 3)
             let s1 = summaries.iter().find(|s| s.id == 1).unwrap();
             assert_eq!(s1.url_key, "chat");
-            assert_eq!(s1.plugin_count, 2);
-            assert_eq!(s1.active_plugin_count, 2);
+            assert_eq!(s1.plugin_count, 3);
+            assert_eq!(s1.active_plugin_count, 3);
 
             let danmu_usage = s1
                 .plugins

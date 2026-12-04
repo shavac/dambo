@@ -669,7 +669,7 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
         let title_i18n = clean_i18n_map(manifest.title_i18n);
         let description_i18n = clean_i18n_map(manifest.description_i18n);
         let has_custom_manage = path.join("manage.html").is_file();
-        let is_builtin = matches!(name, "scene" | "background");
+        let is_builtin = name == "scene";
         let obs = manifest.obs.unwrap_or_default();
         let defaults = parse_defaults_map(manifest.defaults, name);
         let exports = parse_exports_block(manifest.exports, name);
@@ -1280,8 +1280,8 @@ mod tests {
                     | "scoreboard"
                     | "us-stock-hud"
             ));
-            // Strictly only `scene` and `background` are classified as built-in plugins
-            let expected_builtin = matches!(p.name.as_str(), "scene" | "background");
+            // Strictly only `scene` is classified as a built-in plugin; all other plugins (including `background`) are external
+            let expected_builtin = p.name == "scene";
             assert_eq!(
                 p.is_builtin, expected_builtin,
                 "Plugin '{}' is_builtin mismatch",
@@ -1467,7 +1467,7 @@ mod tests {
         assert_eq!(bg.plugin_id, "background");
         assert_eq!(bg.version, "1");
         assert_eq!(bg.namedomain, "background@1");
-        assert!(bg.is_builtin);
+        assert!(!bg.is_builtin);
         assert!(bg.has_custom_manage);
         assert_eq!(bg.display_title_for_locale("zh-CN"), "背景与边框");
         assert_eq!(bg.display_title_for_locale("en"), "Background & Frame");
