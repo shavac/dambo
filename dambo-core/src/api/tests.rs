@@ -4426,7 +4426,11 @@ async fn test_system_simulate_validation_auth_and_dual_channel_dispatch() {
             assert_eq!(item.medal_name.as_deref(), Some("星光团"));
             assert_eq!(item.medal_level, Some(24));
             assert_eq!(item.guard_level, Some(3));
-            assert!(item.emots.as_ref().is_some_and(|m| m.contains_key("[比心]")));
+            assert!(
+                item.emots
+                    .as_ref()
+                    .is_some_and(|m| m.contains_key("[比心]"))
+            );
         }
         other => panic!("expected ChannelAMessage::Event, got {other:?}"),
     }

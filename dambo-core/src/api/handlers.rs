@@ -491,7 +491,12 @@ async fn post_system_simulate(
         ))));
     }
 
-    let emoticon = match body.emoticon.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let emoticon = match body
+        .emoticon
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(url) if is_allowed_sim_image_url(url) => Some(url.to_string()),
         Some(_) => {
             return Err(ApiError(PluginApiError::invalid_argument(
@@ -507,7 +512,12 @@ async fn post_system_simulate(
         )));
     }
 
-    let face = match body.face.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let face = match body
+        .face
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(url) if is_allowed_sim_image_url(url) => Some(url.to_string()),
         Some(_) => {
             return Err(ApiError(PluginApiError::invalid_argument(

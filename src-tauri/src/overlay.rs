@@ -467,13 +467,20 @@ impl OverlayRegistry {
                             st.ignoring_cursor = want_ignore;
                             st.hotzone_visible = should_allow_input;
                             st.top_bar_hot = next_top_bar_hot;
-                            Some((cursor_changed, want_ignore, should_allow_input, next_top_bar_hot))
+                            Some((
+                                cursor_changed,
+                                want_ignore,
+                                should_allow_input,
+                                next_top_bar_hot,
+                            ))
                         } else {
                             None
                         }
                     };
 
-                    if let Some((cursor_changed, want_ignore, show_hotzone, top_bar_hot)) = transition {
+                    if let Some((cursor_changed, want_ignore, show_hotzone, top_bar_hot)) =
+                        transition
+                    {
                         if cursor_changed {
                             let _ = win.set_ignore_cursor_events(want_ignore);
                         }
@@ -693,13 +700,10 @@ pub(crate) fn resolve_overlay_meta(
     plugin_name: &str,
     locale: &str,
 ) -> OverlayMetaDto {
-    let plugin_title = runtime
-        .plugins
-        .get(plugin_name)
-        .map_or_else(
-            || plugin_name.to_string(),
-            |p| p.display_title_for_locale(locale).to_string(),
-        );
+    let plugin_title = runtime.plugins.get(plugin_name).map_or_else(
+        || plugin_name.to_string(),
+        |p| p.display_title_for_locale(locale).to_string(),
+    );
     let scene_label = resolve_scene_display_label(runtime, runtime.active_scene(), locale);
     OverlayMetaDto {
         plugin_title,
@@ -738,10 +742,8 @@ pub(crate) fn build_overlay_control_script(
     let json_title = |key: &str, fallback: &str| {
         serde_json::to_string(i18n::t(locale, key)).unwrap_or_else(|_| fallback.to_string())
     };
-    let title_json =
-        serde_json::to_string(plugin_title).unwrap_or_else(|_| "\"\"".to_string());
-    let scene_json =
-        serde_json::to_string(scene_label).unwrap_or_else(|_| "\"\"".to_string());
+    let title_json = serde_json::to_string(plugin_title).unwrap_or_else(|_| "\"\"".to_string());
+    let scene_json = serde_json::to_string(scene_label).unwrap_or_else(|_| "\"\"".to_string());
     include_str!("overlay_control.js")
         .replace(
             "__DAMBO_DRAG_TITLE__",
@@ -1046,7 +1048,12 @@ mod tests {
         assert!(is_point_in_overlay_hotzone(w - 24.0, 24.0, w, h));
         assert!(is_point_in_overlay_hotzone(w - 68.0, 32.0, w, h));
         // Just below top bar in the middle should pass through
-        assert!(!is_point_in_overlay_hotzone(210.0, OVERLAY_TOP_HOTZONE_HEIGHT + 2.0, w, h));
+        assert!(!is_point_in_overlay_hotzone(
+            210.0,
+            OVERLAY_TOP_HOTZONE_HEIGHT + 2.0,
+            w,
+            h
+        ));
 
         // Outside window should not match
         assert!(!is_point_in_overlay_hotzone(-1.0, 10.0, w, h));
