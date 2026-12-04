@@ -207,6 +207,141 @@
             </label>
           </div>
 
+          <!-- Collapsible Per-Layer Filter Drawer (collapsed/hidden by default) -->
+          <div id="insp-filter-drawer" class="insp-drawer">
+            <button type="button" id="btn-toggle-filter-drawer" class="insp-drawer-toggle" aria-expanded="false" aria-controls="insp-filter-drawer-body">
+              <span class="insp-drawer-toggle-left">
+                <svg class="insp-drawer-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+                </svg>
+                <span id="ui-lbl-filters">图层滤镜</span>
+                <span id="insp-filter-badge" class="insp-drawer-badge hidden"></span>
+              </span>
+              <span class="insp-drawer-caret" aria-hidden="true">▾</span>
+            </button>
+
+            <div id="insp-filter-drawer-body" class="insp-drawer-body hidden">
+              <div class="insp-filter-head">
+                <label class="insp-checkbox-row" for="insp-filter-enabled">
+                  <input type="checkbox" id="insp-filter-enabled" />
+                  <span id="ui-lbl-filter-enabled">启用滤镜</span>
+                </label>
+                <button type="button" id="btn-insp-filter-reset" class="tb-btn insp-filter-reset-btn">重置</button>
+              </div>
+
+              <div class="insp-filter-presets" id="insp-filter-presets" role="group">
+                <button type="button" class="filter-preset-btn" data-preset="none" id="btn-preset-none">原画</button>
+                <button type="button" class="filter-preset-btn" data-preset="soft" id="btn-preset-soft">柔光</button>
+                <button type="button" class="filter-preset-btn" data-preset="mono" id="btn-preset-mono">黑白</button>
+                <button type="button" class="filter-preset-btn" data-preset="retro" id="btn-preset-retro">复古</button>
+                <button type="button" class="filter-preset-btn" data-preset="vivid" id="btn-preset-vivid">鲜艳</button>
+                <button type="button" class="filter-preset-btn" data-preset="shadow" id="btn-preset-shadow">投影</button>
+              </div>
+
+              <div class="insp-field">
+                <label class="insp-label" for="insp-filter-blend" id="ui-lbl-filter-blend">混合模式</label>
+                <select id="insp-filter-blend" class="insp-input">
+                  <option value="normal" id="opt-blend-normal">正常 (Normal)</option>
+                  <option value="screen" id="opt-blend-screen">滤色 (Screen)</option>
+                  <option value="multiply" id="opt-blend-multiply">正片叠底 (Multiply)</option>
+                  <option value="overlay" id="opt-blend-overlay">叠加 (Overlay)</option>
+                  <option value="lighten" id="opt-blend-lighten">变亮 (Lighten)</option>
+                  <option value="darken" id="opt-blend-darken">变暗 (Darken)</option>
+                  <option value="color-dodge" id="opt-blend-color-dodge">颜色减淡 (Color Dodge)</option>
+                </select>
+              </div>
+
+              <div class="insp-filter-sliders">
+                <div class="insp-filter-row">
+                  <div class="insp-label-row">
+                    <label class="insp-label" for="insp-flt-brightness" id="ui-lbl-flt-brightness">亮度</label>
+                    <span id="val-flt-brightness" class="mono muted-sm">100%</span>
+                  </div>
+                  <input type="range" id="insp-flt-brightness" min="0" max="200" step="1" value="100" />
+                </div>
+
+                <div class="insp-filter-row">
+                  <div class="insp-label-row">
+                    <label class="insp-label" for="insp-flt-contrast" id="ui-lbl-flt-contrast">对比度</label>
+                    <span id="val-flt-contrast" class="mono muted-sm">100%</span>
+                  </div>
+                  <input type="range" id="insp-flt-contrast" min="0" max="200" step="1" value="100" />
+                </div>
+
+                <div class="insp-filter-row">
+                  <div class="insp-label-row">
+                    <label class="insp-label" for="insp-flt-saturate" id="ui-lbl-flt-saturate">饱和度</label>
+                    <span id="val-flt-saturate" class="mono muted-sm">100%</span>
+                  </div>
+                  <input type="range" id="insp-flt-saturate" min="0" max="200" step="1" value="100" />
+                </div>
+
+                <div class="insp-filter-row">
+                  <div class="insp-label-row">
+                    <label class="insp-label" for="insp-flt-hue" id="ui-lbl-flt-hue">色相旋转</label>
+                    <span id="val-flt-hue" class="mono muted-sm">0°</span>
+                  </div>
+                  <input type="range" id="insp-flt-hue" min="-180" max="180" step="1" value="0" />
+                </div>
+
+                <div class="insp-filter-row">
+                  <div class="insp-label-row">
+                    <label class="insp-label" for="insp-flt-blur" id="ui-lbl-flt-blur">高斯模糊</label>
+                    <span id="val-flt-blur" class="mono muted-sm">0px</span>
+                  </div>
+                  <input type="range" id="insp-flt-blur" min="0" max="40" step="0.5" value="0" />
+                </div>
+
+                <div class="insp-filter-row">
+                  <div class="insp-label-row">
+                    <label class="insp-label" for="insp-flt-grayscale" id="ui-lbl-flt-grayscale">灰度</label>
+                    <span id="val-flt-grayscale" class="mono muted-sm">0%</span>
+                  </div>
+                  <input type="range" id="insp-flt-grayscale" min="0" max="100" step="1" value="0" />
+                </div>
+
+                <div class="insp-filter-row">
+                  <div class="insp-label-row">
+                    <label class="insp-label" for="insp-flt-sepia" id="ui-lbl-flt-sepia">怀旧</label>
+                    <span id="val-flt-sepia" class="mono muted-sm">0%</span>
+                  </div>
+                  <input type="range" id="insp-flt-sepia" min="0" max="100" step="1" value="0" />
+                </div>
+
+                <div class="insp-filter-row">
+                  <div class="insp-label-row">
+                    <label class="insp-label" for="insp-flt-invert" id="ui-lbl-flt-invert">反色</label>
+                    <span id="val-flt-invert" class="mono muted-sm">0%</span>
+                  </div>
+                  <input type="range" id="insp-flt-invert" min="0" max="100" step="1" value="0" />
+                </div>
+
+                <div class="insp-filter-row">
+                  <div class="insp-label-row">
+                    <label class="insp-label" for="insp-flt-shadow-blur" id="ui-lbl-flt-shadow">投影扩散</label>
+                    <span id="val-flt-shadow-blur" class="mono muted-sm">0px</span>
+                  </div>
+                  <input type="range" id="insp-flt-shadow-blur" min="0" max="60" step="1" value="0" />
+                </div>
+
+                <div class="insp-shadow-subgrid">
+                  <div class="insp-field">
+                    <label class="insp-label" for="insp-flt-shadow-x" id="ui-lbl-flt-shadow-x">阴影 X</label>
+                    <input type="number" id="insp-flt-shadow-x" class="insp-input mono" min="-40" max="40" step="1" value="0" />
+                  </div>
+                  <div class="insp-field">
+                    <label class="insp-label" for="insp-flt-shadow-y" id="ui-lbl-flt-shadow-y">阴影 Y</label>
+                    <input type="number" id="insp-flt-shadow-y" class="insp-input mono" min="-40" max="40" step="1" value="4" />
+                  </div>
+                  <div class="insp-field">
+                    <label class="insp-label" for="insp-flt-shadow-color" id="ui-lbl-flt-shadow-color">阴影色</label>
+                    <input type="color" id="insp-flt-shadow-color" class="insp-color-input" value="#000000" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="insp-divider"></div>
 
           <div class="insp-field">

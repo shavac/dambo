@@ -899,6 +899,149 @@ body {
   padding: 4px 2px;
 }
 
+/* Collapsible Layer Filter Drawer (hidden by default) */
+.insp-drawer {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.45);
+  overflow: hidden;
+}
+
+.insp-drawer-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.14s ease;
+}
+
+.insp-drawer-toggle:hover {
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.insp-drawer-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.insp-drawer-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.insp-drawer-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+
+.insp-drawer-caret {
+  font-size: 11px;
+  color: var(--muted);
+  transition: transform 0.18s ease;
+  flex-shrink: 0;
+}
+
+.insp-drawer.is-open .insp-drawer-caret {
+  transform: rotate(180deg);
+}
+
+.insp-drawer-body {
+  padding: 9px 10px 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.insp-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.insp-filter-reset-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.insp-filter-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.filter-preset-btn {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-alt);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.filter-preset-btn:hover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+  color: #e0f2fe;
+}
+
+.insp-filter-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.insp-filter-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.insp-filter-row input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.insp-shadow-subgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 56px;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.insp-color-input {
+  width: 100%;
+  height: 30px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-alt);
+  cursor: pointer;
+}
+
 .insp-divider {
   height: 1px;
   background: var(--border);

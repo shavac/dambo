@@ -140,6 +140,129 @@
                     "locked": {
                       "type": "bool",
                       "optional": true
+                    },
+                    "filters": {
+                      "type": "struct",
+                      "optional": true,
+                      "meta": {
+                        "fields": {
+                          "enabled": {
+                            "type": "bool",
+                            "optional": true
+                          },
+                          "blur": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": 0,
+                              "max": 40
+                            }
+                          },
+                          "brightness": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": 0,
+                              "max": 200
+                            }
+                          },
+                          "contrast": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": 0,
+                              "max": 200
+                            }
+                          },
+                          "saturate": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": 0,
+                              "max": 200
+                            }
+                          },
+                          "hue_rotate": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": -180,
+                              "max": 180
+                            }
+                          },
+                          "grayscale": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": 0,
+                              "max": 100
+                            }
+                          },
+                          "sepia": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": 0,
+                              "max": 100
+                            }
+                          },
+                          "invert": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": 0,
+                              "max": 100
+                            }
+                          },
+                          "drop_shadow_blur": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": 0,
+                              "max": 60
+                            }
+                          },
+                          "drop_shadow_x": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": -40,
+                              "max": 40
+                            }
+                          },
+                          "drop_shadow_y": {
+                            "type": "number",
+                            "optional": true,
+                            "meta": {
+                              "min": -40,
+                              "max": 40
+                            }
+                          },
+                          "drop_shadow_color": {
+                            "type": "string",
+                            "optional": true,
+                            "meta": {
+                              "format": "color",
+                              "max_length": 32
+                            }
+                          },
+                          "blend_mode": {
+                            "type": "enum",
+                            "optional": true,
+                            "meta": {
+                              "options": [
+                                "normal",
+                                "screen",
+                                "multiply",
+                                "overlay",
+                                "lighten",
+                                "darken",
+                                "color-dodge"
+                              ]
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }

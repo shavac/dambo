@@ -1384,6 +1384,7 @@ mod tests {
         assert!(plugin_js.contains("use_default_params"));
         assert!(plugin_js.contains("Dambo.scene.onActiveChange"));
         assert!(plugin_js.contains("Dambo.config.watchAllScenes"));
+        assert!(plugin_js.contains("buildLayerFilterCss"));
 
         assert!(manage_js.contains("isSelfCanvasId"));
         assert!(manage_js.contains("use_default_params"));
@@ -1391,6 +1392,8 @@ mod tests {
         assert!(manage_js.contains("Dambo.plugin.unlockManage"));
         assert!(manage_js.contains("setForScene"));
         assert!(manage_js.contains("Dambo.scene"));
+        assert!(manage_js.contains("buildLayerFilterCss"));
+        assert!(manage_js.contains("setFilterDrawerOpen(false)"));
         assert!(manage_html.contains("btn-scene-create"));
         assert!(manage_html.contains("btn-scene-edit"));
         assert!(manage_html.contains("btn-scene-delete"));
@@ -1398,9 +1401,55 @@ mod tests {
         assert!(manage_html.contains("scene-modal-name-input"));
         assert!(manage_html.contains("scene-modal-slug-input"));
         assert!(manage_html.contains("btn-insp-open-plugin-config"));
+        assert!(manage_html.contains("id=\"insp-filter-drawer\""));
+        assert!(manage_html.contains("id=\"btn-toggle-filter-drawer\""));
+        assert!(
+            manage_html
+                .contains("id=\"insp-filter-drawer-body\" class=\"insp-drawer-body hidden\"")
+        );
         assert!(!manage_html.contains("scene-meta-group"));
         assert!(!manage_html.contains("copy-source-select"));
         assert!(!manage_html.contains("btn-copy-from-scene"));
+
+        // Verify a layer containing per-layer `filters` validates cleanly against `canvas` layout schema
+        let filtered_layout = json!({
+            "resolution": { "width": 1920, "height": 1080 },
+            "layers": [
+                {
+                    "id": "l-filtered-1",
+                    "plugin_id": "transparent-danmu",
+                    "name": "透明弹幕",
+                    "x": 20, "y": 40, "width": 420, "height": 720,
+                    "z_index": 1, "scale": 1, "opacity": 1, "visible": true,
+                    "use_default_params": false, "locked": false,
+                    "filters": {
+                        "enabled": true,
+                        "blur": 2.5,
+                        "brightness": 110,
+                        "contrast": 105,
+                        "saturate": 120,
+                        "hue_rotate": -15,
+                        "grayscale": 0,
+                        "sepia": 10,
+                        "invert": 0,
+                        "drop_shadow_blur": 12,
+                        "drop_shadow_x": 0,
+                        "drop_shadow_y": 4,
+                        "drop_shadow_color": "#000000",
+                        "blend_mode": "screen"
+                    }
+                }
+            ]
+        });
+        let layout_def = &canvas.parsed_defaults["layout"];
+        pekv_web::schema::validate_value_against(
+            layout_def.data_type,
+            layout_def.meta.as_ref(),
+            &filtered_layout,
+            0,
+            "layout",
+        )
+        .expect("canvas layout with per-layer filters must pass schema validation");
 
         for (name, content) in [
             ("plugin.html", &plugin_html),

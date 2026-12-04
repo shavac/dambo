@@ -72,6 +72,37 @@
             lbl_opacity: '不透明度',
             lbl_visible: '显示图层',
             lbl_locked: '锁定位置',
+            lbl_filters: '图层滤镜',
+            lbl_filter_enabled: '启用滤镜',
+            btn_filter_reset: '重置',
+            filter_badge_on: '已启用 · {count}',
+            filter_badge_enabled: '已启用',
+            preset_none: '原画',
+            preset_soft: '柔光',
+            preset_mono: '黑白',
+            preset_retro: '复古',
+            preset_vivid: '鲜艳',
+            preset_shadow: '投影',
+            lbl_filter_blend: '混合模式',
+            blend_normal: '正常 (Normal)',
+            blend_screen: '滤色 (Screen)',
+            blend_multiply: '正片叠底 (Multiply)',
+            blend_overlay: '叠加 (Overlay)',
+            blend_lighten: '变亮 (Lighten)',
+            blend_darken: '变暗 (Darken)',
+            blend_color_dodge: '颜色减淡 (Color Dodge)',
+            lbl_flt_brightness: '亮度',
+            lbl_flt_contrast: '对比度',
+            lbl_flt_saturate: '饱和度',
+            lbl_flt_hue: '色相旋转',
+            lbl_flt_blur: '高斯模糊',
+            lbl_flt_grayscale: '灰度',
+            lbl_flt_sepia: '怀旧',
+            lbl_flt_invert: '反色',
+            lbl_flt_shadow: '投影扩散',
+            lbl_flt_shadow_x: '阴影 X',
+            lbl_flt_shadow_y: '阴影 Y',
+            lbl_flt_shadow_color: '阴影色',
             lbl_align: '一键对齐',
             align_left: '左对齐',
             align_cx: '水平居中',
@@ -172,6 +203,37 @@
             lbl_opacity: 'Opacity',
             lbl_visible: 'Visible',
             lbl_locked: 'Locked',
+            lbl_filters: 'Layer Filters',
+            lbl_filter_enabled: 'Enable Filters',
+            btn_filter_reset: 'Reset',
+            filter_badge_on: 'On · {count}',
+            filter_badge_enabled: 'On',
+            preset_none: 'Original',
+            preset_soft: 'Soft Glow',
+            preset_mono: 'B&W',
+            preset_retro: 'Retro',
+            preset_vivid: 'Vivid',
+            preset_shadow: 'Drop Shadow',
+            lbl_filter_blend: 'Blend Mode',
+            blend_normal: 'Normal',
+            blend_screen: 'Screen',
+            blend_multiply: 'Multiply',
+            blend_overlay: 'Overlay',
+            blend_lighten: 'Lighten',
+            blend_darken: 'Darken',
+            blend_color_dodge: 'Color Dodge',
+            lbl_flt_brightness: 'Brightness',
+            lbl_flt_contrast: 'Contrast',
+            lbl_flt_saturate: 'Saturation',
+            lbl_flt_hue: 'Hue Rotate',
+            lbl_flt_blur: 'Gaussian Blur',
+            lbl_flt_grayscale: 'Grayscale',
+            lbl_flt_sepia: 'Sepia',
+            lbl_flt_invert: 'Invert',
+            lbl_flt_shadow: 'Shadow Blur',
+            lbl_flt_shadow_x: 'Shadow X',
+            lbl_flt_shadow_y: 'Shadow Y',
+            lbl_flt_shadow_color: 'Color',
             lbl_align: 'Quick Align',
             align_left: 'Left',
             align_cx: 'Center X',
@@ -272,6 +334,37 @@
             lbl_opacity: '不透明度',
             lbl_visible: '表示',
             lbl_locked: 'ロック',
+            lbl_filters: 'レイヤーフィルター',
+            lbl_filter_enabled: 'フィルター有効化',
+            btn_filter_reset: 'リセット',
+            filter_badge_on: '有効 · {count}',
+            filter_badge_enabled: '有効',
+            preset_none: 'オリジナル',
+            preset_soft: 'ソフト',
+            preset_mono: 'モノクロ',
+            preset_retro: 'レトロ',
+            preset_vivid: '鮮やか',
+            preset_shadow: '影付き',
+            lbl_filter_blend: '描画モード',
+            blend_normal: '通常 (Normal)',
+            blend_screen: 'スクリーン (Screen)',
+            blend_multiply: '乗算 (Multiply)',
+            blend_overlay: 'オーバーレイ (Overlay)',
+            blend_lighten: '比較(明) (Lighten)',
+            blend_darken: '比較(暗) (Darken)',
+            blend_color_dodge: '覆い焼き (Color Dodge)',
+            lbl_flt_brightness: '明るさ',
+            lbl_flt_contrast: 'コントラスト',
+            lbl_flt_saturate: '彩度',
+            lbl_flt_hue: '色相回転',
+            lbl_flt_blur: 'ぼかし',
+            lbl_flt_grayscale: 'グレースケール',
+            lbl_flt_sepia: 'セピア',
+            lbl_flt_invert: '色反転',
+            lbl_flt_shadow: 'ドロップシャドウ',
+            lbl_flt_shadow_x: '影 X',
+            lbl_flt_shadow_y: '影 Y',
+            lbl_flt_shadow_color: '影の色',
             lbl_align: '整列',
             align_left: '左揃え',
             align_cx: '左右中央',
@@ -355,6 +448,7 @@
     let activeInteraction = null;
     let toastTimer = null;
     let pendingAuthRetry = null;
+    let filterDrawerOpen = false;
 
     /**
      * Reuse stage preview layer DOM nodes by `layer.id` so drag/resize never reloads preview iframes.
@@ -421,6 +515,25 @@
     const inspOpacityValEl = $('insp-opacity-val');
     const inspVisibleEl = $('insp-visible');
     const inspLockedEl = $('insp-locked');
+    const inspFilterDrawerEl = $('insp-filter-drawer');
+    const btnToggleFilterDrawerEl = $('btn-toggle-filter-drawer');
+    const inspFilterDrawerBodyEl = $('insp-filter-drawer-body');
+    const inspFilterBadgeEl = $('insp-filter-badge');
+    const inspFilterEnabledEl = $('insp-filter-enabled');
+    const btnInspFilterResetEl = $('btn-insp-filter-reset');
+    const inspFilterBlendEl = $('insp-filter-blend');
+    const inspFltBrightnessEl = $('insp-flt-brightness');
+    const inspFltContrastEl = $('insp-flt-contrast');
+    const inspFltSaturateEl = $('insp-flt-saturate');
+    const inspFltHueEl = $('insp-flt-hue');
+    const inspFltBlurEl = $('insp-flt-blur');
+    const inspFltGrayscaleEl = $('insp-flt-grayscale');
+    const inspFltSepiaEl = $('insp-flt-sepia');
+    const inspFltInvertEl = $('insp-flt-invert');
+    const inspFltShadowBlurEl = $('insp-flt-shadow-blur');
+    const inspFltShadowXEl = $('insp-flt-shadow-x');
+    const inspFltShadowYEl = $('insp-flt-shadow-y');
+    const inspFltShadowColorEl = $('insp-flt-shadow-color');
 
     const sceneModalEl = $('scene-modal');
     const sceneModalFormEl = $('scene-modal-form');
@@ -739,6 +852,162 @@
         );
     }
 
+    const ALLOWED_BLEND_MODES = new Set([
+        'normal',
+        'screen',
+        'multiply',
+        'overlay',
+        'lighten',
+        'darken',
+        'color-dodge',
+    ]);
+
+    const FILTER_DEFAULTS = {
+        enabled: false,
+        blur: 0,
+        brightness: 100,
+        contrast: 100,
+        saturate: 100,
+        hue_rotate: 0,
+        grayscale: 0,
+        sepia: 0,
+        invert: 0,
+        drop_shadow_blur: 0,
+        drop_shadow_x: 0,
+        drop_shadow_y: 4,
+        drop_shadow_color: '#000000',
+        blend_mode: 'normal',
+    };
+
+    const FILTER_PRESETS = {
+        none: Object.assign({}, FILTER_DEFAULTS),
+        soft: Object.assign({}, FILTER_DEFAULTS, {
+            enabled: true,
+            brightness: 108,
+            contrast: 94,
+            saturate: 112,
+            blur: 0.5,
+        }),
+        mono: Object.assign({}, FILTER_DEFAULTS, {
+            enabled: true,
+            grayscale: 100,
+            contrast: 112,
+        }),
+        retro: Object.assign({}, FILTER_DEFAULTS, {
+            enabled: true,
+            sepia: 58,
+            contrast: 95,
+            brightness: 104,
+            saturate: 88,
+        }),
+        vivid: Object.assign({}, FILTER_DEFAULTS, {
+            enabled: true,
+            contrast: 114,
+            saturate: 145,
+            brightness: 104,
+        }),
+        shadow: Object.assign({}, FILTER_DEFAULTS, {
+            enabled: true,
+            drop_shadow_blur: 14,
+            drop_shadow_x: 0,
+            drop_shadow_y: 4,
+            drop_shadow_color: '#000000',
+        }),
+    };
+
+    function normalizeFilterColor(raw, fallback) {
+        const s = String(raw || '').trim();
+        if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+        if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+            return ('#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toLowerCase();
+        }
+        return fallback;
+    }
+
+    function normalizeLayerFilters(raw) {
+        const obj = raw && typeof raw === 'object' ? raw : {};
+        const rawBlend = String(obj.blend_mode || 'normal').trim().toLowerCase();
+        return {
+            enabled: Boolean(obj.enabled),
+            blur: roundTo(clampNum(obj.blur, 0, 40, 0), 1),
+            brightness: Math.round(clampNum(obj.brightness, 0, 200, 100)),
+            contrast: Math.round(clampNum(obj.contrast, 0, 200, 100)),
+            saturate: Math.round(clampNum(obj.saturate, 0, 200, 100)),
+            hue_rotate: Math.round(clampNum(obj.hue_rotate, -180, 180, 0)),
+            grayscale: Math.round(clampNum(obj.grayscale, 0, 100, 0)),
+            sepia: Math.round(clampNum(obj.sepia, 0, 100, 0)),
+            invert: Math.round(clampNum(obj.invert, 0, 100, 0)),
+            drop_shadow_blur: Math.round(clampNum(obj.drop_shadow_blur, 0, 60, 0)),
+            drop_shadow_x: Math.round(clampNum(obj.drop_shadow_x, -40, 40, 0)),
+            drop_shadow_y: Math.round(clampNum(obj.drop_shadow_y, -40, 40, 4)),
+            drop_shadow_color: normalizeFilterColor(obj.drop_shadow_color, '#000000'),
+            blend_mode: ALLOWED_BLEND_MODES.has(rawBlend) ? rawBlend : 'normal',
+        };
+    }
+
+    function countActiveFilterEffects(filters) {
+        if (!filters) return 0;
+        let count = 0;
+        if (filters.blur > 0) count += 1;
+        if (filters.brightness !== 100) count += 1;
+        if (filters.contrast !== 100) count += 1;
+        if (filters.saturate !== 100) count += 1;
+        if (filters.hue_rotate !== 0) count += 1;
+        if (filters.grayscale > 0) count += 1;
+        if (filters.sepia > 0) count += 1;
+        if (filters.invert > 0) count += 1;
+        if (filters.drop_shadow_blur > 0) count += 1;
+        if (filters.blend_mode && filters.blend_mode !== 'normal') count += 1;
+        return count;
+    }
+
+    function hasNonDefaultFilters(filters) {
+        if (!filters) return false;
+        return (
+            Boolean(filters.enabled) ||
+            countActiveFilterEffects(filters) > 0 ||
+            filters.drop_shadow_x !== 0 ||
+            filters.drop_shadow_y !== 4 ||
+            filters.drop_shadow_color !== '#000000'
+        );
+    }
+
+    function buildLayerFilterCss(filters) {
+        if (!filters || !filters.enabled) return '';
+        const parts = [];
+        if (filters.blur > 0) parts.push('blur(' + filters.blur + 'px)');
+        if (filters.brightness !== 100) parts.push('brightness(' + filters.brightness + '%)');
+        if (filters.contrast !== 100) parts.push('contrast(' + filters.contrast + '%)');
+        if (filters.saturate !== 100) parts.push('saturate(' + filters.saturate + '%)');
+        if (filters.hue_rotate !== 0) parts.push('hue-rotate(' + filters.hue_rotate + 'deg)');
+        if (filters.grayscale > 0) parts.push('grayscale(' + filters.grayscale + '%)');
+        if (filters.sepia > 0) parts.push('sepia(' + filters.sepia + '%)');
+        if (filters.invert > 0) parts.push('invert(' + filters.invert + '%)');
+        if (filters.drop_shadow_blur > 0) {
+            parts.push(
+                'drop-shadow(' +
+                    filters.drop_shadow_x + 'px ' +
+                    filters.drop_shadow_y + 'px ' +
+                    filters.drop_shadow_blur + 'px ' +
+                    filters.drop_shadow_color + ')'
+            );
+        }
+        return parts.join(' ');
+    }
+
+    function setFilterDrawerOpen(nextOpen) {
+        filterDrawerOpen = Boolean(nextOpen);
+        if (inspFilterDrawerEl) {
+            inspFilterDrawerEl.classList.toggle('is-open', filterDrawerOpen);
+        }
+        if (btnToggleFilterDrawerEl) {
+            btnToggleFilterDrawerEl.setAttribute('aria-expanded', filterDrawerOpen ? 'true' : 'false');
+        }
+        if (inspFilterDrawerBodyEl) {
+            inspFilterDrawerBodyEl.classList.toggle('hidden', !filterDrawerOpen);
+        }
+    }
+
     function normalizeLayout(raw) {
         const obj = raw && typeof raw === 'object' ? raw : {};
         const res = obj.resolution && typeof obj.resolution === 'object' ? obj.resolution : {};
@@ -769,6 +1038,7 @@
                 visible: item.visible !== false,
                 use_default_params: Boolean(item.use_default_params),
                 locked: Boolean(item.locked),
+                filters: normalizeLayerFilters(item.filters),
             });
         }
 
@@ -877,6 +1147,35 @@
         setText('ui-lbl-opacity', t('lbl_opacity'));
         setText('ui-lbl-visible', t('lbl_visible'));
         setText('ui-lbl-locked', t('lbl_locked'));
+        setText('ui-lbl-filters', t('lbl_filters'));
+        setText('ui-lbl-filter-enabled', t('lbl_filter_enabled'));
+        setText('btn-insp-filter-reset', t('btn_filter_reset'));
+        setText('btn-preset-none', t('preset_none'));
+        setText('btn-preset-soft', t('preset_soft'));
+        setText('btn-preset-mono', t('preset_mono'));
+        setText('btn-preset-retro', t('preset_retro'));
+        setText('btn-preset-vivid', t('preset_vivid'));
+        setText('btn-preset-shadow', t('preset_shadow'));
+        setText('ui-lbl-filter-blend', t('lbl_filter_blend'));
+        setText('opt-blend-normal', t('blend_normal'));
+        setText('opt-blend-screen', t('blend_screen'));
+        setText('opt-blend-multiply', t('blend_multiply'));
+        setText('opt-blend-overlay', t('blend_overlay'));
+        setText('opt-blend-lighten', t('blend_lighten'));
+        setText('opt-blend-darken', t('blend_darken'));
+        setText('opt-blend-color-dodge', t('blend_color_dodge'));
+        setText('ui-lbl-flt-brightness', t('lbl_flt_brightness'));
+        setText('ui-lbl-flt-contrast', t('lbl_flt_contrast'));
+        setText('ui-lbl-flt-saturate', t('lbl_flt_saturate'));
+        setText('ui-lbl-flt-hue', t('lbl_flt_hue'));
+        setText('ui-lbl-flt-blur', t('lbl_flt_blur'));
+        setText('ui-lbl-flt-grayscale', t('lbl_flt_grayscale'));
+        setText('ui-lbl-flt-sepia', t('lbl_flt_sepia'));
+        setText('ui-lbl-flt-invert', t('lbl_flt_invert'));
+        setText('ui-lbl-flt-shadow', t('lbl_flt_shadow'));
+        setText('ui-lbl-flt-shadow-x', t('lbl_flt_shadow_x'));
+        setText('ui-lbl-flt-shadow-y', t('lbl_flt_shadow_y'));
+        setText('ui-lbl-flt-shadow-color', t('lbl_flt_shadow_color'));
         setText('ui-lbl-align', t('lbl_align'));
         setText('btn-align-left', t('align_left'));
         setText('btn-align-cx', t('align_cx'));
@@ -1184,7 +1483,7 @@
         });
     }
 
-    function applyStageNodeGeometry(boxEl, tagEl, layer) {
+    function applyStageNodeGeometry(boxEl, iframeEl, tagEl, layer) {
         boxEl.style.left = layer.x + 'px';
         boxEl.style.top = layer.y + 'px';
         boxEl.style.width = layer.width + 'px';
@@ -1192,6 +1491,14 @@
         boxEl.style.zIndex = String(layer.z_index);
         boxEl.style.opacity = String(layer.opacity);
         boxEl.style.transform = layer.scale === 1 ? '' : 'scale(' + layer.scale + ')';
+        const blendMode =
+            layer.filters && layer.filters.enabled && layer.filters.blend_mode !== 'normal'
+                ? layer.filters.blend_mode
+                : '';
+        boxEl.style.mixBlendMode = blendMode;
+        if (iframeEl) {
+            iframeEl.style.filter = buildLayerFilterCss(layer.filters);
+        }
         boxEl.classList.toggle('selected', layer.id === selectedLayerId);
         boxEl.classList.toggle('locked', Boolean(layer.locked));
         boxEl.classList.toggle('is-hidden', !layer.visible);
@@ -1242,7 +1549,7 @@
                     existing.src = nextSrc;
                     existing.iframeEl.src = nextSrc;
                 }
-                applyStageNodeGeometry(existing.boxEl, existing.tagEl, layer);
+                applyStageNodeGeometry(existing.boxEl, existing.iframeEl, existing.tagEl, layer);
                 ensureResizeHandles(existing.boxEl, layer);
             } else {
                 const boxEl = document.createElement('div');
@@ -1275,7 +1582,7 @@
                     }
                 });
 
-                applyStageNodeGeometry(boxEl, tagEl, layer);
+                applyStageNodeGeometry(boxEl, iframeEl, tagEl, layer);
                 ensureResizeHandles(boxEl, layer);
                 stageLayersHostEl.appendChild(boxEl);
 
@@ -1331,6 +1638,52 @@
 
         inspVisibleEl.checked = Boolean(layer.visible);
         inspLockedEl.checked = Boolean(layer.locked);
+
+        if (!layer.filters) {
+            layer.filters = normalizeLayerFilters(null);
+        }
+        const flt = layer.filters;
+        const activeEffectCount = countActiveFilterEffects(flt);
+        if (inspFilterBadgeEl) {
+            if (flt.enabled) {
+                inspFilterBadgeEl.textContent =
+                    activeEffectCount > 0
+                        ? t('filter_badge_on', { count: activeEffectCount })
+                        : t('filter_badge_enabled');
+                inspFilterBadgeEl.classList.remove('hidden');
+            } else {
+                inspFilterBadgeEl.textContent = '';
+                inspFilterBadgeEl.classList.add('hidden');
+            }
+        }
+        if (inspFilterEnabledEl) inspFilterEnabledEl.checked = Boolean(flt.enabled);
+        if (inspFilterBlendEl) inspFilterBlendEl.value = flt.blend_mode || 'normal';
+        if (inspFltBrightnessEl) inspFltBrightnessEl.value = String(flt.brightness);
+        if (inspFltContrastEl) inspFltContrastEl.value = String(flt.contrast);
+        if (inspFltSaturateEl) inspFltSaturateEl.value = String(flt.saturate);
+        if (inspFltHueEl) inspFltHueEl.value = String(flt.hue_rotate);
+        if (inspFltBlurEl) inspFltBlurEl.value = String(flt.blur);
+        if (inspFltGrayscaleEl) inspFltGrayscaleEl.value = String(flt.grayscale);
+        if (inspFltSepiaEl) inspFltSepiaEl.value = String(flt.sepia);
+        if (inspFltInvertEl) inspFltInvertEl.value = String(flt.invert);
+        if (inspFltShadowBlurEl) inspFltShadowBlurEl.value = String(flt.drop_shadow_blur);
+        if (inspFltShadowXEl && document.activeElement !== inspFltShadowXEl) {
+            inspFltShadowXEl.value = String(flt.drop_shadow_x);
+        }
+        if (inspFltShadowYEl && document.activeElement !== inspFltShadowYEl) {
+            inspFltShadowYEl.value = String(flt.drop_shadow_y);
+        }
+        if (inspFltShadowColorEl) inspFltShadowColorEl.value = flt.drop_shadow_color || '#000000';
+
+        setText('val-flt-brightness', flt.brightness + '%');
+        setText('val-flt-contrast', flt.contrast + '%');
+        setText('val-flt-saturate', flt.saturate + '%');
+        setText('val-flt-hue', flt.hue_rotate + '°');
+        setText('val-flt-blur', flt.blur + 'px');
+        setText('val-flt-grayscale', flt.grayscale + '%');
+        setText('val-flt-sepia', flt.sepia + '%');
+        setText('val-flt-invert', flt.invert + '%');
+        setText('val-flt-shadow-blur', flt.drop_shadow_blur + 'px');
     }
 
     function renderAll() {
@@ -1400,6 +1753,7 @@
             visible: true,
             use_default_params: false,
             locked: false,
+            filters: normalizeLayerFilters(null),
         };
 
         layout.layers.push(newLayer);
@@ -1434,6 +1788,7 @@
             y: Math.round(src.y + 20),
             z_index: maxZIndex() + 1,
             locked: false,
+            filters: normalizeLayerFilters(src.filters),
         });
         layout.layers.push(clone);
         selectedLayerId = clone.id;
@@ -1692,7 +2047,7 @@
                     return l && !isSelfCanvasId(l.plugin_id);
                 })
                 .map(function (l) {
-                    return {
+                    const serialized = {
                         id: String(l.id),
                         plugin_id: String(l.plugin_id),
                         name: String(l.name || l.plugin_id).slice(0, 64),
@@ -1707,6 +2062,11 @@
                         use_default_params: Boolean(l.use_default_params),
                         locked: Boolean(l.locked),
                     };
+                    const normalizedFilters = normalizeLayerFilters(l.filters);
+                    if (hasNonDefaultFilters(normalizedFilters)) {
+                        serialized.filters = normalizedFilters;
+                    }
+                    return serialized;
                 }),
         };
     }
@@ -2189,6 +2549,97 @@
             layer.locked = Boolean(inspLockedEl.checked);
             markMutated();
         });
+
+        // Collapsible Layer Filter Drawer bindings (collapsed by default)
+        setFilterDrawerOpen(false);
+        if (btnToggleFilterDrawerEl) {
+            btnToggleFilterDrawerEl.addEventListener('click', function () {
+                setFilterDrawerOpen(!filterDrawerOpen);
+            });
+        }
+        if (inspFilterEnabledEl) {
+            inspFilterEnabledEl.addEventListener('change', function () {
+                const layer = getSelectedLayer();
+                if (!layer) return;
+                layer.filters = normalizeLayerFilters(layer.filters);
+                layer.filters.enabled = Boolean(inspFilterEnabledEl.checked);
+                markMutated();
+            });
+        }
+        if (btnInspFilterResetEl) {
+            btnInspFilterResetEl.addEventListener('click', function () {
+                const layer = getSelectedLayer();
+                if (!layer) return;
+                layer.filters = normalizeLayerFilters(null);
+                markMutated();
+            });
+        }
+        document.querySelectorAll('.filter-preset-btn').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const layer = getSelectedLayer();
+                if (!layer) return;
+                const preset = FILTER_PRESETS[btn.dataset.preset];
+                if (!preset) return;
+                layer.filters = normalizeLayerFilters(preset);
+                markMutated();
+            });
+        });
+        if (inspFilterBlendEl) {
+            inspFilterBlendEl.addEventListener('change', function () {
+                const layer = getSelectedLayer();
+                if (!layer) return;
+                layer.filters = normalizeLayerFilters(layer.filters);
+                const nextBlend = String(inspFilterBlendEl.value || 'normal');
+                layer.filters.blend_mode = ALLOWED_BLEND_MODES.has(nextBlend) ? nextBlend : 'normal';
+                if (layer.filters.blend_mode !== 'normal') {
+                    layer.filters.enabled = true;
+                }
+                markMutated();
+            });
+        }
+
+        function bindFilterRangeInput(el, prop, min, max, decimals) {
+            if (!el) return;
+            el.addEventListener('input', function () {
+                const layer = getSelectedLayer();
+                if (!layer) return;
+                const parsed = Number(el.value);
+                if (!Number.isFinite(parsed)) return;
+                layer.filters = normalizeLayerFilters(layer.filters);
+                const clamped = clampNum(parsed, min, max, FILTER_DEFAULTS[prop]);
+                layer.filters[prop] = decimals > 0 ? roundTo(clamped, decimals) : Math.round(clamped);
+                layer.filters.enabled = true;
+                markMutated();
+            });
+        }
+
+        bindFilterRangeInput(inspFltBrightnessEl, 'brightness', 0, 200, 0);
+        bindFilterRangeInput(inspFltContrastEl, 'contrast', 0, 200, 0);
+        bindFilterRangeInput(inspFltSaturateEl, 'saturate', 0, 200, 0);
+        bindFilterRangeInput(inspFltHueEl, 'hue_rotate', -180, 180, 0);
+        bindFilterRangeInput(inspFltBlurEl, 'blur', 0, 40, 1);
+        bindFilterRangeInput(inspFltGrayscaleEl, 'grayscale', 0, 100, 0);
+        bindFilterRangeInput(inspFltSepiaEl, 'sepia', 0, 100, 0);
+        bindFilterRangeInput(inspFltInvertEl, 'invert', 0, 100, 0);
+        bindFilterRangeInput(inspFltShadowBlurEl, 'drop_shadow_blur', 0, 60, 0);
+        bindFilterRangeInput(inspFltShadowXEl, 'drop_shadow_x', -40, 40, 0);
+        bindFilterRangeInput(inspFltShadowYEl, 'drop_shadow_y', -40, 40, 0);
+
+        if (inspFltShadowColorEl) {
+            inspFltShadowColorEl.addEventListener('input', function () {
+                const layer = getSelectedLayer();
+                if (!layer) return;
+                layer.filters = normalizeLayerFilters(layer.filters);
+                layer.filters.drop_shadow_color = normalizeFilterColor(
+                    inspFltShadowColorEl.value,
+                    '#000000'
+                );
+                if (layer.filters.drop_shadow_blur > 0) {
+                    layer.filters.enabled = true;
+                }
+                markMutated();
+            });
+        }
 
         document.querySelectorAll('.align-btn').forEach(function (btn) {
             btn.addEventListener('click', function () {

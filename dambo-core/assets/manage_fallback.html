@@ -278,6 +278,7 @@
       gap: 8px;
     }
     .item-box.overridden { border-color: rgba(56, 189, 248, 0.6); }
+    .item-box.is-dirty { border-color: rgba(245, 158, 11, 0.72); }
     .item-top {
       display: flex;
       flex-wrap: wrap;
@@ -451,6 +452,7 @@
           <div class="muted">修改立即持久化并实时推送到在线展示页；未覆盖项保持插件默认定义</div>
         </div>
         <div class="row">
+          <button type="button" class="primary small hidden" id="save-all-cfg-btn">保存全部修改</button>
           <button type="button" class="danger small" id="reset-all-cfg-btn">全部恢复默认</button>
         </div>
       </div>
@@ -616,6 +618,7 @@
       const configListEl = document.getElementById('config-list');
       const interfacesVarsEl = document.getElementById('interfaces-vars-list');
       const interfacesTopicsEl = document.getElementById('interfaces-topics-list');
+      const saveAllCfgBtnEl = document.getElementById('save-all-cfg-btn');
       const resetAllCfgBtnEl = document.getElementById('reset-all-cfg-btn');
 
       const aclPendingEl = document.getElementById('acl-pending-list');
@@ -656,6 +659,12 @@
       let offDataWatch = null;
       let offCfgWatch = null;
       let offAclWatch = null;
+      const unsavedConfigDrafts = new Map();
+      const activeConfigRows = new Map();
+      let configLoadSeq = 0;
+      const unsavedKvDrafts = new Map();
+      const activeKvRows = new Map();
+      let kvLoadSeq = 0;
 
       function switchMainTab(tabName) {
         const validTabs = ['config', 'interfaces', 'acl', 'topics', 'data'];
@@ -730,7 +739,7 @@
         container.appendChild(div);
       }
 
-      function createTypedInput(entry, readValueOut, onChange) {
+      function createTypedInput(entry, readValueOut, onChange, rawDraftText) {
         const t = entry.type;
         const meta = entry.meta || {};
         const notifyChange = typeof onChange === 'function' ? onChange : null;
@@ -755,7 +764,7 @@
           if (typeof meta.max === 'number') inp.max = String(meta.max);
           if (typeof meta.step === 'number') inp.step = String(meta.step);
           else inp.step = meta.format === 'integer' ? '1' : 'any';
-          inp.value = String(entry.value);
+          inp.value = typeof rawDraftText === 'string' ? rawDraftText : String(entry.value);
           wrap.appendChild(inp);
 
           if (meta.format === 'slider') {
@@ -771,7 +780,13 @@
             inp.addEventListener('input', notifyChange);
             inp.addEventListener('change', notifyChange);
           }
-          readValueOut.get = () => Number(inp.value);
+          readValueOut.getRaw = () => inp.value;
+          readValueOut.get = () => {
+            if (inp.value.trim() === '') throw new Error('请输入有效数字');
+            const n = Number(inp.value);
+            if (!Number.isFinite(n)) throw new Error('请输入有效数字');
+            return n;
+          };
           return wrap;
         }
 
@@ -849,12 +864,13 @@
         }
 
         const ta = document.createElement('textarea');
-        ta.value = JSON.stringify(entry.value, null, 2);
+        ta.value = typeof rawDraftText === 'string' ? rawDraftText : JSON.stringify(entry.value, null, 2);
         if (notifyChange) {
           ta.addEventListener('input', notifyChange);
           ta.addEventListener('change', notifyChange);
         }
         wrap.appendChild(ta);
+        readValueOut.getRaw = () => ta.value;
         readValueOut.get = () => JSON.parse(ta.value);
         return wrap;
       }
@@ -965,9 +981,59 @@
         pluginTechMetaEl.textContent = `目录: ${meta.plugin_name} · ID: ${meta.plugin_id} · 数据域: ${meta.namedomain} · 配置项: ${cfgCount} · Topics: ${topicCount}`;
       }
 
-      async function loadConfigPanel(forceMeta) {
+      function captureRowDraft(reader) {
+        const draft = { hasValue: false, value: undefined, rawText: undefined };
+        if (typeof reader.getRaw === 'function') {
+          draft.rawText = reader.getRaw();
+        }
+        try {
+          draft.value = reader.get();
+          draft.hasValue = true;
+        } catch (_) {
+          draft.hasValue = false;
+        }
+        return draft;
+      }
+
+      function captureDirtyDrafts(rowsMap, draftsMap, excludeKeys) {
+        for (const [key, row] of rowsMap.entries()) {
+          if (excludeKeys && excludeKeys.has(key)) {
+            draftsMap.delete(key);
+            continue;
+          }
+          if (row.isDirty()) {
+            draftsMap.set(key, captureRowDraft(row.reader));
+          } else {
+            draftsMap.delete(key);
+          }
+        }
+      }
+
+      function syncSaveAllConfigButton() {
+        if (!saveAllCfgBtnEl) return;
+        let dirtyCount = 0;
+        for (const row of activeConfigRows.values()) {
+          if (row.isDirty()) dirtyCount += 1;
+        }
+        saveAllCfgBtnEl.classList.toggle('hidden', dirtyCount === 0);
+        saveAllCfgBtnEl.disabled = dirtyCount === 0;
+        saveAllCfgBtnEl.textContent = dirtyCount > 0 ? `保存全部修改 (${dirtyCount})` : '保存全部修改';
+      }
+
+      async function loadConfigPanel(forceMeta, opts) {
+        const options = opts || {};
+        const seq = ++configLoadSeq;
+        if (options.discardDrafts) {
+          unsavedConfigDrafts.clear();
+        } else {
+          captureDirtyDrafts(activeConfigRows, unsavedConfigDrafts, options.clearDraftKeys);
+        }
         try {
           const meta = await Dambo.plugin.meta({ force: Boolean(forceMeta) });
+          if (seq !== configLoadSeq) return;
+          if (!options.discardDrafts) {
+            captureDirtyDrafts(activeConfigRows, unsavedConfigDrafts, options.clearDraftKeys);
+          }
           renderMetaHeader(meta);
           const cfg = meta.config || {};
           const keys = Object.keys(cfg);
@@ -975,9 +1041,12 @@
           tabCountConfigEl.textContent = String(keys.length);
           resetAllCfgBtnEl.disabled = keys.length === 0;
           resetAllCfgBtnEl.textContent = effectiveScene > 0 ? '清空本 Scene 独立配置' : '全部恢复默认';
+          activeConfigRows.clear();
           clearChildren(configListEl);
 
           if (keys.length === 0) {
+            unsavedConfigDrafts.clear();
+            syncSaveAllConfigButton();
             const box = document.createElement('div');
             box.className = 'item-box';
             const msg = document.createElement('div');
@@ -1020,33 +1089,63 @@
             } else if (entry.is_overridden) {
               left.appendChild(makeBadge('已自定义覆写', 'accent'));
             }
+            const dirtyBadge = makeBadge('未保存', 'warn');
+            dirtyBadge.classList.add('hidden');
+            left.appendChild(dirtyBadge);
             top.appendChild(left);
 
             const actions = document.createElement('div');
             actions.className = 'row';
             const reader = {};
             const initialSnapshot = JSON.stringify(entry.value);
+            let preservedDraft = unsavedConfigDrafts.get(key) || null;
+            if (preservedDraft && preservedDraft.hasValue && JSON.stringify(preservedDraft.value) === initialSnapshot) {
+              unsavedConfigDrafts.delete(key);
+              preservedDraft = null;
+            }
+            const initialEntry = (preservedDraft && preservedDraft.hasValue)
+              ? Object.assign({}, entry, { value: preservedDraft.value })
+              : entry;
+            const rawDraftText = preservedDraft ? preservedDraft.rawText : undefined;
+
+            const checkDirty = () => {
+              try {
+                return JSON.stringify(reader.get()) !== initialSnapshot;
+              } catch (_) {
+                return true;
+              }
+            };
+
             const saveBtn = makeBtn('保存', 'small', async () => {
               try {
                 const nextVal = reader.get();
                 await Dambo.config.set(key, nextVal);
+                unsavedConfigDrafts.delete(key);
                 showToast(`已保存配置 ${key}`);
                 await loadScenesSelector();
-        await loadConfigPanel(true);
+                await loadConfigPanel(true, { clearDraftKeys: new Set([key]) });
               } catch (err) {
                 handleApiError(err, '保存配置失败');
               }
             });
             const syncDirty = () => {
-              let dirty = true;
-              try {
-                dirty = JSON.stringify(reader.get()) !== initialSnapshot;
-              } catch (_) {
-                dirty = true;
-              }
+              const dirty = checkDirty();
               saveBtn.classList.toggle('primary', dirty);
+              dirtyBadge.classList.toggle('hidden', !dirty);
+              box.classList.toggle('is-dirty', dirty);
+              if (dirty) {
+                unsavedConfigDrafts.set(key, captureRowDraft(reader));
+              } else {
+                unsavedConfigDrafts.delete(key);
+              }
+              syncSaveAllConfigButton();
             };
-            const inputNode = createTypedInput(entry, reader, syncDirty);
+            const inputNode = createTypedInput(initialEntry, reader, syncDirty, rawDraftText);
+            activeConfigRows.set(key, {
+              reader,
+              isDirty: checkDirty,
+            });
+            syncDirty();
 
             actions.appendChild(saveBtn);
 
@@ -1055,9 +1154,10 @@
                 makeBtn('恢复默认', 'small', async () => {
                   try {
                     await Dambo.config.reset(key);
+                    unsavedConfigDrafts.delete(key);
                     showToast(`已恢复配置 ${key} 默认值`);
                     await loadScenesSelector();
-        await loadConfigPanel(true);
+                    await loadConfigPanel(true, { clearDraftKeys: new Set([key]) });
                   } catch (err) {
                     handleApiError(err, '恢复默认失败');
                   }
@@ -1076,6 +1176,7 @@
             box.appendChild(inputNode);
             configListEl.appendChild(box);
           }
+          syncSaveAllConfigButton();
         } catch (err) {
           handleApiError(err, '加载配置失败');
         }
@@ -1684,10 +1785,19 @@
         }
       }
 
-      async function loadEntriesOnly() {
+      async function loadEntriesOnly(opts) {
+        const options = opts || {};
         const ns = nsCustomEl.value.trim() || nsSelectEl.value || activeNs;
+        const prevNs = activeNs;
         activeNs = ns;
+        const seq = ++kvLoadSeq;
+        if (options.discardDrafts || prevNs !== ns) {
+          unsavedKvDrafts.clear();
+        } else {
+          captureDirtyDrafts(activeKvRows, unsavedKvDrafts, options.clearDraftKeys);
+        }
         if (!ns) {
+          activeKvRows.clear();
           renderEmpty(kvListEl, '当前存储尚无命名空间，可在下方“新增条目”直接创建');
           return;
         }
@@ -1697,7 +1807,12 @@
             prefix,
             withSchema: true,
           });
+          if (seq !== kvLoadSeq) return;
+          if (!options.discardDrafts && prevNs === ns) {
+            captureDirtyDrafts(activeKvRows, unsavedKvDrafts, options.clearDraftKeys);
+          }
           const keys = Object.keys(entries);
+          activeKvRows.clear();
           if (keys.length === 0) {
             renderEmpty(kvListEl, `命名空间 "${ns}" 中暂无匹配键值`);
             return;
@@ -1716,39 +1831,68 @@
             keyCode.textContent = key;
             left.appendChild(keyCode);
             left.appendChild(makeBadge(entry.type));
+            const dirtyBadge = makeBadge('未保存', 'warn');
+            dirtyBadge.classList.add('hidden');
+            left.appendChild(dirtyBadge);
             top.appendChild(left);
 
             const controls = document.createElement('div');
             controls.className = 'row';
             const reader = {};
             let initialSnapshot = JSON.stringify(entry.value);
+            let preservedDraft = unsavedKvDrafts.get(key) || null;
+            if (preservedDraft && preservedDraft.hasValue && JSON.stringify(preservedDraft.value) === initialSnapshot) {
+              unsavedKvDrafts.delete(key);
+              preservedDraft = null;
+            }
+            const initialEntry = (preservedDraft && preservedDraft.hasValue)
+              ? Object.assign({}, entry, { value: preservedDraft.value })
+              : entry;
+            const rawDraftText = preservedDraft ? preservedDraft.rawText : undefined;
+
+            const checkDirty = () => {
+              try {
+                return JSON.stringify(reader.get()) !== initialSnapshot;
+              } catch (_) {
+                return true;
+              }
+            };
 
             const saveBtn = makeBtn('更新', 'small', async () => {
               try {
                 const nextVal = reader.get();
                 await currentStoreHandle().set(ns, key, nextVal);
                 initialSnapshot = JSON.stringify(nextVal);
-                saveBtn.classList.remove('primary');
+                unsavedKvDrafts.delete(key);
+                syncDirty();
                 showToast(`已更新 ${ns}/${key}`);
               } catch (err) {
                 handleApiError(err, '更新失败');
               }
             });
             const syncDirty = () => {
-              let dirty = true;
-              try {
-                dirty = JSON.stringify(reader.get()) !== initialSnapshot;
-              } catch (_) {
-                dirty = true;
-              }
+              const dirty = checkDirty();
               saveBtn.classList.toggle('primary', dirty);
+              dirtyBadge.classList.toggle('hidden', !dirty);
+              box.classList.toggle('is-dirty', dirty);
+              if (dirty) {
+                unsavedKvDrafts.set(key, captureRowDraft(reader));
+              } else {
+                unsavedKvDrafts.delete(key);
+              }
             };
-            const inputNode = createTypedInput(entry, reader, syncDirty);
+            const inputNode = createTypedInput(initialEntry, reader, syncDirty, rawDraftText);
+            activeKvRows.set(key, {
+              reader,
+              isDirty: checkDirty,
+            });
+            syncDirty();
             const delBtn = makeBtn('删除', 'danger small', async () => {
               try {
                 await currentStoreHandle().delete(ns, key);
+                unsavedKvDrafts.delete(key);
                 showToast(`已删除 ${ns}/${key}`);
-                await loadEntriesOnly();
+                await loadEntriesOnly({ clearDraftKeys: new Set([key]) });
               } catch (err) {
                 handleApiError(err, '删除失败');
               }
@@ -1831,12 +1975,41 @@
         });
       }
 
+      if (saveAllCfgBtnEl) {
+        saveAllCfgBtnEl.addEventListener('click', async () => {
+          const payload = {};
+          const keys = [];
+          for (const [key, row] of activeConfigRows.entries()) {
+            if (!row.isDirty()) continue;
+            try {
+              payload[key] = row.reader.get();
+              keys.push(key);
+            } catch (err) {
+              showToast(`配置 ${key} 格式无效：${(err && err.message) || err}`, true);
+              return;
+            }
+          }
+          if (keys.length === 0) return;
+          try {
+            await Dambo.config.set(payload);
+            for (const key of keys) {
+              unsavedConfigDrafts.delete(key);
+            }
+            showToast(`已批量保存 ${keys.length} 项配置`);
+            await loadScenesSelector();
+            await loadConfigPanel(true, { clearDraftKeys: new Set(keys) });
+          } catch (err) {
+            handleApiError(err, '批量保存配置失败');
+          }
+        });
+      }
+
       resetAllCfgBtnEl.addEventListener('click', async () => {
         try {
           await Dambo.config.reset();
           showToast('已恢复全部默认配置');
           await loadScenesSelector();
-        await loadConfigPanel(true);
+          await loadConfigPanel(true, { discardDrafts: true });
         } catch (err) {
           handleApiError(err, '全部恢复默认失败');
         }
@@ -1845,6 +2018,7 @@
       for (const btn of storeTabBtns) {
         btn.addEventListener('click', () => {
           activeStore = btn.getAttribute('data-store-tab') || 'persist';
+          unsavedKvDrafts.clear();
           for (const b of storeTabBtns) {
             b.classList.toggle('active', b === btn);
           }
@@ -1876,7 +2050,7 @@
           await loadNamespacesAndEntries();
           if (activeStore === 'persist' && ns === 'config') {
             await loadScenesSelector();
-        await loadConfigPanel(true);
+            await loadConfigPanel(true, { discardDrafts: true });
           }
         } catch (err) {
           handleApiError(err, '清空命名空间失败');

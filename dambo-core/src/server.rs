@@ -1480,6 +1480,8 @@ mod tests {
         assert!(MANAGE_FALLBACK_HTML.contains("id=\"copy-contract-btn\""));
         assert!(MANAGE_FALLBACK_HTML.contains("is-embedded"));
         assert!(MANAGE_FALLBACK_HTML.contains("data-main-tab"));
+        assert!(MANAGE_FALLBACK_HTML.contains("unsavedConfigDrafts"));
+        assert!(MANAGE_FALLBACK_HTML.contains("save-all-cfg-btn"));
         // Strict XSS, Referer, and pure single-plugin surface safety guarantees
         assert!(!MANAGE_FALLBACK_HTML.contains("innerHTML"));
         assert!(!MANAGE_FALLBACK_HTML.contains("no-referrer"));

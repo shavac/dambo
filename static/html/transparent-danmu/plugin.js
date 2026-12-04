@@ -5,6 +5,7 @@
 
     const searchParams = new URLSearchParams(window.location.search);
     const hasQueryOverride = {
+        bg_opacity: searchParams.has('bg_opacity') || searchParams.has('opacity'),
         show_like: searchParams.has('show_like'),
         max_items: searchParams.has('max_items'),
         max_pin_cards: searchParams.has('max_pin_cards'),
@@ -13,7 +14,16 @@
         show_avatar: searchParams.has('show_avatar'),
         show_medal: searchParams.has('show_medal'),
     };
+    function clampOpacity(raw, fallback) {
+        const n = Number(raw);
+        if (!Number.isFinite(n)) return fallback;
+        return Math.max(0, Math.min(1, n));
+    }
+    const rawQueryOpacity = searchParams.has('bg_opacity')
+        ? searchParams.get('bg_opacity')
+        : searchParams.get('opacity');
     const runtimeConfig = {
+        bgOpacity: hasQueryOverride.bg_opacity ? clampOpacity(rawQueryOpacity, 0.75) : 0.75,
         showLike: Dambo.utils.getQueryBool('show_like', false),
         maxItems: Math.max(10, Math.min(200, Number(Dambo.utils.getQueryParam('max_items', '60')) || 60)),
         maxPinCards: Math.max(0, Math.min(10, Number(Dambo.utils.getQueryParam('max_pin_cards', '4')) || 4)),
@@ -55,8 +65,27 @@
     const comboEntriesByEl = new WeakMap();
     const seenPinKeys = new Set();
 
+    function applyVisualConfig() {
+        const rootStyle = document.documentElement && document.documentElement.style;
+        if (rootStyle) {
+            const alpha = clampOpacity(runtimeConfig.bgOpacity, 0.75);
+            const borderAlpha = Math.min(0.24, alpha * 0.16);
+            const dividerAlpha = Math.min(0.2, alpha * (0.1 / 0.75));
+            rootStyle.setProperty('--capsule-bg', `rgba(18, 20, 26, ${alpha.toFixed(3)})`);
+            rootStyle.setProperty('--capsule-border', `rgba(255, 255, 255, ${borderAlpha.toFixed(3)})`);
+            rootStyle.setProperty('--hairline-divider', `rgba(255, 255, 255, ${dividerAlpha.toFixed(3)})`);
+            rootStyle.setProperty('--capsule-blur', alpha > 0.001 ? 'blur(8px)' : 'none');
+        }
+        if (enterDock) {
+            enterDock.classList.toggle('hidden', !runtimeConfig.showEnter);
+        }
+    }
+
     function applyPlatformConfig(cfg) {
         if (!cfg || typeof cfg !== 'object') return;
+        if (!hasQueryOverride.bg_opacity && typeof cfg.bg_opacity === 'number' && Number.isFinite(cfg.bg_opacity)) {
+            runtimeConfig.bgOpacity = clampOpacity(cfg.bg_opacity, 0.75);
+        }
         if (!hasQueryOverride.show_like && typeof cfg.show_like === 'boolean') {
             runtimeConfig.showLike = cfg.show_like;
         }
@@ -91,6 +120,7 @@
         if (!hasQueryOverride.show_medal && typeof cfg.show_medal === 'boolean') {
             runtimeConfig.showMedal = cfg.show_medal;
         }
+        applyVisualConfig();
     }
 
     function clearAllState() {
@@ -566,19 +596,68 @@
         autoScroll.schedule();
     }
 
-    if (Dambo.config && typeof Dambo.config.get === 'function') {
-        Dambo.config
-            .get()
-            .then(applyPlatformConfig)
+    applyVisualConfig();
+
+    const isStaticSceneLocked = Boolean(
+        Dambo.scene && ((typeof Dambo.scene.key === 'string' && Dambo.scene.key.trim()) || Dambo.scene.id > 0)
+    );
+    let activeFollowSceneId = 0;
+    let configReloadSeq = 0;
+
+    function loadEffectiveConfig() {
+        if (!Dambo.config) return;
+        const seq = ++configReloadSeq;
+        const promise = isStaticSceneLocked
+            ? Dambo.config.get()
+            : Dambo.config.getForScene(activeFollowSceneId);
+        promise
+            .then((cfg) => {
+                if (seq !== configReloadSeq) return;
+                applyPlatformConfig(cfg);
+            })
             .catch(() => {});
     }
-    if (Dambo.config && typeof Dambo.config.watch === 'function') {
-        Dambo.config.watch(() => {
-            Dambo.config
-                .get()
-                .then(applyPlatformConfig)
-                .catch(() => {});
-        });
+
+    if (isStaticSceneLocked) {
+        loadEffectiveConfig();
+        if (Dambo.config && typeof Dambo.config.watch === 'function') {
+            Dambo.config.watch(() => loadEffectiveConfig());
+        }
+    } else {
+        if (Dambo.scene && typeof Dambo.scene.active === 'function') {
+            Dambo.scene
+                .active()
+                .then((sid) => {
+                    activeFollowSceneId = Number(sid || 0);
+                    loadEffectiveConfig();
+                })
+                .catch(() => {
+                    activeFollowSceneId = 0;
+                    loadEffectiveConfig();
+                });
+        } else {
+            loadEffectiveConfig();
+        }
+        if (Dambo.scene && typeof Dambo.scene.onActiveChange === 'function') {
+            try {
+                Dambo.scene.onActiveChange((nextId) => {
+                    const normalized = Number(nextId || 0);
+                    if (normalized === activeFollowSceneId) return;
+                    activeFollowSceneId = normalized;
+                    loadEffectiveConfig();
+                });
+            } catch (_) {}
+        }
+        if (Dambo.config && typeof Dambo.config.watchAllScenes === 'function') {
+            try {
+                Dambo.config.watchAllScenes((ev) => {
+                    const evScene = ev && ev.scene !== undefined ? Number(ev.scene) : null;
+                    if (evScene === null || evScene === 0 || evScene === activeFollowSceneId) {
+                        loadEffectiveConfig();
+                    }
+                });
+            } catch (_) {}
+        }
     }
 
     const client = Dambo.connect({

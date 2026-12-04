@@ -126,6 +126,74 @@
         return Math.min(max, Math.max(min, n));
     }
 
+    const ALLOWED_BLEND_MODES = new Set([
+        'normal',
+        'screen',
+        'multiply',
+        'overlay',
+        'lighten',
+        'darken',
+        'color-dodge',
+    ]);
+
+    function normalizeFilterColor(raw, fallback) {
+        const s = String(raw || '').trim();
+        if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+        if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+            return (
+                '#' +
+                s[1] + s[1] +
+                s[2] + s[2] +
+                s[3] + s[3]
+            ).toLowerCase();
+        }
+        return fallback;
+    }
+
+    function normalizeLayerFilters(raw) {
+        const obj = raw && typeof raw === 'object' ? raw : {};
+        const rawBlend = String(obj.blend_mode || 'normal').trim().toLowerCase();
+        return {
+            enabled: Boolean(obj.enabled),
+            blur: clampNum(obj.blur, 0, 40, 0),
+            brightness: clampNum(obj.brightness, 0, 200, 100),
+            contrast: clampNum(obj.contrast, 0, 200, 100),
+            saturate: clampNum(obj.saturate, 0, 200, 100),
+            hue_rotate: clampNum(obj.hue_rotate, -180, 180, 0),
+            grayscale: clampNum(obj.grayscale, 0, 100, 0),
+            sepia: clampNum(obj.sepia, 0, 100, 0),
+            invert: clampNum(obj.invert, 0, 100, 0),
+            drop_shadow_blur: clampNum(obj.drop_shadow_blur, 0, 60, 0),
+            drop_shadow_x: clampNum(obj.drop_shadow_x, -40, 40, 0),
+            drop_shadow_y: clampNum(obj.drop_shadow_y, -40, 40, 4),
+            drop_shadow_color: normalizeFilterColor(obj.drop_shadow_color, '#000000'),
+            blend_mode: ALLOWED_BLEND_MODES.has(rawBlend) ? rawBlend : 'normal',
+        };
+    }
+
+    function buildLayerFilterCss(filters) {
+        if (!filters || !filters.enabled) return '';
+        const parts = [];
+        if (filters.blur > 0) parts.push('blur(' + filters.blur + 'px)');
+        if (filters.brightness !== 100) parts.push('brightness(' + filters.brightness + '%)');
+        if (filters.contrast !== 100) parts.push('contrast(' + filters.contrast + '%)');
+        if (filters.saturate !== 100) parts.push('saturate(' + filters.saturate + '%)');
+        if (filters.hue_rotate !== 0) parts.push('hue-rotate(' + filters.hue_rotate + 'deg)');
+        if (filters.grayscale > 0) parts.push('grayscale(' + filters.grayscale + '%)');
+        if (filters.sepia > 0) parts.push('sepia(' + filters.sepia + '%)');
+        if (filters.invert > 0) parts.push('invert(' + filters.invert + '%)');
+        if (filters.drop_shadow_blur > 0) {
+            parts.push(
+                'drop-shadow(' +
+                    filters.drop_shadow_x + 'px ' +
+                    filters.drop_shadow_y + 'px ' +
+                    filters.drop_shadow_blur + 'px ' +
+                    filters.drop_shadow_color + ')'
+            );
+        }
+        return parts.join(' ');
+    }
+
     function updateStageTransform() {
         if (!viewportEl || !stageEl) return;
         const vw = viewportEl.clientWidth || window.innerWidth || logicalWidth;
@@ -182,6 +250,7 @@
                 opacity: clampNum(item.opacity, 0, 1, 1),
                 visible: item.visible !== false,
                 use_default_params: Boolean(item.use_default_params),
+                filters: normalizeLayerFilters(item.filters),
             });
         }
 
@@ -238,10 +307,16 @@
         wrapEl.style.zIndex = String(layer.z_index);
         wrapEl.style.opacity = String(layer.opacity);
         wrapEl.style.display = layer.visible ? 'block' : 'none';
+        const blendMode =
+            layer.filters && layer.filters.enabled && layer.filters.blend_mode !== 'normal'
+                ? layer.filters.blend_mode
+                : '';
+        wrapEl.style.mixBlendMode = blendMode;
 
         iframeEl.style.width = layer.width + 'px';
         iframeEl.style.height = layer.height + 'px';
         iframeEl.style.transform = totalScale === 1 ? '' : 'scale(' + totalScale + ')';
+        iframeEl.style.filter = buildLayerFilterCss(layer.filters);
     }
 
     function reconcileStage(layout, sceneRef, debugSceneLabel) {
