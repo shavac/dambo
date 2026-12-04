@@ -554,8 +554,21 @@
         );
     }
 
+    function normalizeLegacyPluginId(rawId) {
+        const clean = String(rawId || '').trim();
+        if (clean.toLowerCase() === 'default') {
+            const hasLiteralDefault = availablePlugins.some(function (p) {
+                return p && (p.plugin_id === 'default' || p.plugin_name === 'default');
+            });
+            if (!hasLiteralDefault) {
+                return 'transparent-danmu';
+            }
+        }
+        return clean;
+    }
+
     function findPluginById(pluginId) {
-        const key = String(pluginId || '').trim();
+        const key = normalizeLegacyPluginId(pluginId);
         return (
             availablePlugins.find(function (p) {
                 return p.plugin_id === key || p.plugin_name === key;
@@ -564,7 +577,7 @@
     }
 
     function resolvePluginRouteName(pluginId) {
-        const clean = String(pluginId || '').trim();
+        const clean = normalizeLegacyPluginId(pluginId);
         if (!clean || isSelfCanvasId(clean)) return '';
         const matched = findPluginById(clean);
         if (matched && matched.plugin_name && !isSelfCanvasId(matched.plugin_name)) {
@@ -739,7 +752,7 @@
             const item = rawLayers[i];
             if (!item || typeof item !== 'object') continue;
             const id = String(item.id || '').trim() || generateLayerId();
-            const pluginId = String(item.plugin_id || '').trim();
+            const pluginId = normalizeLegacyPluginId(item.plugin_id);
             if (!pluginId || isSelfCanvasId(pluginId) || seenIds.has(id)) continue;
             seenIds.add(id);
             layers.push({

@@ -1497,6 +1497,7 @@ mod tests {
         assert!(ADMIN_CONSOLE_HTML.contains("popstate"));
         assert!(ADMIN_CONSOLE_HTML.contains("module-index-grid"));
         assert!(ADMIN_CONSOLE_HTML.contains("ov-instances-card"));
+        assert!(ADMIN_CONSOLE_HTML.contains("var activePlugins = Array.isArray(snap.plugins)"));
         assert!(ADMIN_CONSOLE_HTML.contains("topbar-locale-select"));
         assert!(ADMIN_CONSOLE_HTML.contains("instances.changed"));
         assert!(ADMIN_CONSOLE_HTML.contains("btn-jump-plugins-acl"));

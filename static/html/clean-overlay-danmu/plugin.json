@@ -1,0 +1,166 @@
+{
+  "plugin_id": "clean-overlay-danmu",
+  "version": "1.0.0",
+  "name": "无框浮层弹幕",
+  "description": "纯透明无气泡浮层弹幕挂件，支持左右双向对齐、上下双行身份与正文层级、强对比粗外描边字体、大图表情与顶部平滑渐隐。",
+  "title_i18n": {
+    "zh-CN": "无框浮层弹幕",
+    "en": "Clean Overlay Danmaku",
+    "ja": "フレームレス弾幕"
+  },
+  "description_i18n": {
+    "zh-CN": "纯透明无气泡浮层弹幕挂件，支持左右双向对齐、上下双行身份与正文层级、强对比粗外描边字体、大图表情与顶部平滑渐隐。",
+    "en": "Frameless transparent floating danmaku overlay with right/left alignment, two-line identity & message layout, high-contrast outlined text, large stickers, and smooth top fade-out.",
+    "ja": "完全透過・枠なしの浮遊弾幕オーバーレイ。左右切替レイアウト、2段構成（ユーザー情報＋本文）、高コントラスト縁取り文字、大型スタンプ、上部フェードアウトに対応。"
+  },
+  "obs": {
+    "width": 420,
+    "height": 800
+  },
+  "defaults": {
+    "align": {
+      "type": "enum",
+      "value": "right",
+      "meta": {
+        "label": "对齐方向",
+        "options": [
+          { "value": "right", "label": "右对齐（默认）" },
+          { "value": "left", "label": "左对齐" }
+        ]
+      }
+    },
+    "font_size": {
+      "type": "number",
+      "value": 22,
+      "meta": {
+        "label": "弹幕正文字号 (px)",
+        "min": 12,
+        "max": 48,
+        "step": 1,
+        "format": "integer"
+      }
+    },
+    "meta_font_size": {
+      "type": "number",
+      "value": 13,
+      "meta": {
+        "label": "身份栏字号 (px)",
+        "min": 10,
+        "max": 28,
+        "step": 1,
+        "format": "integer"
+      }
+    },
+    "text_color": {
+      "type": "string",
+      "value": "#ffffff",
+      "meta": {
+        "label": "弹幕文字颜色",
+        "format": "color"
+      }
+    },
+    "meta_color": {
+      "type": "string",
+      "value": "#ffffff",
+      "meta": {
+        "label": "用户名文字颜色",
+        "format": "color"
+      }
+    },
+    "stroke_width": {
+      "type": "number",
+      "value": 2.5,
+      "meta": {
+        "label": "描边粗细 (px)",
+        "min": 0,
+        "max": 8,
+        "step": 0.5,
+        "format": "slider"
+      }
+    },
+    "stroke_color": {
+      "type": "string",
+      "value": "#0f172a",
+      "meta": {
+        "label": "描边颜色",
+        "format": "color"
+      }
+    },
+    "line_height": {
+      "type": "number",
+      "value": 1.35,
+      "meta": {
+        "label": "正文行高",
+        "min": 1.0,
+        "max": 2.2,
+        "step": 0.05,
+        "format": "slider"
+      }
+    },
+    "item_gap": {
+      "type": "number",
+      "value": 14,
+      "meta": {
+        "label": "条目间距 (px)",
+        "min": 2,
+        "max": 40,
+        "step": 1,
+        "format": "integer"
+      }
+    },
+    "show_avatar": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "显示用户头像"
+      }
+    },
+    "show_medal": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "显示粉丝勋章"
+      }
+    },
+    "show_guard": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "显示舰长等级图标"
+      }
+    },
+    "max_items": {
+      "type": "number",
+      "value": 25,
+      "meta": {
+        "label": "最大同屏条数",
+        "min": 5,
+        "max": 100,
+        "step": 1,
+        "format": "integer"
+      }
+    },
+    "fade_height": {
+      "type": "number",
+      "value": 96,
+      "meta": {
+        "label": "顶部渐隐高度 (px)",
+        "min": 0,
+        "max": 320,
+        "step": 4,
+        "format": "integer"
+      }
+    },
+    "sticker_size": {
+      "type": "number",
+      "value": 96,
+      "meta": {
+        "label": "大图表情尺寸 (px)",
+        "min": 48,
+        "max": 180,
+        "step": 4,
+        "format": "integer"
+      }
+    }
+  }
+}

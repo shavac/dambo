@@ -433,6 +433,7 @@ impl SceneStore {
     pub fn from_db(db: Arc<Database>) -> Self {
         Self::seed_initial_presets_if_needed(&db);
         Self::migrate_legacy_scene_layout_domain(&db);
+        Self::migrate_legacy_default_danmu_plugin(&db);
         let initial = Self::load_all_scenes(&db);
         let (scenes_tx, _) = watch::channel(initial);
         let (config_rev_tx, _) = watch::channel(0u64);
@@ -477,6 +478,78 @@ impl SceneStore {
                     let _ = table.insert((*sid, "canvas@1", "layout"), bytes.as_slice());
                 }
                 let _ = table.remove((*sid, "scene@1", "layout"));
+            }
+        }
+        let _ = write_txn.commit();
+    }
+
+    /// Idempotent startup migration updating legacy `default` transparent-danmu plugin references
+    /// inside saved `canvas@1` layouts (`plugin_id: "default"` -> `"transparent-danmu"`) and
+    /// migrating legacy `(sid, "default@1", key)` scene overrides to `"transparent-danmu@1"`.
+    fn migrate_legacy_default_danmu_plugin(db: &Database) {
+        let Ok(write_txn) = db.begin_write() else {
+            return;
+        };
+        let mut updated_layouts: Vec<(u32, Vec<u8>)> = Vec::new();
+        let mut legacy_default_entries: Vec<(u32, String, Vec<u8>)> = Vec::new();
+        let mut existing_danmu_keys: BTreeSet<(u32, String)> = BTreeSet::new();
+        {
+            let Ok(mut table) = write_txn.open_table(SCENE_CONFIGS_TABLE) else {
+                return;
+            };
+            if let Ok(iter) = table.iter() {
+                for item in iter.flatten() {
+                    let (sid, domain, key) = item.0.value();
+                    if domain == "transparent-danmu@1" {
+                        existing_danmu_keys.insert((sid, key.to_string()));
+                    } else if domain == "default@1" {
+                        legacy_default_entries.push((
+                            sid,
+                            key.to_string(),
+                            item.1.value().to_vec(),
+                        ));
+                    } else if domain == "canvas@1"
+                        && key == "layout"
+                        && let Ok(mut entry) = serde_json::from_slice::<TypedEntry>(item.1.value())
+                    {
+                        let mut changed = false;
+                        if let Some(layers) =
+                            entry.value.get_mut("layers").and_then(|v| v.as_array_mut())
+                        {
+                            for layer in layers {
+                                let is_legacy_default = layer
+                                    .get("plugin_id")
+                                    .and_then(|v| v.as_str())
+                                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("default"));
+                                if is_legacy_default && let Some(obj) = layer.as_object_mut() {
+                                    obj.insert(
+                                        "plugin_id".to_string(),
+                                        serde_json::Value::String("transparent-danmu".to_string()),
+                                    );
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if changed && let Ok(bytes) = serde_json::to_vec(&entry) {
+                            updated_layouts.push((sid, bytes));
+                        }
+                    }
+                }
+            }
+            if updated_layouts.is_empty() && legacy_default_entries.is_empty() {
+                return;
+            }
+            for (sid, bytes) in &updated_layouts {
+                let _ = table.insert((*sid, "canvas@1", "layout"), bytes.as_slice());
+            }
+            for (sid, key, bytes) in &legacy_default_entries {
+                if !existing_danmu_keys.contains(&(*sid, key.clone())) {
+                    let _ = table.insert(
+                        (*sid, "transparent-danmu@1", key.as_str()),
+                        bytes.as_slice(),
+                    );
+                }
+                let _ = table.remove((*sid, "default@1", key.as_str()));
             }
         }
         let _ = write_txn.commit();
@@ -1164,7 +1237,11 @@ impl SceneStore {
             {
                 continue;
             }
-            out.insert(pid.to_string());
+            if pid.eq_ignore_ascii_case("default") {
+                out.insert("transparent-danmu".to_string());
+            } else {
+                out.insert(pid.to_string());
+            }
         }
         out
     }
@@ -1772,7 +1849,19 @@ mod tests {
             assert!(s2.plugins.iter().all(|u| !u.referenced_by_canvas));
         }
 
-        // Verify legacy `scene@1` -> `canvas@1` startup migration is idempotent
+        // Verify legacy `scene@1` -> `canvas@1` and `default` -> `transparent-danmu` startup migrations
+        let legacy_layout_val = json!({
+            "resolution": { "width": 1920, "height": 1080 },
+            "layers": [
+                {
+                    "id": "l-legacy-danmu",
+                    "plugin_id": "default",
+                    "name": "透明弹幕",
+                    "x": 20, "y": 20, "width": 420, "height": 720,
+                    "z_index": 1, "scale": 1, "opacity": 1, "visible": true
+                }
+            ]
+        });
         store
             .put_scene_entry(
                 2,
@@ -1780,17 +1869,44 @@ mod tests {
                 "layout",
                 WriteEntryInput {
                     data_type: Some(DataType::Struct),
-                    value: layout_val,
+                    value: legacy_layout_val,
                     meta: None,
                 },
                 &canvas_plugin.parsed_defaults,
             )
             .unwrap();
+        store
+            .put_scene_entry(
+                2,
+                "default@1",
+                "show_avatar",
+                WriteEntryInput {
+                    data_type: Some(DataType::Bool),
+                    value: json!(false),
+                    meta: None,
+                },
+                &BTreeMap::new(),
+            )
+            .unwrap();
         let migrated_store = SceneStore::from_db(database.clone());
         let s2_overrides = migrated_store.get_scene_overrides(2, "canvas@1").unwrap();
-        assert!(s2_overrides.contains_key("layout"));
+        let s2_layout = s2_overrides.get("layout").expect("migrated canvas layout");
+        assert_eq!(
+            s2_layout.value["layers"][0]["plugin_id"],
+            json!("transparent-danmu")
+        );
         let legacy_overrides = migrated_store.get_scene_overrides(2, "scene@1").unwrap();
         assert!(legacy_overrides.is_empty());
+        let s2_danmu_overrides = migrated_store
+            .get_scene_overrides(2, "transparent-danmu@1")
+            .unwrap();
+        assert_eq!(s2_danmu_overrides["show_avatar"].value, json!(false));
+        assert!(
+            migrated_store
+                .get_scene_overrides(2, "default@1")
+                .unwrap()
+                .is_empty()
+        );
 
         let _ = fs::remove_dir_all(dir);
     }

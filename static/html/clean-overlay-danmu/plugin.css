@@ -1,0 +1,293 @@
+:root {
+  --cod-font-size: 22px;
+  --cod-meta-size: 13px;
+  --cod-text-color: #ffffff;
+  --cod-meta-color: #ffffff;
+  --cod-stroke-width: 2.5px;
+  --cod-stroke-color: #0f172a;
+  --cod-line-height: 1.35;
+  --cod-item-gap: 14px;
+  --cod-fade-height: 96px;
+  --cod-sticker-size: 96px;
+  --cod-stroke-shadow:
+    -2px -2px 0 #0f172a,
+    2px -2px 0 #0f172a,
+    -2px 2px 0 #0f172a,
+    2px 2px 0 #0f172a,
+    0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  overflow: hidden !important;
+  font-family:
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Noto Sans CJK SC",
+    "Microsoft YaHei",
+    "Yu Gothic UI",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.cod-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: transparent;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0.08) calc(var(--cod-fade-height) * 0.25),
+    rgba(0, 0, 0, 0.6) calc(var(--cod-fade-height) * 0.65),
+    #000000 var(--cod-fade-height),
+    #000000 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0.08) calc(var(--cod-fade-height) * 0.25),
+    rgba(0, 0, 0, 0.6) calc(var(--cod-fade-height) * 0.65),
+    #000000 var(--cod-fade-height),
+    #000000 100%
+  );
+}
+
+.cod-viewport.no-fade {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.cod-list {
+  width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding: 52px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cod-item-gap);
+  background: transparent;
+}
+
+.cod-list::-webkit-scrollbar {
+  display: none;
+}
+
+/* Frameless Danmaku Entry (Zero Background, Zero Border) */
+.cod-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  animation: cod-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cod-viewport.align-right .cod-item {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.cod-viewport.align-left .cod-item {
+  align-items: flex-start;
+  text-align: left;
+}
+
+@keyframes cod-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Line 1: Identity Bar (Avatar -> Medal / Guard -> Username) */
+.cod-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-width: 100%;
+  line-height: 1.2;
+}
+
+/* Right-aligned: right-to-left visual order is Avatar -> Medal/Guard -> Username */
+.cod-viewport.align-right .cod-meta {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+
+/* Left-aligned: left-to-right visual order is Avatar -> Medal/Guard -> Username */
+.cod-viewport.align-left .cod-meta {
+  flex-direction: row;
+  justify-content: flex-start;
+}
+
+.cod-avatar {
+  width: calc(var(--cod-meta-size) * 1.65);
+  height: calc(var(--cod-meta-size) * 1.65);
+  min-width: 18px;
+  min-height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
+}
+
+.cod-guard {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex-shrink: 0;
+  font-size: calc(var(--cod-meta-size) * 0.88);
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 999px;
+  line-height: 1.15;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+}
+
+.cod-guard.guard-level-1 {
+  background: linear-gradient(135deg, #ef4444, #f97316);
+}
+
+.cod-guard.guard-level-2 {
+  background: linear-gradient(135deg, #8b5cf6, #ec4899);
+}
+
+.cod-guard.guard-level-3 {
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+}
+
+.cod-medal {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  font-size: calc(var(--cod-meta-size) * 0.84);
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  line-height: 1.15;
+  background: rgba(15, 23, 42, 0.76);
+  color: #fde68a;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}
+
+.cod-medal-lvl {
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  opacity: 0.95;
+}
+
+.cod-uname {
+  font-size: var(--cod-meta-size);
+  font-weight: 700;
+  color: var(--cod-meta-color);
+  paint-order: stroke fill;
+  -webkit-text-stroke: calc(var(--cod-stroke-width) * 1.45) var(--cod-stroke-color);
+  text-shadow: var(--cod-stroke-shadow);
+  letter-spacing: 0.01em;
+  max-width: 100%;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.cod-sc-tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  font-size: calc(var(--cod-meta-size) * 0.85);
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f59e0b, #ef4444);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}
+
+/* Line 2: Large Outlined Message Body & Stickers */
+.cod-body {
+  font-size: var(--cod-font-size);
+  font-weight: 800;
+  line-height: var(--cod-line-height);
+  color: var(--cod-text-color);
+  paint-order: stroke fill;
+  -webkit-text-stroke: calc(var(--cod-stroke-width) * 2) var(--cod-stroke-color);
+  text-shadow: var(--cod-stroke-shadow);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-width: 100%;
+}
+
+.cod-body.is-sticker {
+  line-height: 1;
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+  display: flex;
+  padding-top: 2px;
+}
+
+.cod-viewport.align-right .cod-body.is-sticker {
+  justify-content: flex-end;
+}
+
+.cod-viewport.align-left .cod-body.is-sticker {
+  justify-content: flex-start;
+}
+
+.cod-sticker {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(100%, calc(var(--cod-sticker-size) * 1.6));
+  max-height: var(--cod-sticker-size);
+  object-fit: contain;
+  border-radius: 6px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+}
+
+.cod-emot {
+  display: inline-block;
+  height: 1.3em;
+  width: auto;
+  vertical-align: -0.22em;
+  margin: 0 2px;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}

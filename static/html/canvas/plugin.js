@@ -112,6 +112,14 @@
         return lower === 'scene' || lower === 'canvas';
     }
 
+    function normalizeLegacyPluginId(rawId) {
+        const clean = String(rawId || '').trim();
+        if (clean.toLowerCase() === 'default' && !pluginRouteMap.has('default')) {
+            return 'transparent-danmu';
+        }
+        return clean;
+    }
+
     function clampNum(val, min, max, fallback) {
         const n = Number(val);
         if (!Number.isFinite(n)) return fallback;
@@ -155,7 +163,7 @@
             const item = rawLayers[i];
             if (!item || typeof item !== 'object') continue;
             const id = String(item.id || '').trim();
-            const pluginId = String(item.plugin_id || '').trim();
+            const pluginId = normalizeLegacyPluginId(item.plugin_id);
             // Anti-nesting rule: strictly forbid mounting `canvas` inside `canvas`
             if (!id || !pluginId || isSelfCanvasId(pluginId) || seenIds.has(id)) {
                 continue;
@@ -184,7 +192,7 @@
     }
 
     function resolvePluginRouteName(pluginId) {
-        const clean = String(pluginId || '').trim();
+        const clean = normalizeLegacyPluginId(pluginId);
         if (!clean || isSelfCanvasId(clean)) return '';
         const mapped = pluginRouteMap.get(clean);
         if (mapped && !isSelfCanvasId(mapped)) {

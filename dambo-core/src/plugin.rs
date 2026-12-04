@@ -1245,6 +1245,7 @@ mod tests {
             "canvas",
             "background",
             "transparent-danmu",
+            "clean-overlay-danmu",
             "list",
             "sc-ticker",
             "game24",
@@ -1274,6 +1275,7 @@ mod tests {
                 "canvas"
                     | "background"
                     | "transparent-danmu"
+                    | "clean-overlay-danmu"
                     | "list"
                     | "sc-ticker"
                     | "game24"
@@ -1523,6 +1525,136 @@ mod tests {
             assert!(
                 !content.contains("innerHTML"),
                 "{} must never use innerHTML",
+                name
+            );
+            assert!(
+                !content.contains("fetch("),
+                "{} must use Dambo SDK rather than raw fetch()",
+                name
+            );
+            assert!(
+                !content.contains("localhost") && !content.contains("127.0.0.1"),
+                "{} must not hardcode hostnames",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn test_clean_overlay_danmu_plugin_assets_and_security_contract() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../static/html/clean-overlay-danmu");
+        for file in [
+            "plugin.json",
+            "plugin.html",
+            "plugin.css",
+            "plugin.js",
+            "manage.html",
+            "manage.css",
+            "manage.js",
+        ] {
+            assert!(
+                dir.join(file).is_file(),
+                "Missing clean-overlay-danmu plugin asset file '{}'",
+                file
+            );
+        }
+
+        let html_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
+        let plugins = scan_plugins(&html_dir);
+        let plugin = plugins
+            .iter()
+            .find(|p| p.name == "clean-overlay-danmu")
+            .expect("clean-overlay-danmu plugin should be discovered by scan_plugins");
+        assert_eq!(plugin.plugin_id, "clean-overlay-danmu");
+        assert_eq!(plugin.version, "1");
+        assert_eq!(plugin.namedomain, "clean-overlay-danmu@1");
+        assert!(!plugin.is_builtin);
+        assert!(plugin.has_custom_manage);
+        assert_eq!(plugin.route, "/clean-overlay-danmu/");
+        assert_eq!(plugin.manage_route, "/clean-overlay-danmu/m");
+        assert_eq!(plugin.obs_width, Some(420));
+        assert_eq!(plugin.obs_height, Some(800));
+        assert_eq!(plugin.display_title_for_locale("zh-CN"), "无框浮层弹幕");
+        assert_eq!(
+            plugin.display_title_for_locale("en"),
+            "Clean Overlay Danmaku"
+        );
+        assert_eq!(plugin.display_title_for_locale("ja"), "フレームレス弾幕");
+
+        for key in [
+            "align",
+            "font_size",
+            "meta_font_size",
+            "text_color",
+            "meta_color",
+            "stroke_width",
+            "stroke_color",
+            "line_height",
+            "item_gap",
+            "show_avatar",
+            "show_medal",
+            "show_guard",
+            "max_items",
+            "fade_height",
+            "sticker_size",
+        ] {
+            assert!(
+                plugin.defaults.contains_key(key),
+                "clean-overlay-danmu plugin missing default key '{}'",
+                key
+            );
+        }
+        assert_eq!(plugin.parsed_defaults["align"].value, json!("right"));
+        assert_eq!(plugin.parsed_defaults["font_size"].value, json!(22));
+        assert_eq!(plugin.parsed_defaults["meta_font_size"].value, json!(13));
+        assert_eq!(plugin.parsed_defaults["fade_height"].value, json!(96));
+
+        let plugin_html = fs::read_to_string(dir.join("plugin.html")).unwrap();
+        let plugin_js = fs::read_to_string(dir.join("plugin.js")).unwrap();
+        let manage_html = fs::read_to_string(dir.join("manage.html")).unwrap();
+        let manage_js = fs::read_to_string(dir.join("manage.js")).unwrap();
+
+        assert!(plugin_html.contains("no-referrer"));
+        assert!(plugin_html.contains("<base href=\"/clean-overlay-danmu/\""));
+        assert!(plugin_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
+        assert!(plugin_html.contains("./plugin.js"));
+
+        assert!(!manage_html.contains("no-referrer"));
+        assert!(!manage_html.contains("<a "));
+        assert!(manage_html.contains("<base href=\"/clean-overlay-danmu/\""));
+        assert!(manage_html.contains("<script src=\"/sdk/dambo.js\"></script>"));
+        assert!(manage_html.contains("./manage.js"));
+
+        assert!(plugin_js.contains("Dambo.connect"));
+        assert!(plugin_js.contains("Dambo.scene.onActiveChange"));
+        assert!(plugin_js.contains("Dambo.config.watchAllScenes"));
+        assert!(plugin_js.contains("Dambo.utils.renderContent"));
+        assert!(manage_js.contains("getEntryForScene"));
+        assert!(manage_js.contains("setForScene"));
+        assert!(manage_js.contains("Dambo.config.reset"));
+        assert!(manage_js.contains("Dambo.plugin.unlockManage"));
+        assert!(manage_js.contains("Dambo.scene.appendToUrl"));
+
+        for (name, content) in [
+            ("plugin.html", &plugin_html),
+            ("plugin.js", &plugin_js),
+            ("manage.html", &manage_html),
+            ("manage.js", &manage_js),
+        ] {
+            assert!(
+                !content.contains("innerHTML"),
+                "{} must never use innerHTML",
+                name
+            );
+            assert!(
+                !content.contains("outerHTML"),
+                "{} must never use outerHTML",
+                name
+            );
+            assert!(
+                !content.contains("insertAdjacentHTML"),
+                "{} must never use insertAdjacentHTML",
                 name
             );
             assert!(

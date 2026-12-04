@@ -2417,6 +2417,7 @@
         var desktopTotal = Number(snap.desktop_count != null ? snap.desktop_count : (byType.desktop || 0));
         var displayWebTotal = Number(snap.display_web_count != null ? snap.display_web_count : 0);
         var manageTotal = Number(snap.manage_count != null ? snap.manage_count : 0);
+        var activePlugins = Array.isArray(snap.plugins) ? snap.plugins : [];
         var externalTotal = Array.isArray(state.plugins) && state.plugins.length > 0
           ? state.plugins.filter(function (p) { return p && !p.is_builtin; }).length
           : Number((state.status && state.status.plugin_count) || 0);
