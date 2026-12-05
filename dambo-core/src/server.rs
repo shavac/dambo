@@ -793,7 +793,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/sdk/shared/manage-kit.js",
-            get(|| serve_static_asset("application/javascript; charset=utf-8", SHARED_MANAGE_KIT_JS)),
+            get(|| {
+                serve_static_asset(
+                    "application/javascript; charset=utf-8",
+                    SHARED_MANAGE_KIT_JS,
+                )
+            }),
         )
         .route("/ws", ws_route(WsKind::ChannelA))
         .route("/ws/ev", ws_route(WsKind::ChannelB))
