@@ -313,6 +313,24 @@
         el.classList.add(className);
     }
 
+    function createGuardAnchorSlot(guardLevel) {
+        const level = Number(guardLevel) || 0;
+        const span = document.createElement('span');
+        if (level === 1 || level === 2 || level === 3) {
+            span.className = `guard-anchor-slot guard-level-${level}`;
+            span.textContent = '\u2693\uFE0E';
+            const label = Dambo.utils.guardLevelName(level);
+            if (label) {
+                span.title = label;
+                span.setAttribute('aria-label', label);
+            }
+        } else {
+            span.className = 'guard-anchor-slot is-empty';
+            span.setAttribute('aria-hidden', 'true');
+        }
+        return span;
+    }
+
     function buildUserIdentity(item, options = {}) {
         const showAvatar = options.showAvatar !== false && runtimeConfig.showAvatar;
         const showMedal = options.showMedal !== false && runtimeConfig.showMedal;
@@ -344,22 +362,12 @@
             );
         }
 
-        if (showGuard) {
-            const guardName = Dambo.utils.guardLevelName(item?.guard_level);
-            if (guardName) {
-                appendSpan(
-                    identity,
-                    `guard-role-badge guard-level-${Number(item.guard_level)}`,
-                    guardName
-                );
-            }
-        }
-
         if (options.extraBadge && options.extraBadge.text) {
             appendSpan(identity, options.extraBadge.className, options.extraBadge.text);
         }
 
         appendSpan(identity, 'sender-name', item.uname || item.username || 'Viewer');
+        identity.appendChild(createGuardAnchorSlot(showGuard ? item?.guard_level : 0));
         if (showColon) {
             appendSpan(identity, 'name-colon', '：');
         }
@@ -434,7 +442,7 @@
 
         const header = document.createElement('div');
         header.className = 'sc-pin-header';
-        header.appendChild(buildUserIdentity(item, { showAvatar: true, showGuard: !isGuard }));
+        header.appendChild(buildUserIdentity(item, { showAvatar: true }));
         const cnyText = Dambo.utils.formatPrice(item.price);
         const badgeText = isGuard
             ? (cnyText ? `${guardInfo.badgeLabel} ${cnyText}` : guardInfo.badgeLabel)
@@ -611,7 +619,6 @@
 
         div.appendChild(
             buildUserIdentity(item, {
-                showGuard: false,
                 extraBadge: { className: 'event-badge badge-guard', text: guardInfo.badgeLabel },
             })
         );

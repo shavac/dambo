@@ -270,12 +270,12 @@
     const SAMPLE_CHAT_MESSAGES = [
         {
             kind: 'chat',
-            uname: '星见小夜',
+            uname: '星河总督',
             face: SAMPLE_AVATARS[0],
             medal_name: '星光团',
-            medal_level: 24,
-            guard_level: 3,
-            content: '晚上好呀！今天的新配色字体好清晰 [比心]',
+            medal_level: 38,
+            guard_level: 1,
+            content: '总督报到！今天的新配色字体好清晰 [比心]',
             emots: { '[比心]': SAMPLE_INLINE_EMOT },
         },
         {
@@ -285,7 +285,16 @@
             medal_name: '星光团',
             medal_level: 31,
             guard_level: 2,
-            content: '字体缩放和间距缩放调起来太顺手了！',
+            content: '提督打卡，字体缩放和间距缩放调起来太顺手了！',
+        },
+        {
+            kind: 'chat',
+            uname: '星见小夜',
+            face: SAMPLE_AVATARS[0],
+            medal_name: '星光团',
+            medal_level: 24,
+            guard_level: 3,
+            content: '舰长晚上好呀，右侧锚点对齐超舒服~',
         },
         {
             kind: 'chat',
@@ -294,7 +303,7 @@
             medal_name: '',
             medal_level: 0,
             guard_level: 0,
-            content: '前排打卡，浅色背景叠加描边也能一眼看清~',
+            content: '前排打卡，无本房舰长留空后排版完全一致！',
         },
     ];
 
@@ -568,6 +577,24 @@
         }
     }
 
+    function createGuardAnchorSlot(guardLevel) {
+        const level = Number(guardLevel) || 0;
+        const span = document.createElement('span');
+        if (level === 1 || level === 2 || level === 3) {
+            span.className = `guard-anchor-slot guard-level-${level}`;
+            span.textContent = '\u2693\uFE0E';
+            const label = Dambo.utils.guardLevelName(level);
+            if (label) {
+                span.title = label;
+                span.setAttribute('aria-label', label);
+            }
+        } else {
+            span.className = 'guard-anchor-slot is-empty';
+            span.setAttribute('aria-hidden', 'true');
+        }
+        return span;
+    }
+
     function buildPreviewIdentity(item, options = {}) {
         const showAvatar = options.showAvatar !== false && draftConfig.show_avatar;
         const showMedal = options.showMedal !== false && draftConfig.show_medal;
@@ -583,16 +610,11 @@
         if (showMedal && item.medal_name) {
             appendSpan(identity, 'medal-badge', `${item.medal_name} ${item.medal_level || ''}`.trim());
         }
-        if (showGuard) {
-            const guardName = Dambo.utils.guardLevelName(item?.guard_level);
-            if (guardName) {
-                appendSpan(identity, `guard-role-badge guard-level-${Number(item.guard_level)}`, guardName);
-            }
-        }
         if (options.extraBadge && options.extraBadge.text) {
             appendSpan(identity, options.extraBadge.className, options.extraBadge.text);
         }
         appendSpan(identity, 'sender-name', item.uname || 'Viewer');
+        identity.appendChild(createGuardAnchorSlot(showGuard ? item?.guard_level : 0));
         if (showColon) {
             appendSpan(identity, 'name-colon', '：');
         }
@@ -620,7 +642,6 @@
             div.className = 'danmaku-item item-guard';
             div.appendChild(
                 buildPreviewIdentity(item, {
-                    showGuard: false,
                     extraBadge: { className: 'event-badge badge-guard', text: info.badgeLabel },
                 })
             );
@@ -670,7 +691,7 @@
                     card.className = `sc-pin-card ${isGuard ? 'kind-guard' : 'kind-sc'}`;
                     const header = document.createElement('div');
                     header.className = 'sc-pin-header';
-                    header.appendChild(buildPreviewIdentity(item, { showAvatar: true, showGuard: !isGuard }));
+                    header.appendChild(buildPreviewIdentity(item, { showAvatar: true }));
                     const cnyText = Dambo.utils.formatPrice(item.price);
                     const badgeText = isGuard
                         ? (cnyText ? `${guardInfo.badgeLabel} ${cnyText}` : guardInfo.badgeLabel)

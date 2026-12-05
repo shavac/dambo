@@ -243,7 +243,6 @@ html, body {
 }
 
 .medal-badge,
-.guard-role-badge,
 .event-badge,
 .price-badge {
     display: inline-flex;
@@ -264,23 +263,50 @@ html, body {
     color: #ffffff;
 }
 
-.guard-role-badge {
+.guard-anchor-slot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: calc(18px * var(--td-font-scale));
+    height: calc(18px * var(--td-font-scale));
+    border-radius: 50%;
+    border: 1px solid transparent;
+    font-size: calc(11.5px * var(--td-font-scale));
+    line-height: 1;
     font-weight: 700;
-    padding: 0 calc(5px * var(--td-font-scale));
-    border-radius: 4px;
-    border: 1px solid rgba(56, 189, 248, 0.45);
-    background: rgba(56, 189, 248, 0.22);
+    font-family: "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", sans-serif;
+    font-variant-emoji: text;
+    -webkit-text-stroke: 0;
+    text-shadow: none;
+    user-select: none;
+}
+.guard-anchor-slot.is-empty {
+    visibility: hidden;
+}
+/* 舰长 (level 3): 冰蓝光环 + 天蓝锚 */
+.guard-anchor-slot.guard-level-3 {
     color: #7dd3fc;
+    background: linear-gradient(135deg, rgba(14, 165, 233, 0.24), rgba(2, 132, 199, 0.34));
+    border-color: rgba(56, 189, 248, 0.62);
+    box-shadow: 0 0 6px rgba(56, 189, 248, 0.34), inset 0 1px 0 rgba(224, 242, 254, 0.25);
+    text-shadow: 0 0 4px rgba(56, 189, 248, 0.55);
 }
-.guard-role-badge.guard-level-2 {
-    border-color: rgba(192, 132, 252, 0.52);
-    background: rgba(168, 85, 247, 0.24);
-    color: #e9d5ff;
+/* 提督 (level 2): 紫晶光环 + 亮紫锚 */
+.guard-anchor-slot.guard-level-2 {
+    color: #f3e8ff;
+    background: linear-gradient(135deg, rgba(192, 132, 252, 0.36), rgba(126, 34, 206, 0.44));
+    border-color: rgba(216, 180, 254, 0.78);
+    box-shadow: 0 0 8px rgba(168, 85, 247, 0.56), inset 0 1px 0 rgba(250, 245, 255, 0.36);
+    text-shadow: 0 0 5px rgba(216, 180, 254, 0.75);
 }
-.guard-role-badge.guard-level-1 {
-    border-color: rgba(251, 191, 36, 0.6);
-    background: rgba(245, 158, 11, 0.26);
-    color: #fde68a;
+/* 总督 (level 1): 鎏金光环 + 炽金锚 */
+.guard-anchor-slot.guard-level-1 {
+    color: #fef08a;
+    background: linear-gradient(135deg, rgba(251, 191, 36, 0.44), rgba(217, 119, 6, 0.54));
+    border-color: rgba(253, 224, 71, 0.92);
+    box-shadow: 0 0 10px rgba(245, 158, 11, 0.68), inset 0 1px 0 rgba(254, 249, 195, 0.52);
+    text-shadow: 0 0 6px rgba(253, 224, 71, 0.82);
 }
 
 .sender-name {
@@ -299,7 +325,7 @@ html, body {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    margin-left: calc(-4px * var(--td-spacing-scale));
+    margin-left: calc(-3px * var(--td-spacing-scale));
     line-height: calc(20px * var(--td-font-scale));
     color: #94a3b8;
     font-weight: var(--td-name-weight);
