@@ -1,14 +1,13 @@
-use crate::active_locale;
-use crate::i18n;
+use crate::{active_locale, i18n};
 use dambo_core::DamboRuntime;
 use dambo_core::auth::QrPollStatus;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-use tokio_util::sync::CancellationToken;
+use tokio::sync::watch;
 
-pub(crate) type QrPollSlot = Arc<Mutex<Option<CancellationToken>>>;
+pub(crate) type QrPollSlot = Arc<Mutex<Option<watch::Sender<bool>>>>;
 
 #[derive(Clone, Serialize)]
 struct QrCodePayload {
@@ -21,7 +20,7 @@ pub(crate) fn cancel_qr_poll(qr_slot: &QrPollSlot) {
     if let Ok(mut guard) = qr_slot.lock()
         && let Some(cancel) = guard.take()
     {
-        cancel.cancel();
+        let _ = cancel.send(true);
     }
 }
 
@@ -35,6 +34,17 @@ fn emit_qr_update(app: &AppHandle, svg: String, message: impl Into<String>, show
             show_refresh,
         },
     );
+}
+
+fn emit_qr_error(app: &AppHandle, locale: &str, key: &str, err: &impl std::fmt::Display) -> String {
+    let err_str = err.to_string();
+    emit_qr_update(
+        app,
+        String::new(),
+        i18n::t_fmt(locale, key, &[("error", &err_str)]),
+        true,
+    );
+    err_str
 }
 
 pub(crate) fn ensure_qr_window(app: &AppHandle, locale: &str) -> Result<bool, String> {
@@ -52,7 +62,6 @@ pub(crate) fn ensure_qr_window(app: &AppHandle, locale: &str) -> Result<bool, St
         .always_on_top(true)
         .build()
         .map_err(|e| e.to_string())?;
-
     Ok(true)
 }
 
@@ -61,58 +70,45 @@ pub(crate) async fn start_qr_poll_flow(
     runtime: Arc<DamboRuntime>,
     qr_slot: QrPollSlot,
 ) -> Result<(), String> {
-    let poll_cancel = {
+    let mut poll_cancel = {
         let mut guard = qr_slot
             .lock()
             .map_err(|_| "QR poll mutex poisoned".to_string())?;
         if let Some(prev) = guard.take() {
-            prev.cancel();
+            let _ = prev.send(true);
         }
-        let next = CancellationToken::new();
-        *guard = Some(next.clone());
-        next
+        let (tx, rx) = watch::channel(false);
+        *guard = Some(tx);
+        rx
     };
 
     let locale = active_locale(&runtime);
-    let qr = match runtime.auth.generate_qr().await {
-        Ok(q) => q,
-        Err(e) => {
-            let err_str = e.to_string();
-            emit_qr_update(
-                &app,
-                String::new(),
-                i18n::t_fmt(locale, "qr.load_failed", &[("error", &err_str)]),
-                true,
-            );
-            return Err(err_str);
+    let mut qrcode_key = match runtime.auth.generate_qr().await {
+        Ok(q) => {
+            emit_qr_update(&app, q.svg, i18n::t(locale, "qr.scan_prompt"), false);
+            q.qrcode_key
         }
+        Err(e) => return Err(emit_qr_error(&app, locale, "qr.load_failed", &e)),
     };
-    let mut qrcode_key = qr.qrcode_key;
-
-    emit_qr_update(&app, qr.svg, i18n::t(locale, "qr.scan_prompt"), false);
 
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::select! {
-                _ = poll_cancel.cancelled() => break,
+                _ = poll_cancel.wait_for(|&cancelled| cancelled) => break,
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
             }
-
             if app.get_webview_window("bili-qr-login").is_none() {
                 break;
             }
-
             let cur_locale = active_locale(&runtime);
             match runtime.auth.poll_qr(&qrcode_key).await {
                 Ok(QrPollStatus::Waiting) => {}
-                Ok(QrPollStatus::Scanned) => {
-                    emit_qr_update(
-                        &app,
-                        String::new(),
-                        i18n::t(cur_locale, "qr.scanned_confirm"),
-                        false,
-                    );
-                }
+                Ok(QrPollStatus::Scanned) => emit_qr_update(
+                    &app,
+                    String::new(),
+                    i18n::t(cur_locale, "qr.scanned_confirm"),
+                    false,
+                ),
                 Ok(QrPollStatus::Expired) => match runtime.auth.generate_qr().await {
                     Ok(fresh) => {
                         qrcode_key = fresh.qrcode_key;
@@ -124,13 +120,7 @@ pub(crate) async fn start_qr_poll_flow(
                         );
                     }
                     Err(e) => {
-                        let err_str = e.to_string();
-                        emit_qr_update(
-                            &app,
-                            String::new(),
-                            i18n::t_fmt(cur_locale, "qr.refresh_failed", &[("error", &err_str)]),
-                            true,
-                        );
+                        emit_qr_error(&app, cur_locale, "qr.refresh_failed", &e);
                         break;
                     }
                 },
@@ -147,13 +137,7 @@ pub(crate) async fn start_qr_poll_flow(
                     break;
                 }
                 Err(e) => {
-                    let err_str = e.to_string();
-                    emit_qr_update(
-                        &app,
-                        String::new(),
-                        i18n::t_fmt(cur_locale, "qr.poll_failed", &[("error", &err_str)]),
-                        true,
-                    );
+                    emit_qr_error(&app, cur_locale, "qr.poll_failed", &e);
                     break;
                 }
             }

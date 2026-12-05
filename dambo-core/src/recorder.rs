@@ -21,11 +21,14 @@ struct RecorderPaths {
     raw_path: Option<PathBuf>,
 }
 
+enum SyncOp {
+    Flush,
+    FinishSession,
+    Close,
+}
+
 enum RecorderCmd {
-    SetRecordRaw {
-        enabled: bool,
-        ack: SyncSender<()>,
-    },
+    SetRecordRaw(bool, SyncSender<()>),
     OpenOrContinue {
         info: Box<RoomInfoSnapshot>,
         now_ms: u64,
@@ -35,18 +38,8 @@ enum RecorderCmd {
         event: Box<RawBiliEvent>,
         already_sanitized: bool,
     },
-    RecordRawJson {
-        val: Value,
-    },
-    Flush {
-        ack: SyncSender<Result<()>>,
-    },
-    FinishSession {
-        ack: SyncSender<Result<()>>,
-    },
-    Close {
-        ack: SyncSender<Result<()>>,
-    },
+    RecordRawJson(Value),
+    Sync(SyncOp, SyncSender<Result<()>>),
     Shutdown,
 }
 
@@ -60,6 +53,7 @@ pub struct Recorder {
     join_handle: Mutex<Option<JoinHandle<()>>>,
 }
 
+#[derive(Default)]
 struct RecorderInner {
     enabled: bool,
     record_raw: bool,
@@ -96,17 +90,7 @@ impl Recorder {
             output_dir,
             filename_pattern,
             paths: paths.clone(),
-            current_file: None,
-            current_path: None,
-            raw_file: None,
-            raw_path: None,
-            current_room_id: 0,
-            current_room_uname: String::new(),
-            current_live_start_time: None,
-            session_start_ms: 0,
-            last_seq: 0,
-            stats: SessionSummary::default(),
-            session_end_written: false,
+            ..Default::default()
         };
 
         let join_handle = thread::Builder::new()
@@ -133,10 +117,7 @@ impl Recorder {
 
     pub fn set_record_raw(&self, record_raw: bool) {
         self.record_raw.store(record_raw, Ordering::Release);
-        let _ = self.send_with_ack(|ack| RecorderCmd::SetRecordRaw {
-            enabled: record_raw,
-            ack,
-        });
+        let _ = self.send_with_ack(|ack| RecorderCmd::SetRecordRaw(record_raw, ack));
     }
 
     /// Replace cross-platform illegal filename characters and control chars with `_`.
@@ -212,17 +193,17 @@ impl Recorder {
 
     /// Write `session_end` summary if an active session is open, then flush and close all writers.
     pub fn finish_session(&self) -> Result<()> {
-        self.send_with_ack(|ack| RecorderCmd::FinishSession { ack })?
+        self.send_with_ack(|ack| RecorderCmd::Sync(SyncOp::FinishSession, ack))?
     }
 
     /// Flush buffered writers to disk without ending or closing the active session.
     pub fn flush(&self) -> Result<()> {
-        self.send_with_ack(|ack| RecorderCmd::Flush { ack })?
+        self.send_with_ack(|ack| RecorderCmd::Sync(SyncOp::Flush, ack))?
     }
 
     /// Flush and close open main & raw writers without emitting `session_end`.
     pub fn close(&self) -> Result<()> {
-        self.send_with_ack(|ack| RecorderCmd::Close { ack })?
+        self.send_with_ack(|ack| RecorderCmd::Sync(SyncOp::Close, ack))?
     }
 
     /// Open a new recording session or continue appending the existing file when `(room_id, start_time)` matches.
@@ -235,31 +216,27 @@ impl Recorder {
         })?
     }
 
-    /// Queue an event to the background recorder writer (cloning & sanitizing unpaid `face` if needed).
-    #[cfg(test)]
-    pub fn record_event(&self, event: &RawBiliEvent) -> Result<()> {
-        if event.kind == "combo_end" || (!self.enabled && !self.is_record_raw_enabled()) {
-            return Ok(());
-        }
-        self.tx
-            .send(RecorderCmd::RecordEvent {
-                event: Box::new(event.clone()),
-                already_sanitized: false,
-            })
-            .map_err(|_| anyhow::anyhow!("Recorder writer thread stopped"))
-    }
-
-    /// Queue an already-sanitized owned event to the background writer without re-cloning or re-sanitizing.
-    pub fn record_sanitized_event(&self, event: RawBiliEvent) -> Result<()> {
+    fn enqueue_event(&self, event: RawBiliEvent, already_sanitized: bool) -> Result<()> {
         if event.kind == "combo_end" || (!self.enabled && !self.is_record_raw_enabled()) {
             return Ok(());
         }
         self.tx
             .send(RecorderCmd::RecordEvent {
                 event: Box::new(event),
-                already_sanitized: true,
+                already_sanitized,
             })
             .map_err(|_| anyhow::anyhow!("Recorder writer thread stopped"))
+    }
+
+    /// Queue an event to the background recorder writer (cloning & sanitizing unpaid `face` if needed).
+    #[cfg(test)]
+    pub fn record_event(&self, event: &RawBiliEvent) -> Result<()> {
+        self.enqueue_event(event.clone(), false)
+    }
+
+    /// Queue an already-sanitized owned event to the background writer without re-cloning or re-sanitizing.
+    pub fn record_sanitized_event(&self, event: RawBiliEvent) -> Result<()> {
+        self.enqueue_event(event, true)
     }
 
     /// Queue an enriched Bilibili raw packet JSON value to `*_raw.jsonl` when `record_raw == true`.
@@ -277,7 +254,7 @@ impl Recorder {
             return Ok(());
         }
         self.tx
-            .send(RecorderCmd::RecordRawJson { val: enriched_val })
+            .send(RecorderCmd::RecordRawJson(enriched_val))
             .map_err(|_| anyhow::anyhow!("Recorder writer thread stopped"))
     }
 }
@@ -338,7 +315,7 @@ fn run_writer_loop(inner: &mut RecorderInner, rx: mpsc::Receiver<RecorderCmd>) {
         };
 
         match cmd {
-            RecorderCmd::SetRecordRaw { enabled, ack } => {
+            RecorderCmd::SetRecordRaw(enabled, ack) => {
                 inner.set_record_raw(enabled);
                 let _ = ack.send(());
             }
@@ -362,18 +339,16 @@ fn run_writer_loop(inner: &mut RecorderInner, rx: mpsc::Receiver<RecorderCmd>) {
                     dirty = false;
                     last_flush = Instant::now();
                 }
-                Ok(false) if inner.current_file.is_some() => {
-                    mark_dirty_or_flush(
-                        inner,
-                        &mut dirty,
-                        &mut last_flush,
-                        "Recorder periodic flush failed",
-                    );
-                }
+                Ok(false) if inner.current_file.is_some() => mark_dirty_or_flush(
+                    inner,
+                    &mut dirty,
+                    &mut last_flush,
+                    "Recorder periodic flush failed",
+                ),
                 Ok(false) => {}
                 Err(e) => log::error!("Recorder write failed: {}", e),
             },
-            RecorderCmd::RecordRawJson { val } => {
+            RecorderCmd::RecordRawJson(val) => {
                 if let Err(e) = inner.record_raw_json(&val) {
                     log::error!("Raw packet capture write failed: {}", e);
                 } else if inner.raw_file.is_some() {
@@ -385,20 +360,12 @@ fn run_writer_loop(inner: &mut RecorderInner, rx: mpsc::Receiver<RecorderCmd>) {
                     );
                 }
             }
-            RecorderCmd::Flush { ack } => {
-                let res = inner.flush_writers();
-                dirty = false;
-                last_flush = Instant::now();
-                let _ = ack.send(res);
-            }
-            RecorderCmd::FinishSession { ack } => {
-                let res = inner.finish_session();
-                dirty = false;
-                last_flush = Instant::now();
-                let _ = ack.send(res);
-            }
-            RecorderCmd::Close { ack } => {
-                let res = inner.close_writers();
+            RecorderCmd::Sync(op, ack) => {
+                let res = match op {
+                    SyncOp::Flush => inner.flush_writers(),
+                    SyncOp::FinishSession => inner.finish_session(),
+                    SyncOp::Close => inner.close_writers(),
+                };
                 dirty = false;
                 last_flush = Instant::now();
                 let _ = ack.send(res);
@@ -431,14 +398,11 @@ impl RecorderInner {
     }
 
     fn flush_writers(&mut self) -> Result<()> {
-        if let Some(ref mut writer) = self.current_file {
-            writer
-                .flush()
-                .context("Failed to flush JSONL recording file")?;
+        if let Some(w) = &mut self.current_file {
+            w.flush().context("Failed to flush JSONL recording file")?;
         }
-        if let Some(ref mut raw_writer) = self.raw_file {
-            raw_writer
-                .flush()
+        if let Some(w) = &mut self.raw_file {
+            w.flush()
                 .context("Failed to flush raw JSONL recording file")?;
         }
         Ok(())
@@ -452,20 +416,25 @@ impl RecorderInner {
     }
 
     fn close_writers(&mut self) -> Result<()> {
-        if let Some(mut writer) = self.current_file.take() {
-            writer
-                .flush()
-                .context("Failed to flush JSONL recording file")?;
-        }
+        self.flush_writers()?;
+        self.current_file = None;
         self.current_path = None;
-        if let Some(mut raw_writer) = self.raw_file.take() {
-            raw_writer
-                .flush()
-                .context("Failed to flush raw JSONL recording file")?;
-        }
+        self.raw_file = None;
         self.raw_path = None;
         self.sync_paths();
         Ok(())
+    }
+
+    fn write_jsonl_line<T: serde::Serialize + ?Sized>(
+        writer: &mut BufWriter<File>,
+        val: &T,
+        label: &str,
+    ) -> Result<()> {
+        serde_json::to_writer(&mut *writer, val)
+            .with_context(|| format!("Failed to serialize {label}"))?;
+        writer
+            .write_all(b"\n")
+            .with_context(|| format!("Failed to write {label} newline"))
     }
 
     fn write_event_line(
@@ -480,12 +449,7 @@ impl RecorderInner {
             *event = event.sanitized_for_standard_stream();
         }
         event.offset_ms = event.timestamp.saturating_sub(self.session_start_ms);
-        serde_json::to_writer(&mut *writer, event)
-            .context("Failed to serialize RawBiliEvent to JSONL")?;
-        writer
-            .write_all(b"\n")
-            .context("Failed to write JSONL newline")?;
-        Ok(())
+        Self::write_jsonl_line(writer, event, "RawBiliEvent to JSONL")
     }
 
     fn write_session_end(&mut self, ts_ms: u64) -> Result<()> {
@@ -517,6 +481,12 @@ impl RecorderInner {
         self.open_raw_file_with_name(&Recorder::derive_raw_filename(stem_name))
     }
 
+    fn reset_session_counters(&mut self) {
+        self.stats = SessionSummary::default();
+        self.last_seq = 0;
+        self.session_end_written = false;
+    }
+
     fn open_or_continue_session(&mut self, info: &RoomInfoSnapshot, now_ms: u64) -> Result<bool> {
         let same_session = (self.current_file.is_some() || self.raw_file.is_some())
             && self.current_room_id == info.room_id
@@ -533,9 +503,7 @@ impl RecorderInner {
         }
 
         self.finish_session()?;
-        self.stats = SessionSummary::default();
-        self.last_seq = 0;
-        self.session_end_written = false;
+        self.reset_session_counters();
         self.current_room_id = info.room_id;
         self.current_room_uname = info.uname.clone();
         self.current_live_start_time = (info.live_status == 1).then_some(info.start_time).flatten();
@@ -562,6 +530,16 @@ impl RecorderInner {
         }
 
         Ok(true)
+    }
+
+    fn resolve_event_room(&mut self, event: &RawBiliEvent) -> (u64, String) {
+        if event.room_id > 0 {
+            self.current_room_id = event.room_id;
+        }
+        if !event.room_uname.is_empty() {
+            self.current_room_uname = event.room_uname.clone();
+        }
+        (self.current_room_id, self.current_room_uname.clone())
     }
 
     /// Returns `Ok(true)` if an immediate flush occurred/should occur (rotation or `preparing`).
@@ -595,21 +573,8 @@ impl RecorderInner {
             && (self.current_file.is_none() || self.current_live_start_time.is_none())
         {
             self.finish_session()?;
-            self.stats = SessionSummary::default();
-            self.last_seq = 0;
-            self.session_end_written = false;
-            let room_id = if event.room_id > 0 {
-                event.room_id
-            } else {
-                self.current_room_id
-            };
-            let room_uname = if event.room_uname.is_empty() {
-                self.current_room_uname.clone()
-            } else {
-                event.room_uname.clone()
-            };
-            self.current_room_id = room_id;
-            self.current_room_uname = room_uname.clone();
+            self.reset_session_counters();
+            let (room_id, room_uname) = self.resolve_event_room(&event);
             let start_sec = event.start_time.filter(|&s| s > 0).unwrap_or(ts / 1000);
             self.current_live_start_time = Some(start_sec);
             self.session_start_ms = if event.start_time.is_some_and(|s| s > 0) {
@@ -623,18 +588,7 @@ impl RecorderInner {
             }
             rotated = true;
         } else if self.current_file.is_none() {
-            let room_id = if event.room_id > 0 {
-                event.room_id
-            } else {
-                self.current_room_id
-            };
-            let room_uname = if event.room_uname.is_empty() {
-                self.current_room_uname.clone()
-            } else {
-                event.room_uname.clone()
-            };
-            self.current_room_id = room_id;
-            self.current_room_uname = room_uname.clone();
+            let (room_id, room_uname) = self.resolve_event_room(&event);
             self.session_start_ms = ts;
             self.session_end_written = false;
             self.open_new_main_file(room_id, &room_uname, ts)?;
@@ -693,13 +647,17 @@ impl RecorderInner {
         }
 
         if let Some(writer) = self.raw_file.as_mut() {
-            serde_json::to_writer(&mut *writer, enriched_val)
-                .context("Failed to serialize raw Bilibili JSON")?;
-            writer
-                .write_all(b"\n")
-                .context("Failed to write raw JSONL newline")?;
+            Self::write_jsonl_line(writer, enriched_val, "raw Bilibili JSON")?;
         }
         Ok(())
+    }
+
+    fn build_filename_for_ts(&self, room_id: u64, room_uname: &str, timestamp_ms: u64) -> String {
+        let dt = Local
+            .timestamp_millis_opt(timestamp_ms as i64)
+            .single()
+            .unwrap_or_else(Local::now);
+        Recorder::build_filename(&self.filename_pattern, room_id, room_uname, dt)
     }
 
     fn open_jsonl_writer(
@@ -727,11 +685,7 @@ impl RecorderInner {
         room_uname: &str,
         timestamp_ms: u64,
     ) -> Result<PathBuf> {
-        let dt = Local
-            .timestamp_millis_opt(timestamp_ms as i64)
-            .single()
-            .unwrap_or_else(Local::now);
-        let filename = Recorder::build_filename(&self.filename_pattern, room_id, room_uname, dt);
+        let filename = self.build_filename_for_ts(room_id, room_uname, timestamp_ms);
         let (writer, target_path) =
             Self::open_jsonl_writer(&self.output_dir, &filename, "JSONL file")?;
 
@@ -748,12 +702,7 @@ impl RecorderInner {
         room_uname: &str,
         timestamp_ms: u64,
     ) -> Result<PathBuf> {
-        let dt = Local
-            .timestamp_millis_opt(timestamp_ms as i64)
-            .single()
-            .unwrap_or_else(Local::now);
-        let base_filename =
-            Recorder::build_filename(&self.filename_pattern, room_id, room_uname, dt);
+        let base_filename = self.build_filename_for_ts(room_id, room_uname, timestamp_ms);
         self.open_raw_file_with_name(&Recorder::derive_raw_filename(&base_filename))
     }
 
@@ -777,39 +726,21 @@ impl RecorderInner {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("dambo");
         let ext = path.extension().and_then(|e| e.to_str());
 
-        for idx in 1..10000 {
-            let alt_name = match ext {
-                Some(e) => format!("{}_{}.{}", stem, idx, e),
-                None => format!("{}_{}", stem, idx),
-            };
-            let alt_path = dir.join(alt_name);
-            if !alt_path.exists() {
-                return alt_path;
-            }
-        }
-        candidate
+        (1..10000)
+            .map(|idx| match ext {
+                Some(e) => dir.join(format!("{stem}_{idx}.{e}")),
+                None => dir.join(format!("{stem}_{idx}")),
+            })
+            .find(|p| !p.exists())
+            .unwrap_or(candidate)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::TempDirGuard;
     use serde_json::json;
-    use std::sync::atomic::AtomicU64;
-
-    static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
-
-    fn temp_test_dir(prefix: &str) -> PathBuf {
-        let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "dambo_recorder_test_{}_{}_{}",
-            prefix,
-            std::process::id(),
-            id
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        dir
-    }
 
     fn sample_event(
         seq: u64,
@@ -820,14 +751,13 @@ mod tests {
     ) -> RawBiliEvent {
         RawBiliEvent {
             seq,
-            offset_ms: 0,
             timestamp,
             room_id,
             room_uname: room_uname.to_string(),
             kind: kind.to_string(),
             uid: 1001,
             uname: "观众A".to_string(),
-            content: format!("content_{}", kind),
+            content: format!("content_{kind}"),
             raw_cmd: kind.to_uppercase(),
             ..Default::default()
         }
@@ -854,101 +784,107 @@ mod tests {
 
     #[test]
     fn test_sanitize_filename_and_fallback() {
-        let clean = Recorder::sanitize_filename_part("  主/播\\A:*?\"<>|\x07B  ");
-        assert_eq!(clean, "主_播_A________B");
-
-        let dt = Local.timestamp_millis_opt(1763280000000).single().unwrap();
-        let name = Recorder::build_filename(
-            "dambo_{room_name}_{room_id}.jsonl",
-            21452505,
-            "主播:A/B",
-            dt,
+        assert_eq!(
+            Recorder::sanitize_filename_part("  主/播\\A:*?\"<>|\x07B  "),
+            "主_播_A________B"
         );
-        assert_eq!(name, "dambo_主播_A_B_21452505.jsonl");
-
-        let fallback = Recorder::build_filename("dambo_{room_name}.jsonl", 21452505, "   ", dt);
-        assert_eq!(fallback, "dambo_21452505.jsonl");
+        let dt = Local.timestamp_millis_opt(1763280000000).single().unwrap();
+        assert_eq!(
+            Recorder::build_filename(
+                "dambo_{room_name}_{room_id}.jsonl",
+                21452505,
+                "主播:A/B",
+                dt
+            ),
+            "dambo_主播_A_B_21452505.jsonl"
+        );
+        assert_eq!(
+            Recorder::build_filename("dambo_{room_name}.jsonl", 21452505, "   ", dt),
+            "dambo_21452505.jsonl"
+        );
     }
 
     #[test]
     fn test_live_session_anchor_reconnect_continuity_and_summary() {
-        let dir = temp_test_dir("continuity");
+        let dir = TempDirGuard::new("recorder_continuity");
         let rec = Recorder::new(
             true,
             false,
-            dir.clone(),
+            dir.to_path_buf(),
             "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".to_string(),
         );
 
         let info = sample_room_info(21465419, "主播A", 1, Some(1_763_280_000));
-        // Joined mid-stream 5s after start_time
+        // Joined mid-stream 5s after start_time; reconnect with same (room_id, start_time) continues file.
         assert!(
             rec.open_or_continue_session(&info, 1_763_280_005_000)
                 .unwrap()
         );
         let path1 = rec.current_path().unwrap();
-
-        // Reconnect with identical (room_id, start_time) MUST continue same file without splitting
         assert!(
             !rec.open_or_continue_session(&info, 1_763_280_010_000)
                 .unwrap()
         );
         assert_eq!(rec.current_path().unwrap(), path1);
 
-        let mut chat = sample_event(1, "chat", 1_763_280_012_000, 21465419, "主播A");
-        chat.face = Some("https://i0.hdslb.com/bfs/face/chat.jpg".to_string());
-        chat.raw_cmd = "DANMU_MSG".to_string();
-        rec.record_event(&chat).unwrap();
-
-        let mut like = sample_event(2, "like", 1_763_280_013_000, 21465419, "主播A");
-        like.face = Some("https://i0.hdslb.com/bfs/face/like.jpg".to_string());
-        rec.record_event(&like).unwrap();
-
-        let mut gift_paid = sample_event(3, "gift", 1_763_280_014_000, 21465419, "主播A");
-        gift_paid.price = 5000;
-        gift_paid.face = Some("https://i0.hdslb.com/bfs/face/gift_paid.jpg".to_string());
-        rec.record_event(&gift_paid).unwrap();
-
-        let mut gift_free = sample_event(4, "gift", 1_763_280_014_500, 21465419, "主播A");
-        gift_free.price = 0;
-        gift_free.face = Some("https://i0.hdslb.com/bfs/face/gift_free.jpg".to_string());
-        rec.record_event(&gift_free).unwrap();
-
-        let mut sc = sample_event(5, "superchat", 1_763_280_015_000, 21465419, "主播A");
-        sc.price = 30000;
-        sc.face = Some("https://i0.hdslb.com/bfs/face/sc.jpg".to_string());
-        rec.record_event(&sc).unwrap();
-
-        let mut guard = sample_event(6, "guard", 1_763_280_016_000, 21465419, "主播A");
-        guard.price = 168000;
-        guard.face = Some("https://i0.hdslb.com/bfs/face/guard.jpg".to_string());
-        rec.record_event(&guard).unwrap();
-
-        let mut enter = sample_event(7, "enter", 1_763_280_016_500, 21465419, "主播A");
-        enter.face = Some("https://i0.hdslb.com/bfs/face/enter.jpg".to_string());
-        rec.record_event(&enter).unwrap();
-
-        let mut follow = sample_event(8, "follow", 1_763_280_017_000, 21465419, "主播A");
-        follow.face = Some("https://i0.hdslb.com/bfs/face/follow.jpg".to_string());
-        rec.record_event(&follow).unwrap();
-
-        let mut special_follow =
-            sample_event(9, "special_follow", 1_763_280_017_500, 21465419, "主播A");
-        special_follow.face = Some("https://i0.hdslb.com/bfs/face/special_follow.jpg".to_string());
-        rec.record_event(&special_follow).unwrap();
-
-        let mut mutual_follow =
-            sample_event(10, "mutual_follow", 1_763_280_018_000, 21465419, "主播A");
-        mutual_follow.face = Some("https://i0.hdslb.com/bfs/face/mutual_follow.jpg".to_string());
-        rec.record_event(&mutual_follow).unwrap();
-
-        let mut share = sample_event(11, "share", 1_763_280_018_500, 21465419, "主播A");
-        share.face = Some("https://i0.hdslb.com/bfs/face/share.jpg".to_string());
-        rec.record_event(&share).unwrap();
+        // (seq, kind, ts_ms, price, face_tag, raw_cmd_override, keep_face)
+        type EventCase<'a> = (u64, &'a str, u64, u64, &'a str, Option<&'a str>, bool);
+        let events: &[EventCase<'_>] = &[
+            (
+                1,
+                "chat",
+                1_763_280_012_000,
+                0,
+                "chat",
+                Some("DANMU_MSG"),
+                false,
+            ),
+            (2, "like", 1_763_280_013_000, 0, "like", None, false),
+            (3, "gift", 1_763_280_014_000, 5000, "gift_paid", None, true),
+            (4, "gift", 1_763_280_014_500, 0, "gift_free", None, false),
+            (5, "superchat", 1_763_280_015_000, 30000, "sc", None, true),
+            (6, "guard", 1_763_280_016_000, 168000, "guard", None, true),
+            (7, "enter", 1_763_280_016_500, 0, "enter", None, false),
+            (8, "follow", 1_763_280_017_000, 0, "follow", None, false),
+            (
+                9,
+                "special_follow",
+                1_763_280_017_500,
+                0,
+                "special_follow",
+                None,
+                false,
+            ),
+            (
+                10,
+                "mutual_follow",
+                1_763_280_018_000,
+                0,
+                "mutual_follow",
+                None,
+                false,
+            ),
+            (11, "share", 1_763_280_018_500, 0, "share", None, false),
+        ];
+        for &(seq, kind, ts, price, face_tag, raw_cmd, _) in events {
+            let mut ev = sample_event(seq, kind, ts, 21465419, "主播A");
+            ev.price = price;
+            ev.face = Some(format!("https://i0.hdslb.com/bfs/face/{face_tag}.jpg"));
+            if let Some(cmd) = raw_cmd {
+                ev.raw_cmd = cmd.to_string();
+            }
+            rec.record_event(&ev).unwrap();
+        }
 
         // Preparing triggers immediate session_end flush
-        let preparing = sample_event(12, "preparing", 1_763_280_020_000, 21465419, "主播A");
-        rec.record_event(&preparing).unwrap();
+        rec.record_event(&sample_event(
+            12,
+            "preparing",
+            1_763_280_020_000,
+            21465419,
+            "主播A",
+        ))
+        .unwrap();
         rec.finish_session().unwrap();
 
         let content = fs::read_to_string(&path1).unwrap();
@@ -956,58 +892,65 @@ mod tests {
         assert_eq!(lines.len(), 14);
 
         let line0: RawBiliEvent = serde_json::from_str(lines[0]).unwrap();
-        assert_eq!(line0.kind, "room_info");
-        assert_eq!(line0.seq, 0);
-        assert_eq!(line0.offset_ms, 5000);
-        assert_eq!(line0.start_time, Some(1_763_280_000));
-
+        assert_eq!(
+            (
+                line0.kind.as_str(),
+                line0.seq,
+                line0.offset_ms,
+                line0.start_time
+            ),
+            ("room_info", 0, 5000, Some(1_763_280_000))
+        );
         let line1: RawBiliEvent = serde_json::from_str(lines[1]).unwrap();
-        assert_eq!(line1.kind, "chat");
-        assert_eq!(line1.seq, 1);
-        assert_eq!(line1.offset_ms, 12000);
+        assert_eq!(
+            (line1.kind.as_str(), line1.seq, line1.offset_ms),
+            ("chat", 1, 12000)
+        );
 
         // Verify face retention: ONLY paid gift, superchat, and guard preserve `face`
-        assert!(!lines[1].contains("\"face\"")); // chat
-        assert!(!lines[2].contains("\"face\"")); // like
-        assert!(lines[3].contains("\"face\":\"https://i0.hdslb.com/bfs/face/gift_paid.jpg\""));
-        assert!(!lines[4].contains("\"face\"")); // free gift (price == 0)
-        assert!(lines[5].contains("\"face\":\"https://i0.hdslb.com/bfs/face/sc.jpg\""));
-        assert!(lines[6].contains("\"face\":\"https://i0.hdslb.com/bfs/face/guard.jpg\""));
-        assert!(!lines[7].contains("\"face\"")); // enter
-        assert!(!lines[8].contains("\"face\"")); // follow
-        assert!(!lines[9].contains("\"face\"")); // special_follow
-        assert!(!lines[10].contains("\"face\"")); // mutual_follow
-        assert!(!lines[11].contains("\"face\"")); // share
+        for (i, &(_, _, _, _, face_tag, _, keep_face)) in events.iter().enumerate() {
+            let line = lines[i + 1];
+            if keep_face {
+                assert!(line.contains(&format!(
+                    "\"face\":\"https://i0.hdslb.com/bfs/face/{face_tag}.jpg\""
+                )));
+            } else {
+                assert!(
+                    !line.contains("\"face\""),
+                    "unexpected face on line {}: {line}",
+                    i + 1
+                );
+            }
+        }
 
         let end_ev: RawBiliEvent = serde_json::from_str(lines[13]).unwrap();
-        assert_eq!(end_ev.kind, "session_end");
-        assert_eq!(end_ev.seq, 13);
-        let summary = end_ev.summary.unwrap();
-        assert_eq!(summary.chat_count, 1);
-        assert_eq!(summary.like_count, 1);
-        assert_eq!(summary.guard_count, 1);
-        assert_eq!(summary.gift_total_coin, 5000);
-        assert_eq!(summary.superchat_total_coin, 30000);
-        assert_eq!(summary.enter_count, 1);
-        assert_eq!(summary.follow_count, 3);
-        assert_eq!(summary.share_count, 1);
+        assert_eq!((end_ev.kind.as_str(), end_ev.seq), ("session_end", 13));
+        let s = end_ev.summary.unwrap();
+        assert_eq!(
+            (
+                s.chat_count,
+                s.like_count,
+                s.guard_count,
+                s.gift_total_coin,
+                s.superchat_total_coin,
+                s.enter_count,
+                s.follow_count,
+                s.share_count
+            ),
+            (1, 1, 1, 5000, 30000, 1, 3, 1)
+        );
 
-        // Ensure no *_raw.jsonl was created when record_raw == false
         assert!(rec.current_raw_path().is_none());
-        let file_count = fs::read_dir(&dir).unwrap().count();
-        assert_eq!(file_count, 1);
-
-        drop(rec);
-        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(fs::read_dir(&*dir).unwrap().count(), 1);
     }
 
     #[test]
     fn test_live_signal_rotation_and_independent_record_raw() {
-        let dir = temp_test_dir("raw_sidecar");
+        let dir = TempDirGuard::new("recorder_raw_sidecar");
         let rec = Recorder::new(
             false,
             true,
-            dir.clone(),
+            dir.to_path_buf(),
             "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".to_string(),
         );
 
@@ -1022,21 +965,20 @@ mod tests {
         rec.record_raw_json(&json!({"cmd": "ONLINE_RANK_COUNT", "data": {"count": 10}}))
             .unwrap();
         rec.finish_session().unwrap();
-
-        let raw_text = fs::read_to_string(&raw_path).unwrap();
-        assert!(raw_text.contains("ONLINE_RANK_COUNT"));
-
-        drop(rec);
-        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            fs::read_to_string(&raw_path)
+                .unwrap()
+                .contains("ONLINE_RANK_COUNT")
+        );
     }
 
     #[test]
     fn test_batched_background_flush_and_sanitized_passthrough() {
-        let dir = temp_test_dir("batch_flush");
+        let dir = TempDirGuard::new("recorder_batch_flush");
         let rec = Recorder::new(
             true,
             true,
-            dir.clone(),
+            dir.to_path_buf(),
             "dambo_{room_name}.jsonl".to_string(),
         );
 
@@ -1048,35 +990,31 @@ mod tests {
         let path = rec.current_path().unwrap();
         let raw_path = rec.current_raw_path().unwrap();
 
-        let mut sanitized = sample_event(1, "chat", 1_763_280_002_000, 778899, "批处理主播");
-        sanitized = sanitized.sanitized_for_standard_stream();
+        let sanitized = sample_event(1, "chat", 1_763_280_002_000, 778899, "批处理主播")
+            .sanitized_for_standard_stream();
         rec.record_sanitized_event(sanitized).unwrap();
         rec.record_raw_value(json!({"cmd": "DANMU_MSG", "seq": 1}))
             .unwrap();
 
         // Wait past the 250ms background batch interval so data flushes without calling finish_session()
         thread::sleep(Duration::from_millis(380));
-
-        let mid_content = fs::read_to_string(&path).unwrap();
-        assert_eq!(mid_content.lines().count(), 2);
-        let mid_raw = fs::read_to_string(&raw_path).unwrap();
-        assert!(mid_raw.contains("DANMU_MSG"));
+        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 2);
+        assert!(fs::read_to_string(&raw_path).unwrap().contains("DANMU_MSG"));
 
         drop(rec);
         let end_content = fs::read_to_string(&path).unwrap();
         assert_eq!(end_content.lines().count(), 3);
         assert!(end_content.lines().last().unwrap().contains("session_end"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_disabled_recorder_creates_no_files() {
-        let dir = temp_test_dir("disabled");
+        let dir = TempDirGuard::new("recorder_disabled");
+        let out = dir.join("out");
         let rec = Recorder::new(
             false,
             false,
-            dir.clone(),
+            out.clone(),
             "dambo_{room_name}.jsonl".to_string(),
         );
         let info = sample_room_info(123, "主播", 1, Some(1000));
@@ -1084,6 +1022,6 @@ mod tests {
         rec.record_event(&sample_event(1, "live", 2000, 123, "主播"))
             .unwrap();
         rec.flush().unwrap();
-        assert!(!dir.exists());
+        assert!(!out.exists());
     }
 }

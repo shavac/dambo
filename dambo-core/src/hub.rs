@@ -4,7 +4,7 @@ use crate::model::{
     now_unix_ms,
 };
 use std::collections::VecDeque;
-use std::sync::RwLock;
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::sync::{broadcast, watch};
 
 struct HubInner {
@@ -16,6 +16,43 @@ struct HubInner {
 
 fn is_snapshot_history_kind(kind: &str) -> bool {
     matches!(kind, "chat" | "gift" | "superchat" | "super_chat" | "guard")
+}
+
+fn resolve_live_start(is_live: bool, info_start: Option<u64>, prev: Option<u64>) -> Option<u64> {
+    is_live
+        .then(|| info_start.filter(|&t| t > 0).or(prev))
+        .flatten()
+}
+
+impl SnapshotItem {
+    pub(crate) fn from_raw(event: &RawBiliEvent, show_medal: bool) -> Self {
+        let (medal_name, medal_level) = if show_medal {
+            (event.medal_name.clone(), event.medal_level)
+        } else {
+            (None, None)
+        };
+        Self {
+            id: 0,
+            seq: event.seq,
+            kind: event.kind.clone(),
+            msg_type: event.msg_type,
+            uid: event.uid,
+            uname: event.uname.clone(),
+            face: event.face.clone(),
+            medal_name,
+            medal_level,
+            content: event.content.clone(),
+            emoticon: event.emoticon.clone(),
+            emots: event.emots.clone(),
+            price: event.price,
+            num: event.num,
+            guard_level: event.guard_level,
+            ids: event.ids.clone(),
+            batch_combo_id: event.batch_combo_id.clone(),
+            combo_stay_time: event.combo_stay_time,
+            timestamp: event.timestamp,
+        }
+    }
 }
 
 /// Channel A: Real-time state hub and ring buffer feeding `/ws` and Tauri IPC `room_state_changed`.
@@ -49,8 +86,16 @@ impl StateHub {
         }
     }
 
+    fn read(&self) -> RwLockReadGuard<'_, HubInner> {
+        self.inner.read().expect("StateHub RwLock poisoned")
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, HubInner> {
+        self.inner.write().expect("StateHub RwLock poisoned")
+    }
+
     pub fn snapshot(&self) -> SnapshotData {
-        let guard = self.inner.read().expect("StateHub RwLock poisoned");
+        let guard = self.read();
         SnapshotData {
             room_id: guard.room_state.room_id,
             room_uname: guard.room_state.room_uname.clone(),
@@ -62,19 +107,11 @@ impl StateHub {
     }
 
     pub fn room_state(&self) -> RoomStateSnapshot {
-        self.inner
-            .read()
-            .expect("StateHub RwLock poisoned")
-            .room_state
-            .clone()
+        self.read().room_state.clone()
     }
 
     pub fn room_info(&self) -> RoomInfoSnapshot {
-        self.inner
-            .read()
-            .expect("StateHub RwLock poisoned")
-            .room_info
-            .clone()
+        self.read().room_info.clone()
     }
 
     pub fn room_info_event(&self) -> RawBiliEvent {
@@ -99,16 +136,11 @@ impl StateHub {
     /// Update full `RoomInfoSnapshot` and sync `RoomStateSnapshot` if changed.
     pub fn set_room_info(&self, info: RoomInfoSnapshot, connected: bool) {
         let changed_state = {
-            let mut guard = self.inner.write().expect("StateHub RwLock poisoned");
+            let mut guard = self.write();
             guard.room_info = info.clone();
             let is_live = info.is_live();
-            let live_start_time = if is_live {
-                info.start_time
-                    .filter(|&t| t > 0)
-                    .or(guard.room_state.live_start_time)
-            } else {
-                None
-            };
+            let live_start_time =
+                resolve_live_start(is_live, info.start_time, guard.room_state.live_start_time);
             let next = RoomStateSnapshot {
                 room_id: info.room_id,
                 room_uname: info.uname,
@@ -157,7 +189,7 @@ impl StateHub {
             items: Vec::new(),
         });
         {
-            let mut guard = self.inner.write().expect("StateHub RwLock poisoned");
+            let mut guard = self.write();
             guard.history.clear();
             guard.room_info = RoomInfoSnapshot {
                 room_id,
@@ -185,20 +217,16 @@ impl StateHub {
         room_title: Option<String>,
     ) {
         let changed_state = {
-            let mut guard = self.inner.write().expect("StateHub RwLock poisoned");
+            let mut guard = self.write();
             guard.room_info.live_status = if is_live { 1 } else { 0 };
             if !is_live {
                 guard.room_info.start_time = None;
             }
-            let next_start_time = if is_live {
-                guard
-                    .room_info
-                    .start_time
-                    .filter(|&t| t > 0)
-                    .or(guard.room_state.live_start_time)
-            } else {
-                None
-            };
+            let next_start_time = resolve_live_start(
+                is_live,
+                guard.room_info.start_time,
+                guard.room_state.live_start_time,
+            );
             let mut changed = guard.room_state.is_live != is_live
                 || guard.room_state.connected != connected
                 || guard.room_state.live_start_time != next_start_time;
@@ -227,29 +255,6 @@ impl StateHub {
         }
     }
 
-    /// Update room title dynamically (e.g. on ROOM_CHANGE) and broadcast if changed.
-    #[cfg(test)]
-    pub fn update_room_title(&self, room_title: String) {
-        let trimmed = room_title.trim().to_string();
-        if trimmed.is_empty() {
-            return;
-        }
-        let changed_state = {
-            let mut guard = self.inner.write().expect("StateHub RwLock poisoned");
-            guard.room_info.title = trimmed.clone();
-            if guard.room_state.room_title != trimmed {
-                guard.room_state.room_title = trimmed;
-                Some(guard.room_state.clone())
-            } else {
-                None
-            }
-        };
-
-        if let Some(state) = changed_state {
-            self.broadcast_room_state(state);
-        }
-    }
-
     /// Broadcast an event in real time to `/ws` subscribers while keeping the `Snapshot`
     /// ring buffer focused on core visual events (`chat`, `gift`, `superchat`, `guard`).
     pub fn push_event(&self, event: &RawBiliEvent) {
@@ -260,38 +265,12 @@ impl StateHub {
             return;
         }
 
-        let mut item_opt = (event.kind != "enter" || self.show_enter).then(|| {
-            let (medal_name, medal_level) = if self.show_medal {
-                (event.medal_name.clone(), event.medal_level)
-            } else {
-                (None, None)
-            };
-            SnapshotItem {
-                id: 0,
-                seq: event.seq,
-                kind: event.kind.clone(),
-                msg_type: event.msg_type,
-                uid: event.uid,
-                uname: event.uname.clone(),
-                face: event.face.clone(),
-                medal_name,
-                medal_level,
-                content: event.content.clone(),
-                emoticon: event.emoticon.clone(),
-                emots: event.emots.clone(),
-                price: event.price,
-                num: event.num,
-                guard_level: event.guard_level,
-                ids: event.ids.clone(),
-                batch_combo_id: event.batch_combo_id.clone(),
-                combo_stay_time: event.combo_stay_time,
-                timestamp: event.timestamp,
-            }
-        });
+        let mut item_opt = (event.kind != "enter" || self.show_enter)
+            .then(|| SnapshotItem::from_raw(event, self.show_medal));
 
         let keep_in_history = self.max_history > 0 && is_snapshot_history_kind(&event.kind);
         let state_update = {
-            let mut guard = self.inner.write().expect("StateHub RwLock poisoned");
+            let mut guard = self.write();
             let mut state_changed = false;
 
             if guard.room_state.room_uname.is_empty() && !event.room_uname.is_empty() {
@@ -299,34 +278,27 @@ impl StateHub {
                 guard.room_info.uname = event.room_uname.clone();
                 state_changed = true;
             }
-            match event.kind.as_str() {
-                "live" => {
-                    guard.room_info.live_status = 1;
-                    if event.start_time.is_some_and(|t| t > 0) {
-                        guard.room_info.start_time = event.start_time;
-                    }
-                    let next_start = guard
-                        .room_info
-                        .start_time
-                        .filter(|&t| t > 0)
-                        .or(guard.room_state.live_start_time)
-                        .or_else(|| Some(now_unix_ms() / 1000));
-                    if !guard.room_state.is_live || guard.room_state.live_start_time != next_start {
-                        guard.room_state.is_live = true;
-                        guard.room_state.live_start_time = next_start;
-                        state_changed = true;
-                    }
-                }
-                "preparing" => {
-                    guard.room_info.live_status = 0;
+            if matches!(event.kind.as_str(), "live" | "preparing") {
+                let is_live = event.kind == "live";
+                guard.room_info.live_status = if is_live { 1 } else { 0 };
+                if !is_live {
                     guard.room_info.start_time = None;
-                    if guard.room_state.is_live || guard.room_state.live_start_time.is_some() {
-                        guard.room_state.is_live = false;
-                        guard.room_state.live_start_time = None;
-                        state_changed = true;
-                    }
+                } else if event.start_time.is_some_and(|t| t > 0) {
+                    guard.room_info.start_time = event.start_time;
                 }
-                _ => {}
+                let next_start = resolve_live_start(
+                    is_live,
+                    guard.room_info.start_time,
+                    guard.room_state.live_start_time,
+                )
+                .or_else(|| is_live.then(|| now_unix_ms() / 1000));
+                if guard.room_state.is_live != is_live
+                    || guard.room_state.live_start_time != next_start
+                {
+                    guard.room_state.is_live = is_live;
+                    guard.room_state.live_start_time = next_start;
+                    state_changed = true;
+                }
             }
 
             if let Some(ref mut item) = item_opt {
@@ -475,7 +447,7 @@ mod tests {
         assert!(matches!(ws_rx.try_recv(), Ok(ChannelAMessage::RoomState(s)) if s.is_live));
         assert!(matches!(ws_rx.try_recv(), Ok(ChannelAMessage::Event(_))));
 
-        hub.update_room_title("新标题".to_string());
+        hub.update_room_state(true, true, None, Some("新标题".to_string()));
         assert_eq!(rx.borrow().room_title, "新标题");
         assert!(matches!(
             ws_rx.try_recv(),

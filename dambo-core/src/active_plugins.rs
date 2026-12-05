@@ -29,6 +29,22 @@ pub struct SceneActivePluginDto {
     pub display_by_type: ClientTypeCounts,
 }
 
+impl SceneActivePluginDto {
+    fn from_plugin(info: &PluginInfo) -> Self {
+        Self {
+            plugin_name: info.name.clone(),
+            plugin_id: info.plugin_id.clone(),
+            namedomain: info.namedomain.clone(),
+            name: info.display_title().to_string(),
+            title_i18n: info.title_i18n.clone(),
+            referenced_by_canvas: false,
+            has_active_display: false,
+            display_instance_count: 0,
+            display_by_type: ClientTypeCounts::default(),
+        }
+    }
+}
+
 /// Authoritative active external plugin summary for a single real business Scene (`scene_id >= 1`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SceneActiveSummaryDto {
@@ -80,29 +96,15 @@ fn build_scene_active_summary(
     let mut by_plugin_name: BTreeMap<String, SceneActivePluginDto> = BTreeMap::new();
 
     if let Some(domains) = layout_ref_domains {
-        for namedomain in domains {
-            let Some(info) = plugins.find_by_namedomain(namedomain) else {
-                continue;
-            };
-            if !is_external_plugin(&info) {
-                continue;
-            }
+        for info in domains
+            .iter()
+            .filter_map(|nd| plugins.find_by_namedomain(nd))
+            .filter(is_external_plugin)
+        {
             by_plugin_name
                 .entry(info.name.clone())
-                .and_modify(|slot| {
-                    slot.referenced_by_canvas = true;
-                })
-                .or_insert_with(|| SceneActivePluginDto {
-                    plugin_name: info.name.clone(),
-                    plugin_id: info.plugin_id.clone(),
-                    namedomain: info.namedomain.clone(),
-                    name: info.display_title().to_string(),
-                    title_i18n: info.title_i18n.clone(),
-                    referenced_by_canvas: true,
-                    has_active_display: false,
-                    display_instance_count: 0,
-                    display_by_type: ClientTypeCounts::default(),
-                });
+                .or_insert_with(|| SceneActivePluginDto::from_plugin(&info))
+                .referenced_by_canvas = true;
         }
     }
 
@@ -112,30 +114,15 @@ fn build_scene_active_summary(
             if total == 0 {
                 continue;
             }
-            let Some(info) = plugins.get(plugin_name) else {
+            let Some(info) = plugins.get(plugin_name).filter(is_external_plugin) else {
                 continue;
             };
-            if !is_external_plugin(&info) {
-                continue;
-            }
-            by_plugin_name
+            let slot = by_plugin_name
                 .entry(info.name.clone())
-                .and_modify(|slot| {
-                    slot.has_active_display = true;
-                    slot.display_instance_count = total;
-                    slot.display_by_type = counts.clone();
-                })
-                .or_insert_with(|| SceneActivePluginDto {
-                    plugin_name: info.name.clone(),
-                    plugin_id: info.plugin_id.clone(),
-                    namedomain: info.namedomain.clone(),
-                    name: info.display_title().to_string(),
-                    title_i18n: info.title_i18n.clone(),
-                    referenced_by_canvas: false,
-                    has_active_display: true,
-                    display_instance_count: total,
-                    display_by_type: counts.clone(),
-                });
+                .or_insert_with(|| SceneActivePluginDto::from_plugin(&info));
+            slot.has_active_display = true;
+            slot.display_instance_count = total;
+            slot.display_by_type = counts.clone();
         }
     }
 
@@ -176,35 +163,35 @@ pub fn compute_global_active_plugins(
     let layout_refs_by_scene = scene_store.scene_layout_referenced_domains(plugins);
     let display_by_scene = instances.display_instances_by_scene();
 
-    let mut scene_summaries = Vec::with_capacity(scenes.len());
-    let mut active_scene_slug = None;
-    let mut active_scene_plugins = Vec::new();
+    let scene_summaries: Vec<SceneActiveSummaryDto> = scenes
+        .iter()
+        .map(|scene| {
+            build_scene_active_summary(
+                scene,
+                effective_active,
+                plugins,
+                layout_refs_by_scene.get(&scene.id),
+                display_by_scene.get(&scene.id),
+            )
+        })
+        .collect();
 
-    for scene in &scenes {
-        let summary = build_scene_active_summary(
-            scene,
-            effective_active,
-            plugins,
-            layout_refs_by_scene.get(&scene.id),
-            display_by_scene.get(&scene.id),
-        );
-        if scene.id == effective_active {
-            active_scene_slug = scene.slug.clone();
-            active_scene_plugins = summary.active_plugins.clone();
-        }
-        scene_summaries.push(summary);
-    }
-
-    let active_scene_plugin_count = if effective_active == DEFAULT_SCENE_ID {
-        0
-    } else {
-        active_scene_plugins.len()
-    };
+    let active_summary = (effective_active != DEFAULT_SCENE_ID)
+        .then(|| {
+            scene_summaries
+                .iter()
+                .find(|s| s.scene_id == effective_active)
+        })
+        .flatten();
+    let active_scene_slug = active_summary.and_then(|s| s.slug.clone());
+    let active_scene_plugins = active_summary
+        .map(|s| s.active_plugins.clone())
+        .unwrap_or_default();
 
     GlobalActivePluginsSnapshot {
         active_scene: effective_active,
         active_scene_slug,
-        active_scene_plugin_count,
+        active_scene_plugin_count: active_scene_plugins.len(),
         active_scene_plugins,
         scenes: scene_summaries,
     }
@@ -237,103 +224,82 @@ mod tests {
     use super::*;
     use crate::db;
     use crate::presence::{ClientType, PageKind};
+    use crate::test_util::{TempDirGuard, write_plugin};
     use pekv_web::WriteEntryInput;
     use serde_json::json;
-    use std::fs;
-    use std::path::PathBuf;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
-
-    fn temp_dir(tag: &str) -> PathBuf {
-        let id = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("dambo_ap_{}_{}_{}", tag, std::process::id(), id));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn add_plugin(html_dir: &std::path::Path, dir_name: &str, title: &str) {
+        let manifest = json!({
+            "plugin_id": dir_name,
+            "version": "1.0.0",
+            "name": title,
+        });
+        write_plugin(html_dir, dir_name, Some(&manifest), false);
     }
 
-    fn write_plugin(html_dir: &std::path::Path, dir_name: &str, title: &str) {
-        let p = html_dir.join(dir_name);
-        fs::create_dir_all(&p).unwrap();
-        fs::write(p.join("plugin.html"), "<html>ok</html>").unwrap();
-        fs::write(
-            p.join("plugin.json"),
-            json!({
-                "plugin_id": dir_name,
-                "version": "1.0.0",
-                "name": title,
-            })
-            .to_string(),
-        )
-        .unwrap();
+    fn put_entry(
+        store: &SceneStore,
+        scene_id: u32,
+        domain: &str,
+        key: &str,
+        value: serde_json::Value,
+    ) {
+        store
+            .put_scene_entry(
+                scene_id,
+                domain,
+                key,
+                WriteEntryInput {
+                    data_type: None,
+                    value,
+                    meta: None,
+                },
+                &BTreeMap::new(),
+            )
+            .unwrap();
     }
 
     #[test]
     fn test_active_plugins_ssot_excludes_builtins_overrides_manage_and_scene_zero() {
-        let root = temp_dir("ssot");
+        let root = TempDirGuard::new("ap_ssot");
         let html_dir = root.join("html");
-        write_plugin(&html_dir, "canvas", "场景画布");
-        write_plugin(&html_dir, "background", "背景与边框");
-        write_plugin(&html_dir, "transparent-danmu", "透明弹幕");
-        write_plugin(&html_dir, "scoreboard", "积分榜");
-        write_plugin(&html_dir, "game24", "24点");
+        for (dir, title) in [
+            ("canvas", "场景画布"),
+            ("background", "背景与边框"),
+            ("transparent-danmu", "透明弹幕"),
+            ("scoreboard", "积分榜"),
+            ("game24", "24点"),
+        ] {
+            add_plugin(&html_dir, dir, title);
+        }
 
         let plugins = PluginRegistry::new(html_dir);
         let database = db::open_database(&root.join("dambo.redb")).unwrap();
         let scene_store = SceneStore::from_db(database);
         let instances = Arc::new(InstanceRegistry::new());
 
-        // 1. Save layout on Scene #1 (`chat`) referencing:
-        //    - `background` (external -> MUST be included)
-        //    - `canvas` (self nesting -> MUST be excluded)
-        //    - `transparent-danmu` (external -> MUST be included)
-        scene_store
-            .put_scene_entry(
-                1,
-                "canvas@1",
-                "layout",
-                WriteEntryInput {
-                    data_type: None,
-                    value: json!({
-                        "resolution": { "width": 1920, "height": 1080 },
-                        "layers": [
-                            { "id": "l1", "plugin_id": "background" },
-                            { "id": "l2", "plugin_id": "canvas" },
-                            { "id": "l3", "plugin_id": "transparent-danmu" }
-                        ]
-                    }),
-                    meta: None,
-                },
-                &BTreeMap::new(),
-            )
-            .unwrap();
+        // 1. Save layout on Scene #1 (`chat`) referencing `background` (external),
+        //    `canvas` (built-in -> excluded), and `transparent-danmu` (external)
+        put_entry(
+            &scene_store,
+            1,
+            "canvas@1",
+            "layout",
+            json!({
+                "resolution": { "width": 1920, "height": 1080 },
+                "layers": [
+                    { "id": "l1", "plugin_id": "background" },
+                    { "id": "l2", "plugin_id": "canvas" },
+                    { "id": "l3", "plugin_id": "transparent-danmu" }
+                ]
+            }),
+        );
 
-        // 2. Save historical config override ONLY for `game24` on Scene #1 (`chat`):
-        //    `game24` is NOT in layout and has NO active display -> MUST NOT count as Active!
-        scene_store
-            .put_scene_entry(
-                1,
-                "game24@1",
-                "timeout",
-                WriteEntryInput {
-                    data_type: None,
-                    value: json!(60),
-                    meta: None,
-                },
-                &BTreeMap::new(),
-            )
-            .unwrap();
+        // 2. Historical config override ONLY for `game24` on Scene #1 -> MUST NOT count as Active
+        put_entry(&scene_store, 1, "game24@1", "timeout", json!(60));
 
-        // 3. Connect active instances:
-        //    - `transparent-danmu` Display on Scene #1 (duplicate with layout -> MUST deduplicate to 1)
-        //    - `scoreboard` Display (OBS) on Scene #1 (-> adds 2nd active external plugin to Scene #1)
-        //    - `background` Display (OBS) on Scene #1 (built-in -> MUST be excluded)
-        //    - `scene` Desktop on Scene #1 (built-in -> MUST be excluded)
-        //    - `game24` Manage (/m) on Scene #1 (manage page -> MUST be excluded)
-        //    - `game24` Display on Scene #0 (no-scene fallback -> MUST NOT bleed into any business scene)
+        // 3. Active instances covering dedup, external display, built-in exclusion, manage & scene 0
         let _g1 = instances.connect_web(
             Some("obs-td"),
             "transparent-danmu",
@@ -376,25 +342,24 @@ mod tests {
             ClientType::Obs,
         );
 
-        // When active_scene == 0 (unselected), top-level active_scene_plugin_count MUST be 0
+        // Unselected active_scene == 0 -> top-level count MUST be 0
         let snap_unselected = compute_global_active_plugins(0, &scene_store, &plugins, &instances);
         assert_eq!(snap_unselected.active_scene, 0);
         assert_eq!(snap_unselected.active_scene_plugin_count, 0);
         assert!(snap_unselected.active_scene_plugins.is_empty());
 
-        // Scene #1 (`chat`) inside scenes list MUST accurately report 3 external active plugins
-        // (`transparent-danmu`, `scoreboard`, and `background`), strictly excluding `scene` and non-active `game24`
+        // Scene #1 (`chat`) reports 3 external active plugins, excluding `canvas` and `game24`
         let s1 = snap_unselected
             .scenes
             .iter()
             .find(|s| s.scene_id == 1)
             .unwrap();
-        assert_eq!(s1.active_plugin_count, 3);
         let s1_names: Vec<&str> = s1
             .active_plugins
             .iter()
             .map(|p| p.plugin_name.as_str())
             .collect();
+        assert_eq!(s1.active_plugin_count, 3);
         assert_eq!(s1_names.len(), 3);
         assert!(s1_names.contains(&"transparent-danmu"));
         assert!(s1_names.contains(&"scoreboard"));
@@ -407,36 +372,29 @@ mod tests {
             .iter()
             .find(|p| p.plugin_name == "transparent-danmu")
             .unwrap();
-        assert!(td.referenced_by_canvas);
-        assert!(td.has_active_display);
-        assert_eq!(td.display_instance_count, 1);
+        assert!(td.referenced_by_canvas && td.has_active_display && td.display_instance_count == 1);
 
         let sb = s1
             .active_plugins
             .iter()
             .find(|p| p.plugin_name == "scoreboard")
             .unwrap();
-        assert!(!sb.referenced_by_canvas);
-        assert!(sb.has_active_display);
-        assert_eq!(sb.display_by_type.obs, 1);
+        assert!(!sb.referenced_by_canvas && sb.has_active_display && sb.display_by_type.obs == 1);
 
-        // When active_scene == 1 (`chat`), top-level matches Scene #1 exactly
+        // active_scene == 1 (`chat`) -> top-level matches Scene #1
         let snap_chat = compute_global_active_plugins(1, &scene_store, &plugins, &instances);
         assert_eq!(snap_chat.active_scene, 1);
         assert_eq!(snap_chat.active_scene_slug.as_deref(), Some("chat"));
         assert_eq!(snap_chat.active_scene_plugin_count, 3);
         assert_eq!(snap_chat.active_scene_plugins, s1.active_plugins);
 
-        // Single-scene query by case-insensitive slug works identically
+        // Single-scene query by case-insensitive slug
         let by_slug =
             compute_scene_active_plugins("CHAT", 1, &scene_store, &plugins, &instances).unwrap();
-        assert_eq!(by_slug.scene_id, 1);
-        assert_eq!(by_slug.active_plugin_count, 3);
+        assert_eq!((by_slug.scene_id, by_slug.active_plugin_count), (1, 3));
         assert!(
             compute_scene_active_plugins("general", 1, &scene_store, &plugins, &instances)
                 .is_none()
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 }

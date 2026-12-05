@@ -9,55 +9,49 @@
 </head>
 <body>
   <div id="cod-manage-root" class="cod-shell">
-    <!-- Top Toolbar -->
     <header class="topbar">
       <div class="tb-left">
         <div class="brand">
           <span class="brand-dot" aria-hidden="true"></span>
-          <span id="ui-brand-title" class="brand-title">无框浮层弹幕</span>
+          <span data-i18n="brand_title" class="brand-title">无框浮层弹幕</span>
         </div>
-
         <div class="tb-group">
-          <label class="tb-label" for="scene-select" id="ui-scene-label">直播场景</label>
+          <label class="tb-label" for="scene-select" data-i18n="scene_label">直播场景</label>
           <select id="scene-select" class="tb-select"></select>
         </div>
-
         <div class="tb-group">
-          <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent">复制本场景链接</button>
-          <button type="button" id="btn-copy-follow-url" class="tb-btn">复制随动链接</button>
+          <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent" data-action="copy-locked" data-i18n="btn_copy_locked">复制本场景链接</button>
+          <button type="button" id="btn-copy-follow-url" class="tb-btn" data-action="copy-follow" data-i18n="btn_copy_follow">复制随动链接</button>
         </div>
       </div>
-
       <div class="tb-right">
         <select id="locale-select" class="tb-select tb-select-sm" aria-label="Language">
           <option value="zh-CN">中文</option>
           <option value="en">EN</option>
           <option value="ja">日本語</option>
         </select>
-        <button type="button" id="btn-reset-scene" class="tb-btn">恢复默认</button>
-        <button type="button" id="btn-save-sync" class="tb-btn tb-btn-primary">
-          <span class="dirty-dot hidden" id="save-dirty-dot" aria-hidden="true"></span>
-          <span id="ui-save-btn-text">保存并同步</span>
+        <button type="button" id="btn-reset-scene" class="tb-btn" data-action="reset-scene" data-i18n="btn_reset">恢复默认</button>
+        <button type="button" id="btn-save-sync" class="tb-btn tb-btn-primary" data-action="save-sync">
+          <span class="dirty-dot" id="save-dirty-dot" aria-hidden="true"></span>
+          <span id="ui-save-btn-text" data-i18n="btn_save">保存并同步</span>
         </button>
       </div>
     </header>
 
-    <!-- 2-Column Main Workspace -->
     <main class="workspace">
-      <!-- Left: Live Interactive Preview -->
       <section class="panel panel-preview">
         <div class="preview-toolbar">
           <div class="tb-group">
-            <span class="tb-label" id="ui-preview-title">实时预览</span>
+            <span class="tb-label" data-i18n="preview_title">实时预览</span>
             <span class="mono badge-pill" id="preview-scene-pill">-</span>
           </div>
           <div class="tb-group">
             <div class="segmented" role="group">
-              <button type="button" class="seg-btn active" id="btn-bg-checker" data-pbg="checker">棋盘格</button>
-              <button type="button" class="seg-btn" id="btn-bg-dark" data-pbg="dark">深色</button>
-              <button type="button" class="seg-btn" id="btn-bg-light" data-pbg="light">浅色</button>
+              <button type="button" class="seg-btn active" data-action="set-bg" data-pbg="checker" data-i18n="bg_checker">棋盘格</button>
+              <button type="button" class="seg-btn" data-action="set-bg" data-pbg="dark" data-i18n="bg_dark">深色</button>
+              <button type="button" class="seg-btn" data-action="set-bg" data-pbg="light" data-i18n="bg_light">浅色</button>
             </div>
-            <button type="button" id="btn-clear-preview" class="tb-btn tb-btn-sm">清空预览</button>
+            <button type="button" class="tb-btn tb-btn-sm" data-action="clear-preview" data-i18n="btn_clear_preview">清空预览</button>
           </div>
         </div>
 
@@ -70,191 +64,122 @@
         </div>
 
         <form id="test-danmu-form" class="test-bar">
-          <input
-            type="text"
-            id="test-danmu-input"
-            class="text-input"
-            maxlength="120"
-            placeholder="输入测试弹幕内容（留空发送随机样例）…"
-            autocomplete="off"
-          />
-          <button type="submit" id="btn-send-test-text" class="tb-btn tb-btn-accent">发送测试弹幕</button>
-          <button type="button" id="btn-send-test-sticker" class="tb-btn">发送测试大图表情</button>
+          <input type="text" id="test-danmu-input" class="text-input" maxlength="120" data-i18n-placeholder="test_placeholder" placeholder="输入测试弹幕内容（留空发送随机样例）…" autocomplete="off" />
+          <button type="submit" class="tb-btn tb-btn-accent" data-i18n="btn_send_text">发送测试弹幕</button>
+          <button type="button" class="tb-btn" data-action="send-sticker" data-i18n="btn_send_sticker">发送测试大图表情</button>
         </form>
       </section>
 
-      <!-- Right: Scene-Scoped Config Form -->
       <aside class="panel panel-controls">
-        <div class="controls-scroll">
-          <!-- Group 1: Alignment & Layout -->
+        <div class="controls-scroll" id="controls-root">
           <section class="cfg-section">
-            <h2 class="cfg-section-title" id="ui-sec-layout">排版与对齐</h2>
-
+            <h2 class="cfg-section-title" data-i18n="sec_layout">排版与对齐</h2>
             <div class="cfg-field" data-key="align">
               <div class="cfg-field-head">
-                <span class="cfg-label" id="ui-lbl-align">对齐方向</span>
-                <span class="override-badge hidden" data-badge="align">已覆写</span>
+                <span class="cfg-label" data-i18n="lbl_align">对齐方向</span>
+                <span class="override-badge hidden" data-badge="align" data-i18n="badge_override">已覆写</span>
               </div>
               <div class="segmented segmented-full" role="group">
-                <button type="button" class="seg-btn active" id="btn-align-right" data-align="right">右对齐（默认）</button>
-                <button type="button" class="seg-btn" id="btn-align-left" data-align="left">左对齐</button>
+                <button type="button" class="seg-btn active" data-action="set-align" data-align="right" data-i18n="align_right">右对齐（默认）</button>
+                <button type="button" class="seg-btn" data-action="set-align" data-align="left" data-i18n="align_left">左对齐</button>
               </div>
             </div>
 
             <div class="cfg-field" data-key="item_gap">
               <div class="cfg-field-head">
-                <label class="cfg-label" for="inp-item-gap" id="ui-lbl-item-gap">条目间距 (px)</label>
-                <span class="cfg-head-right">
-                  <span class="override-badge hidden" data-badge="item_gap">已覆写</span>
-                  <span class="mono val-pill" id="val-item-gap">14px</span>
-                </span>
+                <label class="cfg-label" for="inp-item-gap" data-i18n="lbl_item_gap">条目间距 (px)</label>
+                <span class="cfg-head-right"><span class="override-badge hidden" data-badge="item_gap">已覆写</span><span class="mono val-pill" id="val-item_gap">14px</span></span>
               </div>
-              <input type="range" id="inp-item-gap" min="2" max="40" step="1" value="14" />
+              <input type="range" id="inp-item-gap" data-cfg-key="item_gap" min="2" max="40" step="1" value="14" />
             </div>
 
             <div class="cfg-field" data-key="line_height">
               <div class="cfg-field-head">
-                <label class="cfg-label" for="inp-line-height" id="ui-lbl-line-height">正文行高</label>
-                <span class="cfg-head-right">
-                  <span class="override-badge hidden" data-badge="line_height">已覆写</span>
-                  <span class="mono val-pill" id="val-line-height">1.35</span>
-                </span>
+                <label class="cfg-label" for="inp-line-height" data-i18n="lbl_line_height">正文行高</label>
+                <span class="cfg-head-right"><span class="override-badge hidden" data-badge="line_height">已覆写</span><span class="mono val-pill" id="val-line_height">1.35</span></span>
               </div>
-              <input type="range" id="inp-line-height" min="1.0" max="2.2" step="0.05" value="1.35" />
+              <input type="range" id="inp-line-height" data-cfg-key="line_height" min="1.0" max="2.2" step="0.05" value="1.35" />
             </div>
 
             <div class="cfg-field" data-key="max_items">
               <div class="cfg-field-head">
-                <label class="cfg-label" for="inp-max-items" id="ui-lbl-max-items">最大同屏条数</label>
-                <span class="cfg-head-right">
-                  <span class="override-badge hidden" data-badge="max_items">已覆写</span>
-                  <span class="mono val-pill" id="val-max-items">25</span>
-                </span>
+                <label class="cfg-label" for="inp-max-items" data-i18n="lbl_max_items">最大同屏条数</label>
+                <span class="cfg-head-right"><span class="override-badge hidden" data-badge="max_items">已覆写</span><span class="mono val-pill" id="val-max_items">25</span></span>
               </div>
-              <input type="range" id="inp-max-items" min="5" max="100" step="1" value="25" />
+              <input type="range" id="inp-max-items" data-cfg-key="max_items" min="5" max="100" step="1" value="25" />
             </div>
 
             <div class="cfg-field" data-key="fade_height">
               <div class="cfg-field-head">
-                <label class="cfg-label" for="inp-fade-height" id="ui-lbl-fade-height">顶部渐隐高度 (px)</label>
-                <span class="cfg-head-right">
-                  <span class="override-badge hidden" data-badge="fade_height">已覆写</span>
-                  <span class="mono val-pill" id="val-fade-height">96px</span>
-                </span>
+                <label class="cfg-label" for="inp-fade-height" data-i18n="lbl_fade_height">顶部渐隐高度 (px)</label>
+                <span class="cfg-head-right"><span class="override-badge hidden" data-badge="fade_height">已覆写</span><span class="mono val-pill" id="val-fade_height">96px</span></span>
               </div>
-              <input type="range" id="inp-fade-height" min="0" max="320" step="4" value="96" />
+              <input type="range" id="inp-fade-height" data-cfg-key="fade_height" min="0" max="320" step="4" value="96" />
             </div>
           </section>
 
-          <!-- Group 2: Typography & Stroke -->
           <section class="cfg-section">
-            <h2 class="cfg-section-title" id="ui-sec-typo">字体与描边</h2>
-
+            <h2 class="cfg-section-title" data-i18n="sec_typo">字体与描边</h2>
             <div class="cfg-field" data-key="font_size">
               <div class="cfg-field-head">
-                <label class="cfg-label" for="inp-font-size" id="ui-lbl-font-size">弹幕正文字号 (px)</label>
-                <span class="cfg-head-right">
-                  <span class="override-badge hidden" data-badge="font_size">已覆写</span>
-                  <span class="mono val-pill" id="val-font-size">22px</span>
-                </span>
+                <label class="cfg-label" for="inp-font-size" data-i18n="lbl_font_size">弹幕正文字号 (px)</label>
+                <span class="cfg-head-right"><span class="override-badge hidden" data-badge="font_size">已覆写</span><span class="mono val-pill" id="val-font_size">22px</span></span>
               </div>
-              <input type="range" id="inp-font-size" min="12" max="48" step="1" value="22" />
+              <input type="range" id="inp-font-size" data-cfg-key="font_size" min="12" max="48" step="1" value="22" />
             </div>
 
             <div class="cfg-field" data-key="meta_font_size">
               <div class="cfg-field-head">
-                <label class="cfg-label" for="inp-meta-font-size" id="ui-lbl-meta-font-size">身份栏字号 (px)</label>
-                <span class="cfg-head-right">
-                  <span class="override-badge hidden" data-badge="meta_font_size">已覆写</span>
-                  <span class="mono val-pill" id="val-meta-font-size">13px</span>
-                </span>
+                <label class="cfg-label" for="inp-meta-font-size" data-i18n="lbl_meta_font_size">身份栏字号 (px)</label>
+                <span class="cfg-head-right"><span class="override-badge hidden" data-badge="meta_font_size">已覆写</span><span class="mono val-pill" id="val-meta_font_size">13px</span></span>
               </div>
-              <input type="range" id="inp-meta-font-size" min="10" max="28" step="1" value="13" />
+              <input type="range" id="inp-meta-font-size" data-cfg-key="meta_font_size" min="10" max="28" step="1" value="13" />
             </div>
 
             <div class="cfg-field" data-key="stroke_width">
               <div class="cfg-field-head">
-                <label class="cfg-label" for="inp-stroke-width" id="ui-lbl-stroke-width">描边粗细 (px)</label>
-                <span class="cfg-head-right">
-                  <span class="override-badge hidden" data-badge="stroke_width">已覆写</span>
-                  <span class="mono val-pill" id="val-stroke-width">2.5px</span>
-                </span>
+                <label class="cfg-label" for="inp-stroke-width" data-i18n="lbl_stroke_width">描边粗细 (px)</label>
+                <span class="cfg-head-right"><span class="override-badge hidden" data-badge="stroke_width">已覆写</span><span class="mono val-pill" id="val-stroke_width">2.5px</span></span>
               </div>
-              <input type="range" id="inp-stroke-width" min="0" max="8" step="0.5" value="2.5" />
+              <input type="range" id="inp-stroke-width" data-cfg-key="stroke_width" min="0" max="8" step="0.5" value="2.5" />
             </div>
 
             <div class="cfg-grid-3">
               <div class="cfg-field" data-key="text_color">
-                <div class="cfg-field-head">
-                  <label class="cfg-label" for="inp-text-color" id="ui-lbl-text-color">正文颜色</label>
-                  <span class="override-badge hidden" data-badge="text_color">已覆写</span>
-                </div>
-                <div class="color-row">
-                  <input type="color" id="inp-text-color" value="#ffffff" />
-                  <span class="mono color-hex" id="val-text-color">#ffffff</span>
-                </div>
+                <div class="cfg-field-head"><label class="cfg-label" for="inp-text-color" data-i18n="lbl_text_color">正文颜色</label><span class="override-badge hidden" data-badge="text_color">已覆写</span></div>
+                <div class="color-row"><input type="color" id="inp-text-color" data-cfg-key="text_color" value="#ffffff" /><span class="mono color-hex" id="val-text_color">#ffffff</span></div>
               </div>
-
               <div class="cfg-field" data-key="meta_color">
-                <div class="cfg-field-head">
-                  <label class="cfg-label" for="inp-meta-color" id="ui-lbl-meta-color">用户名色</label>
-                  <span class="override-badge hidden" data-badge="meta_color">已覆写</span>
-                </div>
-                <div class="color-row">
-                  <input type="color" id="inp-meta-color" value="#ffffff" />
-                  <span class="mono color-hex" id="val-meta-color">#ffffff</span>
-                </div>
+                <div class="cfg-field-head"><label class="cfg-label" for="inp-meta-color" data-i18n="lbl_meta_color">用户名色</label><span class="override-badge hidden" data-badge="meta_color">已覆写</span></div>
+                <div class="color-row"><input type="color" id="inp-meta-color" data-cfg-key="meta_color" value="#ffffff" /><span class="mono color-hex" id="val-meta_color">#ffffff</span></div>
               </div>
-
               <div class="cfg-field" data-key="stroke_color">
-                <div class="cfg-field-head">
-                  <label class="cfg-label" for="inp-stroke-color" id="ui-lbl-stroke-color">描边颜色</label>
-                  <span class="override-badge hidden" data-badge="stroke_color">已覆写</span>
-                </div>
-                <div class="color-row">
-                  <input type="color" id="inp-stroke-color" value="#0f172a" />
-                  <span class="mono color-hex" id="val-stroke-color">#0f172a</span>
-                </div>
+                <div class="cfg-field-head"><label class="cfg-label" for="inp-stroke-color" data-i18n="lbl_stroke_color">描边颜色</label><span class="override-badge hidden" data-badge="stroke_color">已覆写</span></div>
+                <div class="color-row"><input type="color" id="inp-stroke-color" data-cfg-key="stroke_color" value="#0f172a" /><span class="mono color-hex" id="val-stroke_color">#0f172a</span></div>
               </div>
             </div>
 
             <div class="cfg-field" data-key="sticker_size">
               <div class="cfg-field-head">
-                <label class="cfg-label" for="inp-sticker-size" id="ui-lbl-sticker-size">大图表情尺寸 (px)</label>
-                <span class="cfg-head-right">
-                  <span class="override-badge hidden" data-badge="sticker_size">已覆写</span>
-                  <span class="mono val-pill" id="val-sticker-size">96px</span>
-                </span>
+                <label class="cfg-label" for="inp-sticker-size" data-i18n="lbl_sticker_size">大图表情尺寸 (px)</label>
+                <span class="cfg-head-right"><span class="override-badge hidden" data-badge="sticker_size">已覆写</span><span class="mono val-pill" id="val-sticker_size">96px</span></span>
               </div>
-              <input type="range" id="inp-sticker-size" min="48" max="180" step="4" value="96" />
+              <input type="range" id="inp-sticker-size" data-cfg-key="sticker_size" min="48" max="180" step="4" value="96" />
             </div>
           </section>
 
-          <!-- Group 3: Identity Elements -->
           <section class="cfg-section">
-            <h2 class="cfg-section-title" id="ui-sec-identity">身份元素显隐</h2>
-
+            <h2 class="cfg-section-title" data-i18n="sec_identity">身份元素显隐</h2>
             <label class="toggle-row" for="chk-show-avatar">
-              <span class="toggle-left">
-                <input type="checkbox" id="chk-show-avatar" checked />
-                <span id="ui-lbl-show-avatar">显示用户头像</span>
-              </span>
+              <span class="toggle-left"><input type="checkbox" id="chk-show-avatar" data-cfg-key="show_avatar" checked /><span data-i18n="lbl_show_avatar">显示用户头像</span></span>
               <span class="override-badge hidden" data-badge="show_avatar">已覆写</span>
             </label>
-
             <label class="toggle-row" for="chk-show-medal">
-              <span class="toggle-left">
-                <input type="checkbox" id="chk-show-medal" checked />
-                <span id="ui-lbl-show-medal">显示粉丝勋章</span>
-              </span>
+              <span class="toggle-left"><input type="checkbox" id="chk-show-medal" data-cfg-key="show_medal" checked /><span data-i18n="lbl_show_medal">显示粉丝勋章</span></span>
               <span class="override-badge hidden" data-badge="show_medal">已覆写</span>
             </label>
-
             <label class="toggle-row" for="chk-show-guard">
-              <span class="toggle-left">
-                <input type="checkbox" id="chk-show-guard" checked />
-                <span id="ui-lbl-show-guard">显示舰长等级图标</span>
-              </span>
+              <span class="toggle-left"><input type="checkbox" id="chk-show-guard" data-cfg-key="show_guard" checked /><span data-i18n="lbl_show_guard">显示舰长等级图标</span></span>
               <span class="override-badge hidden" data-badge="show_guard">已覆写</span>
             </label>
           </section>
@@ -263,23 +188,22 @@
     </main>
   </div>
 
-  <!-- Strict Mode Auth Modal -->
-  <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ui-auth-title">
-    <form id="auth-form" class="modal-card">
-      <h3 id="ui-auth-title">管理员解锁</h3>
-      <p class="modal-desc" id="ui-auth-desc">当前处于 Strict 安全模式，请输入管理令牌以保存配置。</p>
-      <input type="password" id="auth-token-input" class="text-input" autocomplete="off" required />
-      <div id="auth-error-text" class="modal-error hidden"></div>
+  <div id="auth-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ui-auth-title">
+    <div class="modal-card">
+      <h3 class="modal-title" id="ui-auth-title" data-i18n="auth_title">管理员解锁</h3>
+      <p class="modal-desc" data-i18n="auth_desc">当前处于 Strict 安全模式，请输入管理令牌以保存配置。</p>
+      <input type="password" id="auth-token-input" class="text-input" data-i18n-placeholder="auth_placeholder" autocomplete="off" />
+      <div id="auth-error-text" class="modal-error"></div>
       <div class="modal-actions">
-        <button type="button" id="btn-auth-cancel" class="tb-btn">取消</button>
-        <button type="submit" id="btn-auth-submit" class="tb-btn tb-btn-primary">解锁并重试</button>
+        <button type="button" id="btn-auth-cancel" class="tb-btn" data-i18n="auth_cancel">取消</button>
+        <button type="button" id="btn-auth-submit" class="tb-btn tb-btn-primary" data-i18n="auth_submit">解锁并重试</button>
       </div>
-    </form>
+    </div>
   </div>
 
-  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/sdk/dambo.js"></script>
-  <script src="./manage.js"></script>
+  <script type="module" src="./manage.js"></script>
 </body>
 </html>

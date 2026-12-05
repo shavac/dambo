@@ -1,12 +1,12 @@
 use anyhow::{Result, anyhow};
 use env_logger::{Builder, Env, Logger};
-#[cfg(feature = "tui")]
-use log::Level;
 use log::{LevelFilter, Log, Metadata, Record};
 #[cfg(feature = "tui")]
-use std::sync::{Arc, Mutex};
-#[cfg(feature = "tui")]
-use tokio::sync::mpsc;
+use {
+    log::Level,
+    std::sync::{Arc, Mutex},
+    tokio::sync::mpsc,
+};
 
 /// Structured log entry forwarded to the TUI message stream when interactive mode is active.
 #[cfg(feature = "tui")]
@@ -26,17 +26,10 @@ pub struct CliLoggerHandle {
 
 #[cfg(feature = "tui")]
 impl CliLoggerHandle {
-    /// Route subsequent log records to the TUI channel instead of writing to `stderr`.
-    pub fn attach_tui(&self, tx: mpsc::UnboundedSender<CliLogEntry>) {
+    /// Route subsequent log records to the TUI channel (`Some`), or resume `stderr` (`None`).
+    pub fn set_tui(&self, tx: Option<mpsc::UnboundedSender<CliLogEntry>>) {
         if let Ok(mut guard) = self.tui_tx.lock() {
-            *guard = Some(tx);
-        }
-    }
-
-    /// Detach the TUI channel so logs resume writing cleanly via `env_logger` to `stderr`.
-    pub fn detach_tui(&self) {
-        if let Ok(mut guard) = self.tui_tx.lock() {
-            *guard = None;
+            *guard = tx;
         }
     }
 }
@@ -56,27 +49,22 @@ impl Log for CliLogger {
         if !self.inner.matches(record) {
             return;
         }
-
         #[cfg(feature = "tui")]
-        {
-            let tx_opt = self.tui_tx.lock().ok().and_then(|guard| guard.clone());
-            if let Some(tx) = tx_opt {
-                let entry = CliLogEntry {
-                    level: record.level(),
-                    target: record.target().to_string(),
-                    message: format!("{}", record.args()),
-                };
-                if tx.send(entry).is_ok() {
-                    return;
-                }
-                if let Ok(mut guard) = self.tui_tx.lock()
-                    && guard.as_ref().is_some_and(|cur| cur.same_channel(&tx))
-                {
-                    *guard = None;
-                }
+        if let Some(tx) = self.tui_tx.lock().ok().and_then(|g| g.clone()) {
+            let entry = CliLogEntry {
+                level: record.level(),
+                target: record.target().to_string(),
+                message: record.args().to_string(),
+            };
+            if tx.send(entry).is_ok() {
+                return;
+            }
+            if let Ok(mut guard) = self.tui_tx.lock()
+                && guard.as_ref().is_some_and(|cur| cur.same_channel(&tx))
+            {
+                *guard = None;
             }
         }
-
         self.inner.log(record);
     }
 
@@ -87,13 +75,12 @@ impl Log for CliLogger {
 
 /// Build the `env_logger`-compatible default filter spec from `[log].level`.
 pub fn build_default_filter(log_level: LevelFilter) -> String {
-    let dep_level = log_level.min(LevelFilter::Warn);
-    format!(
-        "{},dambo_core={},dambo_cli={}",
-        dep_level.as_str().to_ascii_lowercase(),
-        log_level.as_str().to_ascii_lowercase(),
-        log_level.as_str().to_ascii_lowercase()
-    )
+    let dep = log_level
+        .min(LevelFilter::Warn)
+        .as_str()
+        .to_ascii_lowercase();
+    let app = log_level.as_str().to_ascii_lowercase();
+    format!("{dep},dambo_core={app},dambo_cli={app}")
 }
 
 /// Initialize the global logger once with dual `stderr` / TUI routing support.
@@ -111,9 +98,8 @@ pub fn init_logger(log_level: LevelFilter) -> Result<CliLoggerHandle> {
     };
 
     log::set_boxed_logger(Box::new(logger))
-        .map_err(|e| anyhow!("Failed to install CLI logger: {}", e))?;
+        .map_err(|e| anyhow!("Failed to install CLI logger: {e}"))?;
     log::set_max_level(max_level);
-
     Ok(CliLoggerHandle {
         #[cfg(feature = "tui")]
         tui_tx,
@@ -139,29 +125,24 @@ mod tests {
     #[cfg(feature = "tui")]
     #[test]
     fn test_logger_handle_attach_detach_routes_and_recovers() {
-        let tui_tx = Arc::new(Mutex::new(None));
-        let handle = CliLoggerHandle {
-            tui_tx: tui_tx.clone(),
-        };
+        let handle = CliLoggerHandle::default();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        handle.attach_tui(tx);
-        {
-            let guard = tui_tx.lock().unwrap();
-            assert!(guard.is_some());
-            guard
-                .as_ref()
-                .unwrap()
-                .send(CliLogEntry {
-                    level: Level::Warn,
-                    target: "dambo_cli".to_string(),
-                    message: "test".to_string(),
-                })
-                .unwrap();
-        }
-        let received = rx.try_recv().unwrap();
-        assert_eq!(received.message, "test");
-
-        handle.detach_tui();
-        assert!(tui_tx.lock().unwrap().is_none());
+        handle.set_tui(Some(tx));
+        let entry = CliLogEntry {
+            level: Level::Warn,
+            target: "dambo_cli".into(),
+            message: "test".into(),
+        };
+        handle
+            .tui_tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .send(entry)
+            .unwrap();
+        assert_eq!(rx.try_recv().unwrap().message, "test");
+        handle.set_tui(None);
+        assert!(handle.tui_tx.lock().unwrap().is_none());
     }
 }

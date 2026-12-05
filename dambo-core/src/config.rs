@@ -17,23 +17,41 @@ impl ConfigManager {
 
     /// Load and deserialize static configuration from disk (strictly read-only).
     pub fn load(&self) -> Result<Config> {
-        let content = match fs::read_to_string(&self.path) {
-            Ok(content) => content,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(anyhow::anyhow!(
-                    "Configuration file does not exist at {:?}",
-                    self.path
-                ));
+        let content = fs::read_to_string(&self.path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                anyhow::anyhow!("Configuration file does not exist at {:?}", self.path)
+            } else {
+                anyhow::Error::new(e)
+                    .context(format!("Failed to read config file at {:?}", self.path))
             }
-            Err(e) => {
-                return Err(e)
-                    .with_context(|| format!("Failed to read config file at {:?}", self.path));
-            }
-        };
-        let config: Config = toml::from_str(&content)
-            .with_context(|| format!("Failed to parse TOML configuration from {:?}", self.path))?;
-        Ok(config)
+        })?;
+        toml::from_str(&content)
+            .with_context(|| format!("Failed to parse TOML configuration from {:?}", self.path))
     }
+}
+
+macro_rules! default_fns {
+    ($( $fn_name:ident -> $ty:ty = $val:expr; )*) => {
+        $(
+            fn $fn_name() -> $ty {
+                $val
+            }
+        )*
+    };
+}
+
+macro_rules! impl_default {
+    ($ty:ident { $( $field:ident $(: $val:expr)? ),* $(,)? }) => {
+        impl Default for $ty {
+            fn default() -> Self {
+                Self {
+                    $( $field: impl_default!(@val $($val)?), )*
+                }
+            }
+        }
+    };
+    (@val) => { Default::default() };
+    (@val $val:expr) => { $val };
 }
 
 /// Root configuration structure for dambo
@@ -73,15 +91,11 @@ pub struct BilibiliConfig {
     pub avatar_cache_size: usize,
 }
 
-impl Default for BilibiliConfig {
-    fn default() -> Self {
-        Self {
-            room_id: 0,
-            session_file: default_session_file(),
-            avatar_cache_size: default_avatar_cache_size(),
-        }
-    }
-}
+impl_default!(BilibiliConfig {
+    room_id,
+    session_file: default_session_file(),
+    avatar_cache_size: default_avatar_cache_size(),
+});
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct FeedConfig {
@@ -93,15 +107,11 @@ pub struct FeedConfig {
     pub show_medal: bool,
 }
 
-impl Default for FeedConfig {
-    fn default() -> Self {
-        Self {
-            max_history: default_max_history(),
-            show_enter: true,
-            show_medal: true,
-        }
-    }
-}
+impl_default!(FeedConfig {
+    max_history: default_max_history(),
+    show_enter: true,
+    show_medal: true,
+});
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct EventConfig {
@@ -117,17 +127,13 @@ pub struct EventConfig {
     pub max_combo_wait_secs: u64,
 }
 
-impl Default for EventConfig {
-    fn default() -> Self {
-        Self {
-            window_ms: default_window_ms(),
-            dedup_enabled: true,
-            buffer_capacity: default_buffer_capacity(),
-            min_passthrough_chars: default_min_passthrough_chars(),
-            max_combo_wait_secs: default_max_combo_wait_secs(),
-        }
-    }
-}
+impl_default!(EventConfig {
+    window_ms: default_window_ms(),
+    dedup_enabled: true,
+    buffer_capacity: default_buffer_capacity(),
+    min_passthrough_chars: default_min_passthrough_chars(),
+    max_combo_wait_secs: default_max_combo_wait_secs(),
+});
 
 pub use pekv::acl::SecurityMode;
 
@@ -178,25 +184,21 @@ pub struct ServerConfig {
     pub allowed_hosts: Vec<String>,
 }
 
-impl Default for ServerConfig {
-    fn default() -> Self {
-        Self {
-            host: default_host(),
-            port: default_port(),
-            html_dir: default_html_dir(),
-            state_file: default_state_file(),
-            db_file: default_db_file(),
-            assets_dir: default_assets_dir(),
-            asset_max_file_bytes: 0,
-            asset_max_plugin_bytes: 0,
-            asset_max_plugin_count: 0,
-            security_mode: SecurityMode::Open,
-            allow_remote_manage: false,
-            admin_token: None,
-            allowed_hosts: Vec::new(),
-        }
-    }
-}
+impl_default!(ServerConfig {
+    host: default_host(),
+    port: default_port(),
+    html_dir: default_html_dir(),
+    state_file: default_state_file(),
+    db_file: default_db_file(),
+    assets_dir: default_assets_dir(),
+    asset_max_file_bytes,
+    asset_max_plugin_bytes,
+    asset_max_plugin_count,
+    security_mode,
+    allow_remote_manage,
+    admin_token,
+    allowed_hosts,
+});
 
 impl ServerConfig {
     /// Returns the trimmed non-empty `admin_token` if configured.
@@ -216,14 +218,10 @@ pub struct LogConfig {
     pub path: String,
 }
 
-impl Default for LogConfig {
-    fn default() -> Self {
-        Self {
-            level: default_log_level(),
-            path: default_log_path(),
-        }
-    }
-}
+impl_default!(LogConfig {
+    level: default_log_level(),
+    path: default_log_path(),
+});
 
 /// Parses a `[log].level` string into a `log::LevelFilter`, falling back to `Info` on invalid values.
 pub fn parse_log_level(raw: &str) -> log::LevelFilter {
@@ -257,70 +255,32 @@ pub struct RecordConfig {
     pub filename_pattern: String,
 }
 
-impl Default for RecordConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            record_raw: false,
-            dir: default_record_dir(),
-            filename_pattern: default_filename_pattern(),
-        }
-    }
-}
+impl_default!(RecordConfig {
+    enabled: true,
+    record_raw,
+    dir: default_record_dir(),
+    filename_pattern: default_filename_pattern(),
+});
 
-fn default_true() -> bool {
-    true
-}
-fn default_session_file() -> String {
-    "var/session.json".to_string()
-}
-fn default_avatar_cache_size() -> usize {
-    2000
-}
-fn default_max_history() -> usize {
-    300
-}
-fn default_window_ms() -> u64 {
-    2500
-}
-fn default_buffer_capacity() -> usize {
-    512
-}
-fn default_min_passthrough_chars() -> usize {
-    4
-}
-fn default_max_combo_wait_secs() -> u64 {
-    8
-}
-fn default_host() -> String {
-    "0.0.0.0".to_string()
-}
-fn default_port() -> u16 {
-    3838
-}
-fn default_html_dir() -> String {
-    "static/html".to_string()
-}
-fn default_state_file() -> String {
-    "var/state.json".to_string()
-}
-fn default_db_file() -> String {
-    DEFAULT_DB_FILE.to_string()
-}
-fn default_assets_dir() -> String {
-    DEFAULT_ASSETS_DIR.to_string()
-}
-fn default_log_level() -> String {
-    "info".to_string()
-}
-fn default_log_path() -> String {
-    "var/logs".to_string()
-}
-fn default_record_dir() -> String {
-    "var/records".to_string()
-}
-fn default_filename_pattern() -> String {
-    "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".to_string()
+default_fns! {
+    default_true -> bool = true;
+    default_session_file -> String = "var/session.json".to_string();
+    default_avatar_cache_size -> usize = 2000;
+    default_max_history -> usize = 300;
+    default_window_ms -> u64 = 2500;
+    default_buffer_capacity -> usize = 512;
+    default_min_passthrough_chars -> usize = 4;
+    default_max_combo_wait_secs -> u64 = 8;
+    default_host -> String = "0.0.0.0".to_string();
+    default_port -> u16 = 3838;
+    default_html_dir -> String = "static/html".to_string();
+    default_state_file -> String = "var/state.json".to_string();
+    default_db_file -> String = DEFAULT_DB_FILE.to_string();
+    default_assets_dir -> String = DEFAULT_ASSETS_DIR.to_string();
+    default_log_level -> String = "info".to_string();
+    default_log_path -> String = "var/logs".to_string();
+    default_record_dir -> String = "var/records".to_string();
+    default_filename_pattern -> String = "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".to_string();
 }
 
 #[cfg(test)]
@@ -329,16 +289,21 @@ mod tests {
 
     #[test]
     fn test_parse_log_level() {
-        assert_eq!(parse_log_level("off"), log::LevelFilter::Off);
-        assert_eq!(parse_log_level("OFF"), log::LevelFilter::Off);
-        assert_eq!(parse_log_level(" error "), log::LevelFilter::Error);
-        assert_eq!(parse_log_level("warn"), log::LevelFilter::Warn);
-        assert_eq!(parse_log_level("WARNING"), log::LevelFilter::Warn);
-        assert_eq!(parse_log_level("info"), log::LevelFilter::Info);
-        assert_eq!(parse_log_level("debug"), log::LevelFilter::Debug);
-        assert_eq!(parse_log_level("Trace"), log::LevelFilter::Trace);
-        assert_eq!(parse_log_level("unknown"), log::LevelFilter::Info);
-        assert_eq!(parse_log_level(""), log::LevelFilter::Info);
+        let cases = [
+            ("off", log::LevelFilter::Off),
+            ("OFF", log::LevelFilter::Off),
+            (" error ", log::LevelFilter::Error),
+            ("warn", log::LevelFilter::Warn),
+            ("WARNING", log::LevelFilter::Warn),
+            ("info", log::LevelFilter::Info),
+            ("debug", log::LevelFilter::Debug),
+            ("Trace", log::LevelFilter::Trace),
+            ("unknown", log::LevelFilter::Info),
+            ("", log::LevelFilter::Info),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(parse_log_level(raw), expected, "input: {raw:?}");
+        }
 
         let cfg = LogConfig {
             level: " Warn ".to_string(),

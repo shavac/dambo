@@ -477,70 +477,19 @@
     });
 
     // Multi-Scene config sync
-    const isStaticSceneLocked = Boolean(
-        Dambo.scene && ((typeof Dambo.scene.key === 'string' && Dambo.scene.key.trim()) || Dambo.scene.id > 0)
-    );
-    let activeFollowSceneId = 0;
-    let configReloadSeq = 0;
-
-    function loadEffectiveConfig() {
-        const seq = ++configReloadSeq;
-        const promise = isStaticSceneLocked
-            ? Dambo.config.get()
-            : Dambo.config.getForScene(activeFollowSceneId);
-        promise
-            .then((cfg) => {
-                if (seq !== configReloadSeq) return;
-                applyConfig(cfg);
-            })
-            .catch(() => {});
-    }
-
     applyLocaleTexts();
     applyConfig(DEFAULTS);
 
-    if (isStaticSceneLocked) {
-        loadEffectiveConfig();
-        if (Dambo.config && typeof Dambo.config.watch === 'function') {
-            Dambo.config.watch(() => loadEffectiveConfig());
-        }
-    } else {
-        if (Dambo.scene && typeof Dambo.scene.active === 'function') {
-            Dambo.scene
-                .active()
-                .then((sid) => {
-                    activeFollowSceneId = Number(sid || 0);
-                    loadEffectiveConfig();
-                })
-                .catch(() => {
-                    activeFollowSceneId = 0;
-                    loadEffectiveConfig();
-                });
-        } else {
-            loadEffectiveConfig();
-        }
-        if (Dambo.scene && typeof Dambo.scene.onActiveChange === 'function') {
-            try {
-                Dambo.scene.onActiveChange((nextId) => {
-                    const normalized = Number(nextId || 0);
-                    if (normalized === activeFollowSceneId) return;
-                    activeFollowSceneId = normalized;
-                    userPickedMode = false;
-                    simUserTouched = false;
-                    loadEffectiveConfig();
-                });
-            } catch (_) {}
-        }
-        if (Dambo.config && typeof Dambo.config.watchAllScenes === 'function') {
-            try {
-                Dambo.config.watchAllScenes((ev) => {
-                    const evScene = ev && ev.scene !== undefined ? Number(ev.scene) : null;
-                    if (evScene === null || evScene === 0 || evScene === activeFollowSceneId) {
-                        loadEffectiveConfig();
-                    }
-                });
-            } catch (_) {}
-        }
+    let lastFollowSceneId = null;
+    if (Dambo.config && typeof Dambo.config.followActive === 'function') {
+        Dambo.config.followActive((cfg, meta) => {
+            if (meta && !meta.isStaticLocked && lastFollowSceneId !== null && meta.sceneId !== lastFollowSceneId) {
+                userPickedMode = false;
+                simUserTouched = false;
+            }
+            if (meta) lastFollowSceneId = meta.sceneId;
+            applyConfig(cfg);
+        });
     }
 
     // Live room status subscription

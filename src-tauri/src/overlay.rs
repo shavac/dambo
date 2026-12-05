@@ -1,4 +1,4 @@
-use crate::os::{open_dir_in_os, open_in_os};
+use crate::os::open_in_os;
 use crate::{AppContext, active_locale, i18n, sync_scene_ui_state_excluding};
 use dambo_core::DamboRuntime;
 use dambo_core::plugin::PluginInfo;
@@ -10,14 +10,14 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 pub(crate) const PLUGIN_OVERLAY_PREFIX: &str = "plugin-overlay-";
-pub(crate) const OVERLAY_MIN_WIDTH: f64 = 220.0;
-pub(crate) const OVERLAY_MIN_HEIGHT: f64 = 120.0;
-pub(crate) const OVERLAY_TOP_HOTZONE_HEIGHT: f64 = 46.0;
-pub(crate) const OVERLAY_RESIZE_BORDER_PX: f64 = 8.0;
-
+const OVERLAY_MIN_WIDTH: f64 = 220.0;
+const OVERLAY_MIN_HEIGHT: f64 = 120.0;
+const OVERLAY_TOP_HOTZONE_HEIGHT: f64 = 46.0;
+const OVERLAY_RESIZE_BORDER_PX: f64 = 8.0;
 const OVERLAY_HOTZONE_POLL_INTERVAL: Duration = Duration::from_millis(33);
 const OVERLAY_INTERACT_GRACE: Duration = Duration::from_millis(700);
 const OVERLAY_GEOMETRY_GRACE: Duration = Duration::from_millis(300);
+const OVERLAY_HOST_TARGET: &str = "document.getElementById('dambo-overlay-host')?.";
 
 #[derive(Clone, Serialize)]
 pub(crate) struct PluginDto {
@@ -56,9 +56,9 @@ pub(crate) struct OverlayMetaDto {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct OverlayHotzoneHit {
-    pub(crate) in_hotzone: bool,
-    pub(crate) in_top_bar: bool,
+struct OverlayHotzoneHit {
+    in_hotzone: bool,
+    in_top_bar: bool,
 }
 
 #[derive(Debug, Default)]
@@ -83,6 +83,15 @@ impl OverlayWindowState {
             passthrough: self.passthrough,
         }
     }
+
+    fn disable_passthrough(&mut self) {
+        self.passthrough = false;
+        self.ignoring_cursor = false;
+        self.hotzone_visible = false;
+        self.top_bar_hot = false;
+        self.touch_interacting = false;
+        self.interacting_until = None;
+    }
 }
 
 #[derive(Default)]
@@ -97,105 +106,88 @@ pub(crate) struct OverlayRegistry {
     inner: Arc<Mutex<OverlayRegistryInner>>,
 }
 
-pub(crate) fn is_linux_wayland_session() -> bool {
+fn is_linux_wayland_session() -> bool {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-        let forced_x11 = std::env::var("GDK_BACKEND")
-            .ok()
-            .is_some_and(|v| v.eq_ignore_ascii_case("x11"));
-        has_wayland && !forced_x11
+        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+            && !std::env::var("GDK_BACKEND")
+                .ok()
+                .is_some_and(|v| v.eq_ignore_ascii_case("x11"))
     }
     #[cfg(not(all(unix, not(target_os = "macos"))))]
-    {
-        false
-    }
+    false
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct OverlayBounds {
-    pub(crate) outer_x: i32,
-    pub(crate) outer_y: i32,
-    pub(crate) inner_w: u32,
-    pub(crate) inner_h: u32,
-    pub(crate) scale: f64,
+struct OverlayBounds {
+    outer_x: i32,
+    outer_y: i32,
+    inner_w: u32,
+    inner_h: u32,
+    scale: f64,
 }
 
-pub(crate) fn compute_overlay_local_logical_point(
+fn valid_scale(s: f64, fallback: f64) -> f64 {
+    if s > 0.0 && s.is_finite() {
+        s
+    } else {
+        fallback
+    }
+}
+
+fn compute_overlay_local_logical_point(
     cursor_physical: (f64, f64),
     cursor_scale: f64,
     bounds: OverlayBounds,
     macos_mixed_dpi_space: bool,
 ) -> (f64, f64, f64, f64) {
-    let ws = if bounds.scale > 0.0 && bounds.scale.is_finite() {
-        bounds.scale
-    } else {
-        1.0
-    };
-    let w = f64::from(bounds.inner_w) / ws;
-    let h = f64::from(bounds.inner_h) / ws;
+    let ws = valid_scale(bounds.scale, 1.0);
+    let (w, h) = (
+        f64::from(bounds.inner_w) / ws,
+        f64::from(bounds.inner_h) / ws,
+    );
     if macos_mixed_dpi_space {
-        let cs = if cursor_scale > 0.0 && cursor_scale.is_finite() {
-            cursor_scale
-        } else {
-            ws
-        };
-        let cx = cursor_physical.0 / cs;
-        let cy = cursor_physical.1 / cs;
-        let wx = f64::from(bounds.outer_x) / ws;
-        let wy = f64::from(bounds.outer_y) / ws;
-        (cx - wx, cy - wy, w, h)
+        let cs = valid_scale(cursor_scale, ws);
+        (
+            cursor_physical.0 / cs - f64::from(bounds.outer_x) / ws,
+            cursor_physical.1 / cs - f64::from(bounds.outer_y) / ws,
+            w,
+            h,
+        )
     } else {
-        let lx = (cursor_physical.0 - f64::from(bounds.outer_x)) / ws;
-        let ly = (cursor_physical.1 - f64::from(bounds.outer_y)) / ws;
-        (lx, ly, w, h)
+        (
+            (cursor_physical.0 - f64::from(bounds.outer_x)) / ws,
+            (cursor_physical.1 - f64::from(bounds.outer_y)) / ws,
+            w,
+            h,
+        )
     }
 }
 
-pub(crate) fn evaluate_overlay_hotzone(
-    local_x: f64,
-    local_y: f64,
-    width: f64,
-    height: f64,
-) -> OverlayHotzoneHit {
-    if !local_x.is_finite()
-        || !local_y.is_finite()
-        || !width.is_finite()
-        || !height.is_finite()
-        || width <= 0.0
-        || height <= 0.0
+fn evaluate_overlay_hotzone(lx: f64, ly: f64, w: f64, h: f64) -> OverlayHotzoneHit {
+    if ![lx, ly, w, h].into_iter().all(f64::is_finite)
+        || w <= 0.0
+        || h <= 0.0
+        || lx < 0.0
+        || ly < 0.0
+        || lx > w
+        || ly > h
     {
         return OverlayHotzoneHit::default();
     }
-    if local_x < 0.0 || local_y < 0.0 || local_x > width || local_y > height {
-        return OverlayHotzoneHit::default();
-    }
-    // Full-width top control bar strip
-    let in_top_bar = local_y <= OVERLAY_TOP_HOTZONE_HEIGHT;
-    if in_top_bar {
+    if ly <= OVERLAY_TOP_HOTZONE_HEIGHT {
         return OverlayHotzoneHit {
             in_hotzone: true,
             in_top_bar: true,
         };
     }
-    // Remaining three resize edges (and corners by union with top bar)
-    let on_edge = local_x <= OVERLAY_RESIZE_BORDER_PX
-        || local_x >= (width - OVERLAY_RESIZE_BORDER_PX)
-        || local_y >= (height - OVERLAY_RESIZE_BORDER_PX);
+    let on_edge = lx <= OVERLAY_RESIZE_BORDER_PX
+        || lx >= w - OVERLAY_RESIZE_BORDER_PX
+        || ly >= h - OVERLAY_RESIZE_BORDER_PX;
     OverlayHotzoneHit {
         in_hotzone: on_edge,
         in_top_bar: false,
     }
-}
-
-#[cfg(test)]
-pub(crate) fn is_point_in_overlay_hotzone(
-    local_x: f64,
-    local_y: f64,
-    width: f64,
-    height: f64,
-) -> bool {
-    evaluate_overlay_hotzone(local_x, local_y, width, height).in_hotzone
 }
 
 pub(crate) fn overlay_plugin_name_from_label(label: &str) -> Option<&str> {
@@ -204,13 +196,29 @@ pub(crate) fn overlay_plugin_name_from_label(label: &str) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
+fn require_overlay_plugin(label: &str) -> Result<&str, String> {
+    overlay_plugin_name_from_label(label)
+        .ok_or_else(|| "Command is restricted to plugin overlay windows".to_string())
+}
+
+fn dispatch_overlay_event(
+    win: &tauri::WebviewWindow,
+    target: &str,
+    event: &str,
+    detail_json: &str,
+) {
+    let _ = win.eval(format!(
+        "{target}dispatchEvent(new CustomEvent('{event}',{{detail:{detail_json}}}));"
+    ));
+}
+
 fn set_overlay_hotzone_ui(win: &tauri::WebviewWindow, active: bool, in_top_bar: bool) {
-    let active_js = if active { "true" } else { "false" };
-    let top_js = if in_top_bar { "true" } else { "false" };
-    let script = format!(
-        "document.getElementById('dambo-overlay-host')?.dispatchEvent(new CustomEvent('dambo-hotzone',{{detail:{{active:{active_js},inTopBar:{top_js}}}}}));"
+    dispatch_overlay_event(
+        win,
+        OVERLAY_HOST_TARGET,
+        "dambo-hotzone",
+        &format!("{{active:{active},inTopBar:{in_top_bar}}}"),
     );
-    let _ = win.eval(&script);
 }
 
 fn cursor_overlay_hotzone(
@@ -218,9 +226,7 @@ fn cursor_overlay_hotzone(
     cursor_pos: tauri::PhysicalPosition<f64>,
     cursor_scale: f64,
 ) -> Option<OverlayHotzoneHit> {
-    let outer_pos = win.outer_position().ok()?;
-    let inner_size = win.inner_size().ok()?;
-    let win_scale = win.scale_factor().unwrap_or(1.0);
+    let (outer_pos, inner_size) = (win.outer_position().ok()?, win.inner_size().ok()?);
     let (lx, ly, w, h) = compute_overlay_local_logical_point(
         (cursor_pos.x, cursor_pos.y),
         cursor_scale,
@@ -229,7 +235,7 @@ fn cursor_overlay_hotzone(
             outer_y: outer_pos.y,
             inner_w: inner_size.width,
             inner_h: inner_size.height,
-            scale: win_scale,
+            scale: win.scale_factor().unwrap_or(1.0),
         },
         cfg!(target_os = "macos"),
     );
@@ -284,16 +290,13 @@ impl OverlayRegistry {
     }
 
     pub(crate) fn set_interacting(&self, window: &tauri::WebviewWindow, active: bool, touch: bool) {
-        let label = window.label();
         let mut need_unignore = false;
         if let Ok(mut guard) = self.inner.lock() {
-            let st = guard.windows.entry(label.to_string()).or_default();
+            let st = guard.windows.entry(window.label().to_string()).or_default();
             if touch {
                 st.touch_interacting = active;
-            } else if active {
-                st.interacting_until = Some(Instant::now() + OVERLAY_INTERACT_GRACE);
             } else {
-                st.interacting_until = None;
+                st.interacting_until = active.then(|| Instant::now() + OVERLAY_INTERACT_GRACE);
             }
             if active && st.passthrough && st.ignoring_cursor {
                 st.ignoring_cursor = false;
@@ -313,26 +316,21 @@ impl OverlayRegistry {
         enabled: bool,
     ) -> Result<OverlayPinStateDto, String> {
         let label = window.label();
-        if overlay_plugin_name_from_label(label).is_none() {
-            return Err("Command is restricted to plugin overlay windows".to_string());
-        }
-
+        require_overlay_plugin(label)?;
         window
             .set_always_on_top(enabled)
             .map_err(|e| e.to_string())?;
-
-        let state = if let Ok(mut guard) = self.inner.lock() {
-            let st = guard.windows.entry(label.to_string()).or_default();
-            st.pinned = enabled;
-            st.pin_state()
-        } else {
+        Ok(self.inner.lock().map_or(
             OverlayPinStateDto {
                 pinned: enabled,
                 passthrough: false,
-            }
-        };
-
-        Ok(state)
+            },
+            |mut guard| {
+                let st = guard.windows.entry(label.to_string()).or_default();
+                st.pinned = enabled;
+                st.pin_state()
+            },
+        ))
     }
 
     pub(crate) fn set_passthrough(
@@ -342,46 +340,34 @@ impl OverlayRegistry {
         enabled: bool,
     ) -> Result<OverlayPinStateDto, String> {
         let label = window.label();
-        if overlay_plugin_name_from_label(label).is_none() {
-            return Err("Command is restricted to plugin overlay windows".to_string());
-        }
+        require_overlay_plugin(label)?;
 
-        if !enabled {
-            let state = if let Ok(mut guard) = self.inner.lock() {
-                let st = guard.windows.entry(label.to_string()).or_default();
-                st.passthrough = false;
-                st.ignoring_cursor = false;
-                st.hotzone_visible = false;
-                st.top_bar_hot = false;
-                st.touch_interacting = false;
-                st.interacting_until = None;
-                st.pin_state()
-            } else {
-                OverlayPinStateDto::default()
-            };
-            let _ = window.set_ignore_cursor_events(false);
-            set_overlay_hotzone_ui(window, false, false);
-            return Ok(state);
-        }
-
-        if is_linux_wayland_session() {
-            let (should_warn, state) = if let Ok(mut guard) = self.inner.lock() {
-                let st = guard.windows.entry(label.to_string()).or_default();
-                st.passthrough = false;
-                st.ignoring_cursor = false;
-                st.hotzone_visible = false;
-                st.top_bar_hot = false;
-                let state = st.pin_state();
-                (!std::mem::replace(&mut guard.wayland_warned, true), state)
-            } else {
-                (false, OverlayPinStateDto::default())
-            };
+        if !enabled || is_linux_wayland_session() {
+            let (should_warn, state) = self.inner.lock().map_or(
+                (
+                    false,
+                    OverlayPinStateDto {
+                        pinned: false,
+                        passthrough: false,
+                    },
+                ),
+                |mut guard| {
+                    let st = guard.windows.entry(label.to_string()).or_default();
+                    st.disable_passthrough();
+                    let pin = st.pin_state();
+                    let warn = enabled && !std::mem::replace(&mut guard.wayland_warned, true);
+                    (warn, pin)
+                },
+            );
             if should_warn {
                 log::warn!(
                     "Linux Wayland session detected: global cursor coordinates are unavailable for click-through hotzones; keeping mouse passthrough disabled"
                 );
             }
             let _ = window.set_ignore_cursor_events(false);
+            if !enabled {
+                set_overlay_hotzone_ui(window, false, false);
+            }
             return Ok(state);
         }
 
@@ -396,31 +382,30 @@ impl OverlayRegistry {
             });
         let want_ignore = !hit.in_hotzone;
 
-        let (spawn_monitor, state) = if let Ok(mut guard) = self.inner.lock() {
-            let st = guard.windows.entry(label.to_string()).or_default();
-            st.passthrough = true;
-            st.ignoring_cursor = want_ignore;
-            st.hotzone_visible = !want_ignore;
-            st.top_bar_hot = hit.in_top_bar;
-            let state = st.pin_state();
-            (!std::mem::replace(&mut guard.monitor_running, true), state)
-        } else {
+        let (spawn_monitor, state) = self.inner.lock().map_or(
             (
                 false,
                 OverlayPinStateDto {
                     pinned: false,
                     passthrough: true,
                 },
-            )
-        };
+            ),
+            |mut guard| {
+                let st = guard.windows.entry(label.to_string()).or_default();
+                st.passthrough = true;
+                st.ignoring_cursor = want_ignore;
+                st.hotzone_visible = !want_ignore;
+                st.top_bar_hot = hit.in_top_bar;
+                let state = st.pin_state();
+                (!std::mem::replace(&mut guard.monitor_running, true), state)
+            },
+        );
 
         let _ = window.set_ignore_cursor_events(want_ignore);
         set_overlay_hotzone_ui(window, !want_ignore, hit.in_top_bar);
-
         if spawn_monitor {
             self.spawn_hotzone_monitor(app.clone());
         }
-
         Ok(state)
     }
 
@@ -441,8 +426,8 @@ impl OverlayRegistry {
                     let labels: Vec<String> = guard
                         .windows
                         .iter()
-                        .filter(|(_, st)| st.passthrough)
-                        .map(|(label, _)| label.clone())
+                        .filter(|(_, s)| s.passthrough)
+                        .map(|(l, _)| l.clone())
                         .collect();
                     if labels.is_empty() {
                         guard.monitor_running = false;
@@ -454,8 +439,7 @@ impl OverlayRegistry {
                 let Ok(cursor_pos) = app.cursor_position() else {
                     continue;
                 };
-                let cursor_scale = primary_cursor_scale(&app);
-                let now = Instant::now();
+                let (cursor_scale, now) = (primary_cursor_scale(&app), Instant::now());
 
                 for label in active_labels {
                     let Some(win) = app.get_webview_window(&label) else {
@@ -468,46 +452,32 @@ impl OverlayRegistry {
                     let Some(hit) = cursor_overlay_hotzone(&win, cursor_pos, cursor_scale) else {
                         continue;
                     };
-
                     let transition = {
                         let Ok(mut guard) = registry.inner.lock() else {
                             break;
                         };
-                        let Some(st) = guard.windows.get_mut(&label) else {
+                        let Some(st) = guard.windows.get_mut(&label).filter(|s| s.passthrough)
+                        else {
                             continue;
                         };
-                        if !st.passthrough {
-                            continue;
-                        }
-                        let should_allow_input = hit.in_hotzone || st.is_interacting(now);
-                        let want_ignore = !should_allow_input;
-                        let next_top_bar_hot = hit.in_top_bar;
-                        if st.ignoring_cursor != want_ignore
-                            || st.hotzone_visible != should_allow_input
-                            || st.top_bar_hot != next_top_bar_hot
-                        {
-                            let cursor_changed = st.ignoring_cursor != want_ignore;
-                            st.ignoring_cursor = want_ignore;
-                            st.hotzone_visible = should_allow_input;
-                            st.top_bar_hot = next_top_bar_hot;
-                            Some((
-                                cursor_changed,
-                                want_ignore,
-                                should_allow_input,
-                                next_top_bar_hot,
-                            ))
-                        } else {
-                            None
-                        }
+                        let allow = hit.in_hotzone || st.is_interacting(now);
+                        let ignore = !allow;
+                        (st.ignoring_cursor != ignore
+                            || st.hotzone_visible != allow
+                            || st.top_bar_hot != hit.in_top_bar)
+                            .then(|| {
+                                let cursor_changed = st.ignoring_cursor != ignore;
+                                st.ignoring_cursor = ignore;
+                                st.hotzone_visible = allow;
+                                st.top_bar_hot = hit.in_top_bar;
+                                (cursor_changed, ignore, allow, hit.in_top_bar)
+                            })
                     };
-
-                    if let Some((cursor_changed, want_ignore, show_hotzone, top_bar_hot)) =
-                        transition
-                    {
+                    if let Some((cursor_changed, ignore, allow, top_bar)) = transition {
                         if cursor_changed {
-                            let _ = win.set_ignore_cursor_events(want_ignore);
+                            let _ = win.set_ignore_cursor_events(ignore);
                         }
-                        set_overlay_hotzone_ui(&win, show_hotzone, top_bar_hot);
+                        set_overlay_hotzone_ui(&win, allow, top_bar);
                     }
                 }
             }
@@ -520,9 +490,7 @@ async fn get_overlay_state(
     window: tauri::WebviewWindow,
     ctx: State<'_, AppContext>,
 ) -> Result<OverlayPinStateDto, String> {
-    if overlay_plugin_name_from_label(window.label()).is_none() {
-        return Err("Command is restricted to plugin overlay windows".to_string());
-    }
+    require_overlay_plugin(window.label())?;
     Ok(ctx.overlays.pin_state(window.label()))
 }
 
@@ -550,9 +518,7 @@ async fn open_manage(
     window: tauri::WebviewWindow,
     ctx: State<'_, AppContext>,
 ) -> Result<String, String> {
-    let plugin_name = overlay_plugin_name_from_label(window.label())
-        .ok_or_else(|| "Command is restricted to plugin overlay windows".to_string())?;
-    open_plugin_manage_page(&ctx.runtime, plugin_name)
+    open_plugin_manage_page(&ctx.runtime, require_overlay_plugin(window.label())?)
 }
 
 #[tauri::command]
@@ -562,9 +528,7 @@ async fn set_interacting(
     touch: Option<bool>,
     ctx: State<'_, AppContext>,
 ) -> Result<(), String> {
-    if overlay_plugin_name_from_label(window.label()).is_none() {
-        return Err("Command is restricted to plugin overlay windows".to_string());
-    }
+    require_overlay_plugin(window.label())?;
     ctx.overlays
         .set_interacting(&window, active, touch.unwrap_or(false));
     Ok(())
@@ -575,10 +539,12 @@ async fn get_overlay_meta(
     window: tauri::WebviewWindow,
     ctx: State<'_, AppContext>,
 ) -> Result<OverlayMetaDto, String> {
-    let plugin_name = overlay_plugin_name_from_label(window.label())
-        .ok_or_else(|| "Command is restricted to plugin overlay windows".to_string())?;
-    let locale = active_locale(&ctx.runtime);
-    Ok(resolve_overlay_meta(&ctx.runtime, plugin_name, locale))
+    let plugin_name = require_overlay_plugin(window.label())?;
+    Ok(resolve_overlay_meta(
+        &ctx.runtime,
+        plugin_name,
+        active_locale(&ctx.runtime),
+    ))
 }
 
 pub(crate) fn init_overlay_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
@@ -595,7 +561,7 @@ pub(crate) fn init_overlay_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 }
 
 pub(crate) fn plugin_overlay_label(plugin_name: &str) -> String {
-    format!("{}{}", PLUGIN_OVERLAY_PREFIX, plugin_name)
+    format!("{PLUGIN_OVERLAY_PREFIX}{plugin_name}")
 }
 
 pub(crate) fn is_plugin_desktop_open(
@@ -604,24 +570,18 @@ pub(crate) fn is_plugin_desktop_open(
     excluding_label: Option<&str>,
 ) -> bool {
     let label = plugin_overlay_label(plugin_name);
-    if excluding_label == Some(label.as_str()) {
-        return false;
-    }
-    app.get_webview_window(&label).is_some()
+    excluding_label != Some(label.as_str()) && app.get_webview_window(&label).is_some()
 }
 
 fn desktop_overlay_url(runtime: &DamboRuntime, name: &str, scene_id: u32) -> String {
     let scene_ref = runtime.scene_store.url_key_for_id(scene_id);
     if let Some(loopback) = runtime.local_loopback_host() {
-        let port = runtime.config.server.port;
-        let base = format!("http://{}:{}/{}/", loopback, port, name);
+        let base = format!("http://{loopback}:{}/{name}/", runtime.config.server.port);
         dambo_core::scene::append_scene_query_ref(&base, scene_ref.as_deref())
     } else {
         let fallback = runtime.plugin_url_for_scene(name, scene_id);
         log::warn!(
-            "Companion loopback listener unavailable for '{}'; opening overlay via {} (window controls require localhost/127.0.0.1 capability)",
-            name,
-            fallback
+            "Companion loopback listener unavailable for '{name}'; opening overlay via {fallback} (window controls require localhost/127.0.0.1 capability)"
         );
         fallback
     }
@@ -635,13 +595,14 @@ pub(crate) fn build_plugin_dtos(
 ) -> Vec<PluginDto> {
     let active_scene = runtime.active_scene();
     let active_scene_ref = runtime.scene_store.url_key_for_id(active_scene);
-    let summaries = runtime.scene_store.list_summaries_sync(
-        active_scene,
-        &runtime.plugins,
-        &runtime.plugin_store,
-        &runtime.instances,
-    );
-    let usage_map: HashMap<String, usize> = summaries
+    let usage_map: HashMap<String, usize> = runtime
+        .scene_store
+        .list_summaries_sync(
+            active_scene,
+            &runtime.plugins,
+            &runtime.plugin_store,
+            &runtime.instances,
+        )
         .into_iter()
         .find(|s| s.id == active_scene)
         .map(|s| {
@@ -651,9 +612,8 @@ pub(crate) fn build_plugin_dtos(
                 .collect()
         })
         .unwrap_or_default();
-
-    let active_snap = runtime.active_plugins_snapshot();
-    let active_map: HashMap<String, (bool, bool)> = active_snap
+    let active_map: HashMap<String, (bool, bool)> = runtime
+        .active_plugins_snapshot()
         .active_scene_plugins
         .into_iter()
         .map(|p| {
@@ -663,7 +623,6 @@ pub(crate) fn build_plugin_dtos(
             )
         })
         .collect();
-
     let mut open_map: HashMap<String, PluginOpenSummary> = runtime
         .instances
         .snapshot()
@@ -674,9 +633,9 @@ pub(crate) fn build_plugin_dtos(
 
     list.iter()
         .map(|p| {
-            let override_count = usage_map.get(&p.namedomain).copied().unwrap_or(0);
             let active_flags = active_map.get(&p.name).copied();
-            let (canvas_ref, display_active) = active_flags.unwrap_or((false, false));
+            let (canvas_referenced, display_active_in_scene) =
+                active_flags.unwrap_or((false, false));
             PluginDto {
                 name: p.name.clone(),
                 route: dambo_core::scene::append_scene_query_ref(
@@ -697,9 +656,9 @@ pub(crate) fn build_plugin_dtos(
                 obs_width: p.obs_width,
                 obs_height: p.obs_height,
                 active_scene,
-                scene_override_count: override_count,
-                canvas_referenced: canvas_ref,
-                display_active_in_scene: display_active,
+                scene_override_count: usage_map.get(&p.namedomain).copied().unwrap_or(0),
+                canvas_referenced,
+                display_active_in_scene,
                 is_active_in_scene: active_flags.is_some(),
                 open_instances: open_map.remove(&p.name),
             }
@@ -711,21 +670,14 @@ fn resolve_scene_display_label(runtime: &DamboRuntime, scene_id: u32, locale: &s
     if scene_id == dambo_core::scene::DEFAULT_SCENE_ID {
         return String::new();
     }
-    let Some(scene) = runtime
+    runtime
         .scene_store
         .list()
         .into_iter()
         .find(|s| s.id == scene_id)
-    else {
-        return String::new();
-    };
-    match scene.preset_key.as_deref() {
-        Some("chat") => i18n::t(locale, "scene.preset_chat").to_string(),
-        Some("game") => i18n::t(locale, "scene.preset_game").to_string(),
-        Some("singing") => i18n::t(locale, "scene.preset_singing").to_string(),
-        Some("watch") => i18n::t(locale, "scene.preset_watch").to_string(),
-        _ => scene.name,
-    }
+        .map_or_else(String::new, |s| {
+            i18n::scene_display_name(locale, s.preset_key.as_deref(), &s.name).to_string()
+        })
 }
 
 pub(crate) fn resolve_overlay_meta(
@@ -737,21 +689,16 @@ pub(crate) fn resolve_overlay_meta(
         || plugin_name.to_string(),
         |p| p.display_title_for_locale(locale).to_string(),
     );
-    let scene_label = resolve_scene_display_label(runtime, runtime.active_scene(), locale);
     OverlayMetaDto {
         plugin_title,
-        scene_label,
+        scene_label: resolve_scene_display_label(runtime, runtime.active_scene(), locale),
     }
 }
 
 fn push_overlay_meta_to_window(win: &tauri::WebviewWindow, meta: &OverlayMetaDto) {
-    let Ok(detail_json) = serde_json::to_string(meta) else {
-        return;
-    };
-    let script = format!(
-        "document.getElementById('dambo-overlay-host')?.dispatchEvent(new CustomEvent('dambo-overlay-meta',{{detail:{detail_json}}}));"
-    );
-    let _ = win.eval(&script);
+    if let Ok(detail_json) = serde_json::to_string(meta) {
+        dispatch_overlay_event(win, OVERLAY_HOST_TARGET, "dambo-overlay-meta", &detail_json);
+    }
 }
 
 pub(crate) fn refresh_open_overlay_meta(app: &AppHandle, runtime: &DamboRuntime) {
@@ -772,42 +719,55 @@ pub(crate) fn build_overlay_control_script(
     plugin_title: &str,
     scene_label: &str,
 ) -> String {
-    let json_title = |key: &str, fallback: &str| {
-        serde_json::to_string(i18n::t(locale, key)).unwrap_or_else(|_| fallback.to_string())
-    };
+    const TITLE_KEYS: &[(&str, &str, &str)] = &[
+        (
+            "__DAMBO_DRAG_TITLE__",
+            "overlay.drag_title",
+            "\"Drag window\"",
+        ),
+        (
+            "__DAMBO_SETTINGS_TITLE__",
+            "overlay.settings_title",
+            "\"Plugin settings\"",
+        ),
+        (
+            "__DAMBO_PIN_TITLE__",
+            "overlay.pin_title",
+            "\"Always on top\"",
+        ),
+        (
+            "__DAMBO_UNPIN_TITLE__",
+            "overlay.unpin_title",
+            "\"Disable always on top\"",
+        ),
+        (
+            "__DAMBO_PASSTHROUGH_TITLE__",
+            "overlay.passthrough_title",
+            "\"Enable click-through\"",
+        ),
+        (
+            "__DAMBO_UNPASSTHROUGH_TITLE__",
+            "overlay.unpassthrough_title",
+            "\"Disable click-through\"",
+        ),
+        (
+            "__DAMBO_CLOSE_TITLE__",
+            "overlay.close_title",
+            "\"Close window (Esc)\"",
+        ),
+    ];
     let title_json = serde_json::to_string(plugin_title).unwrap_or_else(|_| "\"\"".to_string());
     let scene_json = serde_json::to_string(scene_label).unwrap_or_else(|_| "\"\"".to_string());
-    include_str!("overlay_control.js")
-        .replace(
-            "__DAMBO_DRAG_TITLE__",
-            &json_title("overlay.drag_title", "\"Drag window\""),
-        )
-        .replace(
-            "__DAMBO_SETTINGS_TITLE__",
-            &json_title("overlay.settings_title", "\"Plugin settings\""),
-        )
-        .replace(
-            "__DAMBO_PIN_TITLE__",
-            &json_title("overlay.pin_title", "\"Always on top\""),
-        )
-        .replace(
-            "__DAMBO_UNPIN_TITLE__",
-            &json_title("overlay.unpin_title", "\"Disable always on top\""),
-        )
-        .replace(
-            "__DAMBO_PASSTHROUGH_TITLE__",
-            &json_title("overlay.passthrough_title", "\"Enable click-through\""),
-        )
-        .replace(
-            "__DAMBO_UNPASSTHROUGH_TITLE__",
-            &json_title("overlay.unpassthrough_title", "\"Disable click-through\""),
-        )
-        .replace(
-            "__DAMBO_CLOSE_TITLE__",
-            &json_title("overlay.close_title", "\"Close window (Esc)\""),
-        )
+    let base = include_str!("overlay_control.js")
         .replace("__DAMBO_PLUGIN_TITLE__", &title_json)
-        .replace("__DAMBO_SCENE_LABEL__", &scene_json)
+        .replace("__DAMBO_SCENE_LABEL__", &scene_json);
+    TITLE_KEYS
+        .iter()
+        .fold(base, |acc, &(placeholder, key, fallback)| {
+            let val = serde_json::to_string(i18n::t(locale, key))
+                .unwrap_or_else(|_| fallback.to_string());
+            acc.replace(placeholder, &val)
+        })
 }
 
 pub(crate) fn open_plugin_desktop_window(
@@ -818,13 +778,12 @@ pub(crate) fn open_plugin_desktop_window(
     let plugin = runtime
         .plugins
         .get(plugin_name)
-        .ok_or_else(|| format!("Plugin '{}' not found", plugin_name))?;
-
+        .ok_or_else(|| format!("Plugin '{plugin_name}' not found"))?;
     let active_scene = runtime.active_scene();
     let raw_url = desktop_overlay_url(runtime, &plugin.name, active_scene);
     let parsed_url: tauri::Url = raw_url
         .parse()
-        .map_err(|e| format!("Invalid plugin URL '{}': {}", raw_url, e))?;
+        .map_err(|e| format!("Invalid plugin URL '{raw_url}': {e}"))?;
 
     let label = plugin_overlay_label(&plugin.name);
     if let Some(win) = app.get_webview_window(&label) {
@@ -834,50 +793,42 @@ pub(crate) fn open_plugin_desktop_window(
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
-        runtime
-            .instances
-            .register_desktop(&plugin.name, &plugin.plugin_id, active_scene);
-        sync_scene_ui_state_excluding(app, runtime, None);
-        return Ok(());
+    } else {
+        if (plugin.name.eq_ignore_ascii_case("scene") || plugin.name.eq_ignore_ascii_case("canvas"))
+            && active_scene == dambo_core::scene::DEFAULT_SCENE_ID
+        {
+            return Err("Select a business scene first".to_string());
+        }
+        let width = f64::from(plugin.obs_width.unwrap_or(420)).max(OVERLAY_MIN_WIDTH);
+        let height = f64::from(plugin.obs_height.unwrap_or(720)).max(OVERLAY_MIN_HEIGHT);
+        let locale = active_locale(runtime);
+        let meta = resolve_overlay_meta(runtime, &plugin.name, locale);
+        let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed_url))
+            .title(&meta.plugin_title)
+            .inner_size(width, height)
+            .min_inner_size(OVERLAY_MIN_WIDTH, OVERLAY_MIN_HEIGHT)
+            .resizable(true)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(false)
+            .shadow(false)
+            .skip_taskbar(false)
+            .initialization_script(build_overlay_control_script(
+                locale,
+                &meta.plugin_title,
+                &meta.scene_label,
+            ))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let _ = win.set_ignore_cursor_events(false);
+        if let Some(ctx) = app.try_state::<AppContext>() {
+            ctx.overlays.register_window(&label);
+        }
     }
 
-    if (plugin.name.eq_ignore_ascii_case("scene") || plugin.name.eq_ignore_ascii_case("canvas"))
-        && active_scene == dambo_core::scene::DEFAULT_SCENE_ID
-    {
-        return Err("Select a business scene first".to_string());
-    }
-
-    let width = f64::from(plugin.obs_width.unwrap_or(420)).max(OVERLAY_MIN_WIDTH);
-    let height = f64::from(plugin.obs_height.unwrap_or(720)).max(OVERLAY_MIN_HEIGHT);
-    let locale = active_locale(runtime);
-    let meta = resolve_overlay_meta(runtime, &plugin.name, locale);
-
-    let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed_url))
-        .title(&meta.plugin_title)
-        .inner_size(width, height)
-        .min_inner_size(OVERLAY_MIN_WIDTH, OVERLAY_MIN_HEIGHT)
-        .resizable(true)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(false)
-        .shadow(false)
-        .skip_taskbar(false)
-        .initialization_script(build_overlay_control_script(
-            locale,
-            &meta.plugin_title,
-            &meta.scene_label,
-        ))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let _ = win.set_ignore_cursor_events(false);
-    if let Some(ctx) = app.try_state::<AppContext>() {
-        ctx.overlays.register_window(&label);
-    }
     runtime
         .instances
         .register_desktop(&plugin.name, &plugin.plugin_id, active_scene);
-
     sync_scene_ui_state_excluding(app, runtime, None);
     Ok(())
 }
@@ -907,30 +858,10 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
         let Some(plugin_name) = overlay_plugin_name_from_label(&label) else {
             continue;
         };
-        if plugin_name.eq_ignore_ascii_case("canvas") || plugin_name.eq_ignore_ascii_case("scene") {
-            if scene_id == dambo_core::scene::DEFAULT_SCENE_ID {
-                let _ = close_plugin_desktop_window(app, runtime, plugin_name);
-                continue;
-            }
-            let plugin_id = runtime
-                .plugins
-                .get(plugin_name)
-                .map_or_else(|| plugin_name.to_string(), |p| p.plugin_id);
-            runtime
-                .instances
-                .register_desktop(plugin_name, &plugin_id, scene_id);
-            let scene_url_key = runtime
-                .scene_store
-                .url_key_for_id(scene_id)
-                .unwrap_or_else(|| scene_id.to_string());
-            let key_json =
-                serde_json::to_string(&scene_url_key).unwrap_or_else(|_| "\"\"".to_string());
-            let script = format!(
-                "window.dispatchEvent(new CustomEvent('dambo-active-scene',{{detail:{{active_scene:{scene_id},scene_url_key:{key_json}}}}}));"
-            );
-            let _ = win.eval(&script);
-            let meta = resolve_overlay_meta(runtime, plugin_name, active_locale(runtime));
-            push_overlay_meta_to_window(&win, &meta);
+        let is_canvas =
+            plugin_name.eq_ignore_ascii_case("canvas") || plugin_name.eq_ignore_ascii_case("scene");
+        if is_canvas && scene_id == dambo_core::scene::DEFAULT_SCENE_ID {
+            let _ = close_plugin_desktop_window(app, runtime, plugin_name);
             continue;
         }
         let plugin_id = runtime
@@ -940,28 +871,44 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
         runtime
             .instances
             .register_desktop(plugin_name, &plugin_id, scene_id);
+
+        if is_canvas {
+            let scene_url_key = runtime
+                .scene_store
+                .url_key_for_id(scene_id)
+                .unwrap_or_else(|| scene_id.to_string());
+            let key_json =
+                serde_json::to_string(&scene_url_key).unwrap_or_else(|_| "\"\"".to_string());
+            dispatch_overlay_event(
+                &win,
+                "window.",
+                "dambo-active-scene",
+                &format!("{{active_scene:{scene_id},scene_url_key:{key_json}}}"),
+            );
+            push_overlay_meta_to_window(
+                &win,
+                &resolve_overlay_meta(runtime, plugin_name, active_locale(runtime)),
+            );
+            continue;
+        }
+
         let raw_url = desktop_overlay_url(runtime, plugin_name, scene_id);
         match raw_url.parse::<tauri::Url>() {
             Ok(parsed) => {
                 if let Err(e) = win.navigate(parsed) {
-                    log::warn!(
-                        "Failed to navigate overlay '{}' to scene #{}: {}",
-                        label,
-                        scene_id,
-                        e
-                    );
+                    log::warn!("Failed to navigate overlay '{label}' to scene #{scene_id}: {e}");
                 }
             }
             Err(e) => {
-                log::warn!(
-                    "Invalid overlay URL '{}' while switching scene #{}: {}",
-                    raw_url,
-                    scene_id,
-                    e
-                );
+                log::warn!("Invalid overlay URL '{raw_url}' while switching scene #{scene_id}: {e}")
             }
         }
     }
+}
+
+pub(crate) fn open_url(url: String) -> String {
+    open_in_os(&url);
+    url
 }
 
 pub(crate) fn open_plugin_manage_page(
@@ -971,38 +918,11 @@ pub(crate) fn open_plugin_manage_page(
     let plugin = runtime
         .plugins
         .get(plugin_name)
-        .ok_or_else(|| format!("Plugin '{}' not found", plugin_name))?;
-    let url = runtime.plugin_manage_url_for_scene(&plugin.name, runtime.active_scene());
-    open_in_os(&url);
-    Ok(url)
-}
-
-pub(crate) fn open_scenes_manage_page(runtime: &DamboRuntime) -> String {
-    let url = runtime.scenes_url();
-    open_in_os(&url);
-    url
-}
-
-pub(crate) fn open_scene_detail_page(runtime: &DamboRuntime, scene_id: u32) -> String {
-    let url = runtime.scene_detail_url(scene_id);
-    open_in_os(&url);
-    url
-}
-
-pub(crate) fn open_scene_new_page(runtime: &DamboRuntime) -> String {
-    let url = runtime.scene_new_url();
-    open_in_os(&url);
-    url
-}
-
-pub(crate) fn open_admin_console_page(runtime: &DamboRuntime, view: Option<&str>) -> String {
-    let url = runtime.admin_url(view);
-    open_in_os(&url);
-    url
-}
-
-pub(crate) fn open_plugins_directory(runtime: &DamboRuntime) {
-    open_dir_in_os(&runtime.html_dir);
+        .ok_or_else(|| format!("Plugin '{plugin_name}' not found"))?;
+    Ok(open_url(runtime.plugin_manage_url_for_scene(
+        &plugin.name,
+        runtime.active_scene(),
+    )))
 }
 
 #[cfg(test)]
@@ -1023,164 +943,129 @@ mod tests {
         assert_eq!(overlay_plugin_name_from_label("main"), None);
 
         let zh_script = build_overlay_control_script(i18n::LOCALE_ZH_CN, "透明弹幕", "杂谈");
-        assert!(zh_script.contains("window.self !== window.top"));
-        assert!(zh_script.contains("dambo-overlay-host"));
-        assert!(zh_script.contains("attachShadow"));
-        assert!(zh_script.contains("plugin:window|start_dragging"));
-        assert!(zh_script.contains("plugin:window|start_resize_dragging"));
-        assert!(zh_script.contains("plugin:window|outer_position"));
-        assert!(zh_script.contains("plugin:window|scale_factor"));
-        assert!(zh_script.contains("plugin:window|set_position"));
-        assert!(zh_script.contains("plugin:window|close"));
-        assert!(zh_script.contains("plugin:dambo-overlay|get_overlay_state"));
-        assert!(zh_script.contains("plugin:dambo-overlay|set_always_on_top"));
-        assert!(zh_script.contains("plugin:dambo-overlay|set_passthrough"));
-        assert!(zh_script.contains("plugin:dambo-overlay|open_manage"));
-        assert!(zh_script.contains("plugin:dambo-overlay|set_interacting"));
-        assert!(zh_script.contains("plugin:dambo-overlay|get_overlay_meta"));
-        assert!(zh_script.contains("touch-action: none;"));
-        assert!(zh_script.contains("setPointerCapture"));
-        assert!(zh_script.contains("dambo-topbar"));
+        for needle in [
+            "window.self !== window.top",
+            "dambo-overlay-host",
+            "attachShadow",
+            "plugin:window|start_dragging",
+            "plugin:window|start_resize_dragging",
+            "plugin:window|outer_position",
+            "plugin:window|scale_factor",
+            "plugin:window|set_position",
+            "plugin:window|close",
+            "plugin:dambo-overlay|get_overlay_state",
+            "plugin:dambo-overlay|set_always_on_top",
+            "plugin:dambo-overlay|set_passthrough",
+            "plugin:dambo-overlay|open_manage",
+            "plugin:dambo-overlay|set_interacting",
+            "plugin:dambo-overlay|get_overlay_meta",
+            "touch-action: none;",
+            "setPointerCapture",
+            "dambo-topbar",
+            "dambo-pin-btn",
+            "dambo-passthrough-btn",
+            "dambo-settings-btn",
+            "dambo-close-btn",
+            "dambo-hotzone",
+            "dambo-overlay-meta",
+            "rotate(45deg)",
+            "Escape",
+            "透明弹幕",
+            "杂谈",
+            "拖动窗口",
+            "插件设置",
+            "置顶窗口",
+            "取消置顶",
+            "开启鼠标穿透",
+            "关闭鼠标穿透",
+            "关闭窗口 (Esc)",
+        ] {
+            assert!(
+                zh_script.contains(needle),
+                "Missing '{needle}' in zh script"
+            );
+        }
         assert!(!zh_script.contains("dambo-drag-btn"));
-        assert!(zh_script.contains("dambo-pin-btn"));
-        assert!(zh_script.contains("dambo-passthrough-btn"));
-        assert!(zh_script.contains("dambo-settings-btn"));
-        assert!(zh_script.contains("dambo-close-btn"));
-        // Strict right-side order: Pin -> Passthrough -> Setup -> Close
-        let pin_pos = zh_script.find("id=\"dambo-pin-btn\"").unwrap();
-        let passthrough_pos = zh_script.find("id=\"dambo-passthrough-btn\"").unwrap();
-        let setup_pos = zh_script.find("id=\"dambo-settings-btn\"").unwrap();
-        let close_pos = zh_script.find("id=\"dambo-close-btn\"").unwrap();
-        assert!(pin_pos < passthrough_pos && passthrough_pos < setup_pos && setup_pos < close_pos);
-        assert!(zh_script.contains("dambo-hotzone"));
-        assert!(zh_script.contains("dambo-overlay-meta"));
-        assert!(zh_script.contains("rotate(45deg)"));
-        assert!(zh_script.contains("Escape"));
-        assert!(zh_script.contains("透明弹幕"));
-        assert!(zh_script.contains("杂谈"));
-        assert!(zh_script.contains("拖动窗口"));
-        assert!(zh_script.contains("插件设置"));
-        assert!(zh_script.contains("置顶窗口"));
-        assert!(zh_script.contains("取消置顶"));
-        assert!(zh_script.contains("开启鼠标穿透"));
-        assert!(zh_script.contains("关闭鼠标穿透"));
-        assert!(zh_script.contains("关闭窗口 (Esc)"));
+        let pos = [
+            "id=\"dambo-pin-btn\"",
+            "id=\"dambo-passthrough-btn\"",
+            "id=\"dambo-settings-btn\"",
+            "id=\"dambo-close-btn\"",
+        ]
+        .map(|id| zh_script.find(id).unwrap());
+        assert!(pos.windows(2).all(|w| w[0] < w[1]));
 
         let ja_script = build_overlay_control_script(i18n::LOCALE_JA, "透過弾幕", "雑談");
-        assert!(ja_script.contains("ウィンドウをドラッグ"));
-        assert!(ja_script.contains("プラグイン設定"));
-        assert!(ja_script.contains("常に手前に表示"));
-        assert!(ja_script.contains("最前面表示を解除"));
-        assert!(ja_script.contains("マウス透過をオン"));
-        assert!(ja_script.contains("マウス透過をオフ"));
-        assert!(ja_script.contains("ウィンドウを閉じる (Esc)"));
+        for needle in [
+            "ウィンドウをドラッグ",
+            "プラグイン設定",
+            "常に手前に表示",
+            "最前面表示を解除",
+            "マウス透過をオン",
+            "マウス透過をオフ",
+            "ウィンドウを閉じる (Esc)",
+        ] {
+            assert!(
+                ja_script.contains(needle),
+                "Missing '{needle}' in ja script"
+            );
+        }
     }
 
     #[test]
     fn test_overlay_hotzone_geometry_and_mixed_dpi_coordinates() {
-        let w = 420.0;
-        let h = 720.0;
+        let (w, h) = (420.0, 720.0);
+        for (x, y, hot, top) in [
+            (210.0, 360.0, false, false),
+            (210.0, 24.0, true, true),
+            (24.0, 24.0, true, true),
+            (68.0, 32.0, true, true),
+            (w - 24.0, 24.0, true, true),
+            (w - 68.0, 32.0, true, true),
+            (210.0, OVERLAY_TOP_HOTZONE_HEIGHT + 2.0, false, false),
+            (-1.0, 10.0, false, false),
+            (w + 1.0, 10.0, false, false),
+            (210.0, 4.0, true, true),
+            (210.0, h - 4.0, true, false),
+            (4.0, 360.0, true, false),
+            (w - 4.0, 360.0, true, false),
+            (w - 3.0, h - 3.0, true, false),
+        ] {
+            let hit = evaluate_overlay_hotzone(x, y, w, h);
+            assert_eq!((hit.in_hotzone, hit.in_top_bar), (hot, top));
+        }
 
-        // Center body should pass through (not in hotzone)
-        let body_hit = evaluate_overlay_hotzone(210.0, 360.0, w, h);
-        assert!(!body_hit.in_hotzone);
-        assert!(!body_hit.in_top_bar);
-        assert!(!is_point_in_overlay_hotzone(210.0, 360.0, w, h));
-
-        // Full top control strip (left, middle, and right) must ALL be captured in hotzone
-        let top_mid_hit = evaluate_overlay_hotzone(210.0, 24.0, w, h);
-        assert!(top_mid_hit.in_hotzone);
-        assert!(top_mid_hit.in_top_bar);
-        assert!(is_point_in_overlay_hotzone(24.0, 24.0, w, h));
-        assert!(is_point_in_overlay_hotzone(68.0, 32.0, w, h));
-        assert!(is_point_in_overlay_hotzone(w - 24.0, 24.0, w, h));
-        assert!(is_point_in_overlay_hotzone(w - 68.0, 32.0, w, h));
-        // Just below top bar in the middle should pass through
-        assert!(!is_point_in_overlay_hotzone(
-            210.0,
-            OVERLAY_TOP_HOTZONE_HEIGHT + 2.0,
-            w,
-            h
-        ));
-
-        // Outside window should not match
-        assert!(!is_point_in_overlay_hotzone(-1.0, 10.0, w, h));
-        assert!(!is_point_in_overlay_hotzone(w + 1.0, 10.0, w, h));
-
-        // Four resize edges & corners
-        assert!(is_point_in_overlay_hotzone(210.0, 4.0, w, h)); // North
-        let south_hit = evaluate_overlay_hotzone(210.0, h - 4.0, w, h);
-        assert!(south_hit.in_hotzone && !south_hit.in_top_bar); // South
-        assert!(is_point_in_overlay_hotzone(4.0, 360.0, w, h)); // West
-        assert!(is_point_in_overlay_hotzone(w - 4.0, 360.0, w, h)); // East
-        assert!(is_point_in_overlay_hotzone(w - 3.0, h - 3.0, w, h)); // SouthEast
-
-        // Mixed-DPI macOS space (primary 2x Retina, window on 1x external display at logical x=1600)
-        let (lx, ly, lw, lh) = compute_overlay_local_logical_point(
-            (3240.0, 60.0), // (1620, 30) logical * 2.0 primary scale
-            2.0,
-            OverlayBounds {
-                outer_x: 1600,
-                outer_y: 10,
-                inner_w: 420,
-                inner_h: 720,
-                scale: 1.0,
-            },
-            true,
-        );
-        assert!((lx - 20.0).abs() < 1e-6);
-        assert!((ly - 20.0).abs() < 1e-6);
-        assert!((lw - 420.0).abs() < 1e-6);
-        assert!((lh - 720.0).abs() < 1e-6);
-        assert!(is_point_in_overlay_hotzone(lx, ly, lw, lh));
-
-        // Standard physical-pixel space (Windows / Linux X11 at 1.5x DPI)
-        let (lx2, ly2, lw2, lh2) = compute_overlay_local_logical_point(
-            (180.0, 180.0),
-            1.0,
-            OverlayBounds {
-                outer_x: 150,
-                outer_y: 150,
-                inner_w: 630,
-                inner_h: 1080,
-                scale: 1.5,
-            },
-            false,
-        );
-        assert!((lx2 - 20.0).abs() < 1e-6);
-        assert!((ly2 - 20.0).abs() < 1e-6);
-        assert!((lw2 - 420.0).abs() < 1e-6);
-        assert!((lh2 - 720.0).abs() < 1e-6);
-        assert!(is_point_in_overlay_hotzone(lx2, ly2, lw2, lh2));
-    }
-
-    #[test]
-    fn test_scene_url_query_omitted_for_default_and_appended_for_custom() {
-        assert_eq!(
-            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/transparent-danmu/", 0),
-            "http://127.0.0.1:3838/transparent-danmu/"
-        );
-        assert_eq!(
-            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/transparent-danmu/", 2),
-            "http://127.0.0.1:3838/transparent-danmu/?scene=2"
-        );
-        assert_eq!(
-            dambo_core::scene::append_scene_query_ref(
-                "http://127.0.0.1:3838/transparent-danmu/",
-                Some("chat")
+        for (cursor, c_scale, bounds, mixed_dpi) in [
+            (
+                (3240.0, 60.0),
+                2.0,
+                OverlayBounds {
+                    outer_x: 1600,
+                    outer_y: 10,
+                    inner_w: 420,
+                    inner_h: 720,
+                    scale: 1.0,
+                },
+                true,
             ),
-            "http://127.0.0.1:3838/transparent-danmu/?scene=chat"
-        );
-        assert_eq!(
-            dambo_core::scene::append_scene_query("http://127.0.0.1:3838/transparent-danmu/m", 0),
-            "http://127.0.0.1:3838/transparent-danmu/m"
-        );
-        assert_eq!(
-            dambo_core::scene::append_scene_query_ref(
-                "http://127.0.0.1:3838/transparent-danmu/m",
-                Some("game")
+            (
+                (180.0, 180.0),
+                1.0,
+                OverlayBounds {
+                    outer_x: 150,
+                    outer_y: 150,
+                    inner_w: 630,
+                    inner_h: 1080,
+                    scale: 1.5,
+                },
+                false,
             ),
-            "http://127.0.0.1:3838/transparent-danmu/m?scene=game"
-        );
+        ] {
+            let (lx, ly, lw, lh) =
+                compute_overlay_local_logical_point(cursor, c_scale, bounds, mixed_dpi);
+            assert!((lx - 20.0).abs() < 1e-6 && (ly - 20.0).abs() < 1e-6);
+            assert!((lw - 420.0).abs() < 1e-6 && (lh - 720.0).abs() < 1e-6);
+            assert!(evaluate_overlay_hotzone(lx, ly, lw, lh).in_hotzone);
+        }
     }
 }

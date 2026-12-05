@@ -1,8 +1,7 @@
 use crate::os::{copy_to_clipboard, open_config_file_in_os, open_dir_in_os};
 use crate::overlay::{
-    close_plugin_desktop_window, is_plugin_desktop_open, open_admin_console_page,
-    open_plugin_desktop_window, open_plugin_manage_page, open_plugins_directory,
-    open_scenes_manage_page,
+    close_plugin_desktop_window, is_plugin_desktop_open, open_plugin_desktop_window,
+    open_plugin_manage_page, open_url,
 };
 use crate::qr::{self, QrPollSlot};
 use crate::{active_locale, apply_locale_change, i18n};
@@ -12,7 +11,8 @@ use dambo_core::plugin::PluginInfo;
 use dambo_core::state::RoomHistoryEntry;
 use std::sync::Arc;
 use tauri::menu::{
-    CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder,
+    CheckMenuItemBuilder, Menu, MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem,
+    SubmenuBuilder,
 };
 use tauri::{AppHandle, Manager};
 
@@ -25,7 +25,7 @@ pub(crate) fn format_room_identity(state: &RoomStateSnapshot) -> String {
     if state.room_title.is_empty() {
         head
     } else {
-        format!("{}: {}", head, state.room_title)
+        format!("{head}: {}", state.room_title)
     }
 }
 
@@ -34,13 +34,14 @@ pub(crate) fn format_tray_tooltip(locale: &str, state: &RoomStateSnapshot) -> St
         return i18n::t(locale, "tray.tooltip_disconnected").to_string();
     }
     let identity = format_room_identity(state);
-    if !state.connected {
-        i18n::t_fmt(locale, "tray.tooltip_offline_room", &[("room", &identity)])
+    let key = if !state.connected {
+        "tray.tooltip_offline_room"
     } else if state.is_live {
-        i18n::t_fmt(locale, "tray.tooltip_live", &[("room", &identity)])
+        "tray.tooltip_live"
     } else {
-        i18n::t_fmt(locale, "tray.tooltip_standby", &[("room", &identity)])
-    }
+        "tray.tooltip_standby"
+    };
+    i18n::t_fmt(locale, key, &[("room", &identity)])
 }
 
 pub(crate) fn format_history_menu_label(entry: &RoomHistoryEntry) -> String {
@@ -52,20 +53,30 @@ pub(crate) fn format_history_menu_label(entry: &RoomHistoryEntry) -> String {
     }
 }
 
+fn disabled_menu_item(
+    app: &AppHandle,
+    id: &str,
+    label: &str,
+) -> tauri::Result<MenuItem<tauri::Wry>> {
+    MenuItemBuilder::with_id(id, label)
+        .enabled(false)
+        .build(app)
+}
+
 fn append_plugin_submenus<'a>(
     app: &'a AppHandle,
-    mut plugin_sub: SubmenuBuilder<'a, tauri::Wry, AppHandle>,
+    plugin_sub: SubmenuBuilder<'a, tauri::Wry, AppHandle>,
     plugins: &[&PluginInfo],
     locale: &str,
     excluding_label: Option<&str>,
 ) -> tauri::Result<SubmenuBuilder<'a, tauri::Wry, AppHandle>> {
-    for p in plugins {
+    plugins.iter().try_fold(plugin_sub, |sub, p| {
         let is_open = is_plugin_desktop_open(app, &p.name, excluding_label);
         let title = p.display_title_for_locale(locale);
         let sub_label = if is_open {
-            format!("● {} ({})", title, p.route)
+            format!("● {title} ({})", p.route)
         } else {
-            format!("{} ({})", title, p.route)
+            format!("{title} ({})", p.route)
         };
         let (toggle_id, toggle_label) = if is_open {
             (
@@ -87,10 +98,10 @@ fn append_plugin_submenus<'a>(
             .text(
                 format!("plugin:copy_url:{}", p.name),
                 i18n::t(locale, "tray.plugin_copy_url"),
-            );
-        plugin_sub = plugin_sub.item(&item_sub.build()?);
-    }
-    Ok(plugin_sub)
+            )
+            .build()?;
+        Ok(sub.item(&item_sub))
+    })
 }
 
 pub(crate) fn build_tray_menu_excluding(
@@ -102,82 +113,91 @@ pub(crate) fn build_tray_menu_excluding(
     let locale = i18n::resolve_locale(persisted.locale.as_deref());
     let plugins = runtime.list_plugins();
 
-    let mut recent_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.recent_rooms"));
-    if persisted.room_history.is_empty() {
-        let empty = MenuItemBuilder::with_id("recent_empty", i18n::t(locale, "tray.recent_empty"))
-            .enabled(false)
-            .build(app)?;
-        recent_sub = recent_sub.item(&empty);
+    let recent_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.recent_rooms"));
+    let recent_menu = if persisted.room_history.is_empty() {
+        recent_sub
+            .item(&disabled_menu_item(
+                app,
+                "recent_empty",
+                i18n::t(locale, "tray.recent_empty"),
+            )?)
+            .build()?
     } else {
-        for entry in &persisted.room_history {
-            let item = CheckMenuItemBuilder::with_id(
-                format!("room:{}", entry.room_id),
-                format_history_menu_label(entry),
-            )
-            .checked(persisted.current_room_id == Some(entry.room_id))
-            .build(app)?;
-            recent_sub = recent_sub.item(&item);
-        }
-    }
-    let recent_menu = recent_sub.build()?;
+        persisted
+            .room_history
+            .iter()
+            .try_fold(recent_sub, |sub, entry| {
+                let item = CheckMenuItemBuilder::with_id(
+                    format!("room:{}", entry.room_id),
+                    format_history_menu_label(entry),
+                )
+                .checked(persisted.current_room_id == Some(entry.room_id))
+                .build(app)?;
+                Ok::<_, tauri::Error>(sub.item(&item))
+            })?
+            .build()?
+    };
 
     let active_scene = runtime.active_scene();
-    let scenes = runtime.scene_store.list();
-    let mut scene_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.scene_menu"));
-    for s in &scenes {
-        let display_name = match s.preset_key.as_deref() {
-            Some("chat") => i18n::t(locale, "scene.preset_chat"),
-            Some("game") => i18n::t(locale, "scene.preset_game"),
-            Some("singing") => i18n::t(locale, "scene.preset_singing"),
-            Some("watch") => i18n::t(locale, "scene.preset_watch"),
-            _ => s.name.as_str(),
-        };
-        let label = match s.slug.as_deref() {
-            Some(slug) if !slug.is_empty() => format!("{} ({})", display_name, slug),
-            _ => format!("{} (#{})", display_name, s.id),
-        };
-        let item = CheckMenuItemBuilder::with_id(format!("scene:select:{}", s.id), label)
-            .checked(s.id == active_scene)
-            .build(app)?;
-        scene_sub = scene_sub.item(&item);
-    }
-    scene_sub = scene_sub.item(&PredefinedMenuItem::separator(app)?).text(
-        "scene:open_manage",
-        i18n::t(locale, "tray.scene_open_manage"),
-    );
-    let scene_menu = scene_sub.build()?;
+    let scene_menu = runtime
+        .scene_store
+        .list()
+        .iter()
+        .try_fold(
+            SubmenuBuilder::new(app, i18n::t(locale, "tray.scene_menu")),
+            |sub, s| {
+                let name = i18n::scene_display_name(locale, s.preset_key.as_deref(), &s.name);
+                let label = match s.slug.as_deref() {
+                    Some(slug) if !slug.is_empty() => format!("{name} ({slug})"),
+                    _ => format!("{name} (#{})", s.id),
+                };
+                let item = CheckMenuItemBuilder::with_id(format!("scene:select:{}", s.id), label)
+                    .checked(s.id == active_scene)
+                    .build(app)?;
+                Ok::<_, tauri::Error>(sub.item(&item))
+            },
+        )?
+        .item(&PredefinedMenuItem::separator(app)?)
+        .text(
+            "scene:open_manage",
+            i18n::t(locale, "tray.scene_open_manage"),
+        )
+        .build()?;
 
     let mut plugin_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.plugin_menu"));
-    let (builtin_plugins, custom_plugins): (Vec<&PluginInfo>, Vec<&PluginInfo>) =
-        plugins.iter().partition(|p| p.is_builtin);
-
     if plugins.is_empty() {
-        let empty = MenuItemBuilder::with_id("plugin_empty", i18n::t(locale, "tray.plugin_empty"))
-            .enabled(false)
-            .build(app)?;
-        plugin_sub = plugin_sub.item(&empty);
+        plugin_sub = plugin_sub.item(&disabled_menu_item(
+            app,
+            "plugin_empty",
+            i18n::t(locale, "tray.plugin_empty"),
+        )?);
     } else {
-        plugin_sub =
-            append_plugin_submenus(app, plugin_sub, &builtin_plugins, locale, excluding_label)?;
-        if !builtin_plugins.is_empty() && !custom_plugins.is_empty() {
+        let (builtin, custom): (Vec<&PluginInfo>, Vec<&PluginInfo>) =
+            plugins.iter().partition(|p| p.is_builtin);
+        plugin_sub = append_plugin_submenus(app, plugin_sub, &builtin, locale, excluding_label)?;
+        if !builtin.is_empty() && !custom.is_empty() {
             plugin_sub = plugin_sub.item(&PredefinedMenuItem::separator(app)?);
         }
-        plugin_sub =
-            append_plugin_submenus(app, plugin_sub, &custom_plugins, locale, excluding_label)?;
+        plugin_sub = append_plugin_submenus(app, plugin_sub, &custom, locale, excluding_label)?;
     }
-    plugin_sub = plugin_sub
+    let plugin_menu = plugin_sub
         .item(&PredefinedMenuItem::separator(app)?)
-        .text("plugin:open_dir", i18n::t(locale, "tray.plugin_open_dir"));
-    let plugin_menu = plugin_sub.build()?;
+        .text("plugin:open_dir", i18n::t(locale, "tray.plugin_open_dir"))
+        .build()?;
 
-    let mut lang_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.language_menu"));
-    for &(code, native_label) in i18n::SUPPORTED_LOCALES {
-        let item = CheckMenuItemBuilder::with_id(format!("i18n:set_locale:{}", code), native_label)
-            .checked(locale == code)
-            .build(app)?;
-        lang_sub = lang_sub.item(&item);
-    }
-    let lang_menu = lang_sub.build()?;
+    let lang_menu = i18n::SUPPORTED_LOCALES
+        .iter()
+        .try_fold(
+            SubmenuBuilder::new(app, i18n::t(locale, "tray.language_menu")),
+            |sub, &(code, native_label)| {
+                let item =
+                    CheckMenuItemBuilder::with_id(format!("i18n:set_locale:{code}"), native_label)
+                        .checked(locale == code)
+                        .build(app)?;
+                Ok::<_, tauri::Error>(sub.item(&item))
+            },
+        )?
+        .build()?;
 
     let record_raw_item =
         CheckMenuItemBuilder::with_id("toggle_record_raw", i18n::t(locale, "tray.record_raw"))
@@ -210,25 +230,14 @@ pub(crate) fn refresh_tray_ui_excluding(
     excluding_label: Option<&str>,
 ) {
     if let Some(tray) = app.tray_by_id("main-tray") {
-        let locale = active_locale(runtime);
-        let room = runtime.hub.room_state();
-        let _ = tray.set_tooltip(Some(&format_tray_tooltip(locale, &room)));
+        let _ = tray.set_tooltip(Some(&format_tray_tooltip(
+            active_locale(runtime),
+            &runtime.hub.room_state(),
+        )));
         if let Ok(next_menu) = build_tray_menu_excluding(app, runtime, excluding_label) {
             let _ = tray.set_menu(Some(next_menu));
         }
     }
-}
-
-pub(crate) fn refresh_tray_ui(app: &AppHandle, runtime: &DamboRuntime) {
-    refresh_tray_ui_excluding(app, runtime, None);
-}
-
-pub(crate) fn should_hide_on_toggle(is_visible: bool, is_minimized: bool) -> bool {
-    is_visible && !is_minimized
-}
-
-pub(crate) fn should_intercept_os_minimize(is_visible: bool, is_minimized: bool) -> bool {
-    is_visible && is_minimized
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -236,19 +245,9 @@ pub(crate) fn has_open_overlay_labels<'a>(
     labels: impl IntoIterator<Item = &'a str>,
     excluding_label: Option<&str>,
 ) -> bool {
-    labels.into_iter().any(|label| {
-        label.starts_with(crate::overlay::PLUGIN_OVERLAY_PREFIX) && excluding_label != Some(label)
-    })
-}
-
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn should_show_macos_dock(main_visible: bool, has_open_overlays: bool) -> bool {
-    main_visible || has_open_overlays
-}
-
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn should_refresh_macos_dock_icon(policy_changed: bool, show_dock: bool) -> bool {
-    policy_changed && show_dock
+    labels
+        .into_iter()
+        .any(|l| l.starts_with(crate::overlay::PLUGIN_OVERLAY_PREFIX) && excluding_label != Some(l))
 }
 
 #[cfg(target_os = "macos")]
@@ -265,8 +264,7 @@ fn apply_macos_dock_icon(ns_app: &objc2_app_kit::NSApplication) {
 
     let data = NSData::with_bytes(MACOS_APP_ICON_ICNS);
     if let Some(app_icon) = NSImage::initWithData(NSImage::alloc(), &data) {
-        // SAFETY: `app_icon` is a valid non-null `NSImage` created from the
-        // embedded `.icns` asset and applied on the main thread.
+        // SAFETY: `app_icon` is a valid non-null `NSImage` created from the embedded `.icns` asset on the main thread.
         unsafe {
             ns_app.setApplicationIconImage(Some(&app_icon));
         }
@@ -291,8 +289,8 @@ pub(crate) fn sync_macos_dock_policy_with_main_visible(
             .get("main")
             .is_some_and(|w| w.is_visible().unwrap_or(false))
     });
-    let has_overlays = has_open_overlay_labels(windows.keys().map(String::as_str), excluding_label);
-    let show_dock = should_show_macos_dock(main_visible, has_overlays);
+    let show_dock = main_visible
+        || has_open_overlay_labels(windows.keys().map(String::as_str), excluding_label);
     let target_policy = if show_dock {
         NSApplicationActivationPolicy::Regular
     } else {
@@ -308,14 +306,11 @@ pub(crate) fn sync_macos_dock_policy_with_main_visible(
         let ns_app = NSApplication::sharedApplication(mtm);
         let policy_changed = ns_app.activationPolicy() != target_policy;
         if policy_changed && !ns_app.setActivationPolicy(target_policy) {
-            log::warn!("Failed to update macOS activation policy ({})", show_dock);
+            log::warn!("Failed to update macOS activation policy ({show_dock})");
             return;
         }
-        if should_refresh_macos_dock_icon(policy_changed, show_dock) {
+        if policy_changed && show_dock {
             apply_macos_dock_icon(&ns_app);
-            // macOS Dock rebuilds the app tile asynchronously right after
-            // Accessory -> Regular; re-apply once more after a short delay so
-            // the restored Dock tile never falls back to a generic icon.
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(MACOS_DOCK_ICON_REFRESH_DELAY).await;
                 let _ = app_for_delayed.run_on_main_thread(|| {
@@ -329,41 +324,24 @@ pub(crate) fn sync_macos_dock_policy_with_main_visible(
             });
         }
     }) {
-        log::warn!(
-            "Failed to schedule macOS Dock policy update ({}): {}",
-            show_dock,
-            e
-        );
+        log::warn!("Failed to schedule macOS Dock policy update ({show_dock}): {e}");
     }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn sync_macos_dock_policy(app: &AppHandle, excluding_label: Option<&str>) {
-    sync_macos_dock_policy_with_main_visible(app, excluding_label, None);
 }
 
 pub(crate) fn hide_main_window_to_tray(win: &tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = win.set_skip_taskbar(true);
-    }
+    let _ = win.set_skip_taskbar(true);
     win.hide().map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
-    {
-        sync_macos_dock_policy_with_main_visible(win.app_handle(), None, Some(false));
-    }
+    sync_macos_dock_policy_with_main_visible(win.app_handle(), None, Some(false));
     Ok(())
 }
 
 pub(crate) fn show_main_window_from_tray(win: &tauri::WebviewWindow) {
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = win.set_skip_taskbar(false);
-    }
+    let _ = win.set_skip_taskbar(false);
     #[cfg(target_os = "macos")]
-    {
-        sync_macos_dock_policy_with_main_visible(win.app_handle(), None, Some(true));
-    }
+    sync_macos_dock_policy_with_main_visible(win.app_handle(), None, Some(true));
     let _ = win.unminimize();
     let _ = win.show();
     let _ = win.set_focus();
@@ -371,13 +349,17 @@ pub(crate) fn show_main_window_from_tray(win: &tauri::WebviewWindow) {
 
 pub(crate) fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
-        let visible = win.is_visible().unwrap_or(true);
-        let minimized = win.is_minimized().unwrap_or(false);
-        if should_hide_on_toggle(visible, minimized) {
+        if win.is_visible().unwrap_or(true) && !win.is_minimized().unwrap_or(false) {
             let _ = hide_main_window_to_tray(&win);
         } else {
             show_main_window_from_tray(&win);
         }
+    }
+}
+
+fn warn_err<T, E: std::fmt::Display>(res: Result<T, E>, ctx: &str) {
+    if let Err(e) = res {
+        log::warn!("Tray {ctx} failed: {e}");
     }
 }
 
@@ -387,85 +369,82 @@ pub(crate) fn handle_tray_menu_event(
     runtime: &Arc<DamboRuntime>,
     qr_slot: &QrPollSlot,
 ) {
-    if let Some(room_str) = menu_id.strip_prefix("room:") {
-        let rt_c = runtime.clone();
-        let target = room_str.to_string();
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = rt_c.switch_room(&target).await {
-                log::warn!("Tray switch_room({}) failed: {}", target, e);
+    let mut parts = menu_id.splitn(3, ':');
+    match (parts.next().unwrap_or(""), parts.next(), parts.next()) {
+        ("room", Some(room_str), None) => {
+            let (rt_c, target) = (runtime.clone(), room_str.to_string());
+            tauri::async_runtime::spawn(async move {
+                warn_err(
+                    rt_c.switch_room(&target).await,
+                    &format!("switch_room({target})"),
+                );
+            });
+        }
+        ("plugin", Some("open_desktop"), Some(name)) => {
+            warn_err(
+                open_plugin_desktop_window(app, runtime, name),
+                &format!("open_plugin_desktop('{name}')"),
+            );
+        }
+        ("plugin", Some("close_desktop"), Some(name)) => {
+            warn_err(
+                close_plugin_desktop_window(app, runtime, name),
+                &format!("close_plugin_desktop('{name}')"),
+            );
+        }
+        ("plugin", Some("copy_url"), Some(name)) => {
+            copy_to_clipboard(&runtime.plugin_url_for_scene(name, runtime.active_scene()));
+        }
+        ("plugin", Some("open_manage"), Some(name)) => {
+            warn_err(
+                open_plugin_manage_page(runtime, name),
+                &format!("open_plugin_manage('{name}')"),
+            );
+        }
+        ("plugin", Some("open_dir"), None) => open_dir_in_os(&runtime.html_dir),
+        ("scene", Some("select"), Some(s)) => {
+            if let Ok(id) = s.parse::<u32>() {
+                warn_err(
+                    runtime.set_active_scene(id),
+                    &format!("set_active_scene({id})"),
+                );
             }
-        });
-        return;
-    }
-    if let Some(plugin_name) = menu_id.strip_prefix("plugin:open_desktop:") {
-        if let Err(e) = open_plugin_desktop_window(app, runtime, plugin_name) {
-            log::warn!("Tray open_plugin_desktop('{}') failed: {}", plugin_name, e);
         }
-        return;
-    }
-    if let Some(plugin_name) = menu_id.strip_prefix("plugin:close_desktop:") {
-        if let Err(e) = close_plugin_desktop_window(app, runtime, plugin_name) {
-            log::warn!("Tray close_plugin_desktop('{}') failed: {}", plugin_name, e);
+        ("scene", Some("open_manage"), None) => {
+            open_url(runtime.scenes_url());
         }
-        return;
-    }
-    if let Some(scene_str) = menu_id.strip_prefix("scene:select:") {
-        if let Ok(scene_id) = scene_str.parse::<u32>()
-            && let Err(e) = runtime.set_active_scene(scene_id)
-        {
-            log::warn!("Tray set_active_scene({}) failed: {}", scene_id, e);
+        ("i18n", Some("set_locale"), Some(code)) => {
+            warn_err(
+                apply_locale_change(app, runtime, code),
+                &format!("set_locale('{code}')"),
+            );
         }
-        return;
-    }
-    if menu_id == "scene:open_manage" {
-        open_scenes_manage_page(runtime);
-        return;
-    }
-    if let Some(plugin_name) = menu_id.strip_prefix("plugin:copy_url:") {
-        copy_to_clipboard(&runtime.plugin_url_for_scene(plugin_name, runtime.active_scene()));
-        return;
-    }
-    if let Some(plugin_name) = menu_id.strip_prefix("plugin:open_manage:") {
-        if let Err(e) = open_plugin_manage_page(runtime, plugin_name) {
-            log::warn!("Tray open_plugin_manage('{}') failed: {}", plugin_name, e);
+        ("toggle_panel", None, None) => toggle_main_window(app),
+        ("open_admin_console", None, None) => {
+            open_url(runtime.admin_url(None));
         }
-        return;
-    }
-    if let Some(locale_code) = menu_id.strip_prefix("i18n:set_locale:") {
-        if let Err(e) = apply_locale_change(app, runtime, locale_code) {
-            log::warn!("Tray set_locale('{}') failed: {}", locale_code, e);
-        }
-        return;
-    }
-    match menu_id {
-        "toggle_panel" => toggle_main_window(app),
-        "open_admin_console" => {
-            open_admin_console_page(runtime, None);
-        }
-        "plugin:open_dir" => open_plugins_directory(runtime),
-        "toggle_record_raw" => {
+        ("toggle_record_raw", None, None) => {
             let next = !runtime.is_record_raw_enabled();
-            if let Err(e) = runtime.set_record_raw(next) {
-                log::warn!("Tray set_record_raw({}) failed: {}", next, e);
-            }
+            warn_err(
+                runtime.set_record_raw(next),
+                &format!("set_record_raw({next})"),
+            );
         }
-        "relogin" => {
+        ("relogin", None, None) => {
             if runtime.auth.current_state().is_login {
                 let _ = runtime.auth.logout();
             }
             if let Ok(false) = qr::ensure_qr_window(app, active_locale(runtime)) {
-                let app_c = app.clone();
-                let rt_c = runtime.clone();
-                let qr_c = qr_slot.clone();
+                let (app_c, rt_c, qr_c) = (app.clone(), runtime.clone(), qr_slot.clone());
                 tauri::async_runtime::spawn(async move {
                     let _ = qr::start_qr_poll_flow(app_c, rt_c, qr_c).await;
                 });
             }
         }
-        "open_config_file" => open_config_file_in_os(runtime),
-        "open_rec_dir" => open_dir_in_os(&runtime.rec_dir),
-        "open_log_dir" => open_dir_in_os(&runtime.log_dir),
-        "quit" => {
+        ("open_config_file", None, None) => open_config_file_in_os(runtime),
+        ("open_rec_dir", None, None) => open_dir_in_os(&runtime.rec_dir),
+        ("open_log_dir", None, None) => open_dir_in_os(&runtime.log_dir),
+        ("quit", None, None) => {
             qr::cancel_qr_poll(qr_slot);
             runtime.shutdown();
             app.exit(0);
@@ -478,116 +457,79 @@ pub(crate) fn handle_tray_menu_event(
 mod tests {
     use super::*;
 
-    fn sample_room(
-        room_id: u64,
-        uname: &str,
-        title: &str,
-        connected: bool,
-        is_live: bool,
-    ) -> RoomStateSnapshot {
-        RoomStateSnapshot {
-            room_id,
-            room_uname: uname.to_string(),
-            room_title: title.to_string(),
-            is_live,
-            connected,
-            live_start_time: None,
+    #[test]
+    fn test_format_tray_tooltip_all_states() {
+        for (locale, (room_id, uname, title, connected, is_live), expected) in [
+            (
+                i18n::LOCALE_ZH_CN,
+                (0, "", "", false, false),
+                i18n::t(i18n::LOCALE_ZH_CN, "tray.tooltip_disconnected").to_string(),
+            ),
+            (
+                i18n::LOCALE_EN,
+                (0, "", "", false, false),
+                i18n::t(i18n::LOCALE_EN, "tray.tooltip_disconnected").to_string(),
+            ),
+            (
+                i18n::LOCALE_ZH_CN,
+                (21452505, "", "", false, false),
+                i18n::t_fmt(
+                    i18n::LOCALE_ZH_CN,
+                    "tray.tooltip_offline_room",
+                    &[("room", "21452505")],
+                ),
+            ),
+            (
+                i18n::LOCALE_EN,
+                (21452505, "主播A", "杂谈", true, false),
+                i18n::t_fmt(
+                    i18n::LOCALE_EN,
+                    "tray.tooltip_standby",
+                    &[("room", "21452505(主播A): 杂谈")],
+                ),
+            ),
+            (
+                i18n::LOCALE_ZH_CN,
+                (21452505, "主播A", "", true, true),
+                i18n::t_fmt(
+                    i18n::LOCALE_ZH_CN,
+                    "tray.tooltip_live",
+                    &[("room", "21452505(主播A)")],
+                ),
+            ),
+        ] {
+            let room = RoomStateSnapshot {
+                room_id,
+                room_uname: uname.to_string(),
+                room_title: title.to_string(),
+                is_live,
+                connected,
+                live_start_time: None,
+            };
+            assert_eq!(format_tray_tooltip(locale, &room), expected);
         }
     }
 
     #[test]
-    fn test_format_tray_tooltip_all_states() {
-        let disconnected = sample_room(0, "", "", false, false);
-        assert_eq!(
-            format_tray_tooltip(i18n::LOCALE_ZH_CN, &disconnected),
-            i18n::t(i18n::LOCALE_ZH_CN, "tray.tooltip_disconnected")
-        );
-        assert_eq!(
-            format_tray_tooltip(i18n::LOCALE_EN, &disconnected),
-            i18n::t(i18n::LOCALE_EN, "tray.tooltip_disconnected")
-        );
-
-        let offline = sample_room(21452505, "", "", false, false);
-        assert_eq!(
-            format_tray_tooltip(i18n::LOCALE_ZH_CN, &offline),
-            i18n::t_fmt(
-                i18n::LOCALE_ZH_CN,
-                "tray.tooltip_offline_room",
-                &[("room", "21452505")]
-            )
-        );
-
-        let standby = sample_room(21452505, "主播A", "杂谈", true, false);
-        assert_eq!(
-            format_tray_tooltip(i18n::LOCALE_EN, &standby),
-            i18n::t_fmt(
-                i18n::LOCALE_EN,
-                "tray.tooltip_standby",
-                &[("room", "21452505(主播A): 杂谈")]
-            )
-        );
-
-        let live = sample_room(21452505, "主播A", "", true, true);
-        assert_eq!(
-            format_tray_tooltip(i18n::LOCALE_ZH_CN, &live),
-            i18n::t_fmt(
-                i18n::LOCALE_ZH_CN,
-                "tray.tooltip_live",
-                &[("room", "21452505(主播A)")]
-            )
-        );
-    }
-
-    #[test]
     fn test_format_history_menu_label_variants() {
-        let id_only = RoomHistoryEntry {
-            room_id: 1001,
-            uname: String::new(),
-            title: String::new(),
-            last_used_at: 0,
-        };
-        assert_eq!(format_history_menu_label(&id_only), "1001");
-
-        let uname_only = RoomHistoryEntry {
-            room_id: 1001,
-            uname: "Alice".to_string(),
-            title: String::new(),
-            last_used_at: 1,
-        };
-        assert_eq!(format_history_menu_label(&uname_only), "1001 (Alice)");
-
-        let title_only = RoomHistoryEntry {
-            room_id: 1001,
-            uname: String::new(),
-            title: "Chat".to_string(),
-            last_used_at: 2,
-        };
-        assert_eq!(format_history_menu_label(&title_only), "1001: Chat");
-
-        let full = RoomHistoryEntry {
-            room_id: 1001,
-            uname: "Alice".to_string(),
-            title: "Chat".to_string(),
-            last_used_at: 3,
-        };
-        assert_eq!(format_history_menu_label(&full), "1001 (Alice) - Chat");
+        for (uname, title, expected) in [
+            ("", "", "1001"),
+            ("Alice", "", "1001 (Alice)"),
+            ("", "Chat", "1001: Chat"),
+            ("Alice", "Chat", "1001 (Alice) - Chat"),
+        ] {
+            let entry = RoomHistoryEntry {
+                room_id: 1001,
+                uname: uname.to_string(),
+                title: title.to_string(),
+                last_used_at: 0,
+            };
+            assert_eq!(format_history_menu_label(&entry), expected);
+        }
     }
 
     #[test]
-    fn test_main_window_tray_toggle_and_os_minimize_decisions() {
-        assert!(should_hide_on_toggle(true, false));
-        assert!(!should_hide_on_toggle(true, true));
-        assert!(!should_hide_on_toggle(false, false));
-        assert!(!should_hide_on_toggle(false, true));
-
-        assert!(should_intercept_os_minimize(true, true));
-        assert!(!should_intercept_os_minimize(true, false));
-        assert!(!should_intercept_os_minimize(false, true));
-        assert!(!should_intercept_os_minimize(false, false));
-    }
-
-    #[test]
-    fn test_macos_dock_policy_tracks_main_visibility_and_plugin_overlays() {
+    fn test_has_open_overlay_labels() {
         assert!(!has_open_overlay_labels(["main", "bili-qr-login"], None));
         assert!(has_open_overlay_labels(
             ["main", "plugin-overlay-transparent-danmu"],
@@ -605,15 +547,5 @@ mod tests {
             ],
             Some("plugin-overlay-transparent-danmu")
         ));
-
-        assert!(!should_show_macos_dock(false, false));
-        assert!(should_show_macos_dock(true, false));
-        assert!(should_show_macos_dock(false, true));
-        assert!(should_show_macos_dock(true, true));
-
-        assert!(should_refresh_macos_dock_icon(true, true));
-        assert!(!should_refresh_macos_dock_icon(false, true));
-        assert!(!should_refresh_macos_dock_icon(true, false));
-        assert!(!should_refresh_macos_dock_icon(false, false));
     }
 }

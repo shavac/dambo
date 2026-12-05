@@ -8,7 +8,7 @@ use crate::state::StateStore;
 use chrono::Utc;
 use pekv_web::{TenantIdentity, TenantResolver, TypedEntry, WebEventHub};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -25,16 +25,25 @@ pub struct RequesterDisplay {
     pub installed: bool,
 }
 
+fn publish_ts_admin_event(hub: &WebEventHub, event: &'static str) {
+    let data = serde_json::json!({ "ts": Utc::now().timestamp_millis() }).to_string();
+    hub.publish_admin_event(event, &data);
+}
+
+fn publish_admin_json<T: Serialize>(hub: &WebEventHub, event: &'static str, payload: &T) {
+    if let Ok(data) = serde_json::to_string(payload) {
+        hub.publish_admin_event(event, &data);
+    }
+}
+
 /// Broadcast a `plugins.changed` frame to active admin subscribers on [`WebEventHub`].
 pub fn publish_plugins_changed(hub: &WebEventHub) {
-    let data = serde_json::json!({ "ts": Utc::now().timestamp_millis() }).to_string();
-    hub.publish_admin_event("plugins.changed", &data);
+    publish_ts_admin_event(hub, "plugins.changed");
 }
 
 /// Broadcast a `scenes.changed` frame to active admin subscribers on [`WebEventHub`].
 pub fn publish_scenes_changed(hub: &WebEventHub) {
-    let data = serde_json::json!({ "ts": Utc::now().timestamp_millis() }).to_string();
-    hub.publish_admin_event("scenes.changed", &data);
+    publish_ts_admin_event(hub, "scenes.changed");
 }
 
 /// Broadcast a `scene.active_changed` frame to active admin subscribers AND push a
@@ -46,15 +55,14 @@ pub fn publish_active_scene_changed(
     active_scene: u32,
     active_scene_slug: Option<&str>,
 ) {
-    let ts = Utc::now().timestamp_millis();
     let payload = serde_json::json!({
         "active_scene": active_scene,
         "active_scene_slug": active_scene_slug,
-        "ts": ts,
+        "ts": Utc::now().timestamp_millis(),
     });
     hub.publish_admin_event("scene.active_changed", &payload.to_string());
 
-    let mut seen_domains = std::collections::HashSet::new();
+    let mut seen_domains = HashSet::new();
     for info in plugins.list() {
         if seen_domains.insert(info.namedomain.clone()) {
             let _ = hub.publish_topic_message(
@@ -69,16 +77,20 @@ pub fn publish_active_scene_changed(
 /// Broadcast an `instances.changed` frame carrying the latest [`ActiveInstancesSnapshot`]
 /// to active admin SSE subscribers on [`WebEventHub`].
 pub fn publish_instances_changed(hub: &WebEventHub, snapshot: &ActiveInstancesSnapshot) {
-    if let Ok(data) = serde_json::to_string(snapshot) {
-        hub.publish_admin_event("instances.changed", &data);
-    }
+    publish_admin_json(hub, "instances.changed", snapshot);
 }
 
 /// Broadcast an `active_plugins.changed` frame carrying the authoritative
 /// [`GlobalActivePluginsSnapshot`] to active admin SSE subscribers on [`WebEventHub`].
 pub fn publish_active_plugins_changed(hub: &WebEventHub, snapshot: &GlobalActivePluginsSnapshot) {
-    if let Ok(data) = serde_json::to_string(snapshot) {
-        hub.publish_admin_event("active_plugins.changed", &data);
+    publish_admin_json(hub, "active_plugins.changed", snapshot);
+}
+
+/// Coalesce burst state transitions over 60ms; returns `false` if cancelled.
+async fn coalesce_wait(cancel: &CancellationToken) -> bool {
+    tokio::select! {
+        _ = cancel.cancelled() => false,
+        _ = tokio::time::sleep(std::time::Duration::from_millis(60)) => true,
     }
 }
 
@@ -115,13 +127,8 @@ pub fn spawn_active_plugins_watcher(
                 res = plugins_rx.changed() => res.is_ok(),
                 res = state_rx.changed() => res.is_ok(),
             };
-            if !triggered {
+            if !triggered || !coalesce_wait(&cancel).await {
                 break;
-            }
-            // Coalesce burst state transitions over 60ms
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                _ = tokio::time::sleep(std::time::Duration::from_millis(60)) => {}
             }
             let _ = *inst_rx.borrow_and_update();
             let _ = scenes_rx.borrow_and_update();
@@ -153,22 +160,15 @@ pub fn spawn_instances_watcher(
     let mut rx = instances.subscribe();
     tokio::spawn(async move {
         loop {
-            tokio::select! {
+            let changed = tokio::select! {
                 _ = cancel.cancelled() => break,
-                changed = rx.changed() => {
-                    if changed.is_err() {
-                        break;
-                    }
-                    // Coalesce burst connect/disconnect notifications over 60ms
-                    tokio::select! {
-                        _ = cancel.cancelled() => break,
-                        _ = tokio::time::sleep(std::time::Duration::from_millis(60)) => {}
-                    }
-                    let _ = *rx.borrow_and_update();
-                    let snapshot = instances.snapshot();
-                    publish_instances_changed(&hub, &snapshot);
-                }
+                res = rx.changed() => res.is_ok(),
+            };
+            if !changed || !coalesce_wait(&cancel).await {
+                break;
             }
+            let _ = *rx.borrow_and_update();
+            publish_instances_changed(&hub, &instances.snapshot());
         }
     });
 }
@@ -211,25 +211,23 @@ pub fn spawn_registry_watcher(
 
     tokio::spawn(async move {
         loop {
-            tokio::select! {
+            let changed = tokio::select! {
                 _ = cancel.cancelled() => break,
-                changed = rx.changed() => {
-                    if changed.is_err() {
-                        break;
-                    }
-                    let snapshot = rx.borrow().clone();
-                    crate::plugin::sync_declared_topics_for_plugins(&plugin_store, &snapshot).await;
-                    let next_domains = extract_domains(&snapshot);
-                    for (name, prev_domain) in &known_domains {
-                        match next_domains.get(name) {
-                            Some(next_domain) if next_domain == prev_domain => {}
-                            _ => hub.disconnect_caller_clients(name),
-                        }
-                    }
-                    publish_plugins_changed(&hub);
-                    known_domains = next_domains;
+                res = rx.changed() => res.is_ok(),
+            };
+            if !changed {
+                break;
+            }
+            let snapshot = rx.borrow().clone();
+            crate::plugin::sync_declared_topics_for_plugins(&plugin_store, &snapshot).await;
+            let next_domains = extract_domains(&snapshot);
+            for (name, prev_domain) in &known_domains {
+                if next_domains.get(name) != Some(prev_domain) {
+                    hub.disconnect_caller_clients(name);
                 }
             }
+            publish_plugins_changed(&hub);
+            known_domains = next_domains;
         }
     });
 }
@@ -247,34 +245,29 @@ pub fn resolve_requester_display(
     plugins: &PluginRegistry,
     requester_namedomain: &str,
 ) -> RequesterDisplay {
-    match plugins.find_by_namedomain(requester_namedomain) {
-        Some(info) => {
-            let display_name = info.display_title().to_string();
-            RequesterDisplay {
-                plugin_name: Some(info.name),
-                name: Some(display_name),
-                installed: true,
-            }
-        }
-        None => RequesterDisplay {
+    plugins.find_by_namedomain(requester_namedomain).map_or(
+        RequesterDisplay {
             plugin_name: None,
             name: None,
             installed: false,
         },
-    }
+        |info| RequesterDisplay {
+            name: Some(info.display_title().to_string()),
+            plugin_name: Some(info.name),
+            installed: true,
+        },
+    )
 }
 
 pub(crate) fn plugin_to_identity(info: &PluginInfo) -> TenantIdentity {
     let mut id = TenantIdentity::with_domain(info.name.clone(), info.namedomain.clone());
     id.display_name = Some(info.display_title().to_string());
-    id.extra_connected_fields
-        .insert("plugin_name".to_string(), serde_json::json!(info.name));
-    id.extra_connected_fields
-        .insert("plugin_id".to_string(), serde_json::json!(info.plugin_id));
-    id.extra_connected_fields
-        .insert("version".to_string(), serde_json::json!(info.version));
-    id.extra_connected_fields
-        .insert("namedomain".to_string(), serde_json::json!(info.namedomain));
+    id.extra_connected_fields.extend([
+        ("plugin_name".to_string(), serde_json::json!(info.name)),
+        ("plugin_id".to_string(), serde_json::json!(info.plugin_id)),
+        ("version".to_string(), serde_json::json!(info.version)),
+        ("namedomain".to_string(), serde_json::json!(info.namedomain)),
+    ]);
     id
 }
 
@@ -296,9 +289,7 @@ impl PluginTenantResolver {
     ) -> Result<PluginInfo, PluginApiError> {
         self.plugins
             .resolve_target(caller_key, raw_target)
-            .ok_or_else(|| {
-                plugin_not_found_error(format!("{} '{}' not found", err_prefix, raw_target))
-            })
+            .ok_or_else(|| plugin_not_found_error(format!("{err_prefix} '{raw_target}' not found")))
     }
 }
 
@@ -306,8 +297,7 @@ impl TenantResolver for PluginTenantResolver {
     fn resolve_caller(&self, raw_caller: &str) -> Result<TenantIdentity, PluginApiError> {
         let info = self.plugins.get(raw_caller).ok_or_else(|| {
             plugin_not_found_error(format!(
-                "Caller plugin '{}' is not installed or registered",
-                raw_caller
+                "Caller plugin '{raw_caller}' is not installed or registered"
             ))
         })?;
         Ok(plugin_to_identity(&info))
@@ -335,17 +325,15 @@ impl TenantResolver for PluginTenantResolver {
                 || major_str.parse::<u64>().is_err()
             {
                 return Err(PluginApiError::invalid_argument(format!(
-                    "Invalid requester namedomain '{}'",
-                    trimmed
+                    "Invalid requester namedomain '{trimmed}'"
                 )));
             }
             return Ok(trimmed.to_string());
         }
 
-        let info = self.plugins.resolve_target(None, trimmed).ok_or_else(|| {
-            plugin_not_found_error(format!("Requester plugin '{}' not found", trimmed))
-        })?;
-        Ok(info.namedomain)
+        Ok(self
+            .resolve_target_info(None, trimmed, "Requester plugin")?
+            .namedomain)
     }
 
     fn describe_domain_json(&self, domain: &str) -> serde_json::Value {
@@ -374,11 +362,11 @@ impl TenantResolver for PluginTenantResolver {
     }
 
     fn is_manage_referer(&self, caller_key: &str, referer_path: &str) -> bool {
-        referer_path == format!("/{}/m", caller_key)
+        referer_path == format!("/{caller_key}/m")
     }
 
     fn allow_manage_referer(&self, caller_key: &str, referer_path: &str) -> bool {
-        referer_path == format!("/{}/m", caller_key) || is_admin_console_referer_path(referer_path)
+        referer_path == format!("/{caller_key}/m") || is_admin_console_referer_path(referer_path)
     }
 
     fn allow_admin_referer(&self, referer_path: &str) -> bool {
@@ -402,14 +390,14 @@ fn is_admin_console_referer_path(referer_path: &str) -> bool {
     {
         return true;
     }
-    if let Some(scene_seg) = trimmed.strip_prefix("/admin/scene/") {
-        if scene_seg.is_empty() || scene_seg.contains('/') {
-            return false;
-        }
-        if let Ok(id) = scene_seg.parse::<u32>() {
-            return id > crate::scene::DEFAULT_SCENE_ID;
-        }
-        return crate::scene::is_valid_scene_slug_syntax(scene_seg);
+    let Some(scene_seg) = trimmed.strip_prefix("/admin/scene/") else {
+        return false;
+    };
+    if scene_seg.is_empty() || scene_seg.contains('/') {
+        return false;
     }
-    false
+    scene_seg.parse::<u32>().map_or_else(
+        |_| crate::scene::is_valid_scene_slug_syntax(scene_seg),
+        |id| id > crate::scene::DEFAULT_SCENE_ID,
+    )
 }

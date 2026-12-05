@@ -85,10 +85,6 @@ impl FromRef<DamboRouterState> for Arc<WebRouterState> {
     }
 }
 
-pub(super) fn extract_admin_cookie(headers: &HeaderMap) -> Option<String> {
-    security::extract_cookie(headers, ADMIN_COOKIE_NAME)
-}
-
 /// Evaluate access for `GET /{plugin}/m` and mint `dambo_admin` session cookies.
 pub fn authorize_and_maybe_mint_manage_cookie(
     headers: &HeaderMap,
@@ -110,25 +106,23 @@ pub(super) fn optional_caller_plugin(
     headers: &HeaderMap,
     plugins: &PluginRegistry,
 ) -> Result<Option<PluginInfo>, ApiError> {
-    let Some(hdr) = headers.get("x-dambo-plugin") else {
+    let Some(raw) = headers
+        .get("x-dambo-plugin")
+        .map(|hdr| {
+            hdr.to_str().map(str::trim).map_err(|_| {
+                ApiError(PluginApiError::invalid_argument(
+                    "Invalid 'X-Dambo-Plugin' header",
+                ))
+            })
+        })
+        .transpose()?
+        .filter(|s| !s.is_empty())
+    else {
         return Ok(None);
     };
-    let raw = hdr
-        .to_str()
-        .map_err(|_| {
-            ApiError(PluginApiError::invalid_argument(
-                "Invalid 'X-Dambo-Plugin' header",
-            ))
-        })?
-        .trim();
-    if raw.is_empty() {
-        return Ok(None);
-    }
-    let info = plugins.get(raw).ok_or_else(|| {
+    plugins.get(raw).map(Some).ok_or_else(|| {
         ApiError(plugin_not_found_error(format!(
-            "Caller plugin '{}' is not installed or registered",
-            raw
+            "Caller plugin '{raw}' is not installed or registered"
         )))
-    })?;
-    Ok(Some(info))
+    })
 }

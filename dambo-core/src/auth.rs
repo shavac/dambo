@@ -8,7 +8,7 @@ use qrcode::render::{svg, unicode};
 use redb::Database;
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::sync::watch;
 
 /// Render a URL string into `(svg_xml, terminal_unicode_qr)`.
@@ -29,15 +29,18 @@ pub fn render_qr(url: &str) -> Result<(String, String)> {
     Ok((svg_xml, terminal_qr))
 }
 
-fn load_legacy_session_file(path: &Path) -> Result<Option<SessionData>> {
-    if !path.exists() {
-        return Ok(None);
+fn auth_state_from_session(s: &SessionData) -> AuthState {
+    let trimmed = s.uname.trim();
+    AuthState {
+        is_login: true,
+        uname: if trimmed.is_empty() {
+            format!("UID:{}", s.dede_user_id)
+        } else {
+            trimmed.to_string()
+        },
+        mid: s.dede_user_id.parse().unwrap_or(0),
+        face: s.face.clone(),
     }
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("Failed to read legacy session file {:?}", path))?;
-    let parsed: SessionData = serde_json::from_str(&raw)
-        .with_context(|| format!("Failed to parse legacy session JSON at {:?}", path))?;
-    Ok(Some(parsed))
 }
 
 fn load_session_from_db(db: &Database) -> Result<Option<SessionData>> {
@@ -55,10 +58,6 @@ fn save_session_to_db(db: &Database, session: &SessionData) -> Result<()> {
         .context("Failed to persist auth_session to redb")
 }
 
-fn remove_session_from_db(db: &Database) -> Result<()> {
-    db::delete_meta(db, db::KEY_AUTH_SESSION).context("Failed to remove auth_session from redb")
-}
-
 fn try_migrate_legacy_session(db: &Database, legacy_path: &Path) -> Option<SessionData> {
     db::migrate_legacy_json(
         db,
@@ -66,24 +65,34 @@ fn try_migrate_legacy_session(db: &Database, legacy_path: &Path) -> Option<Sessi
         db::KEY_AUTH_SESSION,
         db::KEY_AUTH_SESSION_MIGRATED,
         "session.json",
-        |path| match load_legacy_session_file(path) {
-            Ok(Some(s)) if s.is_valid_format() => Some(s),
-            Ok(Some(_)) => {
-                log::warn!(
-                    "Legacy session {:?} has invalid format; skipping migration",
-                    path
-                );
-                None
-            }
-            Ok(None) => None,
-            Err(e) => {
-                log::warn!(
-                    "Failed to load legacy session {:?}; leaving file untouched: {}",
-                    path,
-                    e
-                );
-                None
-            }
+        |path| {
+            let raw = fs::read_to_string(path)
+                .map_err(|e| {
+                    log::warn!(
+                        "Failed to read legacy session {:?}; leaving file untouched: {}",
+                        path,
+                        e
+                    );
+                })
+                .ok()?;
+            let parsed = serde_json::from_str::<SessionData>(&raw)
+                .map_err(|e| {
+                    log::warn!(
+                        "Failed to parse legacy session {:?}; leaving file untouched: {}",
+                        path,
+                        e
+                    );
+                })
+                .ok()?;
+            Some(parsed)
+                .filter(SessionData::is_valid_format)
+                .or_else(|| {
+                    log::warn!(
+                        "Legacy session {:?} has invalid format; skipping migration",
+                        path
+                    );
+                    None
+                })
         },
     )
 }
@@ -128,19 +137,10 @@ impl AuthManager {
             Ok(None) => legacy_session_path.and_then(|p| try_migrate_legacy_session(&db, p)),
         };
 
-        let initial_state = match &loaded {
-            Some(s) => AuthState {
-                is_login: true,
-                uname: if s.uname.trim().is_empty() {
-                    format!("UID:{}", s.dede_user_id)
-                } else {
-                    s.uname.trim().to_string()
-                },
-                mid: s.dede_user_id.parse().unwrap_or(0),
-                face: s.face.clone(),
-            },
-            None => AuthState::default(),
-        };
+        let initial_state = loaded
+            .as_ref()
+            .map(auth_state_from_session)
+            .unwrap_or_default();
 
         let (state_tx, _) = watch::channel(initial_state);
         Self {
@@ -152,6 +152,20 @@ impl AuthManager {
         }
     }
 
+    fn lock_write(&self) -> MutexGuard<'_, ()> {
+        self.write_lock
+            .lock()
+            .expect("AuthManager write_lock poisoned")
+    }
+
+    fn read_session(&self) -> RwLockReadGuard<'_, Option<SessionData>> {
+        self.session.read().expect("AuthManager RwLock poisoned")
+    }
+
+    fn write_session(&self) -> RwLockWriteGuard<'_, Option<SessionData>> {
+        self.session.write().expect("AuthManager RwLock poisoned")
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<AuthState> {
         self.state_tx.subscribe()
     }
@@ -161,10 +175,7 @@ impl AuthManager {
     }
 
     pub fn current_session(&self) -> Option<SessionData> {
-        self.session
-            .read()
-            .expect("AuthManager RwLock poisoned")
-            .clone()
+        self.read_session().clone()
     }
 
     pub fn save_session(
@@ -181,13 +192,10 @@ impl AuthManager {
         if !trimmed_face.is_empty() {
             session.face = trimmed_face.to_string();
         }
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("AuthManager write_lock poisoned");
+        let _guard = self.lock_write();
         save_session_to_db(&self.db, &session)?;
         let mid = session.dede_user_id.parse().unwrap_or(0);
-        *self.session.write().expect("AuthManager RwLock poisoned") = Some(session);
+        *self.write_session() = Some(session);
         self.state_tx.send_replace(AuthState {
             is_login: true,
             uname,
@@ -203,12 +211,9 @@ impl AuthManager {
         if trimmed_uname.is_empty() || trimmed_uname.starts_with("UID:") {
             return;
         }
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("AuthManager write_lock poisoned");
+        let _guard = self.lock_write();
         let updated = {
-            let guard = self.session.read().expect("AuthManager RwLock poisoned");
+            let guard = self.read_session();
             let Some(ref sess) = *guard else {
                 return;
             };
@@ -227,7 +232,7 @@ impl AuthManager {
             log::warn!("Failed to persist cached profile name to redb: {:#}", e);
             return;
         }
-        *self.session.write().expect("AuthManager RwLock poisoned") = Some(updated);
+        *self.write_session() = Some(updated);
     }
 
     fn apply_validated_auth(&self, state: AuthState) -> AuthState {
@@ -247,29 +252,26 @@ impl AuthManager {
         }
     }
 
-    pub fn logout(&self) -> Result<()> {
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("AuthManager write_lock poisoned");
-        remove_session_from_db(&self.db)?;
-        *self.session.write().expect("AuthManager RwLock poisoned") = None;
+    fn clear_session_inner(&self) -> Result<()> {
+        let _guard = self.lock_write();
+        let res = db::delete_meta(&self.db, db::KEY_AUTH_SESSION)
+            .context("Failed to remove auth_session from redb");
+        *self.write_session() = None;
         self.state_tx.send_replace(AuthState::default());
+        res
+    }
+
+    pub fn logout(&self) -> Result<()> {
+        self.clear_session_inner()?;
         log::info!("🔓 Bilibili session cleared");
         Ok(())
     }
 
     /// Clear in-memory and on-disk session credentials when an authenticated API reports expiry.
     pub fn invalidate_session(&self) {
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("AuthManager write_lock poisoned");
-        if let Err(e) = remove_session_from_db(&self.db) {
+        if let Err(e) = self.clear_session_inner() {
             log::warn!("Failed to remove expired auth_session from redb: {}", e);
         }
-        *self.session.write().expect("AuthManager RwLock poisoned") = None;
-        self.state_tx.send_replace(AuthState::default());
         log::warn!("⚠️ Cleared expired Bilibili session");
     }
 
@@ -374,15 +376,11 @@ impl AuthManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static AUTH_TEST_ID: AtomicU64 = AtomicU64::new(1);
+    use crate::test_util::TempDirGuard;
 
     #[test]
     fn test_session_save_load_and_cookie_header() {
-        let id = AUTH_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("dambo_sess_{}_{}", std::process::id(), id));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = TempDirGuard::new("sess");
         let db_path = dir.join("dambo.redb");
         let legacy_path = dir.join("session.json");
 
@@ -463,9 +461,6 @@ mod tests {
         let corrupt_mgr = AuthManager::open(&corrupt_db_path, Some(&corrupt_path)).unwrap();
         assert!(!corrupt_mgr.current_state().is_login);
         assert!(corrupt_path.exists());
-        drop(corrupt_mgr);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

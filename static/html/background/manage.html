@@ -9,133 +9,110 @@
 </head>
 <body>
   <div id="bg-manage-root" class="bg-shell">
-    <!-- Top Toolbar -->
     <header class="topbar">
       <div class="tb-left">
         <div class="brand">
           <span class="brand-dot" aria-hidden="true"></span>
-          <span id="ui-brand-title" class="brand-title">背景与边框</span>
+          <span id="ui-brand-title" class="brand-title" data-i18n="brand_title">背景与边框</span>
         </div>
-
         <div class="tb-group">
-          <label class="tb-label" for="scene-select" id="ui-scene-label">目标场景</label>
+          <label class="tb-label" for="scene-select" id="ui-scene-label" data-i18n="scene_label">目标场景</label>
           <select id="scene-select" class="tb-select"></select>
         </div>
-
-        <button type="button" id="btn-copy-url" class="tb-btn tb-btn-accent">复制本场景链接</button>
+        <button type="button" id="btn-copy-url" class="tb-btn tb-btn-accent" data-action="copy-url" data-i18n="btn_copy_url">复制本场景链接</button>
       </div>
-
       <div class="tb-right">
         <select id="locale-select" class="tb-select tb-select-sm" aria-label="Language">
           <option value="zh-CN">中文</option>
           <option value="en">EN</option>
           <option value="ja">日本語</option>
         </select>
-        <button type="button" id="btn-reset-scene" class="tb-btn">恢复默认</button>
-        <button type="button" id="btn-save-sync" class="tb-btn tb-btn-primary">
+        <button type="button" id="btn-reset-scene" class="tb-btn" data-action="reset-scene" data-i18n="btn_reset">恢复默认</button>
+        <button type="button" id="btn-save-sync" class="tb-btn tb-btn-primary" data-action="save">
           <span class="dirty-dot hidden" id="save-dirty-dot" aria-hidden="true"></span>
-          <span id="ui-save-btn-text">保存并同步</span>
+          <span id="ui-save-btn-text" data-i18n="btn_save">保存并同步</span>
         </button>
       </div>
     </header>
 
-    <!-- 3-Column Main Workspace -->
     <main class="workspace">
-      <!-- Left Column: Asset Library -->
       <aside class="panel panel-assets">
         <div class="panel-header">
-          <h2 class="panel-title" id="ui-assets-title">素材库</h2>
+          <h2 class="panel-title" id="ui-assets-title" data-i18n="assets_title">素材库</h2>
           <span class="panel-badge mono" id="asset-usage-badge">0</span>
         </div>
-
         <div id="upload-dropzone" class="dropzone" tabindex="0" role="button">
-          <input
-            type="file"
-            id="asset-file-input"
-            class="sr-only"
-            accept=".png,.jpg,.jpeg,.webp,.gif,.apng,image/png,image/jpeg,image/webp,image/gif,image/apng"
-            multiple
-          />
-          <div class="dropzone-title" id="ui-drop-title">点击或拖拽图片到此上传</div>
-          <div class="dropzone-hint" id="ui-drop-hint">支持 PNG / JPG / WebP / GIF / APNG</div>
+          <input type="file" id="asset-file-input" class="sr-only" accept=".png,.jpg,.jpeg,.webp,.gif,.apng,image/png,image/jpeg,image/webp,image/gif,image/apng" multiple />
+          <div class="dropzone-title" id="ui-drop-title" data-i18n="drop_title">点击或拖拽图片到此上传</div>
+          <div class="dropzone-hint" id="ui-drop-hint" data-i18n="drop_hint">支持 PNG / JPG / WebP / GIF / APNG</div>
         </div>
-
         <div class="quota-row">
           <span id="quota-summary-text" class="quota-text mono">0 B</span>
-          <div id="quota-bar-wrap" class="quota-bar-wrap hidden">
-            <div id="quota-bar-fill" class="quota-bar-fill"></div>
-          </div>
+          <div id="quota-bar-wrap" class="quota-bar-wrap hidden"><div id="quota-bar-fill" class="quota-bar-fill"></div></div>
         </div>
-
         <div class="filter-tabs" role="tablist">
-          <button type="button" class="filter-tab active" data-filter="all" id="tab-filter-all">全部</button>
-          <button type="button" class="filter-tab" data-filter="upload" id="tab-filter-upload">已上传</button>
-          <button type="button" class="filter-tab" data-filter="preset" id="tab-filter-preset">预设</button>
-          <button type="button" class="filter-tab" data-filter="idle" id="tab-filter-idle">闲置</button>
+          <button type="button" class="filter-tab active" data-action="filter" data-filter="all" id="tab-filter-all" data-i18n="filter_all">全部</button>
+          <button type="button" class="filter-tab" data-action="filter" data-filter="upload" id="tab-filter-upload" data-i18n="filter_upload">已上传</button>
+          <button type="button" class="filter-tab" data-action="filter" data-filter="preset" id="tab-filter-preset" data-i18n="filter_preset">预设</button>
+          <button type="button" class="filter-tab" data-action="filter" data-filter="idle" id="tab-filter-idle" data-i18n="filter_idle">闲置</button>
         </div>
-
         <div id="asset-grid" class="asset-grid"></div>
       </aside>
 
-      <!-- Center Column: Live Preview + Mode & Global Visual Controls -->
       <section class="panel panel-center">
         <div class="preview-toolbar">
           <div class="tb-group">
-            <span class="tb-label" id="ui-mode-label">展示模式</span>
+            <span class="tb-label" id="ui-mode-label" data-i18n="mode_label">展示模式</span>
             <div class="segmented" role="group">
-              <button type="button" class="seg-btn active" id="btn-mode-stack" data-mode="stack">多图同时叠加</button>
-              <button type="button" class="seg-btn" id="btn-mode-slideshow" data-mode="slideshow">多图轮播</button>
+              <button type="button" class="seg-btn active" id="btn-mode-stack" data-action="mode" data-mode="stack" data-i18n="mode_stack">多图同时叠加</button>
+              <button type="button" class="seg-btn" id="btn-mode-slideshow" data-action="mode" data-mode="slideshow" data-i18n="mode_slideshow">多图轮播</button>
             </div>
           </div>
-
           <div class="tb-group">
             <div class="segmented" role="group">
-              <button type="button" class="seg-btn active" id="btn-aspect-16x9" data-aspect="16x9">16:9</button>
-              <button type="button" class="seg-btn" id="btn-aspect-9x16" data-aspect="9x16">9:16</button>
+              <button type="button" class="seg-btn active" id="btn-aspect-16x9" data-action="aspect" data-aspect="16x9">16:9</button>
+              <button type="button" class="seg-btn" id="btn-aspect-9x16" data-action="aspect" data-aspect="9x16">9:16</button>
             </div>
             <div class="segmented" role="group">
-              <button type="button" class="seg-btn active" id="btn-pbg-checker" data-pbg="checker">棋盘格</button>
-              <button type="button" class="seg-btn" id="btn-pbg-dark" data-pbg="dark">深色</button>
-              <button type="button" class="seg-btn" id="btn-pbg-light" data-pbg="light">浅色</button>
+              <button type="button" class="seg-btn active" id="btn-pbg-checker" data-action="pbg" data-pbg="checker" data-i18n="pbg_checker">棋盘格</button>
+              <button type="button" class="seg-btn" id="btn-pbg-dark" data-action="pbg" data-pbg="dark" data-i18n="pbg_dark">深色</button>
+              <button type="button" class="seg-btn" id="btn-pbg-light" data-action="pbg" data-pbg="light" data-i18n="pbg_light">浅色</button>
             </div>
           </div>
         </div>
 
-        <!-- Slideshow Controls Bar (shown only in slideshow mode) -->
         <div id="slideshow-bar" class="slideshow-bar hidden">
           <div class="slide-param">
-            <label for="input-slide-interval" id="ui-slide-interval">切换间隔 (秒)</label>
+            <label for="input-slide-interval" id="ui-slide-interval" data-i18n="slide_interval">切换间隔 (秒)</label>
             <input type="number" id="input-slide-interval" class="num-input mono" min="1" max="3600" step="1" value="8" />
           </div>
           <div class="slide-param">
-            <label for="input-slide-transition" id="ui-slide-transition">淡入淡出 (ms)</label>
+            <label for="input-slide-transition" id="ui-slide-transition" data-i18n="slide_transition">淡入淡出 (ms)</label>
             <input type="number" id="input-slide-transition" class="num-input mono" min="0" max="5000" step="50" value="600" />
           </div>
           <div class="slide-playback">
-            <button type="button" id="btn-slide-toggle" class="tb-btn tb-btn-sm">暂停预览</button>
-            <button type="button" id="btn-slide-next" class="tb-btn tb-btn-sm">下一张</button>
+            <button type="button" id="btn-slide-toggle" class="tb-btn tb-btn-sm" data-action="slide-toggle">暂停预览</button>
+            <button type="button" id="btn-slide-next" class="tb-btn tb-btn-sm" data-action="slide-next" data-i18n="btn_slide_next">下一张</button>
             <span id="slide-indicator" class="mono muted-sm">0 / 0</span>
           </div>
         </div>
 
-        <!-- Live Stage Preview -->
         <div class="preview-viewport">
           <div id="preview-frame" class="preview-frame aspect-16x9 pbg-checker">
             <div id="preview-stage" class="preview-stage"></div>
-            <div id="preview-empty-hint" class="preview-empty-hint">从左侧素材库点击图片添加到画面</div>
+            <div id="preview-empty-hint" class="preview-empty-hint" data-i18n="preview_empty">从左侧素材库点击图片添加到画面</div>
           </div>
         </div>
 
-        <!-- Global Visual Style Card -->
         <div class="global-style-card">
-          <div class="style-card-title" id="ui-global-style-title">整体视觉调节</div>
+          <div class="style-card-title" id="ui-global-style-title" data-i18n="global_style_title">整体视觉调节</div>
           <div class="style-grid">
             <div class="style-field style-field-color">
               <div class="field-top">
-                <span class="field-label" id="ui-lbl-bgcolor">背景底色</span>
+                <span class="field-label" id="ui-lbl-bgcolor" data-i18n="lbl_bgcolor">背景底色</span>
                 <label class="inline-check">
                   <input type="checkbox" id="chk-bg-transparent" checked />
-                  <span id="ui-lbl-transparent">透明</span>
+                  <span id="ui-lbl-transparent" data-i18n="lbl_transparent">透明</span>
                 </label>
               </div>
               <div class="color-controls">
@@ -144,26 +121,23 @@
                 <span id="val-bg-alpha" class="mono val-pill">透明</span>
               </div>
             </div>
-
             <div class="style-field">
               <div class="field-top">
-                <label class="field-label" for="input-global-brightness" id="ui-lbl-brightness">整体亮度</label>
+                <label class="field-label" for="input-global-brightness" id="ui-lbl-brightness" data-i18n="lbl_brightness">整体亮度</label>
                 <span id="val-global-brightness" class="mono val-pill">100%</span>
               </div>
               <input type="range" id="input-global-brightness" min="0" max="2" step="0.02" value="1" />
             </div>
-
             <div class="style-field">
               <div class="field-top">
-                <label class="field-label" for="input-global-opacity" id="ui-lbl-global-opacity">整体不透明度</label>
+                <label class="field-label" for="input-global-opacity" id="ui-lbl-global-opacity" data-i18n="lbl_global_opacity">整体不透明度</label>
                 <span id="val-global-opacity" class="mono val-pill">100%</span>
               </div>
               <input type="range" id="input-global-opacity" min="0" max="1" step="0.01" value="1" />
             </div>
-
             <div class="style-field">
               <div class="field-top">
-                <label class="field-label" for="input-global-radius" id="ui-lbl-radius">圆角 (px)</label>
+                <label class="field-label" for="input-global-radius" id="ui-lbl-radius" data-i18n="lbl_radius">圆角 (px)</label>
                 <span id="val-global-radius" class="mono val-pill">0px</span>
               </div>
               <input type="range" id="input-global-radius" min="0" max="200" step="1" value="0" />
@@ -172,86 +146,74 @@
         </div>
       </section>
 
-      <!-- Right Column: Active Layers Stack + Per-Image Inspector -->
       <aside class="panel panel-right">
         <section class="right-section right-layers">
           <div class="panel-header">
-            <h2 class="panel-title" id="ui-layers-title">当前画面图层</h2>
+            <h2 class="panel-title" id="ui-layers-title" data-i18n="layers_title">当前画面图层</h2>
             <span class="panel-badge mono" id="layer-count-badge">0</span>
           </div>
-          <p class="panel-hint" id="ui-layers-hint">拖拽排序调整前后层级（上方在前 / 轮播从下到上或按序号）</p>
+          <p class="panel-hint" id="ui-layers-hint" data-i18n="layers_hint">拖拽排序调整前后层级（上方在前 / 轮播从下到上或按序号）</p>
           <div id="layer-list" class="layer-list"></div>
         </section>
 
         <section class="right-section right-inspector">
-          <div class="panel-header">
-            <h2 class="panel-title" id="ui-inspector-title">单图属性调节</h2>
-          </div>
-
+          <div class="panel-header"><h2 class="panel-title" id="ui-inspector-title" data-i18n="inspector_title">单图属性调节</h2></div>
           <div id="inspector-empty" class="inspector-empty">
-            <div class="empty-title" id="ui-insp-empty-title">未选中图层</div>
-            <div class="empty-desc" id="ui-insp-empty-desc">在上方图层列表点选任意图片，即可独立调节适配模式、位置偏移、缩放、不透明度与模糊度。</div>
+            <div class="empty-title" id="ui-insp-empty-title" data-i18n="insp_empty_title">未选中图层</div>
+            <div class="empty-desc" id="ui-insp-empty-desc" data-i18n="insp_empty_desc">在上方图层列表点选任意图片，即可独立调节适配模式、位置偏移、缩放、不透明度与模糊度。</div>
           </div>
-
           <div id="inspector-form" class="inspector-form hidden">
             <div class="insp-field">
-              <label class="field-label" for="insp-name" id="ui-insp-name">图层名称</label>
+              <label class="field-label" for="insp-name" id="ui-insp-name" data-i18n="insp_name">图层名称</label>
               <input type="text" id="insp-name" class="text-input" maxlength="128" />
             </div>
-
             <div class="insp-field">
-              <span class="field-label" id="ui-insp-fit">适配模式</span>
+              <span class="field-label" id="ui-insp-fit" data-i18n="insp_fit">适配模式</span>
               <div class="segmented segmented-full" role="group">
-                <button type="button" class="seg-btn" id="btn-fit-cover" data-fit="cover">铺满裁剪</button>
-                <button type="button" class="seg-btn" id="btn-fit-contain" data-fit="contain">完整居中</button>
-                <button type="button" class="seg-btn" id="btn-fit-fill" data-fit="fill">拉伸填充</button>
+                <button type="button" class="seg-btn" id="btn-fit-cover" data-action="fit" data-fit="cover" data-i18n="fit_cover">铺满裁剪</button>
+                <button type="button" class="seg-btn" id="btn-fit-contain" data-action="fit" data-fit="contain" data-i18n="fit_contain">完整居中</button>
+                <button type="button" class="seg-btn" id="btn-fit-fill" data-action="fit" data-fit="fill" data-i18n="fit_fill">拉伸填充</button>
               </div>
             </div>
-
             <div class="insp-field">
               <div class="field-top">
-                <label class="field-label" for="insp-offset-x" id="ui-insp-offset-x">水平偏移 X (%)</label>
+                <label class="field-label" for="insp-offset-x" id="ui-insp-offset-x" data-i18n="insp_offset_x">水平偏移 X (%)</label>
                 <input type="number" id="insp-offset-x-num" class="num-input num-input-xs mono" min="-100" max="100" step="1" />
               </div>
               <input type="range" id="insp-offset-x" min="-100" max="100" step="0.5" value="0" />
             </div>
-
             <div class="insp-field">
               <div class="field-top">
-                <label class="field-label" for="insp-offset-y" id="ui-insp-offset-y">垂直偏移 Y (%)</label>
+                <label class="field-label" for="insp-offset-y" id="ui-insp-offset-y" data-i18n="insp_offset_y">垂直偏移 Y (%)</label>
                 <input type="number" id="insp-offset-y-num" class="num-input num-input-xs mono" min="-100" max="100" step="1" />
               </div>
               <input type="range" id="insp-offset-y" min="-100" max="100" step="0.5" value="0" />
             </div>
-
             <div class="insp-field">
               <div class="field-top">
-                <label class="field-label" for="insp-scale" id="ui-insp-scale">缩放比例</label>
+                <label class="field-label" for="insp-scale" id="ui-insp-scale" data-i18n="insp_scale">缩放比例</label>
                 <input type="number" id="insp-scale-num" class="num-input num-input-xs mono" min="0.1" max="5" step="0.05" />
               </div>
               <input type="range" id="insp-scale" min="0.1" max="5" step="0.02" value="1" />
             </div>
-
             <div class="insp-field">
               <div class="field-top">
-                <label class="field-label" for="insp-opacity" id="ui-insp-opacity">不透明度</label>
+                <label class="field-label" for="insp-opacity" id="ui-insp-opacity" data-i18n="insp_opacity">不透明度</label>
                 <span id="val-insp-opacity" class="mono val-pill">100%</span>
               </div>
               <input type="range" id="insp-opacity" min="0" max="1" step="0.01" value="1" />
             </div>
-
             <div class="insp-field">
               <div class="field-top">
-                <label class="field-label" for="insp-blur" id="ui-insp-blur">模糊度 (px)</label>
+                <label class="field-label" for="insp-blur" id="ui-insp-blur" data-i18n="insp_blur">模糊度 (px)</label>
                 <span id="val-insp-blur" class="mono val-pill">0px</span>
               </div>
               <input type="range" id="insp-blur" min="0" max="60" step="0.5" value="0" />
             </div>
-
             <div class="insp-actions">
-              <button type="button" id="btn-insp-reset-transform" class="tb-btn tb-btn-sm">重置变换</button>
-              <button type="button" id="btn-insp-duplicate" class="tb-btn tb-btn-sm">复制图层</button>
-              <button type="button" id="btn-insp-delete" class="tb-btn tb-btn-sm tb-btn-danger">移除</button>
+              <button type="button" id="btn-insp-reset-transform" class="tb-btn tb-btn-sm" data-action="insp-reset" data-i18n="btn_reset_transform">重置变换</button>
+              <button type="button" id="btn-insp-duplicate" class="tb-btn tb-btn-sm" data-action="insp-dup" data-i18n="btn_duplicate">复制图层</button>
+              <button type="button" id="btn-insp-delete" class="tb-btn tb-btn-sm tb-btn-danger" data-action="insp-del" data-i18n="btn_remove">移除</button>
             </div>
           </div>
         </section>
@@ -259,23 +221,22 @@
     </main>
   </div>
 
-  <!-- Strict Mode Admin Unlock Modal -->
-  <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <form id="auth-form" class="modal-card">
-      <h3 class="modal-title" id="ui-auth-title">管理员解锁</h3>
-      <p class="modal-desc" id="ui-auth-desc">当前处于 Strict 安全模式，请输入管理令牌以继续操作。</p>
-      <input type="password" id="auth-token-input" class="text-input" autocomplete="off" placeholder="输入管理员令牌…" />
-      <p id="auth-error-text" class="auth-error hidden"></p>
+  <div id="auth-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div id="auth-form" class="modal-card">
+      <h3 class="modal-title" id="ui-auth-title" data-i18n="auth_title">管理员解锁</h3>
+      <p class="modal-desc" id="ui-auth-desc" data-i18n="auth_desc">当前处于 Strict 安全模式，请输入管理令牌以继续操作。</p>
+      <input type="password" id="auth-token-input" class="text-input" autocomplete="off" data-i18n-placeholder="auth_placeholder" placeholder="输入管理员令牌…" />
+      <p id="auth-error-text" class="auth-error"></p>
       <div class="modal-actions">
-        <button type="button" id="btn-auth-cancel" class="tb-btn">取消</button>
-        <button type="submit" id="btn-auth-submit" class="tb-btn tb-btn-primary">解锁并重试</button>
+        <button type="button" id="btn-auth-cancel" class="tb-btn" data-i18n="auth_cancel">取消</button>
+        <button type="button" id="btn-auth-submit" class="tb-btn tb-btn-primary" data-i18n="auth_submit">解锁并重试</button>
       </div>
-    </form>
+    </div>
   </div>
 
-  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/sdk/dambo.js"></script>
-  <script src="./manage.js"></script>
+  <script type="module" src="./manage.js"></script>
 </body>
 </html>

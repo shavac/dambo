@@ -83,21 +83,19 @@ pub fn normalize_short_chat_key(content: &str) -> String {
     let trimmed = content.trim();
     let mut out = String::with_capacity(trimmed.len());
     let mut prev: Option<char> = None;
-    let mut push_ch = |ch: char| {
+    let push_ch = |ch: char| {
         if Some(ch) != prev {
             out.push(ch);
             prev = Some(ch);
         }
     };
-
     if trimmed.contains('Σ') {
-        for ch in trimmed.to_lowercase().chars() {
-            push_ch(ch);
-        }
+        trimmed.to_lowercase().chars().for_each(push_ch);
     } else {
-        for ch in trimmed.chars().flat_map(char::to_lowercase) {
-            push_ch(ch);
-        }
+        trimmed
+            .chars()
+            .flat_map(char::to_lowercase)
+            .for_each(push_ch);
     }
     out
 }
@@ -115,24 +113,6 @@ fn ingress_tier(ev: &RawBiliEvent, min_passthrough_chars: usize) -> u8 {
         "enter" | "like" => 0,
         _ => 1,
     }
-}
-
-fn is_critical_passthrough(kind: &str) -> bool {
-    matches!(
-        kind,
-        "live"
-            | "preparing"
-            | "room_change"
-            | "room_silent"
-            | "superchat_delete"
-            | "room_block"
-            | "warning"
-            | "cut_off"
-            | "reconnected"
-            | "superchat"
-            | "super_chat"
-            | "guard"
-    )
 }
 
 /// Non-blocking bounded queue enforcing tiered backpressure drop priority:
@@ -184,17 +164,14 @@ impl BackpressureQueue {
                 q.push_back((ev, incoming_tier));
                 true
             } else {
-                let mut victim: Option<(usize, u8)> = None;
-                for (idx, &(_, t)) in q.iter().enumerate() {
-                    if t < incoming_tier && victim.is_none_or(|(_, bt)| t < bt) {
-                        victim = Some((idx, t));
-                        if t == 0 {
-                            break;
-                        }
-                    }
-                }
+                let victim = q
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &(_, t))| t < incoming_tier)
+                    .reduce(|best, cur| if cur.1.1 < best.1.1 { cur } else { best })
+                    .map(|(idx, _)| idx);
 
-                if let Some((idx, _)) = victim {
+                if let Some(idx) = victim {
                     q.remove(idx);
                     q.push_back((ev, incoming_tier));
                     true
@@ -235,6 +212,26 @@ fn initial_sample_users(uname: &str) -> Vec<String> {
     }
 }
 
+fn event_item_from_raw(ev: RawBiliEvent, face: Option<String>, count: u32) -> EventItem {
+    let sample_users = initial_sample_users(&ev.uname);
+    EventItem {
+        seq: ev.seq,
+        kind: ev.kind,
+        msg_type: ev.msg_type,
+        uid: ev.uid,
+        uname: ev.uname,
+        face,
+        medal_level: ev.medal_level.unwrap_or(0),
+        content: ev.content,
+        count,
+        sample_users,
+        price: ev.price,
+        guard_level: ev.guard_level,
+        batch_combo_id: ev.batch_combo_id,
+        ids: ev.ids,
+    }
+}
+
 #[derive(Default)]
 struct Reservoir {
     events: Vec<EventItem>,
@@ -263,13 +260,11 @@ impl Reservoir {
         let target = &mut self.events[idx];
         target.count = target.count.saturating_add(1);
         target.seq = target.seq.max(seq);
-        if medal_level > target.medal_level {
-            target.medal_level = medal_level;
-        }
+        target.medal_level = target.medal_level.max(medal_level);
         Self::push_sample_user(&mut target.sample_users, uname);
     }
 
-    fn push(&mut self, ev: RawBiliEvent, dedup_enabled: bool) {
+    fn push(&mut self, mut ev: RawBiliEvent, dedup_enabled: bool) {
         let medal_level = ev.medal_level.unwrap_or(0);
         match ev.kind.as_str() {
             "like" => {
@@ -277,71 +272,24 @@ impl Reservoir {
                     self.merge_into(idx, ev.seq, medal_level, &ev.uname);
                     return;
                 }
-                let idx = self.events.len();
-                self.like_idx = Some(idx);
-                let sample_users = initial_sample_users(&ev.uname);
-                self.events.push(EventItem {
-                    seq: ev.seq,
-                    kind: "like".to_string(),
-                    uid: ev.uid,
-                    uname: ev.uname,
-                    medal_level,
-                    content: if ev.content.is_empty() {
-                        "为主播点赞了".to_string()
-                    } else {
-                        ev.content
-                    },
-                    count: 1,
-                    sample_users,
-                    price: 0,
-                    ..Default::default()
-                });
+                self.like_idx = Some(self.events.len());
+                if ev.content.is_empty() {
+                    ev.content = "为主播点赞了".to_string();
+                }
+                ev.price = 0;
+                self.events.push(event_item_from_raw(ev, None, 1));
             }
             "chat" if dedup_enabled => {
                 let key = normalize_short_chat_key(&ev.content);
-                match self.chat_indices.entry(key) {
-                    std::collections::hash_map::Entry::Occupied(occ) => {
-                        let idx = *occ.get();
-                        self.merge_into(idx, ev.seq, medal_level, &ev.uname);
-                    }
-                    std::collections::hash_map::Entry::Vacant(vac) => {
-                        let idx = self.events.len();
-                        vac.insert(idx);
-                        let sample_users = initial_sample_users(&ev.uname);
-                        self.events.push(EventItem {
-                            seq: ev.seq,
-                            kind: "chat".to_string(),
-                            uid: ev.uid,
-                            uname: ev.uname,
-                            medal_level,
-                            content: ev.content,
-                            count: 1,
-                            sample_users,
-                            price: 0,
-                            ..Default::default()
-                        });
-                    }
+                if let Some(&idx) = self.chat_indices.get(&key) {
+                    self.merge_into(idx, ev.seq, medal_level, &ev.uname);
+                } else {
+                    self.chat_indices.insert(key, self.events.len());
+                    ev.price = 0;
+                    self.events.push(event_item_from_raw(ev, None, 1));
                 }
             }
-            _ => {
-                let sample_users = initial_sample_users(&ev.uname);
-                self.events.push(EventItem {
-                    seq: ev.seq,
-                    kind: ev.kind,
-                    msg_type: ev.msg_type,
-                    uid: ev.uid,
-                    uname: ev.uname,
-                    medal_level,
-                    content: ev.content,
-                    count: 1,
-                    sample_users,
-                    price: ev.price,
-                    face: None,
-                    guard_level: ev.guard_level,
-                    batch_combo_id: ev.batch_combo_id,
-                    ids: ev.ids,
-                });
-            }
+            _ => self.events.push(event_item_from_raw(ev, None, 1)),
         }
     }
 
@@ -510,92 +458,72 @@ impl EventEngine {
         reservoir: &mut Reservoir,
         combo_buckets: &mut HashMap<String, ComboBucket>,
     ) {
-        let kind = ev.kind.as_str();
-        if kind == "room_info" {
-            self.emit_room_info(ev);
-            return;
-        }
-        if kind == "combo_end" {
-            if let Some(combo_id) = trimmed_combo_id(&ev)
-                && let Some((key, bucket)) = combo_buckets.remove_entry(combo_id)
-            {
-                self.emit_combo_bucket(key, bucket);
+        match ev.kind.as_str() {
+            "room_info" => self.emit_room_info(ev),
+            "combo_end" => {
+                if let Some(combo_id) = trimmed_combo_id(&ev)
+                    && let Some((key, bucket)) = combo_buckets.remove_entry(combo_id)
+                {
+                    self.emit_combo_bucket(key, bucket);
+                }
             }
-            return;
-        }
-
-        if is_critical_passthrough(kind) {
-            self.emit_single(ev, 2);
-            return;
-        }
-
-        if matches!(
-            kind,
-            "enter" | "follow" | "share" | "special_follow" | "mutual_follow" | "guard_enter"
-        ) {
-            self.emit_single(ev, 1);
-            return;
-        }
-
-        if kind == "gift" {
-            let Some(combo_id) = (ev.combo_stay_time > 0)
-                .then(|| trimmed_combo_id(&ev))
-                .flatten()
-            else {
+            "chat" if is_passthrough_chat(&ev, self.min_passthrough_chars) => {
                 self.emit_single(ev, 1);
-                return;
-            };
-
-            let now = Instant::now();
-            let stay = Duration::from_secs(ev.combo_stay_time);
-            let max_wait = Duration::from_secs(self.max_combo_wait_secs.max(1));
-            let add_num = ev.num.unwrap_or(1).max(1);
-            let medal_level = ev.medal_level.unwrap_or(0);
-
-            if let Some(bucket) = combo_buckets.get_mut(combo_id) {
-                bucket.total_num = bucket.total_num.saturating_add(add_num);
-                bucket.total_price = bucket.total_price.saturating_add(ev.price);
-                if bucket.face.is_none() && ev.face.is_some() {
-                    bucket.face = ev.face;
-                }
-                bucket.last_seq = ev.seq;
-                bucket.timestamp = ev.timestamp;
-                if medal_level > bucket.medal_level {
-                    bucket.medal_level = medal_level;
-                }
-                let max_dl = bucket.first_seen_at + max_wait;
-                bucket.deadline = (now + stay).min(max_dl);
-            } else {
-                let key = combo_id.to_string();
-                let gift_name = extract_gift_base_name(&ev.content);
-                combo_buckets.insert(
-                    key,
-                    ComboBucket {
-                        room_id: ev.room_id,
-                        room_uname: ev.room_uname,
-                        uid: ev.uid,
-                        uname: ev.uname,
-                        face: ev.face,
-                        medal_level,
-                        gift_name,
-                        total_num: add_num,
-                        total_price: ev.price,
-                        last_seq: ev.seq,
-                        timestamp: ev.timestamp,
-                        first_seen_at: now,
-                        deadline: (now + stay).min(now + max_wait),
-                    },
-                );
             }
-            return;
-        }
+            "chat" | "like" => reservoir.push(ev, self.dedup_enabled),
+            "enter" | "follow" | "share" | "special_follow" | "mutual_follow" | "guard_enter" => {
+                self.emit_single(ev, 1);
+            }
+            "gift" => {
+                let Some(combo_id) = (ev.combo_stay_time > 0)
+                    .then(|| trimmed_combo_id(&ev))
+                    .flatten()
+                else {
+                    self.emit_single(ev, 1);
+                    return;
+                };
 
-        if kind == "chat" && is_passthrough_chat(&ev, self.min_passthrough_chars) {
-            self.emit_single(ev, 1);
-            return;
-        }
+                let now = Instant::now();
+                let stay = Duration::from_secs(ev.combo_stay_time);
+                let max_wait = Duration::from_secs(self.max_combo_wait_secs.max(1));
+                let add_num = ev.num.unwrap_or(1).max(1);
+                let medal_level = ev.medal_level.unwrap_or(0);
 
-        reservoir.push(ev, self.dedup_enabled);
+                if let Some(bucket) = combo_buckets.get_mut(combo_id) {
+                    bucket.total_num = bucket.total_num.saturating_add(add_num);
+                    bucket.total_price = bucket.total_price.saturating_add(ev.price);
+                    if bucket.face.is_none() {
+                        bucket.face = ev.face;
+                    }
+                    bucket.last_seq = ev.seq;
+                    bucket.timestamp = ev.timestamp;
+                    bucket.medal_level = bucket.medal_level.max(medal_level);
+                    bucket.deadline = (now + stay).min(bucket.first_seen_at + max_wait);
+                } else {
+                    let gift_name = extract_gift_base_name(&ev.content);
+                    combo_buckets.insert(
+                        combo_id.to_string(),
+                        ComboBucket {
+                            room_id: ev.room_id,
+                            room_uname: ev.room_uname,
+                            uid: ev.uid,
+                            uname: ev.uname,
+                            face: ev.face,
+                            medal_level,
+                            gift_name,
+                            total_num: add_num,
+                            total_price: ev.price,
+                            last_seq: ev.seq,
+                            timestamp: ev.timestamp,
+                            first_seen_at: now,
+                            deadline: (now + stay).min(now + max_wait),
+                        },
+                    );
+                }
+            }
+            _ if ingress_tier(&ev, self.min_passthrough_chars) == 4 => self.emit_single(ev, 2),
+            _ => reservoir.push(ev, self.dedup_enabled),
+        }
     }
 
     fn emit_combo_bucket(&self, batch_combo_id: String, bucket: ComboBucket) {
@@ -623,36 +551,22 @@ impl EventEngine {
         self.emit_batch(vec![item], 1, ts, room_override);
     }
 
-    fn emit_single(&self, ev: RawBiliEvent, priority: u8) {
+    fn emit_single(&self, mut ev: RawBiliEvent, priority: u8) {
         let ts = if ev.timestamp > 0 {
             ev.timestamp
         } else {
             now_unix_ms()
         };
-        let face = ev.is_paid_event_for_face().then_some(ev.face).flatten();
+        let keep_face = ev.is_paid_event_for_face();
+        let face = ev.face.take().filter(|_| keep_face);
         let count = if ev.kind == "gift" {
             ev.num.unwrap_or(1).max(1)
         } else {
             1
         };
-        let room_override = (ev.room_id > 0).then_some((ev.room_id, ev.room_uname));
-        let sample_users = initial_sample_users(&ev.uname);
-        let item = EventItem {
-            seq: ev.seq,
-            kind: ev.kind,
-            msg_type: ev.msg_type,
-            uid: ev.uid,
-            uname: ev.uname,
-            face,
-            medal_level: ev.medal_level.unwrap_or(0),
-            content: ev.content,
-            count,
-            sample_users,
-            price: ev.price,
-            guard_level: ev.guard_level,
-            batch_combo_id: ev.batch_combo_id,
-            ids: ev.ids,
-        };
+        let room_override =
+            (ev.room_id > 0).then(|| (ev.room_id, std::mem::take(&mut ev.room_uname)));
+        let item = event_item_from_raw(ev, face, count);
         self.emit_batch(vec![item], priority, ts, room_override);
     }
 
@@ -704,7 +618,6 @@ mod tests {
     ) -> RawBiliEvent {
         RawBiliEvent {
             seq,
-            offset_ms: 0,
             timestamp: 1763280000000,
             room_id: 21452505,
             room_uname: "主播A".to_string(),
@@ -721,41 +634,98 @@ mod tests {
         }
     }
 
+    fn combo_end(id: &str) -> RawBiliEvent {
+        RawBiliEvent {
+            kind: "combo_end".to_string(),
+            batch_combo_id: Some(id.to_string()),
+            raw_cmd: "COMBO_SEND".to_string(),
+            ..Default::default()
+        }
+    }
+
+    struct TestEngineHarness {
+        engine: Arc<EventEngine>,
+        rx: broadcast::Receiver<ChannelBMessage>,
+        cancel: CancellationToken,
+        handle: tokio::task::JoinHandle<()>,
+    }
+
+    impl TestEngineHarness {
+        fn start(window_ms: u64, max_combo_wait_secs: u64) -> Self {
+            let cfg = EventConfig {
+                window_ms,
+                dedup_enabled: true,
+                buffer_capacity: 512,
+                min_passthrough_chars: 4,
+                max_combo_wait_secs,
+            };
+            let engine = Arc::new(EventEngine::new(&cfg));
+            engine.set_room(21452505, "主播A".to_string());
+            let rx = engine.subscribe();
+            let cancel = CancellationToken::new();
+            let (e_run, c_run) = (engine.clone(), cancel.clone());
+            let handle = tokio::spawn(async move { e_run.run(c_run).await });
+            Self {
+                engine,
+                rx,
+                cancel,
+                handle,
+            }
+        }
+
+        async fn recv_batch(&mut self, timeout: Duration) -> EventBatchData {
+            let ChannelBMessage::EventBatch(b) = tokio::time::timeout(timeout, self.rx.recv())
+                .await
+                .unwrap()
+                .unwrap()
+            else {
+                panic!("expected EventBatch");
+            };
+            b
+        }
+
+        async fn shutdown(self) {
+            self.cancel.cancel();
+            let _ = self.handle.await;
+        }
+    }
+
     #[test]
     fn test_effective_chat_char_count_and_normalization() {
-        assert_eq!(effective_chat_char_count("[喝彩][打call]   "), 0);
-        assert_eq!(effective_chat_char_count("abc [喝彩] "), 3);
-        assert_eq!(effective_chat_char_count("好耶 [喝彩] 冲啊"), 4);
+        for (input, expected) in [
+            ("[喝彩][打call]   ", 0),
+            ("abc [喝彩] ", 3),
+            ("好耶 [喝彩] 冲啊", 4),
+            ("66666", 1),
+            ("WWWWW", 1),
+            ("哈哈哈哈哈", 1),
+            ("谢谢老板", 4),
+        ] {
+            assert_eq!(effective_chat_char_count(input), expected, "input={input}");
+        }
 
-        let short = mk_ev(1, "chat", 1, "u", "哈哈 [喝彩]", None, 0);
-        assert!(!is_passthrough_chat(&short, 4));
+        for (content, dm_type, expected) in [
+            ("哈哈 [喝彩]", None, false),
+            ("足够长的表情包文字", Some(1), false),
+            ("这波操作太细节了 [喝彩]", None, true),
+            ("66666", None, false),
+            ("谢谢老板", None, true),
+        ] {
+            let ev = RawBiliEvent {
+                dm_type,
+                ..mk_ev(1, "chat", 1, "u", content, None, 0)
+            };
+            assert_eq!(is_passthrough_chat(&ev, 4), expected, "content={content}");
+        }
 
-        let sticker = RawBiliEvent {
-            dm_type: Some(1),
-            ..mk_ev(2, "chat", 1, "u", "足够长的表情包文字", None, 0)
-        };
-        assert!(!is_passthrough_chat(&sticker, 4));
-
-        let quality = mk_ev(3, "chat", 1, "u", "这波操作太细节了 [喝彩]", None, 0);
-        assert!(is_passthrough_chat(&quality, 4));
-
-        assert_eq!(effective_chat_char_count("66666"), 1);
-        assert!(!is_passthrough_chat(
-            &mk_ev(4, "chat", 1, "u", "66666", None, 0),
-            4
-        ));
-        assert_eq!(effective_chat_char_count("WWWWW"), 1);
-        assert_eq!(effective_chat_char_count("哈哈哈哈哈"), 1);
-        assert_eq!(effective_chat_char_count("谢谢老板"), 4);
-        assert!(is_passthrough_chat(
-            &mk_ev(5, "chat", 1, "u", "谢谢老板", None, 0),
-            4
-        ));
-
-        assert_eq!(normalize_short_chat_key("666"), "6");
-        assert_eq!(normalize_short_chat_key("  666666 "), "6");
-        assert_eq!(normalize_short_chat_key("WWWWW"), "w");
-        assert_eq!(normalize_short_chat_key("www"), "w");
+        for (input, expected) in [
+            ("666", "6"),
+            ("  666666 ", "6"),
+            ("WWWWW", "w"),
+            ("www", "w"),
+        ] {
+            assert_eq!(normalize_short_chat_key(input), expected);
+        }
     }
 
     #[test]
@@ -787,57 +757,38 @@ mod tests {
 
     #[tokio::test]
     async fn test_three_lane_shaping_reservoir_and_combo_buckets() {
-        let cfg = EventConfig {
-            window_ms: 150,
-            dedup_enabled: true,
-            buffer_capacity: 512,
-            min_passthrough_chars: 4,
-            max_combo_wait_secs: 1,
-        };
-        let engine = Arc::new(EventEngine::new(&cfg));
-        engine.set_room(21452505, "主播A".to_string());
-        let mut rx = engine.subscribe();
-
-        let cancel = CancellationToken::new();
-        let engine_run = engine.clone();
-        let cancel_run = cancel.clone();
-        let handle = tokio::spawn(async move {
-            engine_run.run(cancel_run).await;
-        });
+        let mut h = TestEngineHarness::start(150, 1);
 
         // 1. Lane 1 passthrough: critical (priority 2) + quality chat / non-combo gift / guard_enter (priority 1)
-        engine.enqueue(mk_ev(1, "live", 0, "", "直播开始", None, 0));
-        engine.enqueue(mk_ev(
-            2,
-            "chat",
-            10,
-            "观众甲",
-            "这波操作太细节了 [喝彩]",
-            Some(8),
-            0,
-        ));
-        engine.enqueue(mk_ev(
-            3,
-            "guard_enter",
-            11,
-            "舰长甲",
-            "欢迎舰长甲进入直播间",
-            Some(20),
-            0,
-        ));
-        engine.enqueue(mk_ev(4, "gift", 12, "富哥", "摩天大楼 x1", Some(5), 50000));
-        engine.enqueue(mk_ev(5, "superchat", 13, "老板", "加油", Some(20), 30000));
+        for ev in [
+            mk_ev(1, "live", 0, "", "直播开始", None, 0),
+            mk_ev(
+                2,
+                "chat",
+                10,
+                "观众甲",
+                "这波操作太细节了 [喝彩]",
+                Some(8),
+                0,
+            ),
+            mk_ev(
+                3,
+                "guard_enter",
+                11,
+                "舰长甲",
+                "欢迎舰长甲进入直播间",
+                Some(20),
+                0,
+            ),
+            mk_ev(4, "gift", 12, "富哥", "摩天大楼 x1", Some(5), 50000),
+            mk_ev(5, "superchat", 13, "老板", "加油", Some(20), 30000),
+        ] {
+            h.engine.enqueue(ev);
+        }
 
         let mut immediate = Vec::new();
         for _ in 0..5 {
-            let ChannelBMessage::EventBatch(b) =
-                tokio::time::timeout(Duration::from_secs(1), rx.recv())
-                    .await
-                    .unwrap()
-                    .unwrap()
-            else {
-                panic!("expected EventBatch");
-            };
+            let b = h.recv_batch(Duration::from_secs(1)).await;
             immediate.push((b.events[0].kind.clone(), b.priority, b.events[0].seq));
         }
         assert_eq!(
@@ -852,333 +803,215 @@ mod tests {
         );
 
         // 2. Lane 2 Reservoir: "666" + "66666" normalize together, plus `like` merges by type
-        engine.enqueue(mk_ev(6, "chat", 1, "观众1", "666", Some(3), 0));
-        engine.enqueue(mk_ev(7, "chat", 2, "观众2", "66666", Some(6), 0));
-        engine.enqueue(mk_ev(8, "like", 3, "点赞1", "为主播点赞了", Some(2), 0));
-        engine.enqueue(mk_ev(9, "like", 4, "点赞2", "为主播点赞了", Some(9), 0));
+        for ev in [
+            mk_ev(6, "chat", 1, "观众1", "666", Some(3), 0),
+            mk_ev(7, "chat", 2, "观众2", "66666", Some(6), 0),
+            mk_ev(8, "like", 3, "点赞1", "为主播点赞了", Some(2), 0),
+            mk_ev(9, "like", 4, "点赞2", "为主播点赞了", Some(9), 0),
+        ] {
+            h.engine.enqueue(ev);
+        }
 
-        let ChannelBMessage::EventBatch(batch) =
-            tokio::time::timeout(Duration::from_secs(1), rx.recv())
-                .await
-                .unwrap()
-                .unwrap()
-        else {
-            panic!("expected EventBatch");
-        };
-        assert_eq!(batch.priority, 0);
-        assert_eq!(batch.events.len(), 2);
-
-        let chat_ev = &batch.events[0];
-        assert_eq!(chat_ev.kind, "chat");
-        assert_eq!(chat_ev.count, 2);
-        assert_eq!(chat_ev.medal_level, 6);
-        assert_eq!(chat_ev.seq, 7);
-
-        let like_ev = &batch.events[1];
-        assert_eq!(like_ev.kind, "like");
-        assert_eq!(like_ev.count, 2);
-        assert_eq!(like_ev.medal_level, 9);
-
-        let json_str = serde_json::to_string(&batch).unwrap();
-        assert!(!json_str.contains("face"));
+        let batch = h.recv_batch(Duration::from_secs(1)).await;
+        assert_eq!((batch.priority, batch.events.len()), (0, 2));
+        let (c, l) = (&batch.events[0], &batch.events[1]);
+        assert_eq!(
+            (c.kind.as_str(), c.count, c.medal_level, c.seq),
+            ("chat", 2, 6, 7)
+        );
+        assert_eq!((l.kind.as_str(), l.count, l.medal_level), ("like", 2, 9));
+        assert!(!serde_json::to_string(&batch).unwrap().contains("face"));
 
         // 3a. Lane 3 Combo bucket: early flush on `combo_end`
-        let combo1 = RawBiliEvent {
+        h.engine.enqueue(RawBiliEvent {
             num: Some(2),
             batch_combo_id: Some("combo:A".to_string()),
             combo_stay_time: 3,
             ..mk_ev(12, "gift", 77, "连击侠", "小心心 x2", Some(10), 200)
-        };
-        let combo2 = RawBiliEvent {
+        });
+        h.engine.enqueue(RawBiliEvent {
             num: Some(3),
             batch_combo_id: Some("combo:A".to_string()),
             combo_stay_time: 3,
             ..mk_ev(13, "gift", 77, "连击侠", "小心心 x3", Some(10), 300)
-        };
-        let combo_end = RawBiliEvent {
-            seq: 0,
-            kind: "combo_end".to_string(),
-            batch_combo_id: Some("combo:A".to_string()),
-            raw_cmd: "COMBO_SEND".to_string(),
-            ..Default::default()
-        };
-        engine.enqueue(combo1);
-        engine.enqueue(combo2);
-        engine.enqueue(combo_end);
+        });
+        h.engine.enqueue(combo_end("combo:A"));
 
-        let ChannelBMessage::EventBatch(combo_batch) =
-            tokio::time::timeout(Duration::from_secs(1), rx.recv())
-                .await
-                .unwrap()
-                .unwrap()
-        else {
-            panic!("expected combo EventBatch");
-        };
-        assert_eq!(combo_batch.priority, 1);
-        assert_eq!(combo_batch.events.len(), 1);
-        assert_eq!(combo_batch.events[0].content, "小心心 x5");
-        assert_eq!(combo_batch.events[0].count, 5);
-        assert_eq!(combo_batch.events[0].price, 500);
-        assert_eq!(combo_batch.events[0].seq, 13);
+        let cb = h.recv_batch(Duration::from_secs(1)).await;
+        assert_eq!((cb.priority, cb.events.len()), (1, 1));
+        assert_eq!(
+            (
+                cb.events[0].content.as_str(),
+                cb.events[0].count,
+                cb.events[0].price,
+                cb.events[0].seq
+            ),
+            ("小心心 x5", 5, 500, 13)
+        );
 
         // 3b. Lane 3 Combo bucket: automatic flush capped by max_combo_wait_secs (1s)
-        let combo_timeout_1 = RawBiliEvent {
+        h.engine.enqueue(RawBiliEvent {
             num: Some(1),
             batch_combo_id: Some("combo:B".to_string()),
             combo_stay_time: 5, // capped to max_combo_wait_secs = 1s
             ..mk_ev(14, "gift", 88, "老板B", "小花花 x1", Some(12), 100)
-        };
-        let combo_timeout_2 = RawBiliEvent {
+        });
+        h.engine.enqueue(RawBiliEvent {
             num: Some(4),
             batch_combo_id: Some("combo:B".to_string()),
             combo_stay_time: 5,
             ..mk_ev(15, "gift", 88, "老板B", "小花花 x4", Some(12), 400)
-        };
-        engine.enqueue(combo_timeout_1);
-        engine.enqueue(combo_timeout_2);
+        });
 
-        let ChannelBMessage::EventBatch(timeout_batch) =
-            tokio::time::timeout(Duration::from_millis(1500), rx.recv())
-                .await
-                .unwrap()
-                .unwrap()
-        else {
-            panic!("expected deadline EventBatch");
-        };
-        assert_eq!(timeout_batch.priority, 1);
-        assert_eq!(timeout_batch.events[0].content, "小花花 x5");
-        assert_eq!(timeout_batch.events[0].price, 500);
+        let tb = h.recv_batch(Duration::from_millis(1500)).await;
+        assert_eq!(
+            (
+                tb.priority,
+                tb.events[0].content.as_str(),
+                tb.events[0].price
+            ),
+            (1, "小花花 x5", 500)
+        );
 
         // Late combo_end after deadline flush must NOT double-emit
-        engine.enqueue(RawBiliEvent {
-            seq: 0,
-            kind: "combo_end".to_string(),
-            batch_combo_id: Some("combo:B".to_string()),
-            raw_cmd: "COMBO_SEND".to_string(),
-            ..Default::default()
-        });
+        h.engine.enqueue(combo_end("combo:B"));
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(rx.try_recv().is_err());
+        assert!(h.rx.try_recv().is_err());
 
-        cancel.cancel();
-        let _ = handle.await;
+        h.shutdown().await;
     }
 
     #[tokio::test]
     async fn test_interact_five_kinds_passthrough_without_merging() {
-        let cfg = EventConfig {
-            window_ms: 2500,
-            dedup_enabled: true,
-            buffer_capacity: 512,
-            min_passthrough_chars: 4,
-            max_combo_wait_secs: 8,
-        };
-        let engine = Arc::new(EventEngine::new(&cfg));
-        engine.set_room(21452505, "主播A".to_string());
-        let mut rx = engine.subscribe();
-
-        let cancel = CancellationToken::new();
-        let engine_run = engine.clone();
-        let cancel_run = cancel.clone();
-        let handle = tokio::spawn(async move {
-            engine_run.run(cancel_run).await;
-        });
-
+        let mut h = TestEngineHarness::start(2500, 8);
         let cases = [
             (1u64, "enter", Some(1u32), 101u64, "进房A", ""),
-            (2u64, "enter", Some(1u32), 102u64, "进房B", ""),
-            (3u64, "follow", Some(2u32), 103u64, "关注C", "关注了直播间"),
-            (4u64, "share", Some(3u32), 104u64, "分享D", "分享了直播间"),
+            (2, "enter", Some(1), 102, "进房B", ""),
+            (3, "follow", Some(2), 103, "关注C", "关注了直播间"),
+            (4, "share", Some(3), 104, "分享D", "分享了直播间"),
             (
-                5u64,
+                5,
                 "special_follow",
-                Some(4u32),
-                105u64,
+                Some(4),
+                105,
                 "特关E",
                 "特别关注了直播间",
             ),
-            (
-                6u64,
-                "mutual_follow",
-                Some(5u32),
-                106u64,
-                "互粉F",
-                "互粉了直播间",
-            ),
+            (6, "mutual_follow", Some(5), 106, "互粉F", "互粉了直播间"),
         ];
 
         for (seq, kind, msg_type, uid, uname, content) in cases {
-            engine.enqueue(RawBiliEvent {
+            h.engine.enqueue(RawBiliEvent {
                 msg_type,
                 ..mk_ev(seq, kind, uid, uname, content, Some(5), 0)
             });
         }
 
         // All 6 interact events emit immediately at priority 1 without merging, well under window_ms (2500ms)
-        for (expected_seq, expected_kind, expected_msg_type, expected_uid, expected_uname, _) in
-            cases
-        {
-            let ChannelBMessage::EventBatch(batch) =
-                tokio::time::timeout(Duration::from_millis(300), rx.recv())
-                    .await
-                    .unwrap()
-                    .unwrap()
-            else {
-                panic!("expected immediate EventBatch for {}", expected_kind);
-            };
-            assert_eq!(batch.priority, 1);
-            assert_eq!(batch.events.len(), 1);
+        for (seq, kind, msg_type, uid, uname, _) in cases {
+            let batch = h.recv_batch(Duration::from_millis(300)).await;
+            assert_eq!((batch.priority, batch.events.len()), (1, 1));
             let item = &batch.events[0];
-            assert_eq!(item.seq, expected_seq);
-            assert_eq!(item.kind, expected_kind);
-            assert_eq!(item.msg_type, expected_msg_type);
-            assert_eq!(item.uid, expected_uid);
-            assert_eq!(item.uname, expected_uname);
-            assert_eq!(item.count, 1);
+            assert_eq!(
+                (
+                    item.seq,
+                    item.kind.as_str(),
+                    item.msg_type,
+                    item.uid,
+                    item.uname.as_str(),
+                    item.count
+                ),
+                (seq, kind, msg_type, uid, uname, 1)
+            );
         }
-
-        cancel.cancel();
-        let _ = handle.await;
+        h.shutdown().await;
     }
 
     #[tokio::test]
     async fn test_paid_vs_unpaid_face_retention_in_event_engine() {
-        let cfg = EventConfig {
-            window_ms: 80,
-            dedup_enabled: true,
-            buffer_capacity: 512,
-            min_passthrough_chars: 4,
-            max_combo_wait_secs: 2,
-        };
-        let engine = Arc::new(EventEngine::new(&cfg));
-        engine.set_room(21452505, "主播A".to_string());
-        let mut rx = engine.subscribe();
-
-        let cancel = CancellationToken::new();
-        let engine_run = engine.clone();
-        let cancel_run = cancel.clone();
-        let handle = tokio::spawn(async move {
-            engine_run.run(cancel_run).await;
-        });
+        let mut h = TestEngineHarness::start(80, 2);
 
         // Unpaid passthrough + free gift + paid passthrough events
-        engine.enqueue(mk_ev(
-            1,
-            "chat",
-            1,
-            "观众A",
-            "这是一条优质文本弹幕",
-            Some(5),
-            0,
-        ));
-        engine.enqueue(mk_ev(2, "enter", 2, "观众B", "", None, 0));
-        engine.enqueue(mk_ev(3, "follow", 3, "观众C", "关注了直播间", None, 0));
-        engine.enqueue(mk_ev(4, "gift", 4, "白嫖侠", "辣条 x1", None, 0));
-        engine.enqueue(mk_ev(5, "gift", 5, "富哥", "摩天大楼 x1", Some(10), 50000));
-        engine.enqueue(mk_ev(
-            6,
-            "superchat",
-            6,
-            "老板",
-            "加油支持",
-            Some(20),
-            30000,
-        ));
-        engine.enqueue(mk_ev(7, "guard", 7, "舰长", "开通了舰长", Some(21), 168000));
-
-        for (seq, expect_face) in [
-            (1u64, false),
-            (2u64, false),
-            (3u64, false),
-            (4u64, false),
-            (5u64, true),
-            (6u64, true),
-            (7u64, true),
-        ] {
-            let ChannelBMessage::EventBatch(batch) =
-                tokio::time::timeout(Duration::from_millis(500), rx.recv())
-                    .await
-                    .unwrap()
-                    .unwrap()
-            else {
-                panic!("expected immediate EventBatch");
-            };
+        let cases = [
+            (
+                mk_ev(1, "chat", 1, "观众A", "这是一条优质文本弹幕", Some(5), 0),
+                false,
+            ),
+            (mk_ev(2, "enter", 2, "观众B", "", None, 0), false),
+            (
+                mk_ev(3, "follow", 3, "观众C", "关注了直播间", None, 0),
+                false,
+            ),
+            (mk_ev(4, "gift", 4, "白嫖侠", "辣条 x1", None, 0), false),
+            (
+                mk_ev(5, "gift", 5, "富哥", "摩天大楼 x1", Some(10), 50000),
+                true,
+            ),
+            (
+                mk_ev(6, "superchat", 6, "老板", "加油支持", Some(20), 30000),
+                true,
+            ),
+            (
+                mk_ev(7, "guard", 7, "舰长", "开通了舰长", Some(21), 168000),
+                true,
+            ),
+        ];
+        for (ev, _) in &cases {
+            h.engine.enqueue(ev.clone());
+        }
+        for (idx, &(_, expect_face)) in cases.iter().enumerate() {
+            let seq = (idx + 1) as u64;
+            let batch = h.recv_batch(Duration::from_millis(500)).await;
             assert_eq!(batch.events[0].seq, seq);
             let json = serde_json::to_string(&batch).unwrap();
-            assert_eq!(
-                json.contains("\"face\""),
-                expect_face,
-                "unexpected face serialization for seq {}: {}",
-                seq,
-                json
-            );
+            assert_eq!(json.contains("\"face\""), expect_face, "seq {seq}: {json}");
         }
 
         // Paid combo gift retains face; free combo gift omits face
-        engine.enqueue(RawBiliEvent {
-            num: Some(2),
-            batch_combo_id: Some("combo:paid".to_string()),
-            combo_stay_time: 3,
-            ..mk_ev(8, "gift", 8, "连击富哥", "粉丝团灯牌 x2", None, 200)
-        });
-        engine.enqueue(RawBiliEvent {
-            seq: 0,
-            kind: "combo_end".to_string(),
-            batch_combo_id: Some("combo:paid".to_string()),
-            raw_cmd: "COMBO_SEND".to_string(),
-            ..Default::default()
-        });
-        let ChannelBMessage::EventBatch(paid_combo) =
-            tokio::time::timeout(Duration::from_millis(500), rx.recv())
-                .await
-                .unwrap()
-                .unwrap()
-        else {
-            panic!("expected paid combo batch");
-        };
-        let paid_json = serde_json::to_string(&paid_combo).unwrap();
-        assert!(paid_json.contains("\"face\":\"https://face/should_strip.jpg\""));
-
-        engine.enqueue(RawBiliEvent {
-            num: Some(2),
-            batch_combo_id: Some("combo:free".to_string()),
-            combo_stay_time: 3,
-            ..mk_ev(9, "gift", 9, "连击免费", "辣条 x2", None, 0)
-        });
-        engine.enqueue(RawBiliEvent {
-            seq: 0,
-            kind: "combo_end".to_string(),
-            batch_combo_id: Some("combo:free".to_string()),
-            raw_cmd: "COMBO_SEND".to_string(),
-            ..Default::default()
-        });
-        let ChannelBMessage::EventBatch(free_combo) =
-            tokio::time::timeout(Duration::from_millis(500), rx.recv())
-                .await
-                .unwrap()
-                .unwrap()
-        else {
-            panic!("expected free combo batch");
-        };
-        let free_json = serde_json::to_string(&free_combo).unwrap();
-        assert!(!free_json.contains("\"face\""));
-
-        cancel.cancel();
-        let _ = handle.await;
+        for (seq, id, uname, content, price, expect_face) in [
+            (
+                8u64,
+                "combo:paid",
+                "连击富哥",
+                "粉丝团灯牌 x2",
+                200u64,
+                true,
+            ),
+            (9, "combo:free", "连击免费", "辣条 x2", 0, false),
+        ] {
+            h.engine.enqueue(RawBiliEvent {
+                num: Some(2),
+                batch_combo_id: Some(id.to_string()),
+                combo_stay_time: 3,
+                ..mk_ev(seq, "gift", seq, uname, content, None, price)
+            });
+            h.engine.enqueue(combo_end(id));
+            let json =
+                serde_json::to_string(&h.recv_batch(Duration::from_millis(500)).await).unwrap();
+            if expect_face {
+                assert!(json.contains("\"face\":\"https://face/should_strip.jpg\""));
+            } else {
+                assert!(!json.contains("\"face\""));
+            }
+        }
+        h.shutdown().await;
     }
 
     #[test]
     fn test_emoticon_and_short_chat_edge_cases() {
-        assert_eq!(effective_chat_char_count("["), 1);
-        assert_eq!(effective_chat_char_count("[]"), 2);
-        assert_eq!(effective_chat_char_count("[unclosed"), 9);
-        assert_eq!(effective_chat_char_count("a[b]c[d]"), 2);
-        assert_eq!(effective_chat_char_count("[[b]]"), 2);
-        assert_eq!(effective_chat_char_count("[doge][坏笑]"), 0);
-        assert_eq!(effective_chat_char_count("ΣΣΣ"), 1);
-
-        assert_eq!(normalize_short_chat_key("  ΣΣσ "), "σ");
-        assert_eq!(normalize_short_chat_key("ΣΑ"), "σα");
-        assert_eq!(normalize_short_chat_key("ΑΣ"), "ας");
+        for (input, expected) in [
+            ("[", 1),
+            ("[]", 2),
+            ("[unclosed", 9),
+            ("a[b]c[d]", 2),
+            ("[[b]]", 2),
+            ("[doge][坏笑]", 0),
+            ("ΣΣΣ", 1),
+        ] {
+            assert_eq!(effective_chat_char_count(input), expected, "input={input}");
+        }
+        for (input, expected) in [("  ΣΣσ ", "σ"), ("ΣΑ", "σα"), ("ΑΣ", "ας")] {
+            assert_eq!(normalize_short_chat_key(input), expected);
+        }
     }
 }

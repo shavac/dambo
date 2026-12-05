@@ -24,7 +24,6 @@ tauri = { version = "2.12.5", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-log = "2"
 clap = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
-tokio-util = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

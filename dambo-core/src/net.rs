@@ -214,17 +214,14 @@ pub fn discover_lan_hosts(config_host: &str) -> (Vec<String>, bool) {
 /// Normalize a requested relative HTTP path for LAN URL construction (defaults to `"/"`).
 pub fn normalize_lan_path(raw: Option<&str>) -> String {
     let clean = raw.unwrap_or("/").split('#').next().unwrap_or("/").trim();
-    let mut out = String::with_capacity(clean.len().saturating_add(1));
-    out.push('/');
-    let mut leading_slash = true;
-    for ch in clean.chars().filter(|c| !c.is_control()) {
-        if leading_slash && ch == '/' {
-            continue;
-        }
-        leading_slash = false;
-        out.push(ch);
-    }
-    out
+    std::iter::once('/')
+        .chain(
+            clean
+                .chars()
+                .filter(|c| !c.is_control())
+                .skip_while(|&c| c == '/'),
+        )
+        .collect()
 }
 
 fn percent_encode_fragment(raw: &str) -> String {
@@ -340,13 +337,17 @@ mod tests {
             Ipv4Addr::new(172, 31, 255, 10), // 172.16/12 upper bound -> priority 2
         ];
 
-        assert!(is_lan_private_ipv4(Ipv4Addr::new(192, 168, 0, 1)));
-        assert!(is_lan_private_ipv4(Ipv4Addr::new(10, 255, 255, 254)));
-        assert!(is_lan_private_ipv4(Ipv4Addr::new(172, 16, 0, 1)));
-        assert!(!is_lan_private_ipv4(Ipv4Addr::new(172, 17, 0, 1)));
-        assert!(is_lan_private_ipv4(Ipv4Addr::new(172, 18, 0, 1)));
-        assert!(!is_lan_private_ipv4(Ipv4Addr::new(172, 15, 255, 255)));
-        assert!(!is_lan_private_ipv4(Ipv4Addr::new(172, 32, 0, 1)));
+        for (octets, expected) in [
+            ([192, 168, 0, 1], true),
+            ([10, 255, 255, 254], true),
+            ([172, 16, 0, 1], true),
+            ([172, 17, 0, 1], false),
+            ([172, 18, 0, 1], true),
+            ([172, 15, 255, 255], false),
+            ([172, 32, 0, 1], false),
+        ] {
+            assert_eq!(is_lan_private_ipv4(Ipv4Addr::from(octets)), expected);
+        }
 
         let sorted = filter_and_sort_lan_ipv4s(inputs);
         assert_eq!(
@@ -365,32 +366,35 @@ mod tests {
 
     #[test]
     fn test_discover_lan_hosts_dispatch_modes() {
-        assert_eq!(discover_lan_hosts("127.0.0.1"), (Vec::new(), true));
-        assert_eq!(discover_lan_hosts("localhost"), (Vec::new(), true));
-        assert_eq!(discover_lan_hosts("::1"), (Vec::new(), true));
-        assert_eq!(discover_lan_hosts("[::1]"), (Vec::new(), true));
-        assert_eq!(
-            discover_lan_hosts("192.168.31.100"),
-            (vec!["192.168.31.100".to_string()], false)
-        );
-        assert_eq!(
-            discover_lan_hosts("[fe80::1]"),
-            (vec!["fe80::1".to_string()], false)
-        );
+        for (host, expected_hosts, expected_local) in [
+            ("127.0.0.1", vec![], true),
+            ("localhost", vec![], true),
+            ("::1", vec![], true),
+            ("[::1]", vec![], true),
+            ("192.168.31.100", vec!["192.168.31.100"], false),
+            ("[fe80::1]", vec!["fe80::1"], false),
+        ] {
+            let expected = (
+                expected_hosts.into_iter().map(str::to_string).collect(),
+                expected_local,
+            );
+            assert_eq!(discover_lan_hosts(host), expected, "host={host}");
+        }
     }
 
     #[test]
     fn test_normalize_lan_path_and_build_urls_with_modes() {
-        assert_eq!(normalize_lan_path(None), "/");
-        assert_eq!(normalize_lan_path(Some("")), "/");
-        assert_eq!(normalize_lan_path(Some("///list/")), "/list/");
-        assert_eq!(normalize_lan_path(Some("///")), "/");
-        assert_eq!(normalize_lan_path(Some("/\x00/foo\n#bar")), "/foo");
-        assert_eq!(normalize_lan_path(Some("plugin/m#frag")), "/plugin/m");
-        assert_eq!(
-            normalize_lan_path(Some("game24/m?foo=1#old")),
-            "/game24/m?foo=1"
-        );
+        for (raw, expected) in [
+            (None, "/"),
+            (Some(""), "/"),
+            (Some("///list/"), "/list/"),
+            (Some("///"), "/"),
+            (Some("/\x00/foo\n#bar"), "/foo"),
+            (Some("plugin/m#frag"), "/plugin/m"),
+            (Some("game24/m?foo=1#old"), "/game24/m?foo=1"),
+        ] {
+            assert_eq!(normalize_lan_path(raw), expected, "raw={raw:?}");
+        }
 
         let mut open_cfg = ServerConfig {
             host: "0.0.0.0".to_string(),

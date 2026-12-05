@@ -17,6 +17,8 @@ pub mod recorder;
 pub mod scene;
 pub mod server;
 pub mod state;
+#[cfg(test)]
+pub(crate) mod test_util;
 
 use crate::api::AdminSessionStore;
 use crate::assets::{AssetQuotaConfig, AssetStore};
@@ -229,28 +231,21 @@ impl DamboRuntime {
     /// when a primary or companion loopback listener is available.
     pub fn local_loopback_host(&self) -> Option<&'static str> {
         let trimmed = self.config.server.host.trim();
-        if trimmed.eq_ignore_ascii_case("::")
-            || trimmed.eq_ignore_ascii_case("[::]")
-            || trimmed.eq_ignore_ascii_case("::1")
-            || trimmed.eq_ignore_ascii_case("[::1]")
-        {
-            return Some("[::1]");
+        match trimmed {
+            "::" | "[::]" | "::1" | "[::1]" => Some("[::1]"),
+            "" | "0.0.0.0" => Some("localhost"),
+            "127.0.0.1" => Some("127.0.0.1"),
+            s if s.eq_ignore_ascii_case("localhost") => Some("localhost"),
+            s if self.is_loopback_accessible() => {
+                let is_v6 = s
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .parse::<IpAddr>()
+                    .is_ok_and(|ip| ip.is_ipv6());
+                Some(if is_v6 { "[::1]" } else { "127.0.0.1" })
+            }
+            _ => None,
         }
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("localhost") || trimmed == "0.0.0.0" {
-            return Some("localhost");
-        }
-        if trimmed == "127.0.0.1" {
-            return Some("127.0.0.1");
-        }
-        if self.is_loopback_accessible() {
-            let is_v6 = trimmed
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .parse::<IpAddr>()
-                .is_ok_and(|ip| ip.is_ipv6());
-            return Some(if is_v6 { "[::1]" } else { "127.0.0.1" });
-        }
-        None
     }
 
     /// Build the canonical view URL (`http://{host}:{port}/{plugin}/[?scene=<slug_or_id>]`) for a plugin.
@@ -259,11 +254,6 @@ impl DamboRuntime {
         let base = format!("http://{}:{}/{}/", host, self.config.server.port, name);
         let url_key = self.scene_store.url_key_for_id(scene_id);
         append_scene_query_ref(&base, url_key.as_deref())
-    }
-
-    /// Build the canonical view URL (`http://{host}:{port}/{plugin}/`) for a plugin without scene params.
-    pub fn plugin_url(&self, name: &str) -> String {
-        self.plugin_url_for_scene(name, scene::DEFAULT_SCENE_ID)
     }
 
     pub fn local_http_origin(&self) -> String {
@@ -280,21 +270,6 @@ impl DamboRuntime {
         let base = format!("{}/{}/m", self.local_http_origin(), name);
         let url_key = self.scene_store.url_key_for_id(scene_id);
         append_scene_query_ref(&base, url_key.as_deref())
-    }
-
-    /// Build the canonical management URL (`http://{host}:{port}/{plugin}/m`) for a plugin.
-    pub fn plugin_manage_url(&self, name: &str) -> String {
-        self.plugin_manage_url_for_scene(name, scene::DEFAULT_SCENE_ID)
-    }
-
-    /// Build the canonical display URL (`http://{host}:{port}/canvas/[?scene=<slug_or_id>]`) for a Scene's canvas entity.
-    pub fn canvas_display_url(&self, scene_id: u32) -> String {
-        self.plugin_url_for_scene("canvas", scene_id)
-    }
-
-    /// Build the canonical management URL (`http://{host}:{port}/canvas/m[?scene=<slug_or_id>]`) for the unified Scene & Canvas manager.
-    pub fn canvas_manage_url(&self, scene_id: u32) -> String {
-        self.plugin_manage_url_for_scene("canvas", scene_id)
     }
 
     /// Compute the authoritative global Active **external** plugins snapshot (Single Source of Truth).
@@ -329,7 +304,7 @@ impl DamboRuntime {
     /// Build the direct URL to manage a specific business Scene (`http://{host}:{port}/canvas/m?scene={slug_or_id}`).
     /// Falls back to `/canvas/m` if `scene_id == 0`.
     pub fn scene_detail_url(&self, scene_id: u32) -> String {
-        self.canvas_manage_url(scene_id)
+        self.plugin_manage_url_for_scene("canvas", scene_id)
     }
 
     /// Build the direct URL to create a new Scene inside `/canvas/m` (`http://{host}:{port}/canvas/m?action=new`).
@@ -542,10 +517,7 @@ impl DamboRuntime {
             .spawn_lease_reaper(Duration::from_millis(250), self.cancel.child_token());
 
         if let Ok(mut tasks) = self.service_tasks.lock() {
-            tasks.push(dispatch_handle);
-            tasks.push(engine_handle);
-            tasks.push(server_handle);
-            tasks.push(lease_handle);
+            tasks.extend([dispatch_handle, engine_handle, server_handle, lease_handle]);
         }
 
         // 4. Auto-connect: CLI override > persisted current_room_id > static config.bilibili.room_id
@@ -602,121 +574,7 @@ impl DamboRuntime {
     pub async fn send_danmaku(&self, msg: &str) -> std::result::Result<(), SendDanmakuError> {
         send_danmaku_with(&self.hub, &self.auth, &self.last_danmaku_sent_at, msg).await
     }
-}
 
-pub(crate) async fn connect_room_with(
-    collector: &CollectorManager,
-    state_store: &StateStore,
-    ctx: CollectorContext,
-    room_id: u64,
-    persist: bool,
-) -> Result<()> {
-    if persist {
-        state_store
-            .set_current_room(Some(room_id))
-            .context("Failed to persist room switch")?;
-    }
-
-    if let Err(e) = ctx.recorder.finish_session() {
-        log::warn!("Failed to finish recorder session before connect: {}", e);
-    }
-
-    ctx.event_engine.set_room(room_id, String::new());
-    collector.connect_room(room_id, ctx).await;
-    Ok(())
-}
-
-pub(crate) async fn disconnect_room_with(
-    collector: &CollectorManager,
-    hub: &Arc<StateHub>,
-    recorder: &Recorder,
-    event_engine: &EventEngine,
-    state_store: &StateStore,
-) -> Result<()> {
-    collector.disconnect(hub.clone()).await;
-    event_engine.set_room(0, String::new());
-    recorder.finish_session()?;
-    state_store.set_current_room(None)?;
-    Ok(())
-}
-
-pub(crate) async fn fetch_room_options_with(
-    auth: Option<&AuthManager>,
-    state_store: &StateStore,
-) -> RoomOptionsPayload {
-    let (my_room, following_live) = if let Some(auth) = auth {
-        if auth.current_session().is_some() {
-            let auth_state = auth.current_state();
-            if auth_state.uname.trim().is_empty() || auth_state.uname.starts_with("UID:") {
-                let _ = auth.validate_session().await;
-            }
-        }
-        let (my_room, following_live) =
-            tokio::join!(auth.fetch_my_room(), auth.fetch_following_live());
-        (my_room.ok().flatten(), following_live.unwrap_or_default())
-    } else {
-        (None, Vec::new())
-    };
-    let history_rooms = state_store.room_history();
-
-    RoomOptionsPayload {
-        my_room,
-        following_live,
-        history_rooms,
-    }
-}
-
-pub(crate) fn set_record_raw_with(
-    recorder: &Recorder,
-    state_store: &StateStore,
-    enabled: bool,
-) -> Result<()> {
-    recorder.set_record_raw(enabled);
-    state_store.set_record_raw(Some(enabled))?;
-    Ok(())
-}
-
-/// Shared danmaku validation, cooldown enforcement, and upstream dispatch used by both
-/// Tauri/CLI runtime callers and HTTP `POST /api/v1/system/danmaku`.
-pub(crate) async fn send_danmaku_with(
-    hub: &StateHub,
-    auth: &AuthManager,
-    last_sent: &Mutex<Option<Instant>>,
-    msg: &str,
-) -> std::result::Result<(), SendDanmakuError> {
-    let room = hub.room_state();
-    if !room.connected || room.room_id == 0 {
-        return Err(SendDanmakuError::NotConnected);
-    }
-    if !auth.current_state().is_login || auth.current_session().is_none() {
-        return Err(SendDanmakuError::NotLoggedIn);
-    }
-
-    let trimmed = msg.trim();
-    if trimmed.is_empty() {
-        return Err(SendDanmakuError::EmptyMessage);
-    }
-    if trimmed.chars().count() > DANMAKU_MAX_CHARS {
-        return Err(SendDanmakuError::MessageTooLong {
-            max: DANMAKU_MAX_CHARS,
-        });
-    }
-
-    if let Ok(guard) = last_sent.lock()
-        && let Some(prev) = *guard
-        && prev.elapsed() < Duration::from_millis(1000)
-    {
-        return Err(SendDanmakuError::RateLimited("cooldown".to_string()));
-    }
-
-    auth.send_danmaku(room.room_id, trimmed).await?;
-    if let Ok(mut guard) = last_sent.lock() {
-        *guard = Some(Instant::now());
-    }
-    Ok(())
-}
-
-impl DamboRuntime {
     pub fn list_plugins(&self) -> Vec<PluginInfo> {
         self.plugins.list()
     }
@@ -813,11 +671,11 @@ impl DamboRuntime {
     /// Cancel all runtime tasks and wait briefly for background loops to exit cleanly.
     pub async fn shutdown_and_wait(&self) {
         self.shutdown();
-        let tasks = if let Ok(mut guard) = self.service_tasks.lock() {
-            std::mem::take(&mut *guard)
-        } else {
-            Vec::new()
-        };
+        let tasks = self
+            .service_tasks
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default();
         for handle in tasks {
             let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
         }
@@ -825,47 +683,170 @@ impl DamboRuntime {
     }
 }
 
+pub(crate) async fn connect_room_with(
+    collector: &CollectorManager,
+    state_store: &StateStore,
+    ctx: CollectorContext,
+    room_id: u64,
+    persist: bool,
+) -> Result<()> {
+    if persist {
+        state_store
+            .set_current_room(Some(room_id))
+            .context("Failed to persist room switch")?;
+    }
+
+    ctx.event_engine.set_room(room_id, String::new());
+    collector.connect_room(room_id, ctx).await;
+    Ok(())
+}
+
+pub(crate) async fn disconnect_room_with(
+    collector: &CollectorManager,
+    hub: &Arc<StateHub>,
+    recorder: &Recorder,
+    event_engine: &EventEngine,
+    state_store: &StateStore,
+) -> Result<()> {
+    collector.disconnect(hub.clone()).await;
+    event_engine.set_room(0, String::new());
+    recorder.finish_session()?;
+    state_store.set_current_room(None)?;
+    Ok(())
+}
+
+pub(crate) async fn fetch_room_options_with(
+    auth: Option<&AuthManager>,
+    state_store: &StateStore,
+) -> RoomOptionsPayload {
+    let (my_room, following_live) = if let Some(auth) = auth {
+        if auth.current_session().is_some() {
+            let auth_state = auth.current_state();
+            if auth_state.uname.trim().is_empty() || auth_state.uname.starts_with("UID:") {
+                let _ = auth.validate_session().await;
+            }
+        }
+        let (my_room, following_live) =
+            tokio::join!(auth.fetch_my_room(), auth.fetch_following_live());
+        (my_room.ok().flatten(), following_live.unwrap_or_default())
+    } else {
+        (None, Vec::new())
+    };
+    RoomOptionsPayload {
+        my_room,
+        following_live,
+        history_rooms: state_store.room_history(),
+    }
+}
+
+pub(crate) fn set_record_raw_with(
+    recorder: &Recorder,
+    state_store: &StateStore,
+    enabled: bool,
+) -> Result<()> {
+    recorder.set_record_raw(enabled);
+    state_store.set_record_raw(Some(enabled))?;
+    Ok(())
+}
+
+/// Shared danmaku validation, cooldown enforcement, and upstream dispatch used by both
+/// Tauri/CLI runtime callers and HTTP `POST /api/v1/system/danmaku`.
+pub(crate) async fn send_danmaku_with(
+    hub: &StateHub,
+    auth: &AuthManager,
+    last_sent: &Mutex<Option<Instant>>,
+    msg: &str,
+) -> std::result::Result<(), SendDanmakuError> {
+    let room = hub.room_state();
+    if !room.connected || room.room_id == 0 {
+        return Err(SendDanmakuError::NotConnected);
+    }
+    if !auth.current_state().is_login || auth.current_session().is_none() {
+        return Err(SendDanmakuError::NotLoggedIn);
+    }
+
+    let trimmed = msg.trim();
+    if trimmed.is_empty() {
+        return Err(SendDanmakuError::EmptyMessage);
+    }
+    if trimmed.chars().count() > DANMAKU_MAX_CHARS {
+        return Err(SendDanmakuError::MessageTooLong {
+            max: DANMAKU_MAX_CHARS,
+        });
+    }
+
+    if let Ok(guard) = last_sent.lock()
+        && let Some(prev) = *guard
+        && prev.elapsed() < Duration::from_millis(1000)
+    {
+        return Err(SendDanmakuError::RateLimited("cooldown".to_string()));
+    }
+
+    auth.send_danmaku(room.room_id, trimmed).await?;
+    if let Ok(mut guard) = last_sent.lock() {
+        *guard = Some(Instant::now());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::RawBiliEvent;
+    use crate::test_util::{TempDirGuard, write_plugin_raw};
     use std::fs;
-    use std::sync::atomic::AtomicU64;
 
-    static RT_TEST_ID: AtomicU64 = AtomicU64::new(1);
+    struct TestRuntimeEnv {
+        dir: TempDirGuard,
+        cfg_path: PathBuf,
+    }
+
+    impl TestRuntimeEnv {
+        fn new(prefix: &str, plugins: &[&str], config_toml: &str) -> Self {
+            let dir = TempDirGuard::new(prefix);
+            fs::create_dir_all(dir.join("etc")).unwrap();
+            let html_dir = dir.join("static/html");
+            for name in plugins {
+                write_plugin_raw(&html_dir, name, None, false);
+            }
+            let cfg_path = dir.join("etc/config.toml");
+            fs::write(&cfg_path, config_toml).unwrap();
+            Self { dir, cfg_path }
+        }
+
+        fn write_config(&self, toml: &str) {
+            fs::write(&self.cfg_path, toml).unwrap();
+        }
+
+        fn open(&self) -> DamboRuntime {
+            DamboRuntime::from_config_path(&self.cfg_path).unwrap()
+        }
+
+        async fn start(&self) -> DamboRuntime {
+            let rt = self.open();
+            rt.start().await.unwrap();
+            rt
+        }
+    }
+
+    async fn recv_b(rx: &mut broadcast::Receiver<ChannelBMessage>) -> ChannelBMessage {
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    }
 
     #[tokio::test]
     async fn test_runtime_isomorphic_pipeline_and_snapshot_protection() {
-        let id = RT_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let temp_dir =
-            std::env::temp_dir().join(format!("dambo_rt_test_{}_{}", std::process::id(), id));
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/sc-ticker")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/list")).unwrap();
-        fs::write(
-            temp_dir.join("static/html/transparent-danmu/plugin.html"),
-            "<html>d</html>",
-        )
-        .unwrap();
-        fs::write(
-            temp_dir.join("static/html/sc-ticker/plugin.html"),
-            "<html>s</html>",
-        )
-        .unwrap();
-        fs::write(
-            temp_dir.join("static/html/list/plugin.html"),
-            "<html>l</html>",
-        )
-        .unwrap();
-
         let raw_toml = "[bilibili]\nroom_id = 0\n[server]\nport = 0\nhtml_dir = \"static/html\"\nstate_file = \"var/state.json\"\n[event]\nwindow_ms = 60\n[record]\nenabled = true\ndir = \"var/records\"\nfilename_pattern = \"dambo_{room_name}_%Y%m%d_%H%M%S.jsonl\"\n";
-        let cfg_path = temp_dir.join("etc/config.toml");
-        fs::write(&cfg_path, raw_toml).unwrap();
+        let env = TestRuntimeEnv::new(
+            "rt_test",
+            &["transparent-danmu", "sc-ticker", "list"],
+            raw_toml,
+        );
 
-        let rt = DamboRuntime::from_config_path(&cfg_path).unwrap();
-        assert_eq!(rt.base_dir, temp_dir);
+        let rt = env.open();
+        assert_eq!(rt.base_dir.as_path(), &*env.dir);
         let plugin_names: Vec<String> = rt.list_plugins().into_iter().map(|p| p.name).collect();
         assert_eq!(plugin_names, vec!["transparent-danmu", "list", "sc-ticker"]);
         rt.start().await.unwrap();
@@ -879,9 +860,7 @@ mod tests {
         // Cancel live collector network loop so tests never depend on external network
         rt.collector.disconnect(rt.hub.clone()).await;
         rt.recorder.close().unwrap();
-        if rt.rec_dir.exists() {
-            let _ = fs::remove_dir_all(&rt.rec_dir);
-        }
+        let _ = fs::remove_dir_all(&rt.rec_dir);
 
         let info = crate::model::RoomInfoSnapshot {
             room_id: 21452505,
@@ -899,8 +878,7 @@ mod tests {
         let mut event_rx = rt.subscribe_event();
 
         rt.collector.inject_event(info.to_raw_event(1763280000500));
-
-        let like_ev = RawBiliEvent {
+        rt.collector.inject_event(RawBiliEvent {
             seq: 1,
             timestamp: 1763280001000,
             room_id: 21452505,
@@ -912,8 +890,8 @@ mod tests {
             content: "点赞".to_string(),
             raw_cmd: "LIKE_INFO_V3_CLICK".to_string(),
             ..Default::default()
-        };
-        let sc_ev = RawBiliEvent {
+        });
+        rt.collector.inject_event(RawBiliEvent {
             seq: 2,
             timestamp: 1763280002000,
             room_id: 21452505,
@@ -928,35 +906,20 @@ mod tests {
             price: 30000,
             raw_cmd: "SUPER_CHAT_MESSAGE".to_string(),
             ..Default::default()
-        };
-
-        rt.collector.inject_event(like_ev);
-        rt.collector.inject_event(sc_ev);
+        });
 
         // Channel B: RoomInfo first, then critical superchat EventBatch (priority 2), then Reservoir like batch (priority 0)
-        let msg0 = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(matches!(msg0, ChannelBMessage::RoomInfo(ref r) if r.seq == 0));
+        assert!(matches!(recv_b(&mut event_rx).await, ChannelBMessage::RoomInfo(r) if r.seq == 0));
+        assert!(matches!(
+            recv_b(&mut event_rx).await,
+            ChannelBMessage::EventBatch(b) if b.priority == 2 && b.events[0].kind == "superchat" && b.events[0].face.as_deref() == Some("https://face/22.jpg")
+        ));
+        assert!(matches!(
+            recv_b(&mut event_rx).await,
+            ChannelBMessage::EventBatch(b) if b.priority == 0 && b.events[0].kind == "like" && b.events[0].face.is_none()
+        ));
 
-        let msg1 = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            matches!(msg1, ChannelBMessage::EventBatch(ref b) if b.priority == 2 && b.events[0].kind == "superchat" && b.events[0].face.as_deref() == Some("https://face/22.jpg"))
-        );
-
-        let msg2 = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            matches!(msg2, ChannelBMessage::EventBatch(ref b) if b.priority == 0 && b.events[0].kind == "like" && b.events[0].face.is_none())
-        );
-
-        // Channel A received BOTH like and superchat live WITH full `face` preserved, while Snapshot ring buffer keeps ONLY superchat!
+        // Channel A received BOTH like and superchat live WITH full `face` preserved, while Snapshot keeps ONLY superchat
         let mut seen_ws_items = Vec::new();
         while let Ok(m) = ws_a_rx.try_recv() {
             if let crate::model::ChannelAMessage::Event(item) = m {
@@ -982,27 +945,37 @@ mod tests {
         rt.set_record_raw(true).unwrap();
 
         let persisted = rt.state_store.snapshot();
-        assert_eq!(persisted.locale.as_deref(), Some("ja"));
-        assert_eq!(persisted.current_room_id, Some(21452505));
-        assert_eq!(persisted.record_raw, Some(true));
-        assert_eq!(persisted.room_history.len(), 1);
-        assert_eq!(persisted.room_history[0].room_id, 21452505);
-        assert_eq!(persisted.room_history[0].uname, "主播A");
-        assert_eq!(persisted.room_history[0].title, "测试");
+        assert_eq!(
+            (
+                persisted.locale.as_deref(),
+                persisted.current_room_id,
+                persisted.record_raw,
+                persisted.room_history.len()
+            ),
+            (Some("ja"), Some(21452505), Some(true), 1)
+        );
+        assert_eq!(
+            (
+                persisted.room_history[0].room_id,
+                persisted.room_history[0].uname.as_str(),
+                persisted.room_history[0].title.as_str()
+            ),
+            (21452505, "主播A", "测试")
+        );
 
         // Ensure etc/config.toml stays strictly read-only on disk
-        assert_eq!(fs::read_to_string(&cfg_path).unwrap(), raw_toml);
+        assert_eq!(fs::read_to_string(&env.cfg_path).unwrap(), raw_toml);
 
         let rec_dir = rt.rec_dir.clone();
         rt.shutdown_and_wait().await;
         drop(rt);
 
         // Runtime persisted state is stored in var/dambo.redb, not var/state.json
-        assert!(temp_dir.join("var/dambo.redb").exists());
-        assert!(!temp_dir.join("var/state.json").exists());
+        assert!(env.dir.join("var/dambo.redb").exists());
+        assert!(!env.dir.join("var/state.json").exists());
 
         // Reloading a fresh runtime recovers locale, current_room_id, history, and record_raw from redb
-        let rt_reloaded = DamboRuntime::from_config_path(&cfg_path).unwrap();
+        let rt_reloaded = env.open();
         assert_eq!(rt_reloaded.state_store.locale().as_deref(), Some("ja"));
         assert_eq!(rt_reloaded.state_store.current_room_id(), Some(21452505));
         assert!(rt_reloaded.is_record_raw_enabled());
@@ -1019,38 +992,22 @@ mod tests {
         let lines: Vec<&str> = content.lines().collect();
         assert_eq!(lines.len(), 4);
         assert!(lines[0].contains("\"kind\":\"room_info\""));
-        assert!(lines[1].contains("\"kind\":\"like\""));
-        assert!(!lines[1].contains("\"face\""));
-        assert!(lines[2].contains("\"kind\":\"superchat\""));
-        assert!(lines[2].contains("\"face\":\"https://face/22.jpg\""));
+        assert!(lines[1].contains("\"kind\":\"like\"") && !lines[1].contains("\"face\""));
+        assert!(
+            lines[2].contains("\"kind\":\"superchat\"")
+                && lines[2].contains("\"face\":\"https://face/22.jpg\"")
+        );
         assert!(lines[3].contains("\"kind\":\"session_end\""));
-
-        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[tokio::test]
     async fn test_combo_end_routes_only_to_event_engine() {
-        let id = RT_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let temp_dir =
-            std::env::temp_dir().join(format!("dambo_rt_combo_{}_{}", std::process::id(), id));
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
-        fs::write(
-            temp_dir.join("static/html/transparent-danmu/plugin.html"),
-            "<html>d</html>",
-        )
-        .unwrap();
-
-        let cfg_path = temp_dir.join("etc/config.toml");
-        fs::write(
-            &cfg_path,
+        let env = TestRuntimeEnv::new(
+            "rt_combo",
+            &["transparent-danmu"],
             "[bilibili]\nroom_id = 0\n[server]\nport = 0\nhtml_dir = \"static/html\"\n[event]\nwindow_ms = 60\nmax_combo_wait_secs = 5\n[record]\nenabled = true\ndir = \"var/records\"\nfilename_pattern = \"dambo_{room_name}_%Y%m%d_%H%M%S.jsonl\"\n",
-        )
-        .unwrap();
-
-        let rt = DamboRuntime::from_config_path(&cfg_path).unwrap();
-        rt.start().await.unwrap();
+        );
+        let rt = env.start().await;
         rt.hub.reset_room(
             21465419,
             "主播A".to_string(),
@@ -1086,7 +1043,6 @@ mod tests {
             ..gift1.clone()
         };
         let combo_end = RawBiliEvent {
-            seq: 0,
             kind: "combo_end".to_string(),
             batch_combo_id: Some("combo:88".to_string()),
             raw_cmd: "COMBO_SEND".to_string(),
@@ -1097,25 +1053,24 @@ mod tests {
         rt.collector.inject_event(gift2);
         rt.collector.inject_event(combo_end);
 
-        let ChannelBMessage::EventBatch(batch) =
-            tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
-                .await
-                .unwrap()
-                .unwrap()
-        else {
+        let ChannelBMessage::EventBatch(batch) = recv_b(&mut event_rx).await else {
             panic!("expected EventBatch");
         };
-        assert_eq!(batch.events[0].content, "小心心 x5");
-        assert_eq!(batch.events[0].count, 5);
-        assert_eq!(batch.events[0].price, 500);
+        assert_eq!(
+            (
+                batch.events[0].content.as_str(),
+                batch.events[0].count,
+                batch.events[0].price
+            ),
+            ("小心心 x5", 5, 500)
+        );
 
         tokio::time::sleep(Duration::from_millis(40)).await;
         // Channel A Snapshot contains the 2 gift frames, NOT combo_end
-        let snap = rt.hub.snapshot();
-        assert_eq!(snap.items.len(), 2);
+        assert_eq!(rt.hub.snapshot().items.len(), 2);
 
-        rt.shutdown_and_wait().await;
         let rec_dir = rt.rec_dir.clone();
+        rt.shutdown_and_wait().await;
         drop(rt);
         let rec_files: Vec<_> = fs::read_dir(&rec_dir)
             .unwrap()
@@ -1124,61 +1079,45 @@ mod tests {
         let rec_content = fs::read_to_string(rec_files[0].path()).unwrap();
         assert!(!rec_content.contains("combo_end"));
         assert!(rec_content.contains("\"kind\":\"session_end\""));
-
-        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[tokio::test]
     async fn test_initial_ui_state_connecting_lifecycle() {
-        let id = RT_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let temp_dir =
-            std::env::temp_dir().join(format!("dambo_rt_init_conn_{}_{}", std::process::id(), id));
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
+        let env = TestRuntimeEnv::new(
+            "rt_init_conn",
+            &["transparent-danmu"],
+            "[bilibili]\nroom_id = 0\n",
+        );
 
-        let cfg_path = temp_dir.join("etc/config.toml");
-        fs::write(&cfg_path, "[bilibili]\nroom_id = 0\n").unwrap();
-
-        let rt = DamboRuntime::from_config_path(&cfg_path).unwrap();
+        let rt = env.open();
         assert!(!rt.initial_ui_state().connecting);
-
         rt.state_store.set_current_room(Some(21465419)).unwrap();
         rt.shutdown_and_wait().await;
         drop(rt);
 
-        let rt_resumed = DamboRuntime::from_config_path(&cfg_path).unwrap();
+        let rt_resumed = env.open();
         assert!(rt_resumed.initial_ui_state().connecting);
-
         rt_resumed.disconnect_room().await.unwrap();
         assert!(!rt_resumed.initial_ui_state().connecting);
         rt_resumed.shutdown_and_wait().await;
         drop(rt_resumed);
 
-        fs::write(&cfg_path, "[bilibili]\nroom_id = 777\n").unwrap();
-        let rt_static = DamboRuntime::from_config_path(&cfg_path).unwrap();
+        env.write_config("[bilibili]\nroom_id = 777\n");
+        let rt_static = env.open();
         assert!(rt_static.initial_ui_state().connecting);
         rt_static.disconnect_room().await.unwrap();
         assert!(!rt_static.initial_ui_state().connecting);
         rt_static.shutdown_and_wait().await;
-        drop(rt_static);
-
-        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[tokio::test]
     async fn test_runtime_shutdown_cancels_collector() {
-        let id = RT_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let temp_dir =
-            std::env::temp_dir().join(format!("dambo_rt_shutdown_{}_{}", std::process::id(), id));
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
-
-        let cfg_path = temp_dir.join("etc/config.toml");
-        fs::write(&cfg_path, "[bilibili]\nroom_id = 0\n").unwrap();
-
-        let rt = DamboRuntime::from_config_path(&cfg_path).unwrap();
+        let env = TestRuntimeEnv::new(
+            "rt_shutdown",
+            &["transparent-danmu"],
+            "[bilibili]\nroom_id = 0\n",
+        );
+        let rt = env.open();
         assert!(!rt.cancel.is_cancelled());
         rt.shutdown_and_wait().await;
         assert!(rt.cancel.is_cancelled());
@@ -1186,9 +1125,6 @@ mod tests {
         // Calling switch_room after shutdown must not spawn a new active collector loop.
         rt.switch_room("21452505").await.unwrap();
         assert_eq!(rt.collector.active_room_id().await, 0);
-        drop(rt);
-
-        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[tokio::test]
@@ -1196,22 +1132,21 @@ mod tests {
         use pekv_web::{NamespaceRef, StoreKind, WriteEntryInput};
         use std::collections::BTreeMap;
 
-        let id = RT_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let temp_dir =
-            std::env::temp_dir().join(format!("dambo_rt_migrate_{}_{}", std::process::id(), id));
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("var")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
+        let env = TestRuntimeEnv::new(
+            "rt_migrate",
+            &["transparent-danmu"],
+            "[bilibili]\nroom_id = 0\nsession_file = \"var/session.json\"\n[server]\nstate_file = \"var/state.json\"\n",
+        );
+        fs::create_dir_all(env.dir.join("var")).unwrap();
 
-        // Seed legacy var/plugins.redb with one persisted KV entry
-        let legacy_plugin_db = temp_dir.join("var/plugins.redb");
+        let ns = NamespaceRef::new(StoreKind::Persist, "game24@1", "scores");
+        let legacy_plugin_db = env.dir.join("var/plugins.redb");
         {
             let store = db::open_plugin_store_at(&legacy_plugin_db).unwrap();
             store
                 .put_entry(
                     "game24@1",
-                    NamespaceRef::new(StoreKind::Persist, "game24@1", "scores"),
+                    ns,
                     "player1",
                     WriteEntryInput {
                         data_type: None,
@@ -1225,207 +1160,171 @@ mod tests {
         }
         assert!(legacy_plugin_db.exists());
 
-        // Seed legacy var/session.json and var/state.json
-        let legacy_session = temp_dir.join("var/session.json");
+        let legacy_session = env.dir.join("var/session.json");
         fs::write(
             &legacy_session,
             r#"{"SESSDATA":"sess_mig","bili_jct":"jct_mig","DedeUserID":"123456","uname":"MigratedUser","face":""}"#,
         )
         .unwrap();
 
-        let legacy_state = temp_dir.join("var/state.json");
+        let legacy_state = env.dir.join("var/state.json");
         fs::write(
             &legacy_state,
-            r#"{
-                "current_room_id": 21452505,
-                "locale": "ja_JP",
-                "record_raw": true,
-                "room_history": [
-                    {"room_id": 21452505, "uname": "LegacyStreamer", "title": "LegacyStream", "last_used_at": 1700000000}
-                ]
-            }"#,
+            r#"{"current_room_id":21452505,"locale":"ja_JP","record_raw":true,"room_history":[{"room_id":21452505,"uname":"LegacyStreamer","title":"LegacyStream","last_used_at":1700000000}]}"#,
         )
         .unwrap();
 
-        let cfg_path = temp_dir.join("etc/config.toml");
-        fs::write(
-            &cfg_path,
-            "[bilibili]\nroom_id = 0\nsession_file = \"var/session.json\"\n[server]\nstate_file = \"var/state.json\"\n",
-        )
-        .unwrap();
+        let rt = env.open();
+        assert!(env.dir.join("var/dambo.redb").exists());
+        assert!(!legacy_plugin_db.exists() && !legacy_session.exists() && !legacy_state.exists());
 
-        let rt = DamboRuntime::from_config_path(&cfg_path).unwrap();
-        assert!(temp_dir.join("var/dambo.redb").exists());
-        assert!(!legacy_plugin_db.exists());
-        assert!(!legacy_session.exists());
-        assert!(!legacy_state.exists());
-
-        assert!(rt.auth.current_state().is_login);
-        assert_eq!(rt.auth.current_state().mid, 123456);
-        assert_eq!(rt.auth.current_state().uname, "MigratedUser");
+        let auth = rt.auth.current_state();
+        assert_eq!(
+            (auth.is_login, auth.mid, auth.uname.as_str()),
+            (true, 123456, "MigratedUser")
+        );
 
         let snap = rt.state_store.snapshot();
-        assert_eq!(snap.current_room_id, Some(21452505));
-        assert_eq!(snap.locale.as_deref(), Some("ja"));
-        assert_eq!(snap.record_raw, Some(true));
-        assert_eq!(snap.room_history.len(), 1);
+        assert_eq!(
+            (
+                snap.current_room_id,
+                snap.locale.as_deref(),
+                snap.record_raw,
+                snap.room_history.len()
+            ),
+            (Some(21452505), Some("ja"), Some(true), 1)
+        );
         assert_eq!(snap.room_history[0].uname, "LegacyStreamer");
-
-        let kv = rt
-            .plugin_store
-            .get_entry(
-                "game24@1",
-                NamespaceRef::new(StoreKind::Persist, "game24@1", "scores"),
-                "player1",
-                &BTreeMap::new(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(kv.value, serde_json::json!(42));
+        assert_eq!(
+            rt.plugin_store
+                .get_entry("game24@1", ns, "player1", &BTreeMap::new())
+                .await
+                .unwrap()
+                .value,
+            serde_json::json!(42)
+        );
 
         // Logout must persist across restart and not resurrect from legacy session.json
         rt.auth.logout().unwrap();
         rt.shutdown_and_wait().await;
         drop(rt);
 
-        let rt_reopened = DamboRuntime::from_config_path(&cfg_path).unwrap();
+        let rt_reopened = env.open();
         assert!(!rt_reopened.auth.current_state().is_login);
         assert_eq!(rt_reopened.state_store.current_room_id(), Some(21452505));
         assert_eq!(rt_reopened.state_store.locale().as_deref(), Some("ja"));
-        let kv_after = rt_reopened
-            .plugin_store
-            .get_entry(
-                "game24@1",
-                NamespaceRef::new(StoreKind::Persist, "game24@1", "scores"),
-                "player1",
-                &BTreeMap::new(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(kv_after.value, serde_json::json!(42));
-
+        assert_eq!(
+            rt_reopened
+                .plugin_store
+                .get_entry("game24@1", ns, "player1", &BTreeMap::new())
+                .await
+                .unwrap()
+                .value,
+            serde_json::json!(42)
+        );
         rt_reopened.shutdown_and_wait().await;
-        drop(rt_reopened);
-        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[tokio::test]
     async fn test_runtime_start_fails_fast_on_port_in_use() {
-        let id = RT_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let temp_dir =
-            std::env::temp_dir().join(format!("dambo_rt_port_busy_{}_{}", std::process::id(), id));
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
-        fs::write(
-            temp_dir.join("static/html/transparent-danmu/plugin.html"),
-            "<html>d</html>",
-        )
-        .unwrap();
-
         let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let occupied_port = occupied.local_addr().unwrap().port();
-
-        let raw_toml = format!(
-            "[bilibili]\nroom_id = 0\n[server]\nhost = \"127.0.0.1\"\nport = {}\nhtml_dir = \"static/html\"\n",
-            occupied_port
+        let env = TestRuntimeEnv::new(
+            "rt_port_busy",
+            &["transparent-danmu"],
+            &format!(
+                "[bilibili]\nroom_id = 0\n[server]\nhost = \"127.0.0.1\"\nport = {occupied_port}\nhtml_dir = \"static/html\"\n"
+            ),
         );
-        let cfg_path = temp_dir.join("etc/config.toml");
-        fs::write(&cfg_path, raw_toml).unwrap();
 
-        let rt = DamboRuntime::from_config_path(&cfg_path).unwrap();
+        let rt = env.open();
         let err = rt.start().await.unwrap_err();
-        let detected = DamboRuntime::is_port_in_use_error(&err);
         assert_eq!(
-            detected,
+            DamboRuntime::is_port_in_use_error(&err),
             Some(SocketAddr::new(
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
                 occupied_port
             ))
         );
-
         drop(occupied);
         rt.shutdown_and_wait().await;
-        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[tokio::test]
     async fn test_runtime_url_helpers() {
-        let id = RT_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let temp_dir =
-            std::env::temp_dir().join(format!("dambo_rt_urls_{}_{}", std::process::id(), id));
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(temp_dir.join("etc")).unwrap();
-        fs::create_dir_all(temp_dir.join("static/html/transparent-danmu")).unwrap();
-        fs::write(
-            temp_dir.join("static/html/transparent-danmu/plugin.html"),
-            "<html>d</html>",
-        )
-        .unwrap();
-
-        let cfg_path = temp_dir.join("etc/config.toml");
-        fs::write(
-            &cfg_path,
+        let env = TestRuntimeEnv::new(
+            "rt_urls",
+            &["transparent-danmu"],
             "[bilibili]\nroom_id = 0\n[server]\nhost = \"0.0.0.0\"\nport = 3948\nhtml_dir = \"static/html\"\n",
-        )
-        .unwrap();
+        );
+        let rt = env.open();
+        let custom = rt.scene_store.create_scene("Custom No Slug", "").unwrap();
 
-        let rt = DamboRuntime::from_config_path(&cfg_path).unwrap();
-        assert_eq!(
-            rt.plugin_url("transparent-danmu"),
-            "http://localhost:3948/transparent-danmu/"
-        );
-        assert_eq!(
-            rt.plugin_manage_url("transparent-danmu"),
-            "http://localhost:3948/transparent-danmu/m"
-        );
-        // Preset Scene #1 has slug `chat`, so generated URLs prefer `?scene=chat` & `/admin/scene/chat`
-        assert_eq!(
-            rt.plugin_url_for_scene("transparent-danmu", 1),
-            "http://localhost:3948/transparent-danmu/?scene=chat"
-        );
-        assert_eq!(
-            rt.plugin_manage_url_for_scene("transparent-danmu", 1),
-            "http://localhost:3948/transparent-danmu/m?scene=chat"
-        );
-        assert_eq!(rt.admin_url(None), "http://localhost:3948/");
-        assert_eq!(
-            rt.admin_url(Some("plugins")),
-            "http://localhost:3948/admin/plugins"
-        );
-        assert_eq!(rt.admin_url(Some("acl")), "http://localhost:3948/admin/acl");
-        assert_eq!(
-            rt.admin_url(Some("data")),
-            "http://localhost:3948/admin/data"
-        );
-        assert_eq!(rt.scenes_url(), "http://localhost:3948/canvas/m");
-        assert_eq!(
-            rt.admin_url(Some("scenes")),
-            "http://localhost:3948/canvas/m"
-        );
-        // Scene 0 is not a business scene -> falls back to `/canvas/m`
-        assert_eq!(rt.scene_detail_url(0), "http://localhost:3948/canvas/m");
-        assert_eq!(
-            rt.scene_detail_url(3),
-            "http://localhost:3948/canvas/m?scene=singing"
-        );
-        assert_eq!(
-            rt.canvas_display_url(3),
-            "http://localhost:3948/canvas/?scene=singing"
-        );
-        // Custom scene without slug falls back to numeric ID
-        let custom_scene = rt.scene_store.create_scene("Custom No Slug", "").unwrap();
-        assert_eq!(
-            rt.scene_detail_url(custom_scene.id),
-            format!("http://localhost:3948/canvas/m?scene={}", custom_scene.id)
-        );
-        assert_eq!(
-            rt.scene_new_url(),
-            "http://localhost:3948/canvas/m?action=new"
-        );
-        assert_eq!(rt.admin_url(Some("invalid")), "http://localhost:3948/");
-
+        for (actual, expected) in [
+            (
+                rt.plugin_url_for_scene("transparent-danmu", scene::DEFAULT_SCENE_ID),
+                "http://localhost:3948/transparent-danmu/".to_string(),
+            ),
+            (
+                rt.plugin_manage_url_for_scene("transparent-danmu", scene::DEFAULT_SCENE_ID),
+                "http://localhost:3948/transparent-danmu/m".to_string(),
+            ),
+            (
+                rt.plugin_url_for_scene("transparent-danmu", 1),
+                "http://localhost:3948/transparent-danmu/?scene=chat".to_string(),
+            ),
+            (
+                rt.plugin_manage_url_for_scene("transparent-danmu", 1),
+                "http://localhost:3948/transparent-danmu/m?scene=chat".to_string(),
+            ),
+            (
+                rt.plugin_url_for_scene("canvas", 3),
+                "http://localhost:3948/canvas/?scene=singing".to_string(),
+            ),
+            (rt.admin_url(None), "http://localhost:3948/".to_string()),
+            (
+                rt.admin_url(Some("plugins")),
+                "http://localhost:3948/admin/plugins".to_string(),
+            ),
+            (
+                rt.admin_url(Some("acl")),
+                "http://localhost:3948/admin/acl".to_string(),
+            ),
+            (
+                rt.admin_url(Some("data")),
+                "http://localhost:3948/admin/data".to_string(),
+            ),
+            (
+                rt.admin_url(Some("scenes")),
+                "http://localhost:3948/canvas/m".to_string(),
+            ),
+            (
+                rt.admin_url(Some("invalid")),
+                "http://localhost:3948/".to_string(),
+            ),
+            (
+                rt.scenes_url(),
+                "http://localhost:3948/canvas/m".to_string(),
+            ),
+            (
+                rt.scene_detail_url(0),
+                "http://localhost:3948/canvas/m".to_string(),
+            ),
+            (
+                rt.scene_detail_url(3),
+                "http://localhost:3948/canvas/m?scene=singing".to_string(),
+            ),
+            (
+                rt.scene_detail_url(custom.id),
+                format!("http://localhost:3948/canvas/m?scene={}", custom.id),
+            ),
+            (
+                rt.scene_new_url(),
+                "http://localhost:3948/canvas/m?action=new".to_string(),
+            ),
+        ] {
+            assert_eq!(actual, expected);
+        }
         rt.shutdown_and_wait().await;
-        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

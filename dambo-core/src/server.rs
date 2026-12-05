@@ -12,7 +12,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{MethodRouter, get};
 use http::{HeaderMap, HeaderValue, Request, StatusCode, Uri, header};
 use pekv_web::{WebEventHub, WebStateStore};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -51,13 +51,7 @@ pub fn display_listen_host(host: &str) -> String {
 /// Map wildcard or IPv6 loopback listen hosts (`0.0.0.0`, `::`, `::1`, etc.) to `"localhost"`.
 pub fn connect_host(host: &str) -> &str {
     let trimmed = host.trim();
-    if trimmed.is_empty()
-        || trimmed == "0.0.0.0"
-        || trimmed == "::"
-        || trimmed == "[::]"
-        || trimmed == "::1"
-        || trimmed == "[::1]"
-    {
+    if matches!(trimmed, "" | "0.0.0.0" | "::" | "[::]" | "::1" | "[::1]") {
         "localhost"
     } else {
         trimmed
@@ -104,6 +98,14 @@ pub const ADMIN_CONSOLE_HTML: &str = include_str!("../assets/admin.html");
 
 /// Embedded built-in fallback management page rendered at `GET /{plugin}/m` when `manage.html` is absent.
 pub const MANAGE_FALLBACK_HTML: &str = include_str!("../assets/manage_fallback.html");
+
+const SHARED_THEME_CSS: &str = include_str!("../assets/shared/theme.css");
+const SHARED_MANAGE_KIT_CSS: &str = include_str!("../assets/shared/manage-kit.css");
+const SHARED_MANAGE_KIT_JS: &str = include_str!("../assets/shared/manage-kit.js");
+
+async fn serve_static_asset(content_type: &'static str, body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, content_type)], body).into_response()
+}
 
 async fn serve_sdk_js() -> Response {
     (
@@ -180,29 +182,43 @@ fn redirect_with_query(status: StatusCode, target_path: &str, uri: &Uri) -> Resp
     }
 }
 
-fn attach_frame_headers(
+fn finalize_manage_response(
+    state: &AppState,
     mut res: Response,
-    x_frame_options: &'static str,
+    set_cookie: Option<HeaderValue>,
+    x_frame: &'static str,
     csp: &'static str,
 ) -> Response {
-    let headers = res.headers_mut();
-    headers.insert(
-        header::X_FRAME_OPTIONS,
-        HeaderValue::from_static(x_frame_options),
-    );
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(csp),
-    );
+    if let Some(cookie_hdr) = set_cookie {
+        res.headers_mut().append(header::SET_COOKIE, cookie_hdr);
+    }
+    if state.config.server.security_mode.is_strict() {
+        let headers = res.headers_mut();
+        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static(x_frame));
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(csp),
+        );
+    }
     res
 }
 
-fn attach_admin_security_headers(res: Response) -> Response {
-    attach_frame_headers(res, "DENY", "frame-ancestors 'none'")
-}
-
-fn attach_manage_security_headers(res: Response) -> Response {
-    attach_frame_headers(res, "SAMEORIGIN", "frame-ancestors 'self'")
+fn static_redirect(
+    status: StatusCode,
+    target: &'static str,
+    preserve_query: bool,
+) -> MethodRouter<Arc<AppState>> {
+    get(move |uri: Uri| async move {
+        if preserve_query {
+            redirect_with_query(status, target, &uri)
+        } else {
+            (
+                status,
+                [(header::LOCATION, HeaderValue::from_static(target))],
+            )
+                .into_response()
+        }
+    })
 }
 
 fn is_manage_html_subpath(rel_path: &str) -> bool {
@@ -273,50 +289,12 @@ async fn serve_admin_page(
         Ok(cookie) => cookie,
         Err(err) => return api::ApiError(err).into_response(),
     };
-    let mut res = (
+    let res = (
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
         ADMIN_CONSOLE_HTML,
     )
         .into_response();
-    if let Some(cookie_hdr) = set_cookie {
-        res.headers_mut().append(header::SET_COOKIE, cookie_hdr);
-    }
-    if state.config.server.security_mode.is_strict() {
-        attach_admin_security_headers(res)
-    } else {
-        res
-    }
-}
-
-async fn redirect_admin_to_root(uri: Uri) -> Response {
-    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/", &uri)
-}
-
-async fn redirect_admin_plugins_slash(uri: Uri) -> Response {
-    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/plugins", &uri)
-}
-
-async fn redirect_admin_acl_slash(uri: Uri) -> Response {
-    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/acl", &uri)
-}
-
-async fn redirect_admin_data_slash(uri: Uri) -> Response {
-    redirect_with_query(StatusCode::MOVED_PERMANENTLY, "/admin/data", &uri)
-}
-
-async fn redirect_admin_scene_to_canvas_manage(uri: Uri) -> Response {
-    redirect_with_query(StatusCode::FOUND, "/canvas/m", &uri)
-}
-
-async fn redirect_admin_scene_new_to_canvas_manage() -> Response {
-    (
-        StatusCode::FOUND,
-        [(
-            header::LOCATION,
-            HeaderValue::from_static("/canvas/m?action=new"),
-        )],
-    )
-        .into_response()
+    finalize_manage_response(&state, res, set_cookie, "DENY", "frame-ancestors 'none'")
 }
 
 fn resolve_admin_scene_path_canonical(state: &AppState, raw_seg: &str) -> Option<String> {
@@ -394,7 +372,7 @@ async fn serve_plugin_manage(
         Err(err) => return api::ApiError(err).into_response(),
     };
     let manage_path = state.html_dir.join(&plugin).join("manage.html");
-    let mut res = if tokio::fs::metadata(&manage_path)
+    let res = if tokio::fs::metadata(&manage_path)
         .await
         .is_ok_and(|m| m.is_file())
     {
@@ -406,14 +384,13 @@ async fn serve_plugin_manage(
         )
             .into_response()
     };
-    if let Some(cookie_hdr) = set_cookie {
-        res.headers_mut().append(header::SET_COOKIE, cookie_hdr);
-    }
-    if state.config.server.security_mode.is_strict() {
-        attach_manage_security_headers(res)
-    } else {
-        res
-    }
+    finalize_manage_response(
+        &state,
+        res,
+        set_cookie,
+        "SAMEORIGIN",
+        "frame-ancestors 'self'",
+    )
 }
 
 async fn redirect_plugin_manage_slash(
@@ -460,9 +437,7 @@ async fn serve_plugin_user_asset(
     // Prevent cross-plugin hotlinking when a browser sends a Referer belonging to a different plugin
     if let Some(ref_seg) = referer_first_segment(&headers)
         && ref_seg != info.name
-        && ref_seg != "scene"
-        && ref_seg != "canvas"
-        && ref_seg != "admin"
+        && !matches!(ref_seg.as_str(), "scene" | "canvas" | "admin")
     {
         return (StatusCode::FORBIDDEN, "Cross-plugin asset access denied").into_response();
     }
@@ -554,17 +529,30 @@ pub(crate) fn register_web_presence(
     ))
 }
 
-async fn ws_channel_a(
-    ws: WebSocketUpgrade,
-    api::OptionalPeerIp(peer_ip): api::OptionalPeerIp,
-    headers: HeaderMap,
-    Query(query): Query<PresenceQuery>,
-    State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| async move {
-        let _presence = register_web_presence(&state, &query, &headers, peer_ip);
-        handle_ws_a(socket, state).await;
-    })
+#[derive(Clone, Copy)]
+enum WsKind {
+    ChannelA,
+    ChannelB,
+    Heartbeat,
+}
+
+fn ws_route(kind: WsKind) -> MethodRouter<Arc<AppState>> {
+    get(
+        move |ws: WebSocketUpgrade,
+              api::OptionalPeerIp(peer_ip): api::OptionalPeerIp,
+              headers: HeaderMap,
+              Query(query): Query<PresenceQuery>,
+              State(state): State<Arc<AppState>>| async move {
+            ws.on_upgrade(move |socket| async move {
+                let _presence = register_web_presence(&state, &query, &headers, peer_ip);
+                match kind {
+                    WsKind::ChannelA => handle_ws_a(socket, state).await,
+                    WsKind::ChannelB => handle_ws_b(socket, state).await,
+                    WsKind::Heartbeat => handle_ws_heartbeat(socket, state).await,
+                }
+            })
+        },
+    )
 }
 
 async fn send_ws_json<T: serde::Serialize>(socket: &mut WebSocket, payload: &T) -> bool {
@@ -640,19 +628,6 @@ async fn handle_ws_a(mut socket: WebSocket, state: Arc<AppState>) {
     .await;
 }
 
-async fn ws_channel_b(
-    ws: WebSocketUpgrade,
-    api::OptionalPeerIp(peer_ip): api::OptionalPeerIp,
-    headers: HeaderMap,
-    Query(query): Query<PresenceQuery>,
-    State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| async move {
-        let _presence = register_web_presence(&state, &query, &headers, peer_ip);
-        handle_ws_b(socket, state).await;
-    })
-}
-
 fn resolve_server_active_scene(state: &AppState) -> u32 {
     let raw = state
         .state_store
@@ -664,22 +639,6 @@ fn resolve_server_active_scene(state: &AppState) -> u32 {
         .map_or(crate::scene::DEFAULT_SCENE_ID, |sc| {
             sc.resolve_effective_read_scene(Some(raw))
         })
-}
-
-/// Lightweight WebSocket heartbeat & active-scene push channel (`/ws/hb`).
-/// Avoids occupying browser HTTP/1.1 6-connection SSE slots while tracking active plugin instances
-/// and pushing live `active_scene` changes to follow-mode pages such as `/canvas/`.
-async fn ws_heartbeat(
-    ws: WebSocketUpgrade,
-    api::OptionalPeerIp(peer_ip): api::OptionalPeerIp,
-    headers: HeaderMap,
-    Query(query): Query<PresenceQuery>,
-    State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| async move {
-        let _presence = register_web_presence(&state, &query, &headers, peer_ip);
-        handle_ws_heartbeat(socket, state).await;
-    })
 }
 
 fn resolve_server_active_scene_slug(state: &AppState, scene_id: u32) -> Option<String> {
@@ -776,23 +735,44 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let api = api::api_router(state.clone());
     Router::new()
         .route("/", get(serve_admin_page))
-        .route("/admin", get(redirect_admin_to_root))
-        .route("/admin/", get(redirect_admin_to_root))
+        .route(
+            "/admin",
+            static_redirect(StatusCode::MOVED_PERMANENTLY, "/", true),
+        )
+        .route(
+            "/admin/",
+            static_redirect(StatusCode::MOVED_PERMANENTLY, "/", true),
+        )
         .route("/admin/plugins", get(serve_admin_page))
-        .route("/admin/plugins/", get(redirect_admin_plugins_slash))
+        .route(
+            "/admin/plugins/",
+            static_redirect(StatusCode::MOVED_PERMANENTLY, "/admin/plugins", true),
+        )
         .route("/admin/acl", get(serve_admin_page))
-        .route("/admin/acl/", get(redirect_admin_acl_slash))
+        .route(
+            "/admin/acl/",
+            static_redirect(StatusCode::MOVED_PERMANENTLY, "/admin/acl", true),
+        )
         .route("/admin/data", get(serve_admin_page))
-        .route("/admin/data/", get(redirect_admin_data_slash))
-        .route("/admin/scene", get(redirect_admin_scene_to_canvas_manage))
-        .route("/admin/scene/", get(redirect_admin_scene_to_canvas_manage))
+        .route(
+            "/admin/data/",
+            static_redirect(StatusCode::MOVED_PERMANENTLY, "/admin/data", true),
+        )
+        .route(
+            "/admin/scene",
+            static_redirect(StatusCode::FOUND, "/canvas/m", true),
+        )
+        .route(
+            "/admin/scene/",
+            static_redirect(StatusCode::FOUND, "/canvas/m", true),
+        )
         .route(
             "/admin/scene/new",
-            get(redirect_admin_scene_new_to_canvas_manage),
+            static_redirect(StatusCode::FOUND, "/canvas/m?action=new", false),
         )
         .route(
             "/admin/scene/new/",
-            get(redirect_admin_scene_new_to_canvas_manage),
+            static_redirect(StatusCode::FOUND, "/canvas/m?action=new", false),
         )
         .route(
             "/admin/scene/{id}",
@@ -803,9 +783,21 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(redirect_admin_scene_detail_to_canvas_manage),
         )
         .route("/sdk/dambo.js", get(serve_sdk_js))
-        .route("/ws", get(ws_channel_a))
-        .route("/ws/ev", get(ws_channel_b))
-        .route("/ws/hb", get(ws_heartbeat))
+        .route(
+            "/sdk/shared/theme.css",
+            get(|| serve_static_asset("text/css; charset=utf-8", SHARED_THEME_CSS)),
+        )
+        .route(
+            "/sdk/shared/manage-kit.css",
+            get(|| serve_static_asset("text/css; charset=utf-8", SHARED_MANAGE_KIT_CSS)),
+        )
+        .route(
+            "/sdk/shared/manage-kit.js",
+            get(|| serve_static_asset("application/javascript; charset=utf-8", SHARED_MANAGE_KIT_JS)),
+        )
+        .route("/ws", ws_route(WsKind::ChannelA))
+        .route("/ws/ev", ws_route(WsKind::ChannelB))
+        .route("/ws/hb", ws_route(WsKind::Heartbeat))
         .nest_service("/api/v1", api)
         .route("/{plugin}", get(redirect_plugin_root))
         .route("/{plugin}/", get(serve_plugin_view))
@@ -865,6 +857,39 @@ pub struct BoundServer {
     companion: Option<TcpListener>,
 }
 
+async fn bind_companion_listener(
+    companion_addr: SocketAddr,
+    fail_on_addr_in_use: bool,
+    bound_addr: SocketAddr,
+    dual_stack: bool,
+) -> std::result::Result<Option<TcpListener>, ServerBindError> {
+    match TcpListener::bind(companion_addr).await {
+        Ok(l) => {
+            if dual_stack {
+                log::info!("🔁 Dual-stack localhost listener bound on http://{companion_addr}");
+            } else {
+                log::info!(
+                    "🔁 Companion loopback listener bound on http://{companion_addr} for local desktop overlay & management access"
+                );
+            }
+            Ok(Some(l))
+        }
+        Err(e) if fail_on_addr_in_use && e.kind() == std::io::ErrorKind::AddrInUse => {
+            Err(ServerBindError::new(companion_addr, e))
+        }
+        Err(e) => {
+            if dual_stack {
+                log::debug!("Skipping dual-stack localhost listener on {companion_addr} ({e})");
+            } else {
+                log::warn!(
+                    "⚠️ Could not bind companion loopback listener on {companion_addr} ({e}); local overlays will fall back to {bound_addr}"
+                );
+            }
+            Ok(None)
+        }
+    }
+}
+
 /// Bind primary HTTP/WS listener (and companion loopback listener when applicable) before spawning serve loops.
 pub async fn bind_server(
     config_host: &str,
@@ -875,10 +900,7 @@ pub async fn bind_server(
         .await
         .map_err(|e| ServerBindError::new(addr, e))?;
     let bound_addr = primary.local_addr().unwrap_or(addr);
-    log::info!(
-        "🌐 Dambo HTTP & WS server listening on http://{}",
-        bound_addr
-    );
+    log::info!("🌐 Dambo HTTP & WS server listening on http://{bound_addr}");
 
     let trimmed_host = config_host.trim();
     let host_is_localhost =
@@ -890,51 +912,25 @@ pub async fn bind_server(
             SocketAddr::V4(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
             SocketAddr::V6(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
         };
-        let companion_addr = SocketAddr::new(companion_ip, bound_addr.port());
-        match TcpListener::bind(companion_addr).await {
-            Ok(l) => {
-                log::info!(
-                    "🔁 Dual-stack localhost listener bound on http://{}",
-                    companion_addr
-                );
-                Some(l)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && addr.port() != 0 => {
-                return Err(ServerBindError::new(companion_addr, e));
-            }
-            Err(e) => {
-                log::debug!(
-                    "Skipping dual-stack localhost listener on {} ({})",
-                    companion_addr,
-                    e
-                );
-                None
-            }
-        }
+        bind_companion_listener(
+            SocketAddr::new(companion_ip, bound_addr.port()),
+            addr.port() != 0,
+            bound_addr,
+            true,
+        )
+        .await?
     } else if !primary_is_local {
         let companion_ip = match bound_addr {
             SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
             SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
         };
-        let companion_addr = SocketAddr::new(companion_ip, bound_addr.port());
-        match TcpListener::bind(companion_addr).await {
-            Ok(l) => {
-                log::info!(
-                    "🔁 Companion loopback listener bound on http://{} for local desktop overlay & management access",
-                    companion_addr
-                );
-                Some(l)
-            }
-            Err(e) => {
-                log::warn!(
-                    "⚠️ Could not bind companion loopback listener on {} ({}); local overlays will fall back to {}",
-                    companion_addr,
-                    e,
-                    bound_addr
-                );
-                None
-            }
-        }
+        bind_companion_listener(
+            SocketAddr::new(companion_ip, bound_addr.port()),
+            false,
+            bound_addr,
+            false,
+        )
+        .await?
     } else {
         None
     };
@@ -985,90 +981,55 @@ pub async fn serve_bound(
     Ok(())
 }
 
-/// Bind and serve HTTP + dual WebSocket endpoints until cancelled.
-#[cfg(test)]
-pub async fn serve(
-    state: Arc<AppState>,
-    addr: SocketAddr,
-    cancel: CancellationToken,
-) -> Result<()> {
-    let host = state.config.server.host.clone();
-    let bound = bind_server(&host, addr, None).await?;
-    serve_bound(state, bound, cancel).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::FeedConfig;
     use crate::model::{EventBatchData, EventItem, RawBiliEvent, RoomInfoSnapshot};
+    use crate::test_util::{TempDirGuard, write_plugin_raw};
     use futures_util::StreamExt;
     use std::fs;
-    use std::sync::atomic::AtomicU64;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
-    static SERVER_TEST_ID: AtomicU64 = AtomicU64::new(1);
-
     async fn http_get_raw(addr: SocketAddr, path: &str) -> String {
         let mut stream = TcpStream::connect(addr).await.unwrap();
-        let req = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-            path, addr
-        );
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
         stream.write_all(req.as_bytes()).await.unwrap();
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).await.unwrap();
         String::from_utf8_lossy(&buf).to_string()
     }
 
+    fn assert_contains_all(haystack: &str, must: &[&str], must_not: &[&str]) {
+        for needle in must {
+            assert!(
+                haystack.contains(needle),
+                "missing expected needle: {needle}"
+            );
+        }
+        for needle in must_not {
+            assert!(
+                !haystack.contains(needle),
+                "found forbidden needle: {needle}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn test_http_static_nocache_redirects_manage_and_dual_ws() {
-        let id = SERVER_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let temp_dir =
-            std::env::temp_dir().join(format!("dambo_srv_test_{}_{}", std::process::id(), id));
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(temp_dir.join("transparent-danmu")).unwrap();
-        fs::create_dir_all(temp_dir.join("list")).unwrap();
-        fs::create_dir_all(temp_dir.join("custom")).unwrap();
+        let temp_dir = TempDirGuard::new("srv_test");
+        let td_dir = write_plugin_raw(&temp_dir, "transparent-danmu", None, false);
+        fs::write(td_dir.join("style.css"), "body { color: white; }").unwrap();
+        let list_dir = write_plugin_raw(&temp_dir, "list", None, false);
+        fs::write(list_dir.join("feed.js"), "console.log('feed');").unwrap();
+        let custom_dir = write_plugin_raw(&temp_dir, "custom", None, true);
+        fs::write(custom_dir.join("app.js"), "console.log('custom');").unwrap();
+        write_plugin_raw(&temp_dir, "admin", None, true);
         fs::create_dir_all(temp_dir.join("legacy-index")).unwrap();
-        fs::write(
-            temp_dir.join("transparent-danmu/plugin.html"),
-            "<html>OBS Transparent Danmu</html>",
-        )
-        .unwrap();
-        fs::write(
-            temp_dir.join("transparent-danmu/style.css"),
-            "body { color: white; }",
-        )
-        .unwrap();
-        fs::write(temp_dir.join("list/plugin.html"), "<html>Feed List</html>").unwrap();
-        fs::write(temp_dir.join("list/feed.js"), "console.log('feed');").unwrap();
-        fs::write(
-            temp_dir.join("custom/plugin.html"),
-            "<html>Custom Plugin</html>",
-        )
-        .unwrap();
-        fs::write(
-            temp_dir.join("custom/manage.html"),
-            "<html>Custom Manage</html>",
-        )
-        .unwrap();
-        fs::write(temp_dir.join("custom/app.js"), "console.log('custom');").unwrap();
         fs::write(
             temp_dir.join("legacy-index/index.html"),
             "<html>Legacy Index Ignored</html>",
-        )
-        .unwrap();
-        fs::create_dir_all(temp_dir.join("admin")).unwrap();
-        fs::write(
-            temp_dir.join("admin/plugin.html"),
-            "<html>Reserved Admin Plugin Ignored</html>",
-        )
-        .unwrap();
-        fs::write(
-            temp_dir.join("admin/manage.html"),
-            "<html>Reserved Admin Manage Ignored</html>",
         )
         .unwrap();
 
@@ -1076,10 +1037,6 @@ mod tests {
         cfg.server.host = "127.0.0.1".to_string();
         cfg.server.security_mode = crate::config::SecurityMode::Strict;
         cfg.server.html_dir = temp_dir.to_string_lossy().to_string();
-        let plugins = Arc::new(PluginRegistry::new(temp_dir.clone()));
-        let plugin_store = crate::db::open_plugin_store_at(&temp_dir.join("plugins.redb")).unwrap();
-        let plugin_hub = Arc::new(WebEventHub::new());
-        let admin_sessions = Arc::new(AdminSessionStore::new());
 
         let hub = Arc::new(StateHub::new(&FeedConfig::default()));
         hub.set_room_info(
@@ -1097,19 +1054,18 @@ mod tests {
             true,
         );
         let (event_tx, _) = broadcast::channel(64);
-
         let cancel = CancellationToken::new();
         let state = Arc::new(AppState {
             config: Arc::new(cfg),
-            plugins,
-            plugin_store,
+            plugins: Arc::new(PluginRegistry::new(temp_dir.to_path_buf())),
+            plugin_store: crate::db::open_plugin_store_at(&temp_dir.join("plugins.redb")).unwrap(),
             asset_store: Arc::new(AssetStore::new(
                 temp_dir.join("var/assets"),
                 crate::assets::AssetQuotaConfig::default(),
             )),
-            plugin_hub,
+            plugin_hub: Arc::new(WebEventHub::new()),
             instances: Arc::new(InstanceRegistry::new()),
-            admin_sessions,
+            admin_sessions: Arc::new(AdminSessionStore::new()),
             hub: hub.clone(),
             event_tx: event_tx.clone(),
             recorder: None,
@@ -1121,7 +1077,7 @@ mod tests {
             last_danmaku_sent_at: Arc::new(std::sync::Mutex::new(None)),
             started_at: std::time::Instant::now(),
             started_at_ms: 0,
-            html_dir: temp_dir.clone(),
+            html_dir: temp_dir.to_path_buf(),
             cancel: cancel.clone(),
         });
 
@@ -1136,237 +1092,275 @@ mod tests {
                 .unwrap();
         });
 
-        // 1. Verify GET / serves the unified control panel (Strict headers + no redirect to default plugin)
-        let root_res = http_get_raw(addr, "/?debug=1").await;
-        assert!(root_res.contains("200 OK"));
-        assert!(
-            root_res
-                .to_lowercase()
-                .contains("cache-control: no-store, no-cache, must-revalidate")
-        );
-        assert!(!root_res.to_lowercase().contains("location:"));
-        assert!(root_res.to_lowercase().contains("x-frame-options: deny"));
-        assert!(
-            root_res
-                .to_lowercase()
-                .contains("content-security-policy: frame-ancestors 'none'")
-        );
-        assert!(root_res.contains("id=\"dambo-admin-root\""));
-        assert!(!root_res.contains("Reserved Admin Plugin Ignored"));
-        assert!(!root_res.contains("OBS Default"));
+        const NO_CACHE: &str = "cache-control: no-store, no-cache, must-revalidate";
+        // (path, status, must_lower, must_not_lower, must_raw, must_not_raw)
+        #[allow(clippy::type_complexity)]
+        let http_cases: &[(&str, &str, &[&str], &[&str], &[&str], &[&str])] = &[
+            (
+                "/?debug=1",
+                "200 OK",
+                &[
+                    NO_CACHE,
+                    "x-frame-options: deny",
+                    "content-security-policy: frame-ancestors 'none'",
+                ],
+                &["location:"],
+                &["id=\"dambo-admin-root\""],
+                &["<h1>admin</h1>", "OBS Default"],
+            ),
+            (
+                "/admin?foo=1",
+                "301 Moved Permanently",
+                &["location: /?foo=1"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/",
+                "301 Moved Permanently",
+                &["location: /\r\n"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/plugins",
+                "200 OK",
+                &[],
+                &[],
+                &["id=\"dambo-admin-root\""],
+                &[],
+            ),
+            (
+                "/admin/plugins/",
+                "301 Moved Permanently",
+                &["location: /admin/plugins\r\n"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/scene",
+                "302 Found",
+                &["location: /canvas/m\r\n"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/scene/",
+                "302 Found",
+                &["location: /canvas/m\r\n"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/scene/new",
+                "302 Found",
+                &["location: /canvas/m?action=new\r\n"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/scene/0",
+                "404 Not Found",
+                &[],
+                &["set-cookie:"],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/scene/general",
+                "404 Not Found",
+                &[],
+                &["set-cookie:"],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/scene/chat",
+                "302 Found",
+                &["location: /canvas/m?scene=chat\r\n"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/scene/1",
+                "302 Found",
+                &["location: /canvas/m?scene=1\r\n"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/scene/CHAT/",
+                "302 Found",
+                &["location: /canvas/m?scene=chat\r\n"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/admin/scene/bad!slug",
+                "404 Not Found",
+                &[],
+                &["set-cookie:"],
+                &[],
+                &[],
+            ),
+            ("/admin/m", "404 Not Found", &[], &["set-cookie:"], &[], &[]),
+            ("/admin/m/", "404 Not Found", &[], &[], &[], &[]),
+            ("/admin/plugin.html", "404 Not Found", &[], &[], &[], &[]),
+            ("/admin/manage.html", "404 Not Found", &[], &[], &[], &[]),
+            (
+                "/transparent-danmu/plugin.html",
+                "200 OK",
+                &[],
+                &[],
+                &["<h1>transparent-danmu</h1>"],
+                &[],
+            ),
+            (
+                "/list?timeout=60&solvable=true",
+                "301 Moved Permanently",
+                &["location: /list/?timeout=60&solvable=true"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/transparent-danmu/",
+                "200 OK",
+                &[NO_CACHE],
+                &[],
+                &["<h1>transparent-danmu</h1>"],
+                &[],
+            ),
+            (
+                "/transparent-danmu/style.css",
+                "200 OK",
+                &[],
+                &[],
+                &["body { color: white; }"],
+                &[],
+            ),
+            (
+                "/custom/m",
+                "200 OK",
+                &[
+                    "x-frame-options: sameorigin",
+                    "content-security-policy: frame-ancestors 'self'",
+                ],
+                &[],
+                &["<h1>custom manage</h1>"],
+                &[],
+            ),
+            (
+                "/list/m",
+                "200 OK",
+                &[
+                    "x-frame-options: sameorigin",
+                    "content-security-policy: frame-ancestors 'self'",
+                ],
+                &[],
+                &["dambo-manage-root"],
+                &[],
+            ),
+            (
+                "/custom/m/?tab=acl",
+                "301 Moved Permanently",
+                &["location: /custom/m?tab=acl"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/custom/manage.html?tab=acl",
+                "301 Moved Permanently",
+                &["location: /custom/m?tab=acl"],
+                &[],
+                &[],
+                &["<h1>custom manage</h1>"],
+            ),
+            (
+                "/custom/./manage.html?tab=data",
+                "301 Moved Permanently",
+                &["location: /custom/m?tab=data"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/custom/MANAGE.HTML",
+                "301 Moved Permanently",
+                &["location: /custom/m"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/list/manage.html",
+                "301 Moved Permanently",
+                &["location: /list/m"],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/custom/app.js",
+                "200 OK",
+                &[],
+                &[],
+                &["console.log('custom');"],
+                &[],
+            ),
+            ("/legacy-index/", "404 Not Found", &[], &[], &[], &[]),
+            (
+                "/transparent-danmu/..%2F..%2Fetc%2Fpasswd",
+                "404 Not Found",
+                &[],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "/sdk/dambo.js",
+                "200 OK",
+                &[
+                    "content-type: application/javascript; charset=utf-8",
+                    NO_CACHE,
+                ],
+                &[],
+                &["class DamboClient", "function connect(options)"],
+                &[],
+            ),
+        ];
 
-        // Verify GET /admin and GET /admin/ -> 301 redirect to /
-        let admin_redir = http_get_raw(addr, "/admin?foo=1").await;
-        assert!(admin_redir.contains("301 Moved Permanently"));
-        assert!(admin_redir.to_lowercase().contains("location: /?foo=1"));
+        for &(path, status, must_lower, must_not_lower, must_raw, must_not_raw) in http_cases {
+            let res = http_get_raw(addr, path).await;
+            assert!(
+                res.contains(status),
+                "{path}: expected {status}, got:\n{res}"
+            );
+            let lower = res.to_lowercase();
+            assert_contains_all(&lower, must_lower, must_not_lower);
+            assert_contains_all(&res, must_raw, must_not_raw);
+        }
 
-        let admin_slash = http_get_raw(addr, "/admin/").await;
-        assert!(admin_slash.contains("301 Moved Permanently"));
-        assert!(admin_slash.to_lowercase().contains("location: /\r\n"));
-
-        // Verify unified /admin/* routes & trailing-slash normalization
-        let admin_plugins = http_get_raw(addr, "/admin/plugins").await;
-        assert!(admin_plugins.contains("200 OK"));
-        assert!(admin_plugins.contains("id=\"dambo-admin-root\""));
-        let admin_plugins_slash = http_get_raw(addr, "/admin/plugins/").await;
-        assert!(admin_plugins_slash.contains("301 Moved Permanently"));
-        assert!(
-            admin_plugins_slash
-                .to_lowercase()
-                .contains("location: /admin/plugins\r\n")
-        );
-
-        let admin_scene_noslash = http_get_raw(addr, "/admin/scene").await;
-        assert!(admin_scene_noslash.contains("302 Found"));
-        assert!(
-            admin_scene_noslash
-                .to_lowercase()
-                .contains("location: /canvas/m\r\n")
-        );
-
-        let admin_scene_index = http_get_raw(addr, "/admin/scene/").await;
-        assert!(admin_scene_index.contains("302 Found"));
-        assert!(
-            admin_scene_index
-                .to_lowercase()
-                .contains("location: /canvas/m\r\n")
-        );
-
-        let admin_scene_new = http_get_raw(addr, "/admin/scene/new").await;
-        assert!(admin_scene_new.contains("302 Found"));
-        assert!(
-            admin_scene_new
-                .to_lowercase()
-                .contains("location: /canvas/m?action=new\r\n")
-        );
-
-        let admin_scene_0 = http_get_raw(addr, "/admin/scene/0").await;
-        assert!(admin_scene_0.contains("404 Not Found"));
-        assert!(!admin_scene_0.to_lowercase().contains("set-cookie:"));
-
-        let admin_scene_general = http_get_raw(addr, "/admin/scene/general").await;
-        assert!(admin_scene_general.contains("404 Not Found"));
-        assert!(!admin_scene_general.to_lowercase().contains("set-cookie:"));
-
-        let admin_scene_slug = http_get_raw(addr, "/admin/scene/chat").await;
-        assert!(admin_scene_slug.contains("302 Found"));
-        assert!(
-            admin_scene_slug
-                .to_lowercase()
-                .contains("location: /canvas/m?scene=chat\r\n")
-        );
-        let admin_scene_id = http_get_raw(addr, "/admin/scene/1").await;
-        assert!(admin_scene_id.contains("302 Found"));
-        assert!(
-            admin_scene_id
-                .to_lowercase()
-                .contains("location: /canvas/m?scene=1\r\n")
-        );
-        let admin_scene_slash = http_get_raw(addr, "/admin/scene/CHAT/").await;
-        assert!(admin_scene_slash.contains("302 Found"));
-        assert!(
-            admin_scene_slash
-                .to_lowercase()
-                .contains("location: /canvas/m?scene=chat\r\n")
-        );
-
-        let admin_scene_bad = http_get_raw(addr, "/admin/scene/bad!slug").await;
-        assert!(admin_scene_bad.contains("404 Not Found"));
-        assert!(!admin_scene_bad.to_lowercase().contains("set-cookie:"));
-
-        // Verify /admin/m, /admin/m/, and /admin/plugin.html strictly return 404 without minting admin cookies
-        let admin_m = http_get_raw(addr, "/admin/m").await;
-        assert!(admin_m.contains("404 Not Found"));
-        assert!(!admin_m.to_lowercase().contains("set-cookie:"));
-        let admin_m_slash = http_get_raw(addr, "/admin/m/").await;
-        assert!(admin_m_slash.contains("404 Not Found"));
-        let admin_plugin_html = http_get_raw(addr, "/admin/plugin.html").await;
-        assert!(admin_plugin_html.contains("404 Not Found"));
-
-        // Verify explicit /transparent-danmu/plugin.html OBS Browser Source URL works
-        let td_plugin_html = http_get_raw(addr, "/transparent-danmu/plugin.html").await;
-        assert!(td_plugin_html.contains("200 OK"));
-        assert!(td_plugin_html.contains("OBS Transparent Danmu"));
-
-        // 2. Verify GET /{plugin} -> 301 /{plugin}/ preserving Query String
-        let list_redir = http_get_raw(addr, "/list?timeout=60&solvable=true").await;
-        assert!(list_redir.contains("301 Moved Permanently"));
-        assert!(
-            list_redir
-                .to_lowercase()
-                .contains("location: /list/?timeout=60&solvable=true")
-        );
-
-        // 3. Verify GET /{plugin}/ serves plugin.html with no-cache
-        let td_res = http_get_raw(addr, "/transparent-danmu/").await;
-        assert!(td_res.contains("200 OK"));
-        assert!(
-            td_res
-                .to_lowercase()
-                .contains("cache-control: no-store, no-cache, must-revalidate")
-        );
-        assert!(td_res.contains("OBS Transparent Danmu"));
-
-        let td_css = http_get_raw(addr, "/transparent-danmu/style.css").await;
-        assert!(td_css.contains("200 OK"));
-        assert!(td_css.contains("body { color: white; }"));
-
-        // 4. Verify /{plugin}/m (custom manage.html + built-in fallback + security headers) and /{plugin}/m/ -> 301
-        let custom_manage = http_get_raw(addr, "/custom/m").await;
-        assert!(custom_manage.contains("200 OK"));
-        assert!(custom_manage.contains("Custom Manage"));
-        assert!(
-            custom_manage
-                .to_lowercase()
-                .contains("x-frame-options: sameorigin")
-        );
-        assert!(
-            custom_manage
-                .to_lowercase()
-                .contains("content-security-policy: frame-ancestors 'self'")
-        );
-
-        let fallback_manage = http_get_raw(addr, "/list/m").await;
-        assert!(fallback_manage.contains("200 OK"));
-        assert!(fallback_manage.contains("dambo-manage-root"));
-        assert!(
-            fallback_manage
-                .to_lowercase()
-                .contains("x-frame-options: sameorigin")
-        );
-        assert!(
-            fallback_manage
-                .to_lowercase()
-                .contains("content-security-policy: frame-ancestors 'self'")
-        );
-
-        let manage_redir = http_get_raw(addr, "/custom/m/?tab=acl").await;
-        assert!(manage_redir.contains("301 Moved Permanently"));
-        assert!(
-            manage_redir
-                .to_lowercase()
-                .contains("location: /custom/m?tab=acl")
-        );
-
-        let bypass_custom = http_get_raw(addr, "/custom/manage.html?tab=acl").await;
-        assert!(bypass_custom.contains("301 Moved Permanently"));
-        assert!(
-            bypass_custom
-                .to_lowercase()
-                .contains("location: /custom/m?tab=acl")
-        );
-        assert!(!bypass_custom.contains("Custom Manage"));
-
-        let bypass_dot = http_get_raw(addr, "/custom/./manage.html?tab=data").await;
-        assert!(bypass_dot.contains("301 Moved Permanently"));
-        assert!(
-            bypass_dot
-                .to_lowercase()
-                .contains("location: /custom/m?tab=data")
-        );
-
-        let bypass_upper = http_get_raw(addr, "/custom/MANAGE.HTML").await;
-        assert!(bypass_upper.contains("301 Moved Permanently"));
-        assert!(bypass_upper.to_lowercase().contains("location: /custom/m"));
-
-        let bypass_fallback = http_get_raw(addr, "/list/manage.html").await;
-        assert!(bypass_fallback.contains("301 Moved Permanently"));
-        assert!(bypass_fallback.to_lowercase().contains("location: /list/m"));
-
-        let admin_manage_html = http_get_raw(addr, "/admin/manage.html").await;
-        assert!(admin_manage_html.contains("404 Not Found"));
-
-        // 5. Verify assets, index.html-only rejection, and traversal protection
-        let custom_js = http_get_raw(addr, "/custom/app.js").await;
-        assert!(custom_js.contains("200 OK"));
-        assert!(custom_js.contains("console.log('custom');"));
-
-        let legacy_res = http_get_raw(addr, "/legacy-index/").await;
-        assert!(legacy_res.contains("404 Not Found"));
-
-        let traversal_res = http_get_raw(addr, "/transparent-danmu/..%2F..%2Fetc%2Fpasswd").await;
-        assert!(traversal_res.contains("404 Not Found"));
-
-        let sdk_res = http_get_raw(addr, "/sdk/dambo.js").await;
-        assert!(sdk_res.contains("200 OK"));
-        let sdk_res_lower = sdk_res.to_lowercase();
-        assert!(sdk_res_lower.contains("content-type: application/javascript; charset=utf-8"));
-        assert!(sdk_res_lower.contains("cache-control: no-store, no-cache, must-revalidate"));
-        assert!(sdk_res.contains("class DamboClient"));
-        assert!(sdk_res.contains("function connect(options)"));
-
-        // 6. Verify /ws Snapshot + real-time Event
-        let ws_a_url = format!("ws://{}/ws", addr);
-        let (mut ws_a, _) = tokio_tungstenite::connect_async(&ws_a_url).await.unwrap();
-        let first_frame = ws_a.next().await.unwrap().unwrap().into_text().unwrap();
-        let parsed_snap: ChannelAMessage = serde_json::from_str(&first_frame).unwrap();
-        assert!(matches!(
-            parsed_snap,
-            ChannelAMessage::Snapshot(ref s) if s.room_id == 21452505 && s.is_live
-        ));
+        // Verify /ws Snapshot + real-time Event
+        let (mut ws_a, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .unwrap();
+        let snap: ChannelAMessage =
+            serde_json::from_str(&ws_a.next().await.unwrap().unwrap().into_text().unwrap())
+                .unwrap();
+        assert!(matches!(snap, ChannelAMessage::Snapshot(s) if s.room_id == 21452505 && s.is_live));
 
         hub.push_event(&RawBiliEvent {
-            offset_ms: 0,
             timestamp: 1763280001000,
             room_id: 21452505,
             room_uname: "主播A".to_string(),
@@ -1377,27 +1371,22 @@ mod tests {
             raw_cmd: "DANMU_MSG".to_string(),
             ..Default::default()
         });
+        let ev: ChannelAMessage =
+            serde_json::from_str(&ws_a.next().await.unwrap().unwrap().into_text().unwrap())
+                .unwrap();
+        assert!(matches!(ev, ChannelAMessage::Event(item) if item.content == "测试弹幕"));
 
-        let second_frame = ws_a.next().await.unwrap().unwrap().into_text().unwrap();
-        let parsed_ev: ChannelAMessage = serde_json::from_str(&second_frame).unwrap();
+        // Verify /ws/ev initial RoomInfo frame + EventBatch forwarding
+        let (mut ws_b, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/ev"))
+            .await
+            .unwrap();
+        let info: ChannelBMessage =
+            serde_json::from_str(&ws_b.next().await.unwrap().unwrap().into_text().unwrap())
+                .unwrap();
         assert!(matches!(
-            parsed_ev,
-            ChannelAMessage::Event(ref item) if item.content == "测试弹幕"
-        ));
-
-        // 7. Verify /ws/ev initial RoomInfo frame + EventBatch forwarding
-        let ws_b_url = format!("ws://{}/ws/ev", addr);
-        let (mut ws_b, _) = tokio_tungstenite::connect_async(&ws_b_url).await.unwrap();
-        let room_info_frame = ws_b.next().await.unwrap().unwrap().into_text().unwrap();
-        let parsed_info: ChannelBMessage = serde_json::from_str(&room_info_frame).unwrap();
-        assert!(matches!(
-            parsed_info,
-            ChannelBMessage::RoomInfo(ref info)
-                if info.kind == "room_info"
-                    && info.seq == 0
-                    && info.room_id == 21452505
-                    && info.short_id == Some(512)
-                    && info.live_status == Some(1)
+            info,
+            ChannelBMessage::RoomInfo(r)
+                if r.kind == "room_info" && r.seq == 0 && r.room_id == 21452505 && r.short_id == Some(512) && r.live_status == Some(1)
         ));
 
         event_tx
@@ -1416,160 +1405,176 @@ mod tests {
                     content: "666".to_string(),
                     count: 5,
                     sample_users: vec!["观众甲".to_string()],
-                    price: 0,
                     ..Default::default()
                 }],
             }))
             .unwrap();
-
-        let event_frame = ws_b.next().await.unwrap().unwrap().into_text().unwrap();
-        let parsed_event: ChannelBMessage = serde_json::from_str(&event_frame).unwrap();
-        assert!(matches!(
-            parsed_event,
-            ChannelBMessage::EventBatch(ref b) if b.batch_id == 1 && b.events[0].count == 5
-        ));
+        let ev_b: ChannelBMessage =
+            serde_json::from_str(&ws_b.next().await.unwrap().unwrap().into_text().unwrap())
+                .unwrap();
+        assert!(
+            matches!(ev_b, ChannelBMessage::EventBatch(b) if b.batch_id == 1 && b.events[0].count == 5)
+        );
 
         cancel.cancel();
         let _ = srv_handle.await;
-        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[test]
     fn test_embedded_sdk_exports_core_api_and_utils() {
         assert!(!DAMBO_SDK_JS.is_empty());
-        assert!(DAMBO_SDK_JS.contains("VERSION: '2.0.0'"));
-        assert!(DAMBO_SDK_JS.contains("class DamboClient"));
-        assert!(DAMBO_SDK_JS.contains("class DamboError"));
-        assert!(DAMBO_SDK_JS.contains("function connect(options)"));
-        assert!(DAMBO_SDK_JS.contains("DamboError: DamboError"));
-        assert!(DAMBO_SDK_JS.contains("plugin: pluginApi"));
-        assert!(DAMBO_SDK_JS.contains("plugins: pluginsApi"));
-        assert!(DAMBO_SDK_JS.contains("scene: sceneApi"));
-        assert!(DAMBO_SDK_JS.contains("contract: function"));
-        assert!(DAMBO_SDK_JS.contains("config: configApi"));
-        assert!(DAMBO_SDK_JS.contains("storage: storageApi"));
-        assert!(DAMBO_SDK_JS.contains("memory: memoryApi"));
-        assert!(DAMBO_SDK_JS.contains("topics: topicsApi"));
-        assert!(DAMBO_SDK_JS.contains("acl: aclApi"));
-        assert!(DAMBO_SDK_JS.contains("assets: assetsApi"));
-        assert!(DAMBO_SDK_JS.contains("system: systemApi"));
-        assert!(DAMBO_SDK_JS.contains("formatGuard: formatGuard"));
-        assert!(DAMBO_SDK_JS.contains("formatInteract: formatInteract"));
-        assert!(DAMBO_SDK_JS.contains("formatGift: formatGift"));
-        assert!(DAMBO_SDK_JS.contains("remainingDurationMs: remainingDurationMs"));
-        assert!(DAMBO_SDK_JS.contains("createAvatar: createAvatar"));
-        assert!(DAMBO_SDK_JS.contains("createGiftComboTracker: createGiftComboTracker"));
-        assert!(DAMBO_SDK_JS.contains("createAutoScroll: createAutoScroll"));
-        assert!(DAMBO_SDK_JS.contains("createTimerBag: createTimerBag"));
-        assert!(DAMBO_SDK_JS.contains("normalizeUrl: normalizeUrl"));
-        assert!(!DAMBO_SDK_JS.contains("let rootPlugin = 'default'"));
+        assert_contains_all(
+            DAMBO_SDK_JS,
+            &[
+                "VERSION: '2.0.0'",
+                "class DamboClient",
+                "class DamboError",
+                "function connect(options)",
+                "DamboError: DamboError",
+                "plugin: pluginApi",
+                "plugins: pluginsApi",
+                "scene: sceneApi",
+                "contract: function",
+                "config: configApi",
+                "storage: storageApi",
+                "memory: memoryApi",
+                "topics: topicsApi",
+                "acl: aclApi",
+                "assets: assetsApi",
+                "system: systemApi",
+                "formatGuard: formatGuard",
+                "formatInteract: formatInteract",
+                "formatGift: formatGift",
+                "remainingDurationMs: remainingDurationMs",
+                "createAvatar: createAvatar",
+                "createGiftComboTracker: createGiftComboTracker",
+                "createAutoScroll: createAutoScroll",
+                "createTimerBag: createTimerBag",
+                "normalizeUrl: normalizeUrl",
+            ],
+            &["let rootPlugin = 'default'"],
+        );
     }
 
     #[test]
     fn test_embedded_manage_fallback_security_and_sdk_only() {
-        assert!(MANAGE_FALLBACK_HTML.contains("id=\"dambo-manage-root\""));
-        assert!(MANAGE_FALLBACK_HTML.contains("<script src=\"/sdk/dambo.js\"></script>"));
-        assert!(MANAGE_FALLBACK_HTML.contains("Dambo.config"));
-        assert!(MANAGE_FALLBACK_HTML.contains("Dambo.acl"));
-        assert!(MANAGE_FALLBACK_HTML.contains("Dambo.topics"));
-        assert!(MANAGE_FALLBACK_HTML.contains("Dambo.storage"));
-        assert!(MANAGE_FALLBACK_HTML.contains("Dambo.memory"));
-        assert!(MANAGE_FALLBACK_HTML.contains("Dambo.plugin.unlockManage"));
-        assert!(MANAGE_FALLBACK_HTML.contains("Dambo.plugin.contract"));
-        assert!(MANAGE_FALLBACK_HTML.contains("id=\"sec-interfaces\""));
-        assert!(MANAGE_FALLBACK_HTML.contains("id=\"copy-contract-btn\""));
-        assert!(MANAGE_FALLBACK_HTML.contains("is-embedded"));
-        assert!(MANAGE_FALLBACK_HTML.contains("data-main-tab"));
-        assert!(MANAGE_FALLBACK_HTML.contains("unsavedConfigDrafts"));
-        assert!(MANAGE_FALLBACK_HTML.contains("save-all-cfg-btn"));
-        // Strict XSS, Referer, and pure single-plugin surface safety guarantees
-        assert!(!MANAGE_FALLBACK_HTML.contains("innerHTML"));
-        assert!(!MANAGE_FALLBACK_HTML.contains("no-referrer"));
-        assert!(!MANAGE_FALLBACK_HTML.contains("fetch("));
-        assert!(!MANAGE_FALLBACK_HTML.contains("href=\"/admin\""));
-        assert!(!MANAGE_FALLBACK_HTML.contains("href=\"/\""));
-        assert!(!MANAGE_FALLBACK_HTML.contains("<a "));
-        assert!(!MANAGE_FALLBACK_HTML.contains("open-view-link"));
-        assert!(!MANAGE_FALLBACK_HTML.contains("Dambo.system"));
+        assert_contains_all(
+            MANAGE_FALLBACK_HTML,
+            &[
+                "id=\"dambo-manage-root\"",
+                "<script src=\"/sdk/dambo.js\"></script>",
+                "Dambo.config",
+                "Dambo.acl",
+                "Dambo.topics",
+                "Dambo.storage",
+                "Dambo.memory",
+                "Dambo.plugin.unlockManage",
+                "Dambo.plugin.contract",
+                "id=\"sec-interfaces\"",
+                "id=\"copy-contract-btn\"",
+                "is-embedded",
+                "data-main-tab",
+                "unsavedConfigDrafts",
+                "save-all-cfg-btn",
+            ],
+            // Strict XSS, Referer, and pure single-plugin surface safety guarantees
+            &[
+                "innerHTML",
+                "no-referrer",
+                "fetch(",
+                "href=\"/admin\"",
+                "href=\"/\"",
+                "<a ",
+                "open-view-link",
+                "Dambo.system",
+            ],
+        );
     }
 
     #[test]
     fn test_embedded_admin_html_security() {
-        assert!(ADMIN_CONSOLE_HTML.contains("id=\"dambo-admin-root\""));
-        assert!(ADMIN_CONSOLE_HTML.contains("popstate"));
-        assert!(ADMIN_CONSOLE_HTML.contains("module-index-grid"));
-        assert!(ADMIN_CONSOLE_HTML.contains("ov-instances-card"));
-        assert!(ADMIN_CONSOLE_HTML.contains("var activePlugins = Array.isArray(snap.plugins)"));
-        assert!(ADMIN_CONSOLE_HTML.contains("topbar-locale-select"));
-        assert!(ADMIN_CONSOLE_HTML.contains("instances.changed"));
-        assert!(ADMIN_CONSOLE_HTML.contains("btn-jump-plugins-acl"));
-        assert!(ADMIN_CONSOLE_HTML.contains("source_desktop"));
-        assert!(ADMIN_CONSOLE_HTML.contains("source_livehime"));
-        assert!(ADMIN_CONSOLE_HTML.contains("source_obs"));
-        assert!(ADMIN_CONSOLE_HTML.contains("source_lan"));
-        assert!(ADMIN_CONSOLE_HTML.contains("source_browser"));
-        assert!(ADMIN_CONSOLE_HTML.contains("role_display"));
-        assert!(ADMIN_CONSOLE_HTML.contains("role_manage"));
-        assert!(ADMIN_CONSOLE_HTML.contains("display_by_type"));
-        assert!(ADMIN_CONSOLE_HTML.contains("manage_by_type"));
-        assert!(ADMIN_CONSOLE_HTML.contains("scene-detail-canvas-card"));
-        assert!(ADMIN_CONSOLE_HTML.contains("btn-scene-detail-copy-canvas-locked"));
-        assert!(ADMIN_CONSOLE_HTML.contains("btn-scene-detail-copy-canvas-follow"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/admin/plugins"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/canvas/m"));
-        assert!(ADMIN_CONSOLE_HTML.contains("resolveCanvasManageRedirect"));
-        assert!(ADMIN_CONSOLE_HTML.contains("view-scene-detail"));
-        assert!(ADMIN_CONSOLE_HTML.contains("view-scene-new"));
-        assert!(ADMIN_CONSOLE_HTML.contains("plugin-origin-filter"));
-        assert!(ADMIN_CONSOLE_HTML.contains("embed=1"));
-        assert!(ADMIN_CONSOLE_HTML.contains("__TAURI_INTERNALS__"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/events?mode=admin"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/status"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/scenes"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/active-scene"));
-        assert!(ADMIN_CONSOLE_HTML.contains("drawer-copy-contract"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/contract"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/system/skills/"));
-        assert!(ADMIN_CONSOLE_HTML.contains("btn-copy-skill-new"));
-        assert!(ADMIN_CONSOLE_HTML.contains("btn-copy-skill-edit"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/acl"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/admin/acl"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/admin/data/"));
-        assert!(ADMIN_CONSOLE_HTML.contains("/api/v1/admin/topics/"));
-        assert!(!ADMIN_CONSOLE_HTML.contains("room-switch-form"));
-        assert!(!ADMIN_CONSOLE_HTML.contains("danmaku-form"));
-        assert!(!ADMIN_CONSOLE_HTML.contains("/admin/scenes"));
-        assert!(!ADMIN_CONSOLE_HTML.contains("id=\"link-portal\""));
-        assert!(!ADMIN_CONSOLE_HTML.contains("drawer-preview-link"));
-        assert!(!ADMIN_CONSOLE_HTML.contains("innerHTML"));
-        assert!(!ADMIN_CONSOLE_HTML.contains("no-referrer"));
+        assert_contains_all(
+            ADMIN_CONSOLE_HTML,
+            &[
+                "id=\"dambo-admin-root\"",
+                "popstate",
+                "module-index-grid",
+                "ov-instances-card",
+                "var activePlugins = Array.isArray(snap.plugins)",
+                "topbar-locale-select",
+                "instances.changed",
+                "btn-jump-plugins-acl",
+                "source_desktop",
+                "source_livehime",
+                "source_obs",
+                "source_lan",
+                "source_browser",
+                "role_display",
+                "role_manage",
+                "display_by_type",
+                "manage_by_type",
+                "scene-detail-canvas-card",
+                "btn-scene-detail-copy-canvas-locked",
+                "btn-scene-detail-copy-canvas-follow",
+                "/admin/plugins",
+                "/canvas/m",
+                "resolveCanvasManageRedirect",
+                "view-scene-detail",
+                "view-scene-new",
+                "plugin-origin-filter",
+                "embed=1",
+                "__TAURI_INTERNALS__",
+                "/api/v1/events?mode=admin",
+                "/api/v1/system/status",
+                "/api/v1/scenes",
+                "/api/v1/system/active-scene",
+                "drawer-copy-contract",
+                "/contract",
+                "/api/v1/system/skills/",
+                "btn-copy-skill-new",
+                "btn-copy-skill-edit",
+                "/api/v1/acl",
+                "/api/v1/admin/acl",
+                "/api/v1/admin/data/",
+                "/api/v1/admin/topics/",
+            ],
+            &[
+                "room-switch-form",
+                "danmaku-form",
+                "/admin/scenes",
+                "id=\"link-portal\"",
+                "drawer-preview-link",
+                "innerHTML",
+                "no-referrer",
+            ],
+        );
     }
 
     #[test]
     fn test_content_type_and_manage_subpath_edge_cases() {
-        assert_eq!(
-            content_type_for_path(Path::new("INDEX.HTML")),
-            "text/html; charset=utf-8"
-        );
-        assert_eq!(
-            content_type_for_path(Path::new("app.Js")),
-            "application/javascript; charset=utf-8"
-        );
-        assert_eq!(content_type_for_path(Path::new("font.WOFF2")), "font/woff2");
-        assert_eq!(
-            content_type_for_path(Path::new("README")),
-            "application/octet-stream"
-        );
-        assert_eq!(
-            content_type_for_path(Path::new("archive.tar.gz")),
-            "application/octet-stream"
-        );
+        for (file, mime) in [
+            ("INDEX.HTML", "text/html; charset=utf-8"),
+            ("app.Js", "application/javascript; charset=utf-8"),
+            ("font.WOFF2", "font/woff2"),
+            ("README", "application/octet-stream"),
+            ("archive.tar.gz", "application/octet-stream"),
+        ] {
+            assert_eq!(content_type_for_path(Path::new(file)), mime);
+        }
 
-        assert!(is_manage_html_subpath("./Manage.HTML"));
-        assert!(is_manage_html_subpath("/manage.html"));
-        assert!(!is_manage_html_subpath("sub/manage.html"));
-        assert!(!is_manage_html_subpath("../manage.html"));
-        assert!(!is_manage_html_subpath("manage.html\0"));
-        assert!(!is_manage_html_subpath("manage.html\\evil"));
+        for (subpath, expected) in [
+            ("./Manage.HTML", true),
+            ("/manage.html", true),
+            ("sub/manage.html", false),
+            ("../manage.html", false),
+            ("manage.html\0", false),
+            ("manage.html\\evil", false),
+        ] {
+            assert_eq!(
+                is_manage_html_subpath(subpath),
+                expected,
+                "subpath={subpath}"
+            );
+        }
     }
 }

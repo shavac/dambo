@@ -21,35 +21,24 @@ fn spawn_with_stdin(cmd: &str, args: &[&str], text: &str) -> bool {
 
 pub(crate) fn copy_to_clipboard(text: &str) {
     #[cfg(target_os = "macos")]
-    {
-        let _ = spawn_with_stdin("pbcopy", &[], text);
-    }
+    let _ = spawn_with_stdin("pbcopy", &[], text);
     #[cfg(target_os = "windows")]
-    {
-        let _ = spawn_with_stdin("cmd", &["/C", "clip"], text);
-    }
+    let _ = spawn_with_stdin("cmd", &["/C", "clip"], text);
     #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let candidates: [(&str, &[&str]); 3] = [
-            ("wl-copy", &[]),
-            ("xclip", &["-selection", "clipboard"]),
-            ("xsel", &["--clipboard", "--input"]),
-        ];
-        for (cmd, args) in candidates {
-            if spawn_with_stdin(cmd, args, text) {
-                break;
-            }
-        }
-    }
+    let _ = [
+        ("wl-copy", &[][..]),
+        ("xclip", &["-selection", "clipboard"]),
+        ("xsel", &["--clipboard", "--input"]),
+    ]
+    .into_iter()
+    .any(|(cmd, args)| spawn_with_stdin(cmd, args, text));
 }
 
 pub(crate) fn normalize_os_path_str(path: &Path, is_windows: bool) -> String {
     let raw_in = path.to_string_lossy();
     let is_win_abs = is_windows
         && (raw_in.starts_with("\\\\")
-            || (raw_in.len() >= 2
-                && raw_in.as_bytes()[0].is_ascii_alphabetic()
-                && raw_in.as_bytes()[1] == b':'));
+            || matches!(raw_in.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', ..]));
 
     let resolved = if path.as_os_str().is_empty() {
         std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
@@ -59,38 +48,33 @@ pub(crate) fn normalize_os_path_str(path: &Path, is_windows: bool) -> String {
         path.to_path_buf()
     };
 
-    let normalized = std::fs::canonicalize(&resolved).unwrap_or(resolved);
-    let raw = normalized.to_string_lossy().into_owned();
+    let raw = std::fs::canonicalize(&resolved)
+        .unwrap_or(resolved)
+        .to_string_lossy()
+        .into_owned();
 
-    if is_windows {
-        let s = raw.replace('/', "\\");
-        if let Some(stripped) = s.strip_prefix("\\\\?\\UNC\\") {
-            format!("\\\\{}", stripped)
-        } else if let Some(stripped) = s.strip_prefix("\\\\?\\") {
-            stripped.to_string()
-        } else {
-            s
-        }
+    if !is_windows {
+        return raw;
+    }
+    let s = raw.replace('/', "\\");
+    if let Some(rest) = s.strip_prefix("\\\\?\\UNC\\") {
+        format!("\\\\{rest}")
+    } else if let Some(rest) = s.strip_prefix("\\\\?\\") {
+        rest.to_string()
     } else {
-        raw
+        s
     }
 }
 
 pub(crate) fn open_in_os(target: &str) {
     #[cfg(target_os = "macos")]
-    {
-        let _ = Command::new("open").arg(target).spawn();
-    }
+    let _ = Command::new("open").arg(target).spawn();
     #[cfg(target_os = "windows")]
-    {
-        let _ = Command::new("cmd")
-            .args(["/C", "start", "", target])
-            .spawn();
-    }
+    let _ = Command::new("cmd")
+        .args(["/C", "start", "", target])
+        .spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = Command::new("xdg-open").arg(target).spawn();
-    }
+    let _ = Command::new("xdg-open").arg(target).spawn();
 }
 
 pub(crate) fn open_dir_in_os(dir: &Path) {
@@ -103,13 +87,9 @@ pub(crate) fn open_dir_in_os(dir: &Path) {
     let target = normalize_os_path_str(base, cfg!(target_os = "windows"));
 
     #[cfg(target_os = "windows")]
-    {
-        let _ = Command::new("explorer").arg(&target).spawn();
-    }
+    let _ = Command::new("explorer").arg(&target).spawn();
     #[cfg(not(target_os = "windows"))]
-    {
-        open_in_os(&target);
-    }
+    open_in_os(&target);
 }
 
 pub(crate) fn open_file_in_os(path: &Path) {
@@ -128,9 +108,7 @@ pub(crate) fn open_file_in_os(path: &Path) {
         }
     }
     #[cfg(not(target_os = "macos"))]
-    {
-        open_in_os(&target);
-    }
+    open_in_os(&target);
 }
 
 pub(crate) fn open_config_file_in_os(runtime: &DamboRuntime) {
@@ -156,11 +134,7 @@ pub(crate) fn show_fatal_startup_dialog(title: &str, message: &str) {
         ) -> i32;
     }
 
-    const MB_OK: u32 = 0x0000_0000;
-    const MB_ICONERROR: u32 = 0x0000_0010;
-    const MB_SYSTEMMODAL: u32 = 0x0000_1000;
-    const MB_SETFOREGROUND: u32 = 0x0001_0000;
-
+    const FLAGS: u32 = 0x0000_0000 | 0x0000_0010 | 0x0000_1000 | 0x0001_0000;
     let wide_text: Vec<u16> = OsStr::new(message).encode_wide().chain(Some(0)).collect();
     let wide_caption: Vec<u16> = OsStr::new(title).encode_wide().chain(Some(0)).collect();
     // SAFETY: `wide_text` and `wide_caption` are null-terminated UTF-16 buffers that stay alive
@@ -170,7 +144,7 @@ pub(crate) fn show_fatal_startup_dialog(title: &str, message: &str) {
             std::ptr::null_mut(),
             wide_text.as_ptr(),
             wide_caption.as_ptr(),
-            MB_OK | MB_ICONERROR | MB_SYSTEMMODAL | MB_SETFOREGROUND,
+            FLAGS,
         );
     }
 }
@@ -193,16 +167,16 @@ pub(crate) fn show_fatal_startup_dialog(title: &str, message: &str) {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn show_fatal_startup_dialog(title: &str, message: &str) {
-    if Command::new("zenity")
-        .args(["--error", "--title", title, "--text", message])
-        .status()
-        .is_ok_and(|s| s.success())
-    {
-        return;
-    }
-    let _ = Command::new("kdialog")
-        .args(["--error", message, "--title", title])
-        .status();
+    let candidates: [(&str, &[&str]); 2] = [
+        ("zenity", &["--error", "--title", title, "--text", message]),
+        ("kdialog", &["--error", message, "--title", title]),
+    ];
+    let _ = candidates.into_iter().any(|(cmd, args)| {
+        Command::new(cmd)
+            .args(args)
+            .status()
+            .is_ok_and(|s| s.success())
+    });
 }
 
 #[cfg(test)]
@@ -211,17 +185,21 @@ mod tests {
 
     #[test]
     fn test_normalize_os_path_str_windows_separators_and_unc_prefix() {
-        assert_eq!(
-            normalize_os_path_str(Path::new(r"C:\Users\demo\dambo\var/records"), true),
-            r"C:\Users\demo\dambo\var\records"
-        );
-        assert_eq!(
-            normalize_os_path_str(Path::new(r"\\?\C:\Users\demo\dambo\var/logs"), true),
-            r"C:\Users\demo\dambo\var\logs"
-        );
-        assert_eq!(
-            normalize_os_path_str(Path::new(r"\\?\UNC\server\share\var/records"), true),
-            r"\\server\share\var\records"
-        );
+        for (input, expected) in [
+            (
+                r"C:\Users\demo\dambo\var/records",
+                r"C:\Users\demo\dambo\var\records",
+            ),
+            (
+                r"\\?\C:\Users\demo\dambo\var/logs",
+                r"C:\Users\demo\dambo\var\logs",
+            ),
+            (
+                r"\\?\UNC\server\share\var/records",
+                r"\\server\share\var\records",
+            ),
+        ] {
+            assert_eq!(normalize_os_path_str(Path::new(input), true), expected);
+        }
     }
 }

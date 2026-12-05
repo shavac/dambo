@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::watch;
 
 const MAX_INSTANCE_ID_LEN: usize = 128;
@@ -103,19 +103,12 @@ pub struct ActiveInstancesSnapshot {
 /// handshakes for tracking active plugin instances without polluting user-facing plugin URLs.
 #[derive(Debug, Default, Deserialize)]
 pub struct PresenceQuery {
-    #[serde(default)]
     pub plugin: Option<String>,
-    #[serde(default)]
     pub scene: Option<String>,
-    #[serde(default)]
     pub instance_id: Option<String>,
-    #[serde(default)]
     pub page_kind: Option<String>,
-    #[serde(default)]
     pub mode: Option<String>,
-    #[serde(default)]
     pub obs: Option<String>,
-    #[serde(default)]
     pub desktop: Option<String>,
 }
 
@@ -191,6 +184,65 @@ struct InstanceEntry {
     managed_desktop: bool,
 }
 
+struct PluginAccumulator {
+    plugin_id: String,
+    by_type: ClientTypeCounts,
+    display_by_type: ClientTypeCounts,
+    manage_by_type: ClientTypeCounts,
+    breakdown: BTreeMap<(u32, PageKind, ClientType), usize>,
+}
+
+impl PluginAccumulator {
+    fn new(plugin_id: String) -> Self {
+        Self {
+            plugin_id,
+            by_type: ClientTypeCounts::default(),
+            display_by_type: ClientTypeCounts::default(),
+            manage_by_type: ClientTypeCounts::default(),
+            breakdown: BTreeMap::new(),
+        }
+    }
+
+    fn record(&mut self, entry: &InstanceEntry) {
+        self.by_type.add(entry.client_type, 1);
+        match entry.page_kind {
+            PageKind::Display => self.display_by_type.add(entry.client_type, 1),
+            PageKind::Manage => self.manage_by_type.add(entry.client_type, 1),
+        }
+        *self
+            .breakdown
+            .entry((entry.scene, entry.page_kind, entry.client_type))
+            .or_insert(0) += 1;
+    }
+
+    fn into_summary(self, plugin_name: String) -> PluginOpenSummary {
+        let breakdown = self
+            .breakdown
+            .into_iter()
+            .map(
+                |((scene, page_kind, client_type), count)| PluginInstanceBreakdown {
+                    scene,
+                    page_kind,
+                    client_type,
+                    count,
+                },
+            )
+            .collect();
+        PluginOpenSummary {
+            plugin_name,
+            plugin_id: self.plugin_id,
+            total: self.by_type.total(),
+            desktop_running: self.display_by_type.desktop > 0,
+            display_web_count: self.display_by_type.non_desktop_total(),
+            manage_count: self.manage_by_type.total(),
+            by_type: self.by_type,
+            display_by_type: self.display_by_type,
+            manage_by_type: self.manage_by_type,
+            breakdown,
+        }
+    }
+}
+
 /// RAII connection handle that automatically decrements/removes a web instance when dropped.
 pub struct InstanceGuard {
     registry: Arc<InstanceRegistry>,
@@ -232,6 +284,10 @@ impl InstanceRegistry {
         self.version_tx.subscribe()
     }
 
+    fn lock_entries(&self) -> MutexGuard<'_, HashMap<String, InstanceEntry>> {
+        self.entries.lock().expect("InstanceRegistry poisoned")
+    }
+
     fn notify_changed(&self) {
         let next = self.version_tx.borrow().wrapping_add(1);
         self.version_tx.send_replace(next);
@@ -242,14 +298,10 @@ impl InstanceRegistry {
     }
 
     fn normalize_web_instance_key(&self, raw_instance_id: Option<&str>) -> String {
-        if let Some(raw) = raw_instance_id {
-            let trimmed = raw.trim();
-            if !trimmed.is_empty()
-                && trimmed.len() <= MAX_INSTANCE_ID_LEN
-                && !trimmed.chars().any(char::is_control)
-            {
-                return format!("web:{trimmed}");
-            }
+        if let Some(trimmed) = raw_instance_id.map(str::trim).filter(|s| {
+            !s.is_empty() && s.len() <= MAX_INSTANCE_ID_LEN && !s.chars().any(char::is_control)
+        }) {
+            return format!("web:{trimmed}");
         }
         let seq = self.next_ephemeral_id.fetch_add(1, Ordering::Relaxed);
         format!("conn:{seq}")
@@ -268,13 +320,12 @@ impl InstanceRegistry {
             managed_desktop: true,
         };
         let changed = {
-            let mut guard = self.entries.lock().expect("InstanceRegistry poisoned");
-            match guard.get(&key) {
-                Some(existing) if *existing == next => false,
-                _ => {
-                    guard.insert(key, next);
-                    true
-                }
+            let mut guard = self.lock_entries();
+            if guard.get(&key) == Some(&next) {
+                false
+            } else {
+                guard.insert(key, next);
+                true
             }
         };
         if changed {
@@ -285,10 +336,7 @@ impl InstanceRegistry {
     /// Remove a `dambo-ui` Desktop overlay window upon close / `WindowEvent::Destroyed`.
     pub fn unregister_desktop(&self, plugin_name: &str) {
         let key = Self::desktop_key(plugin_name);
-        let removed = {
-            let mut guard = self.entries.lock().expect("InstanceRegistry poisoned");
-            guard.remove(&key).is_some()
-        };
+        let removed = self.lock_entries().remove(&key).is_some();
         if removed {
             self.notify_changed();
         }
@@ -312,7 +360,7 @@ impl InstanceRegistry {
     ) -> InstanceGuard {
         let instance_key = self.normalize_web_instance_key(raw_instance_id);
         let changed = {
-            let mut guard = self.entries.lock().expect("InstanceRegistry poisoned");
+            let mut guard = self.lock_entries();
             match guard.get_mut(&instance_key) {
                 Some(entry) if !entry.managed_desktop => {
                     let meta_changed = entry.plugin_name != plugin_name
@@ -356,7 +404,7 @@ impl InstanceRegistry {
 
     fn disconnect_web(&self, instance_key: &str) {
         let removed = {
-            let mut guard = self.entries.lock().expect("InstanceRegistry poisoned");
+            let mut guard = self.lock_entries();
             match guard.get_mut(instance_key) {
                 Some(entry) if !entry.managed_desktop => {
                     entry.conn_count = entry.conn_count.saturating_sub(1);
@@ -381,13 +429,11 @@ impl InstanceRegistry {
     /// Strictly excludes `scene == 0` fallback instances and `PageKind::Manage` (`/m`) pages.
     #[must_use]
     pub fn display_instances_by_scene(&self) -> BTreeMap<u32, BTreeMap<String, ClientTypeCounts>> {
-        let guard = self.entries.lock().expect("InstanceRegistry poisoned");
+        let guard = self.lock_entries();
         let mut by_scene: BTreeMap<u32, BTreeMap<String, ClientTypeCounts>> = BTreeMap::new();
-        for entry in guard.values() {
-            if entry.scene == crate::scene::DEFAULT_SCENE_ID || entry.page_kind != PageKind::Display
-            {
-                continue;
-            }
+        for entry in guard.values().filter(|e| {
+            e.scene != crate::scene::DEFAULT_SCENE_ID && e.page_kind == PageKind::Display
+        }) {
             by_scene
                 .entry(entry.scene)
                 .or_default()
@@ -401,19 +447,11 @@ impl InstanceRegistry {
     /// Build a deterministic aggregated snapshot of all currently open plugin instances.
     #[must_use]
     pub fn snapshot(&self) -> ActiveInstancesSnapshot {
-        struct PluginGroup {
-            plugin_id: String,
-            by_type: ClientTypeCounts,
-            display_by_type: ClientTypeCounts,
-            manage_by_type: ClientTypeCounts,
-            breakdown: BTreeMap<(u32, PageKind, ClientType), usize>,
-        }
-
-        let guard = self.entries.lock().expect("InstanceRegistry poisoned");
+        let guard = self.lock_entries();
         let mut total_by_type = ClientTypeCounts::default();
         let mut total_display_by_type = ClientTypeCounts::default();
         let mut total_manage_by_type = ClientTypeCounts::default();
-        let mut grouped: BTreeMap<String, PluginGroup> = BTreeMap::new();
+        let mut grouped: BTreeMap<String, PluginAccumulator> = BTreeMap::new();
 
         for entry in guard.values() {
             total_by_type.add(entry.client_type, 1);
@@ -421,58 +459,15 @@ impl InstanceRegistry {
                 PageKind::Display => total_display_by_type.add(entry.client_type, 1),
                 PageKind::Manage => total_manage_by_type.add(entry.client_type, 1),
             }
-            let slot = grouped
+            grouped
                 .entry(entry.plugin_name.clone())
-                .or_insert_with(|| PluginGroup {
-                    plugin_id: entry.plugin_id.clone(),
-                    by_type: ClientTypeCounts::default(),
-                    display_by_type: ClientTypeCounts::default(),
-                    manage_by_type: ClientTypeCounts::default(),
-                    breakdown: BTreeMap::new(),
-                });
-            slot.by_type.add(entry.client_type, 1);
-            match entry.page_kind {
-                PageKind::Display => slot.display_by_type.add(entry.client_type, 1),
-                PageKind::Manage => slot.manage_by_type.add(entry.client_type, 1),
-            }
-            *slot
-                .breakdown
-                .entry((entry.scene, entry.page_kind, entry.client_type))
-                .or_insert(0) += 1;
+                .or_insert_with(|| PluginAccumulator::new(entry.plugin_id.clone()))
+                .record(entry);
         }
 
-        let plugins: Vec<PluginOpenSummary> = grouped
+        let plugins = grouped
             .into_iter()
-            .map(|(plugin_name, group)| {
-                let total = group.by_type.total();
-                let desktop_running = group.display_by_type.desktop > 0;
-                let display_web_count = group.display_by_type.non_desktop_total();
-                let manage_count = group.manage_by_type.total();
-                let breakdown = group
-                    .breakdown
-                    .into_iter()
-                    .map(
-                        |((scene, page_kind, client_type), count)| PluginInstanceBreakdown {
-                            scene,
-                            page_kind,
-                            client_type,
-                            count,
-                        },
-                    )
-                    .collect();
-                PluginOpenSummary {
-                    plugin_name,
-                    plugin_id: group.plugin_id,
-                    total,
-                    desktop_running,
-                    display_web_count,
-                    manage_count,
-                    by_type: group.by_type,
-                    display_by_type: group.display_by_type,
-                    manage_by_type: group.manage_by_type,
-                    breakdown,
-                }
-            })
+            .map(|(name, acc)| acc.into_summary(name))
             .collect();
 
         ActiveInstancesSnapshot {
@@ -490,59 +485,13 @@ impl InstanceRegistry {
     /// Look up the aggregated open summary for a single plugin by `plugin_name`.
     #[must_use]
     pub fn summary_for_plugin(&self, plugin_name: &str) -> Option<PluginOpenSummary> {
-        let guard = self.entries.lock().expect("InstanceRegistry poisoned");
-        let mut plugin_id: Option<String> = None;
-        let mut by_type = ClientTypeCounts::default();
-        let mut display_by_type = ClientTypeCounts::default();
-        let mut manage_by_type = ClientTypeCounts::default();
-        let mut breakdown_map: BTreeMap<(u32, PageKind, ClientType), usize> = BTreeMap::new();
-
-        for entry in guard.values() {
-            if entry.plugin_name != plugin_name {
-                continue;
-            }
-            if plugin_id.is_none() {
-                plugin_id = Some(entry.plugin_id.clone());
-            }
-            by_type.add(entry.client_type, 1);
-            match entry.page_kind {
-                PageKind::Display => display_by_type.add(entry.client_type, 1),
-                PageKind::Manage => manage_by_type.add(entry.client_type, 1),
-            }
-            *breakdown_map
-                .entry((entry.scene, entry.page_kind, entry.client_type))
-                .or_insert(0) += 1;
+        let guard = self.lock_entries();
+        let mut acc: Option<PluginAccumulator> = None;
+        for entry in guard.values().filter(|e| e.plugin_name == plugin_name) {
+            acc.get_or_insert_with(|| PluginAccumulator::new(entry.plugin_id.clone()))
+                .record(entry);
         }
-
-        let total = by_type.total();
-        if total == 0 {
-            return None;
-        }
-
-        let breakdown = breakdown_map
-            .into_iter()
-            .map(
-                |((scene, page_kind, client_type), count)| PluginInstanceBreakdown {
-                    scene,
-                    page_kind,
-                    client_type,
-                    count,
-                },
-            )
-            .collect();
-
-        Some(PluginOpenSummary {
-            plugin_name: plugin_name.to_string(),
-            plugin_id: plugin_id.unwrap_or_else(|| plugin_name.to_string()),
-            total,
-            desktop_running: display_by_type.desktop > 0,
-            display_web_count: display_by_type.non_desktop_total(),
-            manage_count: manage_by_type.total(),
-            by_type,
-            display_by_type,
-            manage_by_type,
-            breakdown,
-        })
+        acc.map(|a| a.into_summary(plugin_name.to_string()))
     }
 }
 
@@ -553,39 +502,48 @@ mod tests {
 
     #[test]
     fn test_classify_web_client_precedence() {
-        let loopback_v4 = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
-        let loopback_v6 = Some(IpAddr::V6(Ipv6Addr::LOCALHOST));
-        let mapped_loopback = Some(IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()));
-        let lan_v4 = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 88)));
+        let lo_v4 = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        let lo_v6 = Some(IpAddr::V6(Ipv6Addr::LOCALHOST));
+        let mapped = Some(IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()));
+        let lan = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 88)));
 
-        assert_eq!(
-            classify_web_client(Some("Mozilla/5.0 LiveHime/4.52.0 OBS/30.0"), true, lan_v4),
-            ClientType::Livehime
-        );
-        assert_eq!(
-            classify_web_client(Some("Mozilla/5.0 Chrome/120.0"), true, lan_v4),
-            ClientType::Obs
-        );
-        assert_eq!(
-            classify_web_client(Some("Mozilla/5.0 OBS/30.2.3"), false, loopback_v4),
-            ClientType::Obs
-        );
-        assert_eq!(
-            classify_web_client(Some("Mozilla/5.0 iPhone Mobile Safari"), false, lan_v4),
-            ClientType::Lan
-        );
-        assert_eq!(
-            classify_web_client(Some("Mozilla/5.0 Chrome/120.0"), false, loopback_v4),
-            ClientType::Browser
-        );
-        assert_eq!(
-            classify_web_client(Some("Mozilla/5.0 Chrome/120.0"), false, loopback_v6),
-            ClientType::Browser
-        );
-        assert_eq!(
-            classify_web_client(Some("Mozilla/5.0 Chrome/120.0"), false, mapped_loopback),
-            ClientType::Browser
-        );
+        let cases = [
+            (
+                "Mozilla/5.0 LiveHime/4.52.0 OBS/30.0",
+                true,
+                lan,
+                ClientType::Livehime,
+            ),
+            ("Mozilla/5.0 Chrome/120.0", true, lan, ClientType::Obs),
+            ("Mozilla/5.0 OBS/30.2.3", false, lo_v4, ClientType::Obs),
+            (
+                "Mozilla/5.0 iPhone Mobile Safari",
+                false,
+                lan,
+                ClientType::Lan,
+            ),
+            (
+                "Mozilla/5.0 Chrome/120.0",
+                false,
+                lo_v4,
+                ClientType::Browser,
+            ),
+            (
+                "Mozilla/5.0 Chrome/120.0",
+                false,
+                lo_v6,
+                ClientType::Browser,
+            ),
+            (
+                "Mozilla/5.0 Chrome/120.0",
+                false,
+                mapped,
+                ClientType::Browser,
+            ),
+        ];
+        for (ua, obs, ip, expected) in cases {
+            assert_eq!(classify_web_client(Some(ua), obs, ip), expected);
+        }
     }
 
     #[test]
@@ -594,14 +552,20 @@ mod tests {
         let rx = reg.subscribe();
         assert_eq!(*rx.borrow(), 0);
 
+        let counts = |s: &ActiveInstancesSnapshot| {
+            (
+                s.total,
+                s.desktop_count,
+                s.display_web_count,
+                s.manage_count,
+            )
+        };
+
         // Register Desktop overlay & update scene without double-counting
         reg.register_desktop("default", "default", 0);
         reg.register_desktop("default", "default", 2);
         let snap = reg.snapshot();
-        assert_eq!(snap.total, 1);
-        assert_eq!(snap.desktop_count, 1);
-        assert_eq!(snap.display_web_count, 0);
-        assert_eq!(snap.manage_count, 0);
+        assert_eq!(counts(&snap), (1, 1, 0, 0));
         assert!(snap.plugins[0].desktop_running);
         assert_eq!(snap.plugins[0].breakdown[0].scene, 2);
         assert_eq!(snap.plugins[0].breakdown[0].page_kind, PageKind::Display);
@@ -623,7 +587,6 @@ mod tests {
             PageKind::Display,
             ClientType::Obs,
         );
-        // Separate manage page from mobile LAN
         let g3 = reg.connect_web(
             Some("tab-manage-1"),
             "default",
@@ -634,35 +597,31 @@ mod tests {
         );
 
         let snap = reg.snapshot();
-        assert_eq!(snap.total, 3);
-        assert_eq!(snap.desktop_count, 1);
-        assert_eq!(snap.display_web_count, 1);
-        assert_eq!(snap.manage_count, 1);
-        assert!(snap.plugins[0].desktop_running);
-        assert_eq!(snap.plugins[0].display_web_count, 1);
-        assert_eq!(snap.plugins[0].manage_count, 1);
-        assert_eq!(snap.plugins[0].display_by_type.obs, 1);
-        assert_eq!(snap.plugins[0].manage_by_type.lan, 1);
+        assert_eq!(counts(&snap), (3, 1, 1, 1));
+        let p = &snap.plugins[0];
+        assert!(p.desktop_running);
+        assert_eq!(
+            (
+                p.display_web_count,
+                p.manage_count,
+                p.display_by_type.obs,
+                p.manage_by_type.lan
+            ),
+            (1, 1, 1, 1)
+        );
 
-        // Dropping 1st overlapping connection keeps tab-1 alive
+        // Dropping 1st overlapping connection keeps tab-1 alive; dropping 2nd releases cleanly
         drop(g1);
         assert_eq!(reg.snapshot().display_web_count, 1);
 
-        // Dropping 2nd connection releases tab-1 cleanly
         drop(g2);
-        let snap = reg.snapshot();
-        assert_eq!(snap.total, 2);
-        assert_eq!(snap.display_web_count, 0);
-        assert_eq!(snap.manage_count, 1);
+        assert_eq!(counts(&reg.snapshot()), (2, 1, 0, 1));
 
         // Unregister Desktop & drop LAN manage page -> back to 0
         reg.unregister_desktop("default");
         drop(g3);
         let snap = reg.snapshot();
-        assert_eq!(snap.total, 0);
-        assert_eq!(snap.desktop_count, 0);
-        assert_eq!(snap.display_web_count, 0);
-        assert_eq!(snap.manage_count, 0);
+        assert_eq!(counts(&snap), (0, 0, 0, 0));
         assert!(snap.plugins.is_empty());
         assert!(reg.summary_for_plugin("default").is_none());
     }

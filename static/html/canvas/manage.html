@@ -24,9 +24,9 @@
         <div class="toolbar-group toolbar-scene-group">
           <label class="toolbar-label" for="scene-select" id="ui-scene-label">直播场景</label>
           <select id="scene-select" class="tb-select"></select>
-          <button type="button" id="btn-scene-create" class="tb-btn">新建</button>
-          <button type="button" id="btn-scene-edit" class="tb-btn" disabled>编辑</button>
-          <button type="button" id="btn-scene-delete" class="tb-btn tb-btn-danger" disabled>删除</button>
+          <button type="button" id="btn-scene-create" class="tb-btn" data-action="scene-create">新建</button>
+          <button type="button" id="btn-scene-edit" class="tb-btn" data-action="scene-edit" disabled>编辑</button>
+          <button type="button" id="btn-scene-delete" class="tb-btn tb-btn-danger" data-action="scene-delete" disabled>删除</button>
         </div>
 
         <div class="toolbar-spacer"></div>
@@ -37,7 +37,7 @@
             <option value="en">EN</option>
             <option value="ja">日本語</option>
           </select>
-          <button type="button" id="btn-save-sync" class="tb-btn tb-btn-primary">
+          <button type="button" id="btn-save-sync" class="tb-btn tb-btn-primary" data-action="save-sync">
             <span class="dirty-dot hidden" id="save-dirty-dot" aria-hidden="true"></span>
             <span id="ui-save-btn-text">保存并同步</span>
           </button>
@@ -48,8 +48,8 @@
         <div class="toolbar-group">
           <span class="toolbar-label" id="ui-res-label">分辨率</span>
           <div class="segmented" role="group">
-            <button type="button" class="seg-btn active" id="btn-res-landscape" data-res="landscape">16:9 (1920×1080)</button>
-            <button type="button" class="seg-btn" id="btn-res-portrait" data-res="portrait">9:16 (1080×1920)</button>
+            <button type="button" class="seg-btn active" id="btn-res-landscape" data-action="set-res" data-res="landscape">16:9 (1920×1080)</button>
+            <button type="button" class="seg-btn" id="btn-res-portrait" data-action="set-res" data-res="portrait">9:16 (1080×1920)</button>
           </div>
           <div class="res-custom-inputs">
             <input type="number" id="input-res-w" class="tb-num-input mono" min="320" max="7680" step="1" value="1920" aria-label="Width" />
@@ -68,17 +68,17 @@
         <div class="toolbar-group">
           <span class="toolbar-label" id="ui-bg-label">预览底色</span>
           <div class="segmented" role="group">
-            <button type="button" class="seg-btn active" id="btn-bg-checker" data-bg="checker">棋盘格</button>
-            <button type="button" class="seg-btn" id="btn-bg-dark" data-bg="dark">深色底</button>
-            <button type="button" class="seg-btn" id="btn-bg-light" data-bg="light">浅色底</button>
+            <button type="button" class="seg-btn active" id="btn-bg-checker" data-action="set-bg" data-bg="checker">棋盘格</button>
+            <button type="button" class="seg-btn" id="btn-bg-dark" data-action="set-bg" data-bg="dark">深色底</button>
+            <button type="button" class="seg-btn" id="btn-bg-light" data-action="set-bg" data-bg="light">浅色底</button>
           </div>
         </div>
 
         <div class="toolbar-spacer"></div>
 
         <div class="toolbar-group toolbar-copy-group">
-          <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent">复制本场景画布链接</button>
-          <button type="button" id="btn-copy-follow-url" class="tb-btn">复制多场景可变画布链接</button>
+          <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent" data-action="copy-locked">复制本场景画布链接</button>
+          <button type="button" id="btn-copy-follow-url" class="tb-btn" data-action="copy-follow">复制多场景可变画布链接</button>
         </div>
       </div>
     </header>
@@ -155,7 +155,7 @@
               <span id="ui-lbl-use-default">使用插件默认参数</span>
             </label>
             <div class="insp-subhint" id="insp-effective-url">/-</div>
-            <button type="button" id="btn-insp-open-plugin-config" class="tb-btn tb-btn-accent insp-config-btn">配置此插件参数 ↗</button>
+            <button type="button" id="btn-insp-open-plugin-config" class="tb-btn tb-btn-accent insp-config-btn" data-action="open-plugin-config">配置此插件参数 ↗</button>
           </div>
 
           <div class="insp-grid-2">
@@ -209,7 +209,7 @@
 
           <!-- Collapsible Per-Layer Filter Drawer (collapsed/hidden by default) -->
           <div id="insp-filter-drawer" class="insp-drawer">
-            <button type="button" id="btn-toggle-filter-drawer" class="insp-drawer-toggle" aria-expanded="false" aria-controls="insp-filter-drawer-body">
+            <button type="button" id="btn-toggle-filter-drawer" class="insp-drawer-toggle" data-action="toggle-filter-drawer" aria-expanded="false" aria-controls="insp-filter-drawer-body">
               <span class="insp-drawer-toggle-left">
                 <svg class="insp-drawer-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
@@ -226,16 +226,16 @@
                   <input type="checkbox" id="insp-filter-enabled" />
                   <span id="ui-lbl-filter-enabled">启用滤镜</span>
                 </label>
-                <button type="button" id="btn-insp-filter-reset" class="tb-btn insp-filter-reset-btn">重置</button>
+                <button type="button" id="btn-insp-filter-reset" class="tb-btn insp-filter-reset-btn" data-action="filter-reset">重置</button>
               </div>
 
               <div class="insp-filter-presets" id="insp-filter-presets" role="group">
-                <button type="button" class="filter-preset-btn" data-preset="none" id="btn-preset-none">原画</button>
-                <button type="button" class="filter-preset-btn" data-preset="soft" id="btn-preset-soft">柔光</button>
-                <button type="button" class="filter-preset-btn" data-preset="mono" id="btn-preset-mono">黑白</button>
-                <button type="button" class="filter-preset-btn" data-preset="retro" id="btn-preset-retro">复古</button>
-                <button type="button" class="filter-preset-btn" data-preset="vivid" id="btn-preset-vivid">鲜艳</button>
-                <button type="button" class="filter-preset-btn" data-preset="shadow" id="btn-preset-shadow">投影</button>
+                <button type="button" class="filter-preset-btn" data-action="filter-preset" data-preset="none" id="btn-preset-none">原画</button>
+                <button type="button" class="filter-preset-btn" data-action="filter-preset" data-preset="soft" id="btn-preset-soft">柔光</button>
+                <button type="button" class="filter-preset-btn" data-action="filter-preset" data-preset="mono" id="btn-preset-mono">黑白</button>
+                <button type="button" class="filter-preset-btn" data-action="filter-preset" data-preset="retro" id="btn-preset-retro">复古</button>
+                <button type="button" class="filter-preset-btn" data-action="filter-preset" data-preset="vivid" id="btn-preset-vivid">鲜艳</button>
+                <button type="button" class="filter-preset-btn" data-action="filter-preset" data-preset="shadow" id="btn-preset-shadow">投影</button>
               </div>
 
               <div class="insp-field">
@@ -347,22 +347,22 @@
           <div class="insp-field">
             <div class="insp-label" id="ui-lbl-align">一键对齐</div>
             <div class="align-grid">
-              <button type="button" class="align-btn" data-align="left" id="btn-align-left">左对齐</button>
-              <button type="button" class="align-btn" data-align="center-x" id="btn-align-cx">水平居中</button>
-              <button type="button" class="align-btn" data-align="right" id="btn-align-right">右对齐</button>
-              <button type="button" class="align-btn" data-align="top" id="btn-align-top">顶对齐</button>
-              <button type="button" class="align-btn" data-align="center-y" id="btn-align-cy">垂直居中</button>
-              <button type="button" class="align-btn" data-align="bottom" id="btn-align-bottom">底对齐</button>
+              <button type="button" class="align-btn" data-action="align" data-align="left" id="btn-align-left">左对齐</button>
+              <button type="button" class="align-btn" data-action="align" data-align="center-x" id="btn-align-cx">水平居中</button>
+              <button type="button" class="align-btn" data-action="align" data-align="right" id="btn-align-right">右对齐</button>
+              <button type="button" class="align-btn" data-action="align" data-align="top" id="btn-align-top">顶对齐</button>
+              <button type="button" class="align-btn" data-action="align" data-align="center-y" id="btn-align-cy">垂直居中</button>
+              <button type="button" class="align-btn" data-action="align" data-align="bottom" id="btn-align-bottom">底对齐</button>
             </div>
           </div>
 
           <div class="insp-divider"></div>
 
           <div class="insp-actions-grid">
-            <button type="button" class="tb-btn" id="btn-layer-duplicate">复制图层</button>
-            <button type="button" class="tb-btn" id="btn-layer-front">置顶</button>
-            <button type="button" class="tb-btn" id="btn-layer-back">置底</button>
-            <button type="button" class="tb-btn tb-btn-danger" id="btn-layer-delete">删除图层</button>
+            <button type="button" class="tb-btn" id="btn-layer-duplicate" data-action="layer-duplicate">复制图层</button>
+            <button type="button" class="tb-btn" id="btn-layer-front" data-action="layer-front">置顶</button>
+            <button type="button" class="tb-btn" id="btn-layer-back" data-action="layer-back">置底</button>
+            <button type="button" class="tb-btn tb-btn-danger" id="btn-layer-delete" data-action="layer-delete">删除图层</button>
           </div>
         </div>
       </aside>
@@ -405,9 +405,9 @@
     </form>
   </div>
 
-  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/sdk/dambo.js"></script>
-  <script src="./manage.js"></script>
+  <script type="module" src="./manage.js"></script>
 </body>
 </html>

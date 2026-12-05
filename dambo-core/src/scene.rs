@@ -8,7 +8,7 @@ use pekv_web::{
         validate_value_against,
     },
 };
-use redb::{Database, ReadableTable, TableError};
+use redb::{Database, ReadableTable, TableError, WriteTransaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -122,48 +122,24 @@ impl SceneRecord {
     /// Four editable/deletable starter business scenes seeded once on first initialization.
     #[must_use]
     pub fn initial_presets(now: u64) -> Vec<Self> {
-        vec![
-            Self {
-                id: 1,
-                name: "杂谈".to_string(),
-                description: String::new(),
-                slug: Some("chat".to_string()),
-                is_builtin: false,
-                preset_key: Some("chat".to_string()),
-                created_at: now,
-                updated_at: now,
-            },
-            Self {
-                id: 2,
-                name: "游戏".to_string(),
-                description: String::new(),
-                slug: Some("game".to_string()),
-                is_builtin: false,
-                preset_key: Some("game".to_string()),
-                created_at: now,
-                updated_at: now,
-            },
-            Self {
-                id: 3,
-                name: "歌回".to_string(),
-                description: String::new(),
-                slug: Some("singing".to_string()),
-                is_builtin: false,
-                preset_key: Some("singing".to_string()),
-                created_at: now,
-                updated_at: now,
-            },
-            Self {
-                id: 4,
-                name: "一起看".to_string(),
-                description: String::new(),
-                slug: Some("watch".to_string()),
-                is_builtin: false,
-                preset_key: Some("watch".to_string()),
-                created_at: now,
-                updated_at: now,
-            },
+        [
+            (1, "杂谈", "chat"),
+            (2, "游戏", "game"),
+            (3, "歌回", "singing"),
+            (4, "一起看", "watch"),
         ]
+        .into_iter()
+        .map(|(id, name, key)| Self {
+            id,
+            name: name.to_string(),
+            description: String::new(),
+            slug: Some(key.to_string()),
+            is_builtin: false,
+            preset_key: Some(key.to_string()),
+            created_at: now,
+            updated_at: now,
+        })
+        .collect()
     }
 }
 
@@ -411,12 +387,39 @@ fn validate_scene_entry(
     Ok((entry, bytes))
 }
 
+fn db_err(e: impl std::fmt::Display) -> PluginApiError {
+    PluginApiError::internal(e.to_string())
+}
+
 fn scene_not_found_error(scene_id: u32) -> PluginApiError {
     PluginApiError::new(
         404u16,
         "SCENE_NOT_FOUND",
-        format!("Scene #{} not found", scene_id),
+        format!("Scene #{scene_id} not found"),
     )
+}
+
+fn ensure_slug_unique(
+    scenes: &[SceneRecord],
+    slug: Option<&str>,
+    exclude_id: Option<u32>,
+) -> Result<(), PluginApiError> {
+    if let Some(s) = slug
+        && scenes.iter().any(|item| {
+            exclude_id != Some(item.id)
+                && item
+                    .slug
+                    .as_deref()
+                    .is_some_and(|x| x.eq_ignore_ascii_case(s))
+        })
+    {
+        return Err(PluginApiError::new(
+            409u16,
+            "SLUG_CONFLICT",
+            format!("Scene slug '{s}' is already in use"),
+        ));
+    }
+    Ok(())
 }
 
 /// Thread-safe, ACID `redb`-backed store managing Scene definitions and per-Scene plugin config overrides.
@@ -432,8 +435,7 @@ impl SceneStore {
     /// starter scenes (`chat`, `game`, `singing`, `watch`) once on first initialization.
     pub fn from_db(db: Arc<Database>) -> Self {
         Self::seed_initial_presets_if_needed(&db);
-        Self::migrate_legacy_scene_layout_domain(&db);
-        Self::migrate_legacy_default_danmu_plugin(&db);
+        Self::migrate_legacy_scene_configs(&db);
         let initial = Self::load_all_scenes(&db);
         let (scenes_tx, _) = watch::channel(initial);
         let (config_rev_tx, _) = watch::channel(0u64);
@@ -445,54 +447,49 @@ impl SceneStore {
         }
     }
 
-    /// Idempotent startup migration moving legacy `(sid, "scene@1", "layout")` entries
-    /// to `(sid, "canvas@1", "layout")` so users keep all previously composed layouts.
-    fn migrate_legacy_scene_layout_domain(db: &Database) {
-        let Ok(write_txn) = db.begin_write() else {
-            return;
-        };
-        let mut to_migrate: Vec<(u32, Vec<u8>)> = Vec::new();
-        let mut existing_canvas_layouts: BTreeSet<u32> = BTreeSet::new();
-        {
-            let Ok(mut table) = write_txn.open_table(SCENE_CONFIGS_TABLE) else {
-                return;
-            };
-            if let Ok(iter) = table.iter() {
-                for item in iter.flatten() {
-                    let (sid, domain, key) = item.0.value();
-                    if key != "layout" {
-                        continue;
-                    }
-                    if domain == "canvas@1" {
-                        existing_canvas_layouts.insert(sid);
-                    } else if domain == "scene@1" {
-                        to_migrate.push((sid, item.1.value().to_vec()));
-                    }
-                }
-            }
-            if to_migrate.is_empty() {
-                return;
-            }
-            for (sid, bytes) in &to_migrate {
-                if !existing_canvas_layouts.contains(sid) {
-                    let _ = table.insert((*sid, "canvas@1", "layout"), bytes.as_slice());
-                }
-                let _ = table.remove((*sid, "scene@1", "layout"));
-            }
-        }
-        let _ = write_txn.commit();
+    fn with_write_txn<T>(
+        &self,
+        f: impl FnOnce(&WriteTransaction) -> Result<T, PluginApiError>,
+    ) -> Result<T, PluginApiError> {
+        let write_txn = self.db.begin_write().map_err(db_err)?;
+        let out = f(&write_txn)?;
+        write_txn.commit().map_err(db_err)?;
+        Ok(out)
     }
 
-    /// Idempotent startup migration updating legacy `default` transparent-danmu plugin references
-    /// inside saved `canvas@1` layouts (`plugin_id: "default"` -> `"transparent-danmu"`) and
-    /// migrating legacy `(sid, "default@1", key)` scene overrides to `"transparent-danmu@1"`.
-    fn migrate_legacy_default_danmu_plugin(db: &Database) {
+    fn rewrite_legacy_layout_default_pid(raw: &[u8]) -> Option<Vec<u8>> {
+        let mut entry = serde_json::from_slice::<TypedEntry>(raw).ok()?;
+        let layers = entry.value.get_mut("layers")?.as_array_mut()?;
+        let mut changed = false;
+        for layer in layers {
+            let is_legacy = layer
+                .get("plugin_id")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("default"));
+            if is_legacy && let Some(obj) = layer.as_object_mut() {
+                obj.insert(
+                    "plugin_id".to_string(),
+                    serde_json::Value::String("transparent-danmu".to_string()),
+                );
+                changed = true;
+            }
+        }
+        changed.then(|| serde_json::to_vec(&entry).ok()).flatten()
+    }
+
+    /// Idempotent single-pass startup migration:
+    /// 1. Moves legacy `(sid, "scene@1", "layout")` -> `(sid, "canvas@1", "layout")`.
+    /// 2. Rewrites legacy `plugin_id: "default"` -> `"transparent-danmu"` inside saved layouts.
+    /// 3. Moves legacy `(sid, "default@1", key)` -> `(sid, "transparent-danmu@1", key)`.
+    fn migrate_legacy_scene_configs(db: &Database) {
         let Ok(write_txn) = db.begin_write() else {
             return;
         };
-        let mut updated_layouts: Vec<(u32, Vec<u8>)> = Vec::new();
-        let mut legacy_default_entries: Vec<(u32, String, Vec<u8>)> = Vec::new();
+        let mut existing_canvas_layouts: BTreeSet<u32> = BTreeSet::new();
+        let mut legacy_scene_layouts: Vec<(u32, Vec<u8>)> = Vec::new();
+        let mut updated_canvas_layouts: Vec<(u32, Vec<u8>)> = Vec::new();
         let mut existing_danmu_keys: BTreeSet<(u32, String)> = BTreeSet::new();
+        let mut legacy_default_entries: Vec<(u32, String, Vec<u8>)> = Vec::new();
         {
             let Ok(mut table) = write_txn.open_table(SCENE_CONFIGS_TABLE) else {
                 return;
@@ -500,47 +497,40 @@ impl SceneStore {
             if let Ok(iter) = table.iter() {
                 for item in iter.flatten() {
                     let (sid, domain, key) = item.0.value();
-                    if domain == "transparent-danmu@1" {
-                        existing_danmu_keys.insert((sid, key.to_string()));
-                    } else if domain == "default@1" {
-                        legacy_default_entries.push((
-                            sid,
-                            key.to_string(),
-                            item.1.value().to_vec(),
-                        ));
-                    } else if domain == "canvas@1"
-                        && key == "layout"
-                        && let Ok(mut entry) = serde_json::from_slice::<TypedEntry>(item.1.value())
-                    {
-                        let mut changed = false;
-                        if let Some(layers) =
-                            entry.value.get_mut("layers").and_then(|v| v.as_array_mut())
-                        {
-                            for layer in layers {
-                                let is_legacy_default = layer
-                                    .get("plugin_id")
-                                    .and_then(|v| v.as_str())
-                                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("default"));
-                                if is_legacy_default && let Some(obj) = layer.as_object_mut() {
-                                    obj.insert(
-                                        "plugin_id".to_string(),
-                                        serde_json::Value::String("transparent-danmu".to_string()),
-                                    );
-                                    changed = true;
-                                }
+                    let val = item.1.value();
+                    match (domain, key) {
+                        ("canvas@1", "layout") => {
+                            existing_canvas_layouts.insert(sid);
+                            if let Some(bytes) = Self::rewrite_legacy_layout_default_pid(val) {
+                                updated_canvas_layouts.push((sid, bytes));
                             }
                         }
-                        if changed && let Ok(bytes) = serde_json::to_vec(&entry) {
-                            updated_layouts.push((sid, bytes));
+                        ("scene@1", "layout") => legacy_scene_layouts.push((sid, val.to_vec())),
+                        ("transparent-danmu@1", _) => {
+                            existing_danmu_keys.insert((sid, key.to_string()));
                         }
+                        ("default@1", _) => {
+                            legacy_default_entries.push((sid, key.to_string(), val.to_vec()));
+                        }
+                        _ => {}
                     }
                 }
             }
-            if updated_layouts.is_empty() && legacy_default_entries.is_empty() {
+            if legacy_scene_layouts.is_empty()
+                && updated_canvas_layouts.is_empty()
+                && legacy_default_entries.is_empty()
+            {
                 return;
             }
-            for (sid, bytes) in &updated_layouts {
+            for (sid, bytes) in &updated_canvas_layouts {
                 let _ = table.insert((*sid, "canvas@1", "layout"), bytes.as_slice());
+            }
+            for (sid, bytes) in legacy_scene_layouts {
+                if !existing_canvas_layouts.contains(&sid) {
+                    let migrated = Self::rewrite_legacy_layout_default_pid(&bytes).unwrap_or(bytes);
+                    let _ = table.insert((sid, "canvas@1", "layout"), migrated.as_slice());
+                }
+                let _ = table.remove((sid, "scene@1", "layout"));
             }
             for (sid, key, bytes) in &legacy_default_entries {
                 if !existing_danmu_keys.contains(&(*sid, key.clone())) {
@@ -755,16 +745,7 @@ impl SceneStore {
         self.create_scene_inner(Some(clean_name), description, None)
     }
 
-    /// Create a new custom Scene; when `name` is empty/whitespace, automatically assigns `场景 <next_id>`.
-    pub fn create_scene_with_optional_name(
-        &self,
-        name: &str,
-        description: &str,
-    ) -> Result<SceneRecord, PluginApiError> {
-        self.create_scene_with_options(name, description, None)
-    }
-
-    /// Create a new custom Scene with optional display name and optional unique English slug.
+    /// Create a new custom Scene with optional display name (blank -> `场景 <next_id>`) and optional unique English slug.
     pub fn create_scene_with_options(
         &self,
         name: &str,
@@ -772,11 +753,9 @@ impl SceneStore {
         slug: Option<&str>,
     ) -> Result<SceneRecord, PluginApiError> {
         let trimmed = name.trim();
-        let explicit_name = if trimmed.is_empty() {
-            None
-        } else {
-            Some(validate_scene_name(trimmed)?)
-        };
+        let explicit_name = (!trimmed.is_empty())
+            .then(|| validate_scene_name(trimmed))
+            .transpose()?;
         let clean_slug = validate_scene_slug(slug)?;
         self.create_scene_inner(explicit_name, description, clean_slug)
     }
@@ -794,21 +773,9 @@ impl SceneStore {
             .lock()
             .expect("SceneStore write_lock poisoned");
         let existing = self.list();
-        if let Some(ref s) = clean_slug
-            && existing.iter().any(|item| {
-                item.slug
-                    .as_deref()
-                    .is_some_and(|x| x.eq_ignore_ascii_case(s))
-            })
-        {
-            return Err(PluginApiError::new(
-                409u16,
-                "SLUG_CONFLICT",
-                format!("Scene slug '{}' is already in use", s),
-            ));
-        }
+        ensure_slug_unique(&existing, clean_slug.as_deref(), None)?;
         let next_id = allocate_next_scene_id(existing.iter().map(|s| &s.id));
-        let clean_name = explicit_name.unwrap_or_else(|| format!("场景 {}", next_id));
+        let clean_name = explicit_name.unwrap_or_else(|| format!("场景 {next_id}"));
         let now = now_unix_secs();
         let record = SceneRecord {
             id: next_id,
@@ -821,40 +788,21 @@ impl SceneStore {
             updated_at: now,
         };
         let bytes = serde_json::to_vec(&record)
-            .map_err(|e| PluginApiError::internal(format!("Failed to serialize scene: {}", e)))?;
+            .map_err(|e| PluginApiError::internal(format!("Failed to serialize scene: {e}")))?;
 
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
-        {
-            let mut table = write_txn
-                .open_table(SCENES_TABLE)
-                .map_err(|e| PluginApiError::internal(e.to_string()))?;
-            table
+        self.with_write_txn(|txn| {
+            txn.open_table(SCENES_TABLE)
+                .map_err(db_err)?
                 .insert(next_id, bytes.as_slice())
-                .map_err(|e| PluginApiError::internal(e.to_string()))?;
-        }
-        write_txn
-            .commit()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
+                .map_err(db_err)?;
+            Ok(())
+        })?;
 
         let mut next_list = existing;
         next_list.push(record.clone());
         next_list.sort_by_key(|s| s.id);
         self.scenes_tx.send_replace(next_list);
-
         Ok(record)
-    }
-
-    /// Update a business Scene's display name and description (preserving existing English `slug`).
-    pub fn update_scene(
-        &self,
-        scene_id: u32,
-        name: &str,
-        description: &str,
-    ) -> Result<SceneRecord, PluginApiError> {
-        self.update_scene_with_slug(scene_id, name, description, None)
     }
 
     /// Update a business Scene's display name, description, and optionally its English `slug`.
@@ -874,30 +822,18 @@ impl SceneStore {
         }
         let clean_name = validate_scene_name(name)?;
         let clean_desc = validate_scene_description(description)?;
-        let next_slug_opt = match slug {
-            None => None,
-            Some(inner) => Some(validate_scene_slug(inner)?),
-        };
+        let next_slug_opt = slug.map(validate_scene_slug).transpose()?;
 
         let _guard = self
             .write_lock
             .lock()
             .expect("SceneStore write_lock poisoned");
         let mut next_list = self.list();
-        if let Some(Some(ref new_slug)) = next_slug_opt
-            && next_list.iter().any(|s| {
-                s.id != scene_id
-                    && s.slug
-                        .as_deref()
-                        .is_some_and(|x| x.eq_ignore_ascii_case(new_slug))
-            })
-        {
-            return Err(PluginApiError::new(
-                409u16,
-                "SLUG_CONFLICT",
-                format!("Scene slug '{}' is already in use", new_slug),
-            ));
-        }
+        ensure_slug_unique(
+            &next_list,
+            next_slug_opt.as_ref().and_then(Option::as_deref),
+            Some(scene_id),
+        )?;
         let Some(existing) = next_list.iter_mut().find(|s| s.id == scene_id) else {
             return Err(scene_not_found_error(scene_id));
         };
@@ -913,22 +849,14 @@ impl SceneStore {
         let updated = existing.clone();
 
         let bytes = serde_json::to_vec(&updated)
-            .map_err(|e| PluginApiError::internal(format!("Failed to serialize scene: {}", e)))?;
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
-        {
-            let mut table = write_txn
-                .open_table(SCENES_TABLE)
-                .map_err(|e| PluginApiError::internal(e.to_string()))?;
-            table
+            .map_err(|e| PluginApiError::internal(format!("Failed to serialize scene: {e}")))?;
+        self.with_write_txn(|txn| {
+            txn.open_table(SCENES_TABLE)
+                .map_err(db_err)?
                 .insert(scene_id, bytes.as_slice())
-                .map_err(|e| PluginApiError::internal(e.to_string()))?;
-        }
-        write_txn
-            .commit()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
+                .map_err(db_err)?;
+            Ok(())
+        })?;
 
         self.scenes_tx.send_replace(next_list);
         Ok(updated)
@@ -954,46 +882,30 @@ impl SceneStore {
             return Err(scene_not_found_error(scene_id));
         };
 
-        let mut affected_domains = BTreeSet::new();
-        let mut keys_to_remove: Vec<(u32, String, String)> = Vec::new();
-
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
-        {
-            let mut scenes_tbl = write_txn
-                .open_table(SCENES_TABLE)
-                .map_err(|e| PluginApiError::internal(e.to_string()))?;
-            let _ = scenes_tbl
+        let (affected_domains, deleted_entries) = self.with_write_txn(|txn| {
+            txn.open_table(SCENES_TABLE)
+                .map_err(db_err)?
                 .remove(scene_id)
-                .map_err(|e| PluginApiError::internal(e.to_string()))?;
+                .map_err(db_err)?;
 
-            let mut cfg_tbl = write_txn
-                .open_table(SCENE_CONFIGS_TABLE)
-                .map_err(|e| PluginApiError::internal(e.to_string()))?;
-            {
-                let iter = cfg_tbl
-                    .iter()
-                    .map_err(|e| PluginApiError::internal(e.to_string()))?;
-                for item in iter {
-                    let (k, _) = item.map_err(|e| PluginApiError::internal(e.to_string()))?;
-                    let (sid, domain, key) = k.value();
-                    if sid == scene_id {
-                        affected_domains.insert(domain.to_string());
-                        keys_to_remove.push((sid, domain.to_string(), key.to_string()));
-                    }
+            let mut cfg_tbl = txn.open_table(SCENE_CONFIGS_TABLE).map_err(db_err)?;
+            let mut affected_domains = BTreeSet::new();
+            let mut keys_to_remove = Vec::new();
+            for item in cfg_tbl.iter().map_err(db_err)? {
+                let (k, _) = item.map_err(db_err)?;
+                let (sid, domain, key) = k.value();
+                if sid == scene_id {
+                    affected_domains.insert(domain.to_string());
+                    keys_to_remove.push((sid, domain.to_string(), key.to_string()));
                 }
             }
             for (sid, domain, key) in &keys_to_remove {
-                let _ = cfg_tbl
+                cfg_tbl
                     .remove((*sid, domain.as_str(), key.as_str()))
-                    .map_err(|e| PluginApiError::internal(e.to_string()))?;
+                    .map_err(db_err)?;
             }
-        }
-        write_txn
-            .commit()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
+            Ok((affected_domains, keys_to_remove.len()))
+        })?;
 
         next_list.remove(pos);
         self.scenes_tx.send_replace(next_list);
@@ -1002,7 +914,7 @@ impl SceneStore {
         Ok(DeletedSceneResult {
             scene_id,
             affected_namedomains: affected_domains.into_iter().collect(),
-            deleted_entries: keys_to_remove.len(),
+            deleted_entries,
         })
     }
 
@@ -1015,22 +927,16 @@ impl SceneStore {
         if scene_id == DEFAULT_SCENE_ID {
             return Ok(BTreeMap::new());
         }
-        let read_txn = self
-            .db
-            .begin_read()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
+        let read_txn = self.db.begin_read().map_err(db_err)?;
         let table = match read_txn.open_table(SCENE_CONFIGS_TABLE) {
             Ok(t) => t,
             Err(TableError::TableDoesNotExist(_)) => return Ok(BTreeMap::new()),
-            Err(e) => return Err(PluginApiError::internal(e.to_string())),
+            Err(e) => return Err(db_err(e)),
         };
 
         let mut out = BTreeMap::new();
-        let iter = table
-            .iter()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
-        for item in iter {
-            let (k, v) = item.map_err(|e| PluginApiError::internal(e.to_string()))?;
+        for item in table.iter().map_err(db_err)? {
+            let (k, v) = item.map_err(db_err)?;
             let (sid, domain, key) = k.value();
             if sid == scene_id
                 && domain == namedomain
@@ -1051,9 +957,12 @@ impl SceneStore {
         input: WriteEntryInput,
         parsed_defaults: &BTreeMap<String, TypedEntry>,
     ) -> Result<TypedEntry, PluginApiError> {
-        let mut batch = BTreeMap::new();
-        batch.insert(key.to_string(), input);
-        let mut res = self.mset_scene_entries(scene_id, namedomain, batch, parsed_defaults)?;
+        let mut res = self.mset_scene_entries(
+            scene_id,
+            namedomain,
+            BTreeMap::from([(key.to_string(), input)]),
+            parsed_defaults,
+        )?;
         res.remove(key)
             .ok_or_else(|| PluginApiError::internal("Missing committed scene config entry"))
     }
@@ -1080,36 +989,26 @@ impl SceneStore {
             return Err(scene_not_found_error(scene_id));
         }
 
-        let mut validated: Vec<(String, TypedEntry, Vec<u8>)> = Vec::with_capacity(entries.len());
-        for (key, input) in entries {
-            let (entry, bytes) = validate_scene_entry(&key, input, parsed_defaults)?;
-            validated.push((key, entry, bytes));
-        }
+        let validated: Vec<(String, TypedEntry, Vec<u8>)> = entries
+            .into_iter()
+            .map(|(key, input)| {
+                let (entry, bytes) = validate_scene_entry(&key, input, parsed_defaults)?;
+                Ok((key, entry, bytes))
+            })
+            .collect::<Result<_, PluginApiError>>()?;
 
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
-        {
-            let mut table = write_txn
-                .open_table(SCENE_CONFIGS_TABLE)
-                .map_err(|e| PluginApiError::internal(e.to_string()))?;
+        self.with_write_txn(|txn| {
+            let mut table = txn.open_table(SCENE_CONFIGS_TABLE).map_err(db_err)?;
             for (key, _, bytes) in &validated {
                 table
                     .insert((scene_id, namedomain, key.as_str()), bytes.as_slice())
-                    .map_err(|e| PluginApiError::internal(e.to_string()))?;
+                    .map_err(db_err)?;
             }
-        }
-        write_txn
-            .commit()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
+            Ok(())
+        })?;
 
-        let mut out = BTreeMap::new();
-        for (key, entry, _) in validated {
-            out.insert(key, entry);
-        }
         self.notify_config_changed();
-        Ok(out)
+        Ok(validated.into_iter().map(|(k, e, _)| (k, e)).collect())
     }
 
     /// Delete a single config override key in a custom Scene (`scene_id > 0`), falling back to `default`.
@@ -1126,8 +1025,7 @@ impl SceneStore {
         }
         if !is_valid_key(key) {
             return Err(PluginApiError::invalid_argument(format!(
-                "Invalid config key '{}'",
-                key
+                "Invalid config key '{key}'"
             )));
         }
 
@@ -1139,23 +1037,14 @@ impl SceneStore {
             return Err(scene_not_found_error(scene_id));
         }
 
-        let existed;
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
-        {
-            let mut table = write_txn
+        let existed = self.with_write_txn(|txn| {
+            Ok(txn
                 .open_table(SCENE_CONFIGS_TABLE)
-                .map_err(|e| PluginApiError::internal(e.to_string()))?;
-            existed = table
+                .map_err(db_err)?
                 .remove((scene_id, namedomain, key))
-                .map_err(|e| PluginApiError::internal(e.to_string()))?
-                .is_some();
-        }
-        write_txn
-            .commit()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
+                .map_err(db_err)?
+                .is_some())
+        })?;
 
         if existed {
             self.notify_config_changed();
@@ -1183,67 +1072,56 @@ impl SceneStore {
             return Err(scene_not_found_error(scene_id));
         }
 
-        let mut keys_to_remove: Vec<String> = Vec::new();
-        let write_txn = self
-            .db
-            .begin_write()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
-        {
-            let mut table = write_txn
-                .open_table(SCENE_CONFIGS_TABLE)
-                .map_err(|e| PluginApiError::internal(e.to_string()))?;
-            {
-                let iter = table
-                    .iter()
-                    .map_err(|e| PluginApiError::internal(e.to_string()))?;
-                for item in iter {
-                    let (k, _) = item.map_err(|e| PluginApiError::internal(e.to_string()))?;
-                    let (sid, domain, key) = k.value();
-                    if sid == scene_id && domain == namedomain {
-                        keys_to_remove.push(key.to_string());
-                    }
+        let removed_count = self.with_write_txn(|txn| {
+            let mut table = txn.open_table(SCENE_CONFIGS_TABLE).map_err(db_err)?;
+            let mut keys_to_remove = Vec::new();
+            for item in table.iter().map_err(db_err)? {
+                let (k, _) = item.map_err(db_err)?;
+                let (sid, domain, key) = k.value();
+                if sid == scene_id && domain == namedomain {
+                    keys_to_remove.push(key.to_string());
                 }
             }
             for key in &keys_to_remove {
-                let _ = table
+                table
                     .remove((scene_id, namedomain, key.as_str()))
-                    .map_err(|e| PluginApiError::internal(e.to_string()))?;
+                    .map_err(db_err)?;
             }
-        }
-        write_txn
-            .commit()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
+            Ok(keys_to_remove.len())
+        })?;
 
-        if !keys_to_remove.is_empty() {
+        if removed_count > 0 {
             self.notify_config_changed();
         }
-        Ok(keys_to_remove.len())
+        Ok(removed_count)
     }
 
     /// Extract unique non-`scene`/non-`canvas` `plugin_id`s referenced by a scene `layout` JSON value.
     fn extract_canvas_referenced_plugin_ids(layout_value: &serde_json::Value) -> BTreeSet<String> {
-        let mut out = BTreeSet::new();
-        let Some(layers) = layout_value.get("layers").and_then(|v| v.as_array()) else {
-            return out;
-        };
-        for layer in layers {
-            let Some(raw_pid) = layer.get("plugin_id").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let pid = raw_pid.trim();
-            if pid.is_empty()
-                || pid.eq_ignore_ascii_case("scene")
-                || pid.eq_ignore_ascii_case("canvas")
-            {
-                continue;
-            }
-            if pid.eq_ignore_ascii_case("default") {
-                out.insert("transparent-danmu".to_string());
-            } else {
-                out.insert(pid.to_string());
-            }
-        }
-        out
+        layout_value
+            .get("layers")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|layer| {
+                layer
+                    .get("plugin_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+            })
+            .filter(|pid| {
+                !pid.is_empty()
+                    && !pid.eq_ignore_ascii_case("scene")
+                    && !pid.eq_ignore_ascii_case("canvas")
+            })
+            .map(|pid| {
+                if pid.eq_ignore_ascii_case("default") {
+                    "transparent-danmu".to_string()
+                } else {
+                    pid.to_string()
+                }
+            })
+            .collect()
     }
 
     /// Return a map of `scene_id -> referenced plugin namedomains` extracted from each business
@@ -1264,14 +1142,11 @@ impl SceneStore {
         &self,
         plugins: &PluginRegistry,
     ) -> Result<CustomSceneSnapshot, PluginApiError> {
-        let read_txn = self
-            .db
-            .begin_read()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
+        let read_txn = self.db.begin_read().map_err(db_err)?;
         let table = match read_txn.open_table(SCENE_CONFIGS_TABLE) {
             Ok(t) => t,
             Err(TableError::TableDoesNotExist(_)) => return Ok(CustomSceneSnapshot::default()),
-            Err(e) => return Err(PluginApiError::internal(e.to_string())),
+            Err(e) => return Err(db_err(e)),
         };
 
         let canvas_namedomain = plugins
@@ -1281,11 +1156,8 @@ impl SceneStore {
             .map(|p| p.namedomain);
 
         let mut snapshot = CustomSceneSnapshot::default();
-        let iter = table
-            .iter()
-            .map_err(|e| PluginApiError::internal(e.to_string()))?;
-        for item in iter {
-            let (k, v) = item.map_err(|e| PluginApiError::internal(e.to_string()))?;
+        for item in table.iter().map_err(db_err)? {
+            let (k, v) = item.map_err(db_err)?;
             let (sid, domain, key) = k.value();
             if sid == DEFAULT_SCENE_ID {
                 continue;
@@ -1298,14 +1170,9 @@ impl SceneStore {
                 .or_default()
                 .push(key.to_string());
 
-            let is_layout_domain = match canvas_namedomain.as_deref() {
-                Some(expected) => {
-                    domain == expected
-                        || domain.starts_with("canvas@")
-                        || domain.starts_with("scene@")
-                }
-                None => domain.starts_with("canvas@") || domain.starts_with("scene@"),
-            };
+            let is_layout_domain = canvas_namedomain.as_deref() == Some(domain)
+                || domain.starts_with("canvas@")
+                || domain.starts_with("scene@");
             if is_layout_domain
                 && key == "layout"
                 && let Ok(entry) = serde_json::from_slice::<TypedEntry>(v.value())
@@ -1331,20 +1198,25 @@ impl SceneStore {
 
     fn build_custom_scene_usages(
         plugins: &PluginRegistry,
-        by_domain: BTreeMap<String, Vec<String>>,
+        mut by_domain: BTreeMap<String, Vec<String>>,
         canvas_refs: BTreeSet<String>,
     ) -> Vec<ScenePluginUsage> {
-        let mut usages_by_domain: BTreeMap<String, ScenePluginUsage> = BTreeMap::new();
-        for (namedomain, mut keys) in by_domain {
-            keys.sort();
-            let display = resolve_requester_display(plugins, &namedomain);
-            let label = display
-                .name
-                .or_else(|| display.plugin_name.clone())
-                .unwrap_or_else(|| namedomain.clone());
-            let referenced_by_canvas = canvas_refs.contains(&namedomain);
-            usages_by_domain.insert(
-                namedomain.clone(),
+        let all_domains: BTreeSet<String> = by_domain
+            .keys()
+            .cloned()
+            .chain(canvas_refs.iter().cloned())
+            .collect();
+        let mut usages: Vec<ScenePluginUsage> = all_domains
+            .into_iter()
+            .map(|namedomain| {
+                let mut keys = by_domain.remove(&namedomain).unwrap_or_default();
+                keys.sort();
+                let display = resolve_requester_display(plugins, &namedomain);
+                let label = display
+                    .name
+                    .or_else(|| display.plugin_name.clone())
+                    .unwrap_or_else(|| namedomain.clone());
+                let referenced_by_canvas = canvas_refs.contains(&namedomain);
                 ScenePluginUsage {
                     namedomain,
                     plugin_name: display.plugin_name,
@@ -1353,33 +1225,9 @@ impl SceneStore {
                     override_count: keys.len(),
                     keys,
                     referenced_by_canvas,
-                },
-            );
-        }
-        for namedomain in canvas_refs {
-            if let Some(existing) = usages_by_domain.get_mut(&namedomain) {
-                existing.referenced_by_canvas = true;
-                continue;
-            }
-            let display = resolve_requester_display(plugins, &namedomain);
-            let label = display
-                .name
-                .or_else(|| display.plugin_name.clone())
-                .unwrap_or_else(|| namedomain.clone());
-            usages_by_domain.insert(
-                namedomain.clone(),
-                ScenePluginUsage {
-                    namedomain,
-                    plugin_name: display.plugin_name,
-                    name: label,
-                    installed: display.installed,
-                    override_count: 0,
-                    keys: Vec::new(),
-                    referenced_by_canvas: true,
-                },
-            );
-        }
-        let mut usages: Vec<ScenePluginUsage> = usages_by_domain.into_values().collect();
+                }
+            })
+            .collect();
         usages.sort_by(|a, b| {
             a.name
                 .cmp(&b.name)
@@ -1395,50 +1243,49 @@ impl SceneStore {
         instances: &crate::presence::InstanceRegistry,
         mut custom: CustomSceneSnapshot,
     ) -> Vec<SceneSummaryDto> {
-        let active_snap = crate::active_plugins::compute_global_active_plugins(
-            active_scene,
-            self,
-            plugins,
-            instances,
-        );
         let mut active_by_scene: BTreeMap<u32, crate::active_plugins::SceneActiveSummaryDto> =
-            active_snap
-                .scenes
-                .into_iter()
-                .map(|item| (item.scene_id, item))
-                .collect();
+            crate::active_plugins::compute_global_active_plugins(
+                active_scene,
+                self,
+                plugins,
+                instances,
+            )
+            .scenes
+            .into_iter()
+            .map(|item| (item.scene_id, item))
+            .collect();
 
-        let scenes = self.list();
-        let mut out = Vec::with_capacity(scenes.len());
-        for s in scenes {
-            let url_key = s.url_key();
-            let by_domain = custom.override_keys.remove(&s.id).unwrap_or_default();
-            let canvas_refs = custom.canvas_ref_domains.remove(&s.id).unwrap_or_default();
-            let usages = Self::build_custom_scene_usages(plugins, by_domain, canvas_refs);
-            let override_count = usages.iter().map(|u| u.override_count).sum();
-            let (active_plugin_count, active_plugins) =
-                active_by_scene.remove(&s.id).map_or((0, Vec::new()), |a| {
-                    (a.active_plugin_count, a.active_plugins)
-                });
-            out.push(SceneSummaryDto {
-                id: s.id,
-                name: s.name,
-                description: s.description,
-                slug: s.slug,
-                url_key,
-                is_builtin: false,
-                preset_key: s.preset_key,
-                created_at: s.created_at,
-                updated_at: s.updated_at,
-                is_active: s.id == active_scene,
-                plugin_count: active_plugin_count,
-                active_plugin_count,
-                active_plugins,
-                override_count,
-                plugins: usages,
-            });
-        }
-        out
+        self.list()
+            .into_iter()
+            .map(|s| {
+                let url_key = s.url_key();
+                let by_domain = custom.override_keys.remove(&s.id).unwrap_or_default();
+                let canvas_refs = custom.canvas_ref_domains.remove(&s.id).unwrap_or_default();
+                let usages = Self::build_custom_scene_usages(plugins, by_domain, canvas_refs);
+                let override_count = usages.iter().map(|u| u.override_count).sum();
+                let (active_plugin_count, active_plugins) =
+                    active_by_scene.remove(&s.id).map_or((0, Vec::new()), |a| {
+                        (a.active_plugin_count, a.active_plugins)
+                    });
+                SceneSummaryDto {
+                    id: s.id,
+                    name: s.name,
+                    description: s.description,
+                    slug: s.slug,
+                    url_key,
+                    is_builtin: false,
+                    preset_key: s.preset_key,
+                    created_at: s.created_at,
+                    updated_at: s.updated_at,
+                    is_active: s.id == active_scene,
+                    plugin_count: active_plugin_count,
+                    active_plugin_count,
+                    active_plugins,
+                    override_count,
+                    plugins: usages,
+                }
+            })
+            .collect()
     }
 
     /// Build rich summaries for all real business Scenes (`id >= 1`), aligned with the global
@@ -1477,97 +1324,114 @@ struct CustomSceneSnapshot {
 mod tests {
     use super::*;
     use crate::db;
+    use crate::test_util::TempDirGuard;
     use serde_json::json;
-    use std::fs;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static SCENE_TEST_ID: AtomicU64 = AtomicU64::new(1);
-
-    fn temp_db(tag: &str) -> (PathBuf, Arc<Database>) {
-        let id = SCENE_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "dambo_scene_test_{}_{}_{}",
-            tag,
-            std::process::id(),
-            id
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        let db_path = dir.join("dambo.redb");
-        let database = db::open_database(&db_path).unwrap();
+    fn temp_db(tag: &str) -> (TempDirGuard, Arc<Database>) {
+        let dir = TempDirGuard::new(&format!("scene_test_{tag}"));
+        let database = db::open_database(&dir.join("dambo.redb")).unwrap();
         (dir, database)
+    }
+
+    fn mk_write_input(data_type: Option<DataType>, value: serde_json::Value) -> WriteEntryInput {
+        WriteEntryInput {
+            data_type,
+            value,
+            meta: None,
+        }
     }
 
     #[test]
     fn test_parse_and_append_scene_query() {
-        assert_eq!(parse_scene_query(None), Some(0));
-        assert_eq!(parse_scene_query(Some("")), Some(0));
-        assert_eq!(parse_scene_query(Some("0")), Some(0));
-        assert_eq!(parse_scene_query(Some("general")), None);
-        assert_eq!(parse_scene_query(Some("1")), Some(1));
-        assert_eq!(parse_scene_query(Some("42")), Some(42));
-        assert_eq!(parse_scene_query(Some("chat")), None);
-        assert_eq!(parse_scene_query(Some("-1")), None);
+        for (input, expected) in [
+            (None, Some(0)),
+            (Some(""), Some(0)),
+            (Some("0"), Some(0)),
+            (Some("general"), None),
+            (Some("1"), Some(1)),
+            (Some("42"), Some(42)),
+            (Some("chat"), None),
+            (Some("-1"), None),
+        ] {
+            assert_eq!(parse_scene_query(input), expected, "input={input:?}");
+        }
 
-        assert!(is_valid_scene_slug_syntax("chat"));
-        assert!(is_valid_scene_slug_syntax("Game_2"));
-        assert!(is_valid_scene_slug_syntax("just-chatting"));
-        assert!(!is_valid_scene_slug_syntax("general"));
-        assert!(!is_valid_scene_slug_syntax("default"));
-        assert!(!is_valid_scene_slug_syntax("new"));
-        assert!(!is_valid_scene_slug_syntax("123"));
+        for (slug, valid) in [
+            ("chat", true),
+            ("Game_2", true),
+            ("just-chatting", true),
+            ("general", false),
+            ("default", false),
+            ("new", false),
+            ("123", false),
+        ] {
+            assert_eq!(is_valid_scene_slug_syntax(slug), valid, "slug={slug}");
+        }
 
         assert_eq!(
             append_scene_query("http://localhost:3838/transparent-danmu/", 0),
             "http://localhost:3838/transparent-danmu/"
         );
-        assert_eq!(
-            append_scene_query_ref("http://localhost:3838/transparent-danmu/", Some("chat")),
-            "http://localhost:3838/transparent-danmu/?scene=chat"
-        );
-        assert_eq!(
-            append_scene_query_ref("/transparent-danmu/m?embed=1", Some("game")),
-            "/transparent-danmu/m?embed=1&scene=game"
-        );
-        assert_eq!(
-            append_scene_query_ref("/transparent-danmu/m#tab=config", Some("3")),
-            "/transparent-danmu/m?scene=3#tab=config"
-        );
-        assert_eq!(
-            append_scene_query_ref("/transparent-danmu/", Some("general")),
-            "/transparent-danmu/"
-        );
+        for (base, scene_ref, expected) in [
+            (
+                "http://localhost:3838/transparent-danmu/",
+                Some("chat"),
+                "http://localhost:3838/transparent-danmu/?scene=chat",
+            ),
+            (
+                "/transparent-danmu/m?embed=1",
+                Some("game"),
+                "/transparent-danmu/m?embed=1&scene=game",
+            ),
+            (
+                "/transparent-danmu/m#tab=config",
+                Some("3"),
+                "/transparent-danmu/m?scene=3#tab=config",
+            ),
+            (
+                "/transparent-danmu/",
+                Some("general"),
+                "/transparent-danmu/",
+            ),
+        ] {
+            assert_eq!(append_scene_query_ref(base, scene_ref), expected);
+        }
     }
 
     #[test]
     fn test_smallest_positive_id_allocation_and_cascade_cleanup() {
-        let (dir, database) = temp_db("alloc_cascade");
+        let (_dir, database) = temp_db("alloc_cascade");
         let store = SceneStore::from_db(database.clone());
 
         // Only 4 editable/deletable real business starter presets (#1 chat, #2 game, #3 singing, #4 watch); NO Scene #0
         let init_list = store.list();
         assert_eq!(init_list.len(), 4);
-        assert_eq!(init_list[0].id, 1);
-        assert_eq!(init_list[0].slug.as_deref(), Some("chat"));
-        assert_eq!(init_list[0].preset_key.as_deref(), Some("chat"));
-        assert_eq!(init_list[0].url_key(), "chat");
-        assert!(!init_list[0].is_builtin);
-        assert_eq!(init_list[1].id, 2);
-        assert_eq!(init_list[1].slug.as_deref(), Some("game"));
-        assert_eq!(init_list[2].id, 3);
-        assert_eq!(init_list[2].slug.as_deref(), Some("singing"));
-        assert_eq!(init_list[3].id, 4);
-        assert_eq!(init_list[3].slug.as_deref(), Some("watch"));
+        for (idx, (id, slug)) in [(1, "chat"), (2, "game"), (3, "singing"), (4, "watch")]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(init_list[idx].id, id);
+            assert_eq!(init_list[idx].slug.as_deref(), Some(slug));
+            assert_eq!(init_list[idx].preset_key.as_deref(), Some(slug));
+            assert_eq!(init_list[idx].url_key(), slug);
+            assert!(!init_list[idx].is_builtin);
+        }
         assert!(!store.contains(0));
         assert!(store.resolve_scene_ref("0").is_none());
         assert!(store.resolve_scene_ref("general").is_none());
         assert_eq!(store.resolve_scene_ref("CHAT").unwrap().id, 1);
         assert_eq!(store.resolve_scene_ref("1").unwrap().id, 1);
-        assert!(store.update_scene(0, "renamed", "").is_err());
+        assert!(
+            store
+                .update_scene_with_slug(0, "renamed", "", None)
+                .is_err()
+        );
         assert!(store.delete_scene_cascade(0).is_err());
 
         // Renaming a preset clears preset_key while preserving its English slug
-        let renamed_game = store.update_scene(2, "FPS专场", "高帧率").unwrap();
+        let renamed_game = store
+            .update_scene_with_slug(2, "FPS专场", "高帧率", None)
+            .unwrap();
         assert_eq!(renamed_game.name, "FPS专场");
         assert_eq!(renamed_game.preset_key, None);
         assert_eq!(renamed_game.slug.as_deref(), Some("game"));
@@ -1583,8 +1447,7 @@ mod tests {
         let s5 = store
             .create_scene_with_options("联动", "", Some("Collab"))
             .unwrap();
-        assert_eq!(s5.id, 5);
-        assert_eq!(s5.slug.as_deref(), Some("collab"));
+        assert_eq!((s5.id, s5.slug.as_deref()), (5, Some("collab")));
         assert_eq!(store.resolve_scene_ref("collab").unwrap().id, 5);
 
         // Write overrides into Scene #1 for two plugins
@@ -1611,11 +1474,7 @@ mod tests {
                 1,
                 "transparent-danmu@1",
                 "font_size",
-                WriteEntryInput {
-                    data_type: None,
-                    value: json!(20),
-                    meta: None,
-                },
+                mk_write_input(None, json!(20)),
                 &defs,
             )
             .unwrap();
@@ -1624,11 +1483,7 @@ mod tests {
                 1,
                 "sc-ticker@1",
                 "theme",
-                WriteEntryInput {
-                    data_type: None,
-                    value: json!("neon"),
-                    meta: None,
-                },
+                mk_write_input(None, json!("neon")),
                 &defs,
             )
             .unwrap();
@@ -1640,11 +1495,7 @@ mod tests {
                     1,
                     "transparent-danmu@1",
                     "font_size",
-                    WriteEntryInput {
-                        data_type: None,
-                        value: json!("not-a-number"),
-                        meta: None,
-                    },
+                    mk_write_input(None, json!("not-a-number")),
                     &defs,
                 )
                 .is_err()
@@ -1652,8 +1503,7 @@ mod tests {
 
         // Delete preset Scene #1 -> cascades both plugins' overrides
         let del = store.delete_scene_cascade(1).unwrap();
-        assert_eq!(del.scene_id, 1);
-        assert_eq!(del.deleted_entries, 2);
+        assert_eq!((del.scene_id, del.deleted_entries), (1, 2));
         assert_eq!(
             del.affected_namedomains,
             vec!["sc-ticker@1".to_string(), "transparent-danmu@1".to_string()]
@@ -1665,22 +1515,26 @@ mod tests {
                 .is_empty()
         );
 
-        // Deleting all business scenes & reloading MUST NOT re-seed presets (one-shot marker) and list is empty
-        store.delete_scene_cascade(2).unwrap();
-        store.delete_scene_cascade(3).unwrap();
-        store.delete_scene_cascade(4).unwrap();
-        store.delete_scene_cascade(5).unwrap();
+        // Deleting all business scenes & reloading MUST NOT re-seed presets (one-shot marker)
+        for sid in [2, 3, 4, 5] {
+            store.delete_scene_cascade(sid).unwrap();
+        }
         drop(store);
         let reloaded_empty = SceneStore::from_db(database.clone());
         assert!(reloaded_empty.list().is_empty());
 
-        // Re-creating a scene with blank name allocates smallest available positive integer (#1), fallback url_key "1"
+        // Re-creating a scene with blank name allocates smallest available positive integer (#1)
         let s1_reused = reloaded_empty
-            .create_scene_with_optional_name("", "")
+            .create_scene_with_options("", "", None)
             .unwrap();
-        assert_eq!(s1_reused.id, 1);
-        assert_eq!(s1_reused.name, "场景 1");
-        assert_eq!(s1_reused.slug, None);
+        assert_eq!(
+            (
+                s1_reused.id,
+                s1_reused.name.as_str(),
+                s1_reused.slug.as_deref()
+            ),
+            (1, "场景 1", None)
+        );
         assert_eq!(s1_reused.url_key(), "1");
         assert!(
             reloaded_empty
@@ -1694,8 +1548,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1717,22 +1569,35 @@ mod tests {
         )]);
 
         let merged = merge_config_for_scene(1, default_merged, scene1_overrides);
-        assert_eq!(merged["font_size"].value, json!(16));
-        assert!(!merged["font_size"].is_overridden);
-        assert_eq!(merged["font_size"].source, SceneConfigSource::GeneralScene);
-
-        assert_eq!(merged["opacity"].value, json!(0.8));
-        assert!(!merged["opacity"].is_overridden);
-        assert_eq!(merged["opacity"].source, SceneConfigSource::PluginDefault);
-
-        assert_eq!(merged["theme"].value, json!("transparent"));
-        assert!(merged["theme"].is_overridden);
-        assert_eq!(merged["theme"].source, SceneConfigSource::SceneOverride);
+        for (key, val, overridden, src) in [
+            (
+                "font_size",
+                json!(16),
+                false,
+                SceneConfigSource::GeneralScene,
+            ),
+            (
+                "opacity",
+                json!(0.8),
+                false,
+                SceneConfigSource::PluginDefault,
+            ),
+            (
+                "theme",
+                json!("transparent"),
+                true,
+                SceneConfigSource::SceneOverride,
+            ),
+        ] {
+            assert_eq!(merged[key].value, val);
+            assert_eq!(merged[key].is_overridden, overridden);
+            assert_eq!(merged[key].source, src);
+        }
     }
 
     #[tokio::test]
     async fn test_canvas_layout_references_and_anti_nesting() {
-        let (dir, database) = temp_db("scene_refs");
+        let (_dir, database) = temp_db("scene_refs");
         let store = SceneStore::from_db(database.clone());
         let plugin_store = db::open_plugin_store_from_db(database.clone()).unwrap();
         let instances = crate::presence::InstanceRegistry::new();
@@ -1747,43 +1612,11 @@ mod tests {
         let layout_val = json!({
             "resolution": { "width": 1920, "height": 1080 },
             "layers": [
-                {
-                    "id": "l-bg",
-                    "plugin_id": "background",
-                    "name": "Background",
-                    "x": 0, "y": 0, "width": 1920, "height": 1080,
-                    "z_index": 0, "scale": 1, "opacity": 1, "visible": true
-                },
-                {
-                    "id": "l-1",
-                    "plugin_id": "transparent-danmu",
-                    "name": "Danmaku",
-                    "x": 20, "y": 20, "width": 420, "height": 720,
-                    "z_index": 1, "scale": 1, "opacity": 1, "visible": true,
-                    "use_default_params": false
-                },
-                {
-                    "id": "l-2",
-                    "plugin_id": "scoreboard",
-                    "name": "Scoreboard",
-                    "x": 1400, "y": 40, "width": 420, "height": 640,
-                    "z_index": 2, "scale": 1, "opacity": 1, "visible": true,
-                    "use_default_params": true
-                },
-                {
-                    "id": "l-self",
-                    "plugin_id": "scene",
-                    "name": "Illegal Nested Scene",
-                    "x": 0, "y": 0, "width": 800, "height": 450,
-                    "z_index": 3, "scale": 1, "opacity": 1, "visible": true
-                },
-                {
-                    "id": "l-legacy-self",
-                    "plugin_id": "canvas",
-                    "name": "Illegal Legacy Nested Canvas",
-                    "x": 0, "y": 0, "width": 800, "height": 450,
-                    "z_index": 4, "scale": 1, "opacity": 1, "visible": true
-                }
+                { "id": "l-bg", "plugin_id": "background", "name": "Background", "x": 0, "y": 0, "width": 1920, "height": 1080, "z_index": 0, "scale": 1, "opacity": 1, "visible": true },
+                { "id": "l-1", "plugin_id": "transparent-danmu", "name": "Danmaku", "x": 20, "y": 20, "width": 420, "height": 720, "z_index": 1, "scale": 1, "opacity": 1, "visible": true, "use_default_params": false },
+                { "id": "l-2", "plugin_id": "scoreboard", "name": "Scoreboard", "x": 1400, "y": 40, "width": 420, "height": 640, "z_index": 2, "scale": 1, "opacity": 1, "visible": true, "use_default_params": true },
+                { "id": "l-self", "plugin_id": "scene", "name": "Illegal Nested Scene", "x": 0, "y": 0, "width": 800, "height": 450, "z_index": 3, "scale": 1, "opacity": 1, "visible": true },
+                { "id": "l-legacy-self", "plugin_id": "canvas", "name": "Illegal Legacy Nested Canvas", "x": 0, "y": 0, "width": 800, "height": 450, "z_index": 4, "scale": 1, "opacity": 1, "visible": true }
             ]
         });
 
@@ -1792,11 +1625,7 @@ mod tests {
                 1,
                 &canvas_plugin.namedomain,
                 "layout",
-                WriteEntryInput {
-                    data_type: Some(DataType::Struct),
-                    value: layout_val.clone(),
-                    meta: None,
-                },
+                mk_write_input(Some(DataType::Struct), layout_val),
                 &canvas_plugin.parsed_defaults,
             )
             .unwrap();
@@ -1812,66 +1641,45 @@ mod tests {
             // Scene 0 (Default) must NEVER appear in summaries
             assert!(summaries.iter().all(|s| s.id > 0));
 
-            // Scene 1 marks `transparent-danmu`, `scoreboard`, `background` as referenced, NEVER `scene`/`canvas` itself
-            // and `plugin_count == active_plugin_count` counts ONLY external plugins (background + transparent-danmu + scoreboard = 3)
             let s1 = summaries.iter().find(|s| s.id == 1).unwrap();
-            assert_eq!(s1.url_key, "chat");
-            assert_eq!(s1.plugin_count, 3);
-            assert_eq!(s1.active_plugin_count, 3);
+            assert_eq!(
+                (s1.url_key.as_str(), s1.plugin_count, s1.active_plugin_count),
+                ("chat", 3, 3)
+            );
 
-            let danmu_usage = s1
-                .plugins
-                .iter()
-                .find(|u| u.plugin_name.as_deref() == Some("transparent-danmu"))
-                .expect("transparent-danmu must appear in Scene 1 usages");
-            assert!(danmu_usage.referenced_by_canvas);
-            assert_eq!(danmu_usage.override_count, 0);
-
-            let sb_usage = s1
-                .plugins
-                .iter()
-                .find(|u| u.plugin_name.as_deref() == Some("scoreboard"))
-                .expect("scoreboard must appear in Scene 1 usages");
-            assert!(sb_usage.referenced_by_canvas);
-
-            let canvas_usage = s1
-                .plugins
-                .iter()
-                .find(|u| u.plugin_name.as_deref() == Some("canvas"))
-                .expect("canvas itself has override_count=1 for layout");
-            assert!(!canvas_usage.referenced_by_canvas);
-            assert_eq!(canvas_usage.override_count, 1);
+            let find_usage = |name: &str| {
+                s1.plugins
+                    .iter()
+                    .find(|u| u.plugin_name.as_deref() == Some(name))
+                    .unwrap_or_else(|| panic!("{name} must appear in Scene 1 usages"))
+            };
+            let danmu = find_usage("transparent-danmu");
+            assert!(danmu.referenced_by_canvas && danmu.override_count == 0);
+            assert!(find_usage("scoreboard").referenced_by_canvas);
+            let canvas = find_usage("canvas");
+            assert!(!canvas.referenced_by_canvas && canvas.override_count == 1);
 
             // Scene 2 has no layout saved -> zero references
             let s2 = summaries.iter().find(|s| s.id == 2).unwrap();
-            assert_eq!(s2.plugin_count, 0);
-            assert_eq!(s2.active_plugin_count, 0);
+            assert_eq!((s2.plugin_count, s2.active_plugin_count), (0, 0));
             assert!(s2.plugins.iter().all(|u| !u.referenced_by_canvas));
         }
 
         // Verify legacy `scene@1` -> `canvas@1` and `default` -> `transparent-danmu` startup migrations
         let legacy_layout_val = json!({
             "resolution": { "width": 1920, "height": 1080 },
-            "layers": [
-                {
-                    "id": "l-legacy-danmu",
-                    "plugin_id": "default",
-                    "name": "透明弹幕",
-                    "x": 20, "y": 20, "width": 420, "height": 720,
-                    "z_index": 1, "scale": 1, "opacity": 1, "visible": true
-                }
-            ]
+            "layers": [{
+                "id": "l-legacy-danmu", "plugin_id": "default", "name": "透明弹幕",
+                "x": 20, "y": 20, "width": 420, "height": 720,
+                "z_index": 1, "scale": 1, "opacity": 1, "visible": true
+            }]
         });
         store
             .put_scene_entry(
                 2,
                 "scene@1",
                 "layout",
-                WriteEntryInput {
-                    data_type: Some(DataType::Struct),
-                    value: legacy_layout_val,
-                    meta: None,
-                },
+                mk_write_input(Some(DataType::Struct), legacy_layout_val),
                 &canvas_plugin.parsed_defaults,
             )
             .unwrap();
@@ -1880,34 +1688,34 @@ mod tests {
                 2,
                 "default@1",
                 "show_avatar",
-                WriteEntryInput {
-                    data_type: Some(DataType::Bool),
-                    value: json!(false),
-                    meta: None,
-                },
+                mk_write_input(Some(DataType::Bool), json!(false)),
                 &BTreeMap::new(),
             )
             .unwrap();
-        let migrated_store = SceneStore::from_db(database.clone());
-        let s2_overrides = migrated_store.get_scene_overrides(2, "canvas@1").unwrap();
-        let s2_layout = s2_overrides.get("layout").expect("migrated canvas layout");
+        let migrated = SceneStore::from_db(database.clone());
+        let s2_layout = migrated.get_scene_overrides(2, "canvas@1").unwrap();
         assert_eq!(
-            s2_layout.value["layers"][0]["plugin_id"],
+            s2_layout["layout"].value["layers"][0]["plugin_id"],
             json!("transparent-danmu")
         );
-        let legacy_overrides = migrated_store.get_scene_overrides(2, "scene@1").unwrap();
-        assert!(legacy_overrides.is_empty());
-        let s2_danmu_overrides = migrated_store
-            .get_scene_overrides(2, "transparent-danmu@1")
-            .unwrap();
-        assert_eq!(s2_danmu_overrides["show_avatar"].value, json!(false));
         assert!(
-            migrated_store
+            migrated
+                .get_scene_overrides(2, "scene@1")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            migrated
+                .get_scene_overrides(2, "transparent-danmu@1")
+                .unwrap()["show_avatar"]
+                .value,
+            json!(false)
+        );
+        assert!(
+            migrated
                 .get_scene_overrides(2, "default@1")
                 .unwrap()
                 .is_empty()
         );
-
-        let _ = fs::remove_dir_all(dir);
     }
 }

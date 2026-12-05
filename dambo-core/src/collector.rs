@@ -10,6 +10,7 @@ use blive_proto::models::RoomMetaUpdate;
 pub use blive_proto::pb::enrich_raw_json_with_pb_decoded;
 use blive_proto::websocket::{LiveWsPoll, LiveWsSession};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, broadcast};
@@ -185,18 +186,17 @@ fn json_u64(v: &Value) -> Option<u64> {
 }
 
 fn valid_guard_level(raw: u64) -> Option<u8> {
-    match raw {
-        1..=3 => Some(raw as u8),
-        _ => None,
-    }
+    (1..=3).contains(&raw).then_some(raw as u8)
+}
+
+fn field_guard_level(obj: &Value, key: &str) -> Option<u8> {
+    obj.get(key).and_then(json_u64).and_then(valid_guard_level)
 }
 
 fn uinfo_room_guard_level(uinfo: &Value) -> Option<u8> {
     uinfo
         .get("guard")
-        .and_then(|g| g.get("level"))
-        .and_then(json_u64)
-        .and_then(valid_guard_level)
+        .and_then(|g| field_guard_level(g, "level"))
 }
 
 fn medal_matches_current_room(medal: &Value, room_id: u64, anchor_uid: u64) -> bool {
@@ -217,13 +217,9 @@ fn medal_matches_current_room(medal: &Value, room_id: u64, anchor_uid: u64) -> b
 }
 
 fn medal_room_guard_level(medal: &Value, room_id: u64, anchor_uid: u64) -> Option<u8> {
-    if !medal_matches_current_room(medal, room_id, anchor_uid) {
-        return None;
-    }
-    medal
-        .get("guard_level")
-        .and_then(json_u64)
-        .and_then(valid_guard_level)
+    medal_matches_current_room(medal, room_id, anchor_uid)
+        .then(|| field_guard_level(medal, "guard_level"))
+        .flatten()
 }
 
 fn uinfo_medal_room_guard_level(uinfo: &Value, room_id: u64, anchor_uid: u64) -> Option<u8> {
@@ -233,13 +229,38 @@ fn uinfo_medal_room_guard_level(uinfo: &Value, room_id: u64, anchor_uid: u64) ->
         .and_then(|m| medal_room_guard_level(m, room_id, anchor_uid))
 }
 
+fn resolve_enriched_pb<'a>(val: &'a Value, enriched: Option<&'a Value>) -> Cow<'a, Value> {
+    match enriched {
+        Some(existing) => Cow::Borrowed(existing),
+        None => Cow::Owned(enrich_raw_json_with_pb_decoded(val)),
+    }
+}
+
+fn resolve_guard_from_obj(
+    obj: &Value,
+    direct_level: Option<u8>,
+    uinfo_keys: &[&str],
+    medal_key: &str,
+    room_id: u64,
+    anchor_uid: u64,
+) -> Option<u8> {
+    let uinfo = uinfo_keys.iter().find_map(|k| obj.get(*k));
+    direct_level
+        .or_else(|| uinfo.and_then(uinfo_room_guard_level))
+        .or_else(|| {
+            obj.get(medal_key)
+                .and_then(|m| medal_room_guard_level(m, room_id, anchor_uid))
+        })
+        .or_else(|| uinfo.and_then(|u| uinfo_medal_room_guard_level(u, room_id, anchor_uid)))
+}
+
 fn danmu_current_room_guard_level(
     val: &Value,
     enriched_pb: Option<&Value>,
     room_id: u64,
     anchor_uid: u64,
 ) -> Option<u8> {
-    if let Some(info) = val.get("info").and_then(|v| v.as_array()) {
+    if let Some(info) = val.get("info").and_then(Value::as_array) {
         // Canonical current-room guard level in DANMU_MSG (`info[7]`: 1=总督, 2=提督, 3=舰长, 0=none)
         if let Some(level) = info.get(7).and_then(json_u64).and_then(valid_guard_level) {
             return Some(level);
@@ -249,7 +270,7 @@ fn danmu_current_room_guard_level(
             if let Some(level) = meta.get("user").and_then(uinfo_room_guard_level) {
                 return Some(level);
             }
-            if let Some(extra_str) = meta.get("extra").and_then(|e| e.as_str())
+            if let Some(extra_str) = meta.get("extra").and_then(Value::as_str)
                 && let Ok(extra_val) = serde_json::from_str::<Value>(extra_str)
                 && let Some(level) = extra_val.get("user").and_then(uinfo_room_guard_level)
             {
@@ -257,7 +278,7 @@ fn danmu_current_room_guard_level(
             }
         }
         // Fallback to medal array `info[3]` ONLY when the worn medal belongs to the current room
-        if let Some(medal_arr) = info.get(3).and_then(|v| v.as_array()) {
+        if let Some(medal_arr) = info.get(3).and_then(Value::as_array) {
             let medal_room = medal_arr.get(3).and_then(json_u64).unwrap_or(0);
             let medal_uid = medal_arr.get(12).and_then(json_u64).unwrap_or(0);
             let same_room = (room_id > 0 && medal_room > 0 && medal_room == room_id)
@@ -274,15 +295,13 @@ fn danmu_current_room_guard_level(
     }
 
     // Protobuf `dm_v2` current-room guard field (`user.guard.level`)
-    let owned_enriched;
-    let decoded_root = if let Some(existing) = enriched_pb {
-        existing
-    } else if val.get("dm_v2").is_some() || val.get("data").and_then(|d| d.get("dm_v2")).is_some() {
-        owned_enriched = enrich_raw_json_with_pb_decoded(val);
-        &owned_enriched
-    } else {
+    if enriched_pb.is_none()
+        && val.get("dm_v2").is_none()
+        && val.get("data").and_then(|d| d.get("dm_v2")).is_none()
+    {
         return None;
-    };
+    }
+    let decoded_root = resolve_enriched_pb(val, enriched_pb);
     decoded_root
         .get("dm_v2_decoded")
         .or_else(|| {
@@ -304,136 +323,62 @@ pub(crate) fn normalize_current_room_guard_level(
     anchor_uid: u64,
     ev: &mut RawBiliEvent,
 ) {
-    let raw_cmd = val
-        .get("cmd")
-        .and_then(|c| c.as_str())
-        .unwrap_or(cmd)
-        .trim();
+    let raw_cmd = val.get("cmd").and_then(Value::as_str).unwrap_or(cmd).trim();
     let base_cmd = raw_cmd.split(':').next().unwrap_or(raw_cmd);
 
-    match base_cmd {
-        "DANMU_MSG" => {
-            ev.guard_level = danmu_current_room_guard_level(val, enriched_pb, room_id, anchor_uid);
-        }
-        "SUPER_CHAT_MESSAGE" => {
-            let Some(data) = val.get("data") else {
-                ev.guard_level = None;
-                return;
-            };
-            let uinfo = data.get("uinfo").or_else(|| data.get("sender_uinfo"));
-            ev.guard_level = data
+    ev.guard_level = match base_cmd {
+        "DANMU_MSG" => danmu_current_room_guard_level(val, enriched_pb, room_id, anchor_uid),
+        "SUPER_CHAT_MESSAGE" => val.get("data").and_then(|d| {
+            let direct = d
                 .get("user_info")
-                .and_then(|u| u.get("guard_level"))
-                .and_then(json_u64)
-                .and_then(valid_guard_level)
-                .or_else(|| uinfo.and_then(uinfo_room_guard_level))
-                .or_else(|| {
-                    data.get("medal_info")
-                        .and_then(|m| medal_room_guard_level(m, room_id, anchor_uid))
-                })
-                .or_else(|| {
-                    uinfo.and_then(|u| uinfo_medal_room_guard_level(u, room_id, anchor_uid))
-                });
-        }
-        "SEND_GIFT" => {
-            let Some(data) = val.get("data") else {
-                ev.guard_level = None;
-                return;
-            };
-            let uinfo = data.get("sender_uinfo").or_else(|| data.get("uinfo"));
-            ev.guard_level = data
-                .get("guard_level")
-                .and_then(json_u64)
-                .and_then(valid_guard_level)
-                .or_else(|| uinfo.and_then(uinfo_room_guard_level))
-                .or_else(|| {
-                    data.get("medal_info")
-                        .and_then(|m| medal_room_guard_level(m, room_id, anchor_uid))
-                })
-                .or_else(|| {
-                    uinfo.and_then(|u| uinfo_medal_room_guard_level(u, room_id, anchor_uid))
-                });
-        }
-        "SEND_GIFT_V2" => {
-            let owned_enriched;
-            let root = if let Some(existing) = enriched_pb {
-                existing
-            } else {
-                owned_enriched = enrich_raw_json_with_pb_decoded(val);
-                &owned_enriched
-            };
-            let Some(pb) = root.get("data").and_then(|d| d.get("pb_decoded")) else {
-                ev.guard_level = None;
-                return;
-            };
-            let uinfo = pb.get("sender_uinfo");
-            ev.guard_level = pb
-                .get("guard_level")
-                .and_then(json_u64)
-                .and_then(valid_guard_level)
-                .or_else(|| uinfo.and_then(uinfo_room_guard_level))
-                .or_else(|| {
-                    pb.get("medal_info")
-                        .and_then(|m| medal_room_guard_level(m, room_id, anchor_uid))
-                })
-                .or_else(|| {
-                    uinfo.and_then(|u| uinfo_medal_room_guard_level(u, room_id, anchor_uid))
-                });
-        }
-        "INTERACT_WORD" | "LIKE_INFO_V3_CLICK" => {
-            let Some(data) = val.get("data") else {
-                ev.guard_level = None;
-                return;
-            };
-            let uinfo = data.get("uinfo");
-            ev.guard_level = uinfo
-                .and_then(uinfo_room_guard_level)
-                .or_else(|| {
-                    data.get("fans_medal")
-                        .and_then(|m| medal_room_guard_level(m, room_id, anchor_uid))
-                })
-                .or_else(|| {
-                    uinfo.and_then(|u| uinfo_medal_room_guard_level(u, room_id, anchor_uid))
-                });
-        }
-        "INTERACT_WORD_V2" => {
-            let owned_enriched;
-            let root = if let Some(existing) = enriched_pb {
-                existing
-            } else {
-                owned_enriched = enrich_raw_json_with_pb_decoded(val);
-                &owned_enriched
-            };
-            let Some(pb) = root.get("data").and_then(|d| d.get("pb_decoded")) else {
-                ev.guard_level = None;
-                return;
-            };
-            let uinfo = pb.get("uinfo");
-            ev.guard_level = pb
-                .get("guard_type")
-                .and_then(json_u64)
-                .and_then(valid_guard_level)
-                .or_else(|| {
-                    pb.get("privilege_type")
-                        .and_then(json_u64)
-                        .and_then(valid_guard_level)
-                })
-                .or_else(|| uinfo.and_then(uinfo_room_guard_level))
-                .or_else(|| {
-                    pb.get("medal")
-                        .and_then(|m| medal_room_guard_level(m, room_id, anchor_uid))
-                })
-                .or_else(|| {
-                    uinfo.and_then(|u| uinfo_medal_room_guard_level(u, room_id, anchor_uid))
-                });
-        }
-        "USER_TOAST_MSG" | "USER_TOAST_MSG_V2" | "ENTRY_EFFECT" => {
-            ev.guard_level = ev.guard_level.filter(|l| (1..=3).contains(l));
-        }
-        _ => {
-            ev.guard_level = ev.guard_level.filter(|l| (1..=3).contains(l));
-        }
-    }
+                .and_then(|u| field_guard_level(u, "guard_level"));
+            resolve_guard_from_obj(
+                d,
+                direct,
+                &["uinfo", "sender_uinfo"],
+                "medal_info",
+                room_id,
+                anchor_uid,
+            )
+        }),
+        "SEND_GIFT" => val.get("data").and_then(|d| {
+            let direct = field_guard_level(d, "guard_level");
+            resolve_guard_from_obj(
+                d,
+                direct,
+                &["sender_uinfo", "uinfo"],
+                "medal_info",
+                room_id,
+                anchor_uid,
+            )
+        }),
+        "SEND_GIFT_V2" => resolve_enriched_pb(val, enriched_pb)
+            .get("data")
+            .and_then(|d| d.get("pb_decoded"))
+            .and_then(|pb| {
+                let direct = field_guard_level(pb, "guard_level");
+                resolve_guard_from_obj(
+                    pb,
+                    direct,
+                    &["sender_uinfo"],
+                    "medal_info",
+                    room_id,
+                    anchor_uid,
+                )
+            }),
+        "INTERACT_WORD" | "LIKE_INFO_V3_CLICK" => val.get("data").and_then(|d| {
+            resolve_guard_from_obj(d, None, &["uinfo"], "fans_medal", room_id, anchor_uid)
+        }),
+        "INTERACT_WORD_V2" => resolve_enriched_pb(val, enriched_pb)
+            .get("data")
+            .and_then(|d| d.get("pb_decoded"))
+            .and_then(|pb| {
+                let direct = field_guard_level(pb, "guard_type")
+                    .or_else(|| field_guard_level(pb, "privilege_type"));
+                resolve_guard_from_obj(pb, direct, &["uinfo"], "medal", room_id, anchor_uid)
+            }),
+        _ => ev.guard_level.filter(|l| (1..=3).contains(l)),
+    };
 }
 
 fn reconnected_event(seq: u64, now_ms: u64, meta: &RoomInfoSnapshot) -> RawBiliEvent {
@@ -554,21 +499,22 @@ async fn run_collector_loop(
         let state_for_blocking = session_state
             .take()
             .expect("session_state initialized above");
-        let buvid_blocking = cached_buvid3.clone();
-        let cancel_blocking = task_cancel.clone();
-        let hub_blocking = ctx.hub.clone();
-        let recorder_blocking = ctx.recorder.clone();
-        let tx_blocking = raw_tx.clone();
-
+        let (buvid, cancel, hub, recorder, tx) = (
+            cached_buvid3.clone(),
+            task_cancel.clone(),
+            ctx.hub.clone(),
+            ctx.recorder.clone(),
+            raw_tx.clone(),
+        );
         let session_outcome = tokio::task::spawn_blocking(move || {
             run_blocking_ws_session(
                 state_for_blocking,
                 &effective_cookie,
-                &buvid_blocking,
-                &cancel_blocking,
-                &hub_blocking,
-                &recorder_blocking,
-                &tx_blocking,
+                &buvid,
+                &cancel,
+                &hub,
+                &recorder,
+                &tx,
             )
         })
         .await;
@@ -677,21 +623,21 @@ fn run_blocking_ws_session(
                     };
 
                     let now_ms = now_unix_ms();
-                    match apply_room_meta_cmd(&mut state.meta, val, now_ms) {
-                        RoomMetaUpdate::LiveStarted { start_time } => {
-                            state.active_live_start_time = Some(start_time);
-                            state.normalizer.reset_session();
-                            hub.set_room_info(state.meta.clone(), true);
+                    let update = apply_room_meta_cmd(&mut state.meta, val, now_ms);
+                    if !matches!(update, RoomMetaUpdate::None) {
+                        let live_started = matches!(update, RoomMetaUpdate::LiveStarted { .. });
+                        match update {
+                            RoomMetaUpdate::LiveStarted { start_time } => {
+                                state.active_live_start_time = Some(start_time);
+                                state.normalizer.reset_session();
+                            }
+                            RoomMetaUpdate::LiveStopped => state.active_live_start_time = None,
+                            RoomMetaUpdate::InfoChanged | RoomMetaUpdate::None => {}
+                        }
+                        hub.set_room_info(state.meta.clone(), true);
+                        if live_started {
                             let _ = raw_tx.send(state.meta.to_raw_event(now_ms));
                         }
-                        RoomMetaUpdate::LiveStopped => {
-                            state.active_live_start_time = None;
-                            hub.set_room_info(state.meta.clone(), true);
-                        }
-                        RoomMetaUpdate::InfoChanged => {
-                            hub.set_room_info(state.meta.clone(), true);
-                        }
-                        RoomMetaUpdate::None => {}
                     }
 
                     let cmd = val.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
@@ -761,146 +707,104 @@ mod tests {
     #[test]
     fn test_normalize_current_room_guard_level_extracts_danmu_and_strips_cross_room_medals() {
         let mut norm = CollectorNormalizer::new(64);
-        let room_id = 21465419u64;
-        let anchor_uid = 10001u64;
+        let (room_id, anchor_uid) = (21465419u64, 10001u64);
 
-        // 1. DANMU_MSG with current-room Captain (`info[7] == 3`)
-        let danmu_guard = json!({
-            "cmd": "DANMU_MSG",
-            "info": [
-                [0, 1, 25, 16777215, 1730000000000u64, 0, 0, "", 0, 0, 0, "", 0, "{}", "{}", {}],
-                "舰长打卡",
-                [12345, "本房舰长", 0, 0, 0, 10000, 1, ""],
-                [24, "本房牌", "主播A", room_id, 0, "", 0, 0, 0, 0, 3, 1, anchor_uid],
-                [10, 0, 0, 0, 0],
-                [],
-                0,
-                3
-            ]
-        });
-        let mut evs = norm.process_payload("DANMU_MSG", &danmu_guard, room_id, "主播A");
-        assert_eq!(evs.len(), 1);
-        normalize_current_room_guard_level(
-            "DANMU_MSG",
-            &danmu_guard,
-            None,
-            room_id,
-            anchor_uid,
-            &mut evs[0],
-        );
-        assert_eq!(evs[0].guard_level, Some(3));
-
-        // 2. DANMU_MSG wearing ANOTHER room's Governor medal (`info[3][10] == 1`, different room) with `info[7] == 0`
-        let danmu_other_room = json!({
-            "cmd": "DANMU_MSG",
-            "info": [
-                [0, 1, 25, 16777215, 1730000000001u64, 0, 0, "", 0, 0, 0, "", 0, "{}", "{}", {
-                    "user": {
-                        "guard": { "level": 0 },
-                        "medal": { "name": "别家牌", "level": 35, "ruid": 99999, "guard_level": 1 }
+        let cases = [
+            // 1. DANMU_MSG with current-room Captain (`info[7] == 3`)
+            (
+                "DANMU_MSG",
+                json!({
+                    "cmd": "DANMU_MSG",
+                    "info": [
+                        [0, 1, 25, 16777215, 1730000000000u64, 0, 0, "", 0, 0, 0, "", 0, "{}", "{}", {}],
+                        "舰长打卡",
+                        [12345, "本房舰长", 0, 0, 0, 10000, 1, ""],
+                        [24, "本房牌", "主播A", room_id, 0, "", 0, 0, 0, 0, 3, 1, anchor_uid],
+                        [10, 0, 0, 0, 0], [], 0, 3
+                    ]
+                }),
+                Some(3),
+            ),
+            // 2. DANMU_MSG wearing ANOTHER room's Governor medal with `info[7] == 0`
+            (
+                "DANMU_MSG",
+                json!({
+                    "cmd": "DANMU_MSG",
+                    "info": [
+                        [0, 1, 25, 16777215, 1730000000001u64, 0, 0, "", 0, 0, 0, "", 0, "{}", "{}", {
+                            "user": {
+                                "guard": { "level": 0 },
+                                "medal": { "name": "别家牌", "level": 35, "ruid": 99999, "guard_level": 1 }
+                            }
+                        }],
+                        "路过看看",
+                        [23456, "外房总督", 0, 0, 0, 10000, 1, ""],
+                        [35, "别家牌", "主播B", 88888888, 0, "", 0, 0, 0, 0, 1, 1, 99999],
+                        [10, 0, 0, 0, 0], [], 0, 0
+                    ]
+                }),
+                None,
+            ),
+            // 3. SUPER_CHAT_MESSAGE wearing cross-room Admiral medal must NOT leak
+            (
+                "SUPER_CHAT_MESSAGE",
+                json!({
+                    "cmd": "SUPER_CHAT_MESSAGE",
+                    "data": {
+                        "uid": 34567, "price": 30, "message": "路过投喂",
+                        "user_info": { "uname": "外房提督", "guard_level": 0 },
+                        "medal_info": { "medal_name": "别家牌", "medal_level": 28, "anchor_roomid": 88888888, "target_id": 99999, "guard_level": 2 },
+                        "uinfo": {
+                            "uid": 34567, "guard": { "level": 0 },
+                            "medal": { "name": "别家牌", "level": 28, "ruid": 99999, "guard_level": 2 }
+                        }
                     }
-                }],
-                "路过看看",
-                [23456, "外房总督", 0, 0, 0, 10000, 1, ""],
-                [35, "别家牌", "主播B", 88888888, 0, "", 0, 0, 0, 0, 1, 1, 99999],
-                [10, 0, 0, 0, 0],
-                [],
-                0,
-                0
-            ]
-        });
-        let mut evs2 = norm.process_payload("DANMU_MSG", &danmu_other_room, room_id, "主播A");
-        assert_eq!(evs2.len(), 1);
-        normalize_current_room_guard_level(
-            "DANMU_MSG",
-            &danmu_other_room,
-            None,
-            room_id,
-            anchor_uid,
-            &mut evs2[0],
-        );
-        assert_eq!(evs2[0].guard_level, None);
+                }),
+                None,
+            ),
+            // 4. SUPER_CHAT_MESSAGE with current-room Governor (`user_info.guard_level == 1`)
+            (
+                "SUPER_CHAT_MESSAGE",
+                json!({
+                    "cmd": "SUPER_CHAT_MESSAGE",
+                    "data": {
+                        "uid": 45678, "price": 100, "message": "本房总督支持",
+                        "user_info": { "uname": "本房总督", "guard_level": 1 }
+                    }
+                }),
+                Some(1),
+            ),
+            // 5. SEND_GIFT wearing cross-room Captain medal must NOT leak when `data.guard_level == 0`
+            (
+                "SEND_GIFT",
+                json!({
+                    "cmd": "SEND_GIFT",
+                    "data": {
+                        "uid": 56789, "uname": "外房舰长", "giftName": "小花花",
+                        "num": 1, "price": 100, "coin_type": "gold", "guard_level": 0,
+                        "medal_info": { "medal_name": "别家牌", "medal_level": 21, "anchor_roomid": 88888888, "target_id": 99999, "guard_level": 3 },
+                        "sender_uinfo": {
+                            "uid": 56789, "guard": { "level": 0 },
+                            "medal": { "name": "别家牌", "level": 21, "ruid": 99999, "guard_level": 3 }
+                        }
+                    }
+                }),
+                None,
+            ),
+        ];
 
-        // 3. SUPER_CHAT_MESSAGE wearing cross-room Admiral medal must NOT leak into current room
-        let sc_other_room = json!({
-            "cmd": "SUPER_CHAT_MESSAGE",
-            "data": {
-                "uid": 34567,
-                "price": 30,
-                "message": "路过投喂",
-                "user_info": { "uname": "外房提督", "guard_level": 0 },
-                "medal_info": { "medal_name": "别家牌", "medal_level": 28, "anchor_roomid": 88888888, "target_id": 99999, "guard_level": 2 },
-                "uinfo": {
-                    "uid": 34567,
-                    "guard": { "level": 0 },
-                    "medal": { "name": "别家牌", "level": 28, "ruid": 99999, "guard_level": 2 }
-                }
-            }
-        });
-        let mut evs3 = norm.process_payload("SUPER_CHAT_MESSAGE", &sc_other_room, room_id, "主播A");
-        assert_eq!(evs3.len(), 1);
-        // blive-proto leaked medal guard_level=2; our normalizer strips it cleanly
-        normalize_current_room_guard_level(
-            "SUPER_CHAT_MESSAGE",
-            &sc_other_room,
-            None,
-            room_id,
-            anchor_uid,
-            &mut evs3[0],
-        );
-        assert_eq!(evs3[0].guard_level, None);
-
-        // 4. SUPER_CHAT_MESSAGE with current-room Governor (`user_info.guard_level == 1`)
-        let sc_same_room = json!({
-            "cmd": "SUPER_CHAT_MESSAGE",
-            "data": {
-                "uid": 45678,
-                "price": 100,
-                "message": "本房总督支持",
-                "user_info": { "uname": "本房总督", "guard_level": 1 }
-            }
-        });
-        let mut evs4 = norm.process_payload("SUPER_CHAT_MESSAGE", &sc_same_room, room_id, "主播A");
-        assert_eq!(evs4.len(), 1);
-        normalize_current_room_guard_level(
-            "SUPER_CHAT_MESSAGE",
-            &sc_same_room,
-            None,
-            room_id,
-            anchor_uid,
-            &mut evs4[0],
-        );
-        assert_eq!(evs4[0].guard_level, Some(1));
-
-        // 5. SEND_GIFT wearing cross-room Captain medal must NOT leak when `data.guard_level == 0`
-        let gift_other_room = json!({
-            "cmd": "SEND_GIFT",
-            "data": {
-                "uid": 56789,
-                "uname": "外房舰长",
-                "giftName": "小花花",
-                "num": 1,
-                "price": 100,
-                "coin_type": "gold",
-                "guard_level": 0,
-                "medal_info": { "medal_name": "别家牌", "medal_level": 21, "anchor_roomid": 88888888, "target_id": 99999, "guard_level": 3 },
-                "sender_uinfo": {
-                    "uid": 56789,
-                    "guard": { "level": 0 },
-                    "medal": { "name": "别家牌", "level": 21, "ruid": 99999, "guard_level": 3 }
-                }
-            }
-        });
-        let mut evs5 = norm.process_payload("SEND_GIFT", &gift_other_room, room_id, "主播A");
-        assert_eq!(evs5.len(), 1);
-        normalize_current_room_guard_level(
-            "SEND_GIFT",
-            &gift_other_room,
-            None,
-            room_id,
-            anchor_uid,
-            &mut evs5[0],
-        );
-        assert_eq!(evs5[0].guard_level, None);
+        for (idx, (cmd, payload, expected)) in cases.into_iter().enumerate() {
+            let mut evs = norm.process_payload(cmd, &payload, room_id, "主播A");
+            assert_eq!(evs.len(), 1, "case {idx}");
+            normalize_current_room_guard_level(
+                cmd,
+                &payload,
+                None,
+                room_id,
+                anchor_uid,
+                &mut evs[0],
+            );
+            assert_eq!(evs[0].guard_level, expected, "case {idx}");
+        }
     }
 }

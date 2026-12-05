@@ -17,7 +17,7 @@ pub struct SnapshotItem {
     #[serde(default)]
     pub seq: u64,
     pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub msg_type: Option<u32>,
     pub uid: u64,
     pub uname: String,
@@ -28,18 +28,18 @@ pub struct SnapshotItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub medal_level: Option<u32>,
     pub content: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub emoticon: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub emots: Option<BTreeMap<String, String>>,
     pub price: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub num: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub guard_level: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ids: Option<Vec<u64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_combo_id: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub combo_stay_time: u64,
@@ -73,22 +73,22 @@ pub struct EventItem {
     #[serde(default)]
     pub seq: u64,
     pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub msg_type: Option<u32>,
     pub uid: u64,
     pub uname: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub face: Option<String>,
     pub medal_level: u32,
     pub content: String,
     pub count: u32,
     pub sample_users: Vec<String>,
     pub price: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub guard_level: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_combo_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ids: Option<Vec<u64>>,
 }
 
@@ -122,7 +122,7 @@ pub struct RoomStateSnapshot {
     pub is_live: bool,
     pub connected: bool,
     /// Unix timestamp in seconds when the current live stream started (`Some` only while `is_live`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub live_start_time: Option<u64>,
 }
 

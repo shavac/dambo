@@ -129,28 +129,35 @@ pub fn write_meta(db: &Database, key: &str, value: &[u8]) -> Result<()> {
     write_meta_batch(db, &[(key, value)])
 }
 
-/// Atomically write multiple `(key, value)` entries to [`APP_META_TABLE`] in a single commit.
-pub fn write_meta_batch(db: &Database, entries: &[(&str, &[u8])]) -> Result<()> {
+fn with_meta_write(
+    db: &Database,
+    op: impl FnOnce(&mut redb::Table<'_, &'static str, &'static [u8]>) -> Result<(), redb::StorageError>,
+) -> Result<()> {
     let write_txn = db.begin_write()?;
     {
         let mut table = write_txn.open_table(APP_META_TABLE)?;
-        for &(key, value) in entries {
-            table.insert(key, value)?;
-        }
+        op(&mut table)?;
     }
     write_txn.commit()?;
     Ok(())
 }
 
+/// Atomically write multiple `(key, value)` entries to [`APP_META_TABLE`] in a single commit.
+pub fn write_meta_batch(db: &Database, entries: &[(&str, &[u8])]) -> Result<()> {
+    with_meta_write(db, |table| {
+        for &(key, value) in entries {
+            table.insert(key, value)?;
+        }
+        Ok(())
+    })
+}
+
 /// Remove `key` from [`APP_META_TABLE`].
 pub fn delete_meta(db: &Database, key: &str) -> Result<()> {
-    let write_txn = db.begin_write()?;
-    {
-        let mut table = write_txn.open_table(APP_META_TABLE)?;
+    with_meta_write(db, |table| {
         table.remove(key)?;
-    }
-    write_txn.commit()?;
-    Ok(())
+        Ok(())
+    })
 }
 
 /// One-shot migration helper that loads a legacy plaintext JSON file via `load_fn`,
@@ -173,12 +180,10 @@ pub(crate) fn migrate_legacy_json<T: serde::Serialize>(
         return None;
     }
     let val = load_fn(legacy_path)?;
-    let bytes = match serde_json::to_vec(&val) {
-        Ok(b) => b,
-        Err(e) => {
-            log::warn!("Failed to serialize migrated {}: {}", label, e);
-            return Some(val);
-        }
+    let Ok(bytes) = serde_json::to_vec(&val).inspect_err(|e| {
+        log::warn!("Failed to serialize migrated {}: {}", label, e);
+    }) else {
+        return Some(val);
     };
     if let Err(e) = write_meta_batch(db, &[(data_key, &bytes), (migrated_key, b"1")]) {
         log::warn!("Failed to migrate {} to redb: {:#}", label, e);
@@ -223,6 +228,12 @@ pub fn dambo_store_config() -> pekv_web::WebStoreConfig {
         .with_acl_deny_cooldown_ms(PLUGIN_ACL_DENY_COOLDOWN_MS)
 }
 
+fn wrap_engine(engine: pekv::PekvEngine) -> Result<Arc<pekv_web::WebStateStore>, pekv::PekvError> {
+    let store = pekv_web::WebStateStore::new(Arc::new(engine), dambo_store_config())
+        .map_err(|e| pekv::PekvError::Backend(e.message))?;
+    Ok(Arc::new(store))
+}
+
 /// Wrap an existing shared `redb::Database` into a Dambo-configured [`pekv_web::WebStateStore`].
 ///
 /// Cross-plugin ACL enforcement is always initialized in [`pekv::acl::SecurityMode::Strict`]:
@@ -232,13 +243,10 @@ pub fn dambo_store_config() -> pekv_web::WebStoreConfig {
 pub fn open_plugin_store_from_db(
     db: Arc<Database>,
 ) -> Result<Arc<pekv_web::WebStateStore>, pekv::PekvError> {
-    let engine = Arc::new(pekv::PekvEngine::from_redb(
+    wrap_engine(pekv::PekvEngine::from_redb(
         db,
         crate::config::SecurityMode::Strict,
-    )?);
-    let store = pekv_web::WebStateStore::new(engine, dambo_store_config())
-        .map_err(|e| pekv::PekvError::Backend(e.message))?;
-    Ok(Arc::new(store))
+    )?)
 }
 
 /// Open or create a `redb` database at `db_path` wrapped in a Dambo-configured [`pekv_web::WebStateStore`].
@@ -247,49 +255,53 @@ pub fn open_plugin_store_from_db(
 pub fn open_plugin_store_at(
     db_path: &Path,
 ) -> Result<Arc<pekv_web::WebStateStore>, pekv::PekvError> {
-    let engine = Arc::new(pekv::PekvEngine::open_redb(
+    wrap_engine(pekv::PekvEngine::open_redb(
         db_path,
         crate::config::SecurityMode::Strict,
-    )?);
-    let store = pekv_web::WebStateStore::new(engine, dambo_store_config())
-        .map_err(|e| pekv::PekvError::Backend(e.message))?;
-    Ok(Arc::new(store))
+    )?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::TempDirGuard;
     use pekv_web::{
         AclLevel, NamespaceRef, StoreKind, TopicVisibility, WriteEntryInput, kv_scope_with_prefix,
     };
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::collections::BTreeMap;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static DB_TEST_ID: AtomicU64 = AtomicU64::new(1);
-
-    fn temp_db_path(tag: &str) -> PathBuf {
-        let id = DB_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "dambo_store_test_{}_{}_{}/plugins.redb",
-            tag,
-            std::process::id(),
-            id
-        ))
+    fn scope(kind: StoreKind, ns: &str, key: &str) -> pekv::NameScope {
+        kv_scope_with_prefix(PLUGIN_SCOPE_PREFIX, kind, "alice@1", ns, key).unwrap()
     }
 
-    fn cleanup_db(path: &Path) {
-        if let Some(dir) = path.parent() {
-            let _ = fs::remove_dir_all(dir);
-        }
+    async fn put_kv(
+        store: &pekv_web::WebStateStore,
+        kind: StoreKind,
+        ns: &str,
+        key: &str,
+        value: Value,
+    ) {
+        store
+            .put_entry(
+                "alice@1",
+                NamespaceRef::new(kind, "alice@1", ns),
+                key,
+                WriteEntryInput {
+                    data_type: None,
+                    value,
+                    meta: None,
+                },
+                &BTreeMap::new(),
+            )
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
     async fn test_pekv_adapter_syncs_kv_acl_topics_and_watch_stream() {
-        let db_path = temp_db_path("pekv_adapter");
-        cleanup_db(&db_path);
-        let empty_defs = BTreeMap::new();
+        let dir = TempDirGuard::new("store_pekv_adapter");
+        let db_path = dir.join("plugins.redb");
 
         {
             let store = open_plugin_store_at(&db_path).unwrap();
@@ -298,51 +310,11 @@ mod tests {
             let bob = pekv::CallerId::client("bob@1");
 
             // Persist + memory writes mirror into pekv NameScopes
-            store
-                .put_entry(
-                    "alice@1",
-                    NamespaceRef::new(StoreKind::Persist, "alice@1", "scores"),
-                    "u1",
-                    WriteEntryInput {
-                        data_type: None,
-                        value: json!(77),
-                        meta: None,
-                    },
-                    &empty_defs,
-                )
-                .await
-                .unwrap();
-            store
-                .put_entry(
-                    "alice@1",
-                    NamespaceRef::new(StoreKind::Memory, "alice@1", "cmd"),
-                    "play",
-                    WriteEntryInput {
-                        data_type: None,
-                        value: json!("sfx"),
-                        meta: None,
-                    },
-                    &empty_defs,
-                )
-                .await
-                .unwrap();
+            put_kv(&store, StoreKind::Persist, "scores", "u1", json!(77)).await;
+            put_kv(&store, StoreKind::Memory, "cmd", "play", json!("sfx")).await;
 
-            let db_scope = kv_scope_with_prefix(
-                PLUGIN_SCOPE_PREFIX,
-                StoreKind::Persist,
-                "alice@1",
-                "scores",
-                "u1",
-            )
-            .unwrap();
-            let mem_scope = kv_scope_with_prefix(
-                PLUGIN_SCOPE_PREFIX,
-                StoreKind::Memory,
-                "alice@1",
-                "cmd",
-                "play",
-            )
-            .unwrap();
+            let db_scope = scope(StoreKind::Persist, "scores", "u1");
+            let mem_scope = scope(StoreKind::Memory, "cmd", "play");
             assert_eq!(db_scope.as_str(), "plugin:alice@1:db:scores:u1");
             assert_eq!(mem_scope.as_str(), "plugin:alice@1:mem:cmd:play");
 
@@ -398,14 +370,7 @@ mod tests {
         // Reopening from redb restores ACLs into PekvEngine automatically
         let reopened = open_plugin_store_at(&db_path).unwrap();
         let bob = pekv::CallerId::client("bob@1");
-        let db_scope = kv_scope_with_prefix(
-            PLUGIN_SCOPE_PREFIX,
-            StoreKind::Persist,
-            "alice@1",
-            "scores",
-            "u1",
-        )
-        .unwrap();
+        let db_scope = scope(StoreKind::Persist, "scores", "u1");
         assert_eq!(
             reopened
                 .engine()
@@ -415,7 +380,5 @@ mod tests {
                 .value["value"],
             json!(77)
         );
-
-        cleanup_db(&db_path);
     }
 }

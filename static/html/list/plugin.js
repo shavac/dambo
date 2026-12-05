@@ -1,34 +1,33 @@
-(function() {
-    const feedContainer = document.getElementById('feed-container');
-    const feedList = document.getElementById('feed-list');
-    const scrollBottomBtn = document.getElementById('scroll-bottom-btn');
-    const newMsgCountEl = document.getElementById('new-msg-count');
-    const stickyHeader = document.getElementById('sticky-header');
-    const stickyCards = document.getElementById('sticky-cards');
-    const roomStatusBadge = document.getElementById('room-status-badge');
+(function () {
+    const U = Dambo.utils;
+    const { el, clamp } = U;
+    const $ = (id) => document.getElementById(id);
+    const feedContainer = $('feed-container');
+    const feedList = $('feed-list');
+    const scrollBottomBtn = $('scroll-bottom-btn');
+    const newMsgCountEl = $('new-msg-count');
+    const stickyHeader = $('sticky-header');
+    const stickyCards = $('sticky-cards');
+    const roomStatusBadge = $('room-status-badge');
 
     const VALID_FILTERS = new Set(['all', 'chat', 'gift_sc', 'medal']);
-    const searchParams = new URLSearchParams(window.location.search);
-    const hasQueryOverride = {
-        show_like: searchParams.has('show_like'),
-        max_history: searchParams.has('max_history'),
-        default_filter: searchParams.has('default_filter'),
-        show_sticky_sc: searchParams.has('show_sticky_sc'),
-    };
-    const rawQueryFilter = Dambo.utils.getQueryParam('default_filter', 'all');
-    const runtimeConfig = {
-        showLike: Dambo.utils.getQueryBool('show_like', false),
-        maxHistory: Math.max(50, Math.min(2000, Number(Dambo.utils.getQueryParam('max_history', '500')) || 500)),
+    const INTERACT_KINDS = new Set(['enter', 'follow', 'share', 'special_follow', 'mutual_follow', 'guard_enter']);
+    const qs = new URLSearchParams(window.location.search);
+    const hasQ = (k) => qs.has(k);
+    const rawQueryFilter = U.getQueryParam('default_filter', 'all');
+    const cfg = {
+        showLike: U.getQueryBool('show_like', false),
+        maxHistory: clamp(Number(U.getQueryParam('max_history', '500')) || 500, 50, 2000, 500),
         defaultFilter: VALID_FILTERS.has(rawQueryFilter) ? rawQueryFilter : 'all',
-        showStickySc: Dambo.utils.getQueryBool('show_sticky_sc', true),
+        showStickySc: U.getQueryBool('show_sticky_sc', true),
     };
 
-    let currentFilter = runtimeConfig.defaultFilter;
-    let lastAppliedDefaultFilter = runtimeConfig.defaultFilter;
+    let currentFilter = cfg.defaultFilter;
+    let lastAppliedDefaultFilter = cfg.defaultFilter;
     let unreadCount = 0;
     let allItems = [];
-    const timerBag = Dambo.utils.createTimerBag();
-    const autoScroll = Dambo.utils.createAutoScroll(feedContainer, {
+    const timerBag = U.createTimerBag();
+    const autoScroll = U.createAutoScroll(feedContainer, {
         thresholdPx: 60,
         onStateChange: (following) => {
             if (following) {
@@ -47,31 +46,24 @@
         reapplyFilter();
     }
 
-    function applyPlatformConfig(cfg) {
-        if (!cfg || typeof cfg !== 'object') return;
-        if (!hasQueryOverride.show_like && typeof cfg.show_like === 'boolean') {
-            runtimeConfig.showLike = cfg.show_like;
-        }
-        if (!hasQueryOverride.max_history && typeof cfg.max_history === 'number' && Number.isFinite(cfg.max_history)) {
-            runtimeConfig.maxHistory = Math.max(50, Math.min(2000, Math.floor(cfg.max_history)));
-            if (allItems.length > runtimeConfig.maxHistory) {
-                allItems = allItems.slice(-runtimeConfig.maxHistory);
+    function applyPlatformConfig(c) {
+        if (!c || typeof c !== 'object') return;
+        if (!hasQ('show_like') && typeof c.show_like === 'boolean') cfg.showLike = c.show_like;
+        if (!hasQ('max_history') && Number.isFinite(c.max_history)) {
+            cfg.maxHistory = clamp(Math.floor(c.max_history), 50, 2000, 500);
+            if (allItems.length > cfg.maxHistory) {
+                allItems = allItems.slice(-cfg.maxHistory);
                 reapplyFilter();
             }
         }
-        if (
-            !hasQueryOverride.default_filter &&
-            typeof cfg.default_filter === 'string' &&
-            VALID_FILTERS.has(cfg.default_filter) &&
-            cfg.default_filter !== lastAppliedDefaultFilter
-        ) {
-            runtimeConfig.defaultFilter = cfg.default_filter;
-            lastAppliedDefaultFilter = cfg.default_filter;
-            setActiveFilter(cfg.default_filter);
+        if (!hasQ('default_filter') && typeof c.default_filter === 'string' && VALID_FILTERS.has(c.default_filter) && c.default_filter !== lastAppliedDefaultFilter) {
+            cfg.defaultFilter = c.default_filter;
+            lastAppliedDefaultFilter = c.default_filter;
+            setActiveFilter(c.default_filter);
         }
-        if (!hasQueryOverride.show_sticky_sc && typeof cfg.show_sticky_sc === 'boolean') {
-            runtimeConfig.showStickySc = cfg.show_sticky_sc;
-            if (!runtimeConfig.showStickySc) {
+        if (!hasQ('show_sticky_sc') && typeof c.show_sticky_sc === 'boolean') {
+            cfg.showStickySc = c.show_sticky_sc;
+            if (!cfg.showStickySc) {
                 stickyCards.replaceChildren();
                 stickyHeader.classList.add('hidden');
             }
@@ -79,15 +71,10 @@
     }
 
     setActiveFilter(currentFilter);
-
-    // Filter switching
-    document.querySelectorAll('.filter-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            setActiveFilter(btn.dataset.filter);
-        });
+    document.querySelector('.filter-tags')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.filter-btn');
+        if (btn) setActiveFilter(btn.dataset.filter);
     });
-
-    // Scroll to bottom button
     scrollBottomBtn.addEventListener('click', () => {
         unreadCount = 0;
         scrollBottomBtn.classList.add('hidden');
@@ -96,171 +83,105 @@
 
     function matchFilter(item) {
         if (currentFilter === 'chat') return item.kind === 'chat';
-        if (currentFilter === 'gift_sc') return item.kind === 'gift' || Dambo.utils.isSuperChat(item.kind) || item.kind === 'guard';
-        if (currentFilter === 'medal') return !!item.medal_name;
+        if (currentFilter === 'gift_sc') return item.kind === 'gift' || U.isSuperChat(item.kind) || item.kind === 'guard';
+        if (currentFilter === 'medal') return Boolean(item.medal_name);
         return true;
     }
 
-    function appendChatWithEmotes(parentEl, item) {
-        Dambo.utils.renderContent(parentEl, item, {
-            stickerClass: 'feed-sticker',
-            emotClass: 'feed-emot',
-        });
-    }
+    const renderEmotes = (parent, item) => U.renderContent(parent, item, { stickerClass: 'feed-sticker', emotClass: 'feed-emot' });
 
     function formatGiftRowText(item) {
-        const meta = Dambo.utils.formatGift(item);
+        const meta = U.formatGift(item);
         const count = item._comboCount || meta.comboNum || meta.num || 1;
         const name = item._giftName || meta.giftName;
         const priceSeeds = item._comboPrice !== undefined ? item._comboPrice : meta.priceSeeds;
-        const priceText = meta.coinType === 'gold' ? Dambo.utils.formatPrice(priceSeeds) : '';
+        const priceText = meta.coinType === 'gold' ? U.formatPrice(priceSeeds) : '';
         return priceText ? `[Gift] ${name} × ${count} (${priceText})` : `[Gift] ${name} × ${count}`;
     }
 
     function createFeedRow(item) {
-        const row = document.createElement('div');
-        row.className = `feed-row item-${item.kind}`;
-        row.dataset.kind = item.kind;
-        row.dataset.hasMedal = item.medal_name ? 'true' : 'false';
-
-        row.appendChild(Dambo.utils.createAvatar(item, 'feed-avatar'));
-
-        const body = document.createElement('div');
-        body.className = 'feed-body';
-
-        const meta = document.createElement('div');
-        meta.className = 'feed-meta';
-
-        if (item.medal_name) {
-            const medal = document.createElement('span');
-            medal.className = 'feed-medal';
-            medal.textContent = `${item.medal_name} ${item.medal_level || ''}`.trim();
-            meta.appendChild(medal);
-        }
-
-        const guardName = Dambo.utils.guardLevelName(item.guard_level);
-        if (guardName) {
-            const guardBadge = document.createElement('span');
-            guardBadge.className = 'feed-guard';
-            guardBadge.textContent = `⚓ ${guardName}`;
-            meta.appendChild(guardBadge);
-        }
-
-        const name = document.createElement('span');
-        name.className = 'feed-name';
-        name.textContent = item.uname || 'Viewer';
-        meta.appendChild(name);
-
-        body.appendChild(meta);
-
-        const text = document.createElement('div');
-        text.className = 'feed-text';
-        if (Dambo.utils.isSuperChat(item.kind)) {
-            const priceText = Dambo.utils.formatPrice(item.price) || '¥0';
-            const scPrefix = document.createElement('span');
-            scPrefix.textContent = `[SC ${priceText}] `;
-            text.appendChild(scPrefix);
-            appendChatWithEmotes(text, item);
+        const guardName = U.guardLevelName(item.guard_level);
+        const text = el('div', 'feed-text');
+        if (U.isSuperChat(item.kind)) {
+            text.appendChild(el('span', { text: `[SC ${U.formatPrice(item.price) || '¥0'}] ` }));
+            renderEmotes(text, item);
         } else if (item.kind === 'gift') {
             text.textContent = formatGiftRowText(item);
         } else if (item.kind === 'guard') {
-            const guardInfo = Dambo.utils.formatGuard(item);
-            text.textContent = `[Guard] ${guardInfo.summaryText}`;
-        } else if (
-            item.kind === 'enter' ||
-            item.kind === 'follow' ||
-            item.kind === 'share' ||
-            item.kind === 'special_follow' ||
-            item.kind === 'mutual_follow' ||
-            item.kind === 'guard_enter'
-        ) {
-            text.textContent = Dambo.utils.formatInteract(item).summaryText;
+            text.textContent = `[Guard] ${U.formatGuard(item).summaryText}`;
+        } else if (INTERACT_KINDS.has(item.kind)) {
+            text.textContent = U.formatInteract(item).summaryText;
         } else if (item.kind === 'like') {
             text.textContent = item.content || '为主播点赞了';
         } else {
-            appendChatWithEmotes(text, item);
+            renderEmotes(text, item);
         }
-        body.appendChild(text);
 
-        row.appendChild(body);
-        return row;
+        return el(
+            'div',
+            { className: `feed-row item-${item.kind}`, dataset: { kind: item.kind, hasMedal: item.medal_name ? 'true' : 'false' } },
+            U.createAvatar(item, 'feed-avatar'),
+            el(
+                'div',
+                'feed-body',
+                el(
+                    'div',
+                    'feed-meta',
+                    item.medal_name && el('span', { className: 'feed-medal', text: `${item.medal_name} ${item.medal_level || ''}`.trim() }),
+                    guardName && el('span', { className: 'feed-guard', text: `⚓ ${guardName}` }),
+                    el('span', { className: 'feed-name', text: item.uname || 'Viewer' })
+                ),
+                text
+            )
+        );
     }
 
     function addStickySC(item, isSnapshot) {
-        if (!runtimeConfig.showStickySc) return;
-        const totalMs = Dambo.utils.superChatDurationMs(item);
-        const remainingMs = Dambo.utils.remainingDurationMs(item, totalMs, {
-            isSnapshot: Boolean(isSnapshot),
-            minMs: 3000,
-        });
+        if (!cfg.showStickySc) return;
+        const remainingMs = U.remainingDurationMs(item, U.superChatDurationMs(item), { isSnapshot: Boolean(isSnapshot), minMs: 3000 });
         if (remainingMs <= 0) return;
 
         stickyHeader.classList.remove('hidden');
-        const card = document.createElement('div');
-        card.className = 'sc-card';
-
         const isGuard = item.kind === 'guard';
-        const priceText = Dambo.utils.formatPrice(item.price);
-        const guardInfo = isGuard ? Dambo.utils.formatGuard(item) : null;
-        const headerBadge = isGuard
-            ? (priceText ? `${guardInfo.badgeLabel} ${priceText}` : guardInfo.badgeLabel)
-            : (priceText || '¥0');
+        const priceText = U.formatPrice(item.price);
+        const guardInfo = isGuard ? U.formatGuard(item) : null;
+        const badge = isGuard ? (priceText ? `${guardInfo.badgeLabel} ${priceText}` : guardInfo.badgeLabel) : (priceText || '¥0');
 
-        const uname = document.createElement('div');
-        uname.className = 'uname';
-        uname.textContent = `${item.uname || 'Viewer'} (${headerBadge})`;
-        card.appendChild(uname);
-
-        const content = document.createElement('div');
-        content.className = 'content';
-        content.textContent = isGuard ? guardInfo.summaryText : (item.content || '');
-        card.appendChild(content);
-
-        const prog = document.createElement('div');
-        prog.className = 'sc-progress';
-        card.appendChild(prog);
-
+        const card = el(
+            'div',
+            'sc-card',
+            el('div', { className: 'uname', text: `${item.uname || 'Viewer'} (${badge})` }),
+            el('div', { className: 'content', text: isGuard ? guardInfo.summaryText : (item.content || '') }),
+            el('div', 'sc-progress')
+        );
         stickyCards.appendChild(card);
 
         timerBag.set(() => {
-            if (card.isConnected) {
-                card.remove();
-            }
-            if (stickyCards.children.length === 0) {
-                stickyHeader.classList.add('hidden');
-            }
+            if (card.isConnected) card.remove();
+            if (stickyCards.children.length === 0) stickyHeader.classList.add('hidden');
         }, remainingMs);
     }
 
     function pushItemToHistory(rec) {
         allItems.push(rec);
-        while (allItems.length > runtimeConfig.maxHistory) {
-            allItems.shift();
-        }
+        while (allItems.length > cfg.maxHistory) allItems.shift();
     }
 
     function notifyNewFeedRow() {
         if (!autoScroll.isFollowing()) {
-            unreadCount++;
-            newMsgCountEl.textContent = unreadCount;
+            newMsgCountEl.textContent = ++unreadCount;
             scrollBottomBtn.classList.remove('hidden');
         } else {
             autoScroll.schedule();
         }
     }
 
-    const giftCombos = Dambo.utils.createGiftComboTracker({
+    const giftCombos = U.createGiftComboTracker({
         windowMs: 4000,
         useServerComboStayTime: true,
         onCreate: (entry, item, opts) => {
-            const rec = {
-                ...item,
-                _giftName: entry.giftName,
-                _comboCount: entry.totalCount,
-                _comboPrice: entry.totalPriceSeeds,
-            };
+            const rec = { ...item, _giftName: entry.giftName, _comboCount: entry.totalCount, _comboPrice: entry.totalPriceSeeds };
             pushItemToHistory(rec);
-
             let row = null;
             let textEl = null;
             if (!opts?.isSnapshot && matchFilter(rec)) {
@@ -275,7 +196,6 @@
             if (!entry.data) return;
             entry.data.record._comboCount = entry.totalCount;
             entry.data.record._comboPrice = entry.totalPriceSeeds;
-
             if (!opts?.isSnapshot && entry.data.textEl && entry.data.row?.isConnected) {
                 entry.data.textEl.textContent = formatGiftRowText(entry.data.record);
                 autoScroll.schedule();
@@ -284,62 +204,34 @@
     });
 
     function reapplyFilter() {
-        feedList.replaceChildren();
-        allItems.filter(matchFilter).forEach((item) => {
-            feedList.appendChild(createFeedRow(item));
-        });
-        if (autoScroll.isFollowing()) {
-            autoScroll.schedule();
-        }
+        feedList.replaceChildren(...allItems.filter(matchFilter).map(createFeedRow));
+        if (autoScroll.isFollowing()) autoScroll.schedule();
     }
 
     function appendItem(item, options) {
         if (!item) return;
-        if (item.kind === 'like' && !runtimeConfig.showLike) return;
+        if (item.kind === 'like' && !cfg.showLike) return;
         if (item.kind === 'room_info' || item.kind === 'session_end' || item.kind === 'combo_end') return;
-
         const isSnapshot = Boolean(options?.isSnapshot);
-
-        if (Dambo.utils.isSuperChat(item.kind) || item.kind === 'guard') {
-            addStickySC(item, isSnapshot);
-        }
-
+        if (U.isSuperChat(item.kind) || item.kind === 'guard') addStickySC(item, isSnapshot);
         if (item.kind === 'gift') {
             giftCombos.push(item, { isSnapshot });
             return;
         }
-
         pushItemToHistory(item);
-
         if (!isSnapshot && matchFilter(item)) {
-            const row = createFeedRow(item);
-            feedList.appendChild(row);
+            feedList.appendChild(createFeedRow(item));
             notifyNewFeedRow();
         }
     }
 
-    if (Dambo.config && typeof Dambo.config.get === 'function') {
-        Dambo.config
-            .get()
-            .then(applyPlatformConfig)
-            .catch(() => {});
-    }
-    if (Dambo.config && typeof Dambo.config.watch === 'function') {
-        Dambo.config.watch(() => {
-            Dambo.config
-                .get()
-                .then(applyPlatformConfig)
-                .catch(() => {});
-        });
-    }
+    const loadCfg = () => Dambo.config?.get?.().then(applyPlatformConfig).catch(() => {});
+    loadCfg();
+    Dambo.config?.watch?.(loadCfg);
 
-    const client = Dambo.connect({
-        channel: 'feed',
-        replaySnapshot: false,
-    });
-
+    const client = Dambo.connect({ channel: 'feed', replaySnapshot: false });
     client.on('snapshot', (snapshotData) => {
-        roomStatusBadge.textContent = Dambo.utils.formatRoomBadge(snapshotData);
+        roomStatusBadge.textContent = U.formatRoomBadge(snapshotData);
         timerBag.clearAll();
         giftCombos.clear();
         stickyCards.replaceChildren();
@@ -348,21 +240,11 @@
         unreadCount = 0;
         scrollBottomBtn.classList.add('hidden');
         autoScroll.reset();
-
         (snapshotData.items || []).forEach((it) => appendItem(it, { isSnapshot: true }));
         giftCombos.pruneExpiredSnapshots();
         reapplyFilter();
     });
-
-    client.on('event', (item) => {
-        appendItem(item);
-    });
-
-    client.on('room_state', (state) => {
-        roomStatusBadge.textContent = Dambo.utils.formatRoomBadge(state);
-    });
-
-    client.on('reconnect', () => {
-        roomStatusBadge.textContent = 'Disconnected, reconnecting...';
-    });
+    client.on('event', (item) => appendItem(item));
+    client.on('room_state', (state) => { roomStatusBadge.textContent = U.formatRoomBadge(state); });
+    client.on('reconnect', () => { roomStatusBadge.textContent = 'Disconnected, reconnecting...'; });
 })();

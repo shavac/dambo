@@ -59,66 +59,50 @@ pub fn parse_input(raw: &str) -> ParsedInput {
     if trimmed.is_empty() {
         return ParsedInput::Empty;
     }
-
     // Double leading slash escapes into literal danmaku starting with `/`.
     if let Some(escaped) = trimmed.strip_prefix("//") {
-        return ParsedInput::SendDanmaku(format!("/{}", escaped));
+        return ParsedInput::SendDanmaku(format!("/{escaped}"));
     }
-
     if !trimmed.starts_with('/') {
         return ParsedInput::SendDanmaku(trimmed.to_string());
     }
 
-    let (cmd_raw, rest_raw) = match trimmed.find(char::is_whitespace) {
-        Some(idx) => (&trimmed[..idx], trimmed[idx..].trim()),
-        None => (trimmed, ""),
-    };
-    let cmd = cmd_raw.to_ascii_lowercase();
+    let (cmd_raw, rest) = trimmed
+        .split_once(char::is_whitespace)
+        .map_or((trimmed, ""), |(c, r)| (c, r.trim()));
 
-    match cmd.as_str() {
+    match cmd_raw.to_ascii_lowercase().as_str() {
         "/help" | "/h" | "/?" => ParsedInput::Command(CliCommand::Help),
-        "/say" => {
-            if rest_raw.is_empty() {
-                ParsedInput::InvalidCommand("用法: /say <弹幕内容>".to_string())
-            } else {
-                ParsedInput::SendDanmaku(rest_raw.to_string())
-            }
+        "/say" if rest.is_empty() => ParsedInput::InvalidCommand("用法: /say <弹幕内容>".into()),
+        "/say" => ParsedInput::SendDanmaku(rest.to_string()),
+        "/room" | "/join" | "/connect" | "/r" if rest.is_empty() => {
+            ParsedInput::InvalidCommand("用法: /room <房间号或直播间链接>".into())
         }
         "/room" | "/join" | "/connect" | "/r" => {
-            if rest_raw.is_empty() {
-                ParsedInput::InvalidCommand("用法: /room <房间号或直播间链接>".to_string())
-            } else {
-                ParsedInput::Command(CliCommand::Room(rest_raw.to_string()))
-            }
+            ParsedInput::Command(CliCommand::Room(rest.to_string()))
         }
         "/leave" | "/disconnect" => ParsedInput::Command(CliCommand::Leave),
         "/info" | "/roominfo" | "/status" => ParsedInput::Command(CliCommand::Info),
         "/me" | "/whoami" | "/user" => ParsedInput::Command(CliCommand::Me),
         "/rooms" | "/ls" | "/list" => ParsedInput::Command(CliCommand::Rooms),
-        "/history" => parse_history_args(rest_raw),
+        "/history" => parse_history_args(rest),
         "/plugins" => ParsedInput::Command(CliCommand::Plugins),
-        "/lan" => parse_lan_args(rest_raw),
-        "/raw" => parse_raw_args(rest_raw),
-        "/filter" => parse_filter_args(rest_raw),
+        "/lan" => ParsedInput::Command(CliCommand::Lan {
+            selector: (!rest.is_empty()).then(|| rest.to_string()),
+        }),
+        "/raw" if rest.is_empty() => ParsedInput::Command(CliCommand::RawStatus),
+        "/raw" => parse_toggle(rest).map_or_else(
+            || ParsedInput::InvalidCommand("用法: /raw [on|off]".into()),
+            |v| ParsedInput::Command(CliCommand::RawSet(v)),
+        ),
+        "/filter" => parse_filter_args(rest),
         "/login" => ParsedInput::Command(CliCommand::Login),
         "/logout" => ParsedInput::Command(CliCommand::Logout),
         "/clear" | "/cls" => ParsedInput::Command(CliCommand::Clear),
         "/quit" | "/exit" | "/q" => ParsedInput::Command(CliCommand::Quit),
         _ => ParsedInput::InvalidCommand(format!(
-            "未知命令 '{}'，输入 /help 查看可用命令，或使用 // 发送以 / 开头的弹幕",
-            cmd_raw
+            "未知命令 '{cmd_raw}'，输入 /help 查看可用命令，或使用 // 发送以 / 开头的弹幕"
         )),
-    }
-}
-
-fn parse_lan_args(rest: &str) -> ParsedInput {
-    let trimmed = rest.trim();
-    if trimmed.is_empty() {
-        ParsedInput::Command(CliCommand::Lan { selector: None })
-    } else {
-        ParsedInput::Command(CliCommand::Lan {
-            selector: Some(trimmed.to_string()),
-        })
     }
 }
 
@@ -130,25 +114,12 @@ fn parse_history_args(rest: &str) -> ParsedInput {
     if let (Some(sub), Some(id_str), None) = (parts.next(), parts.next(), parts.next())
         && matches!(sub.to_ascii_lowercase().as_str(), "rm" | "del" | "remove")
     {
-        if let Ok(room_id) = id_str.parse::<u64>()
-            && room_id > 0
-        {
-            return ParsedInput::Command(CliCommand::HistoryRemove(room_id));
-        }
-        return ParsedInput::InvalidCommand("用法: /history rm <数字房间号>".to_string());
+        return match id_str.parse::<u64>() {
+            Ok(id) if id > 0 => ParsedInput::Command(CliCommand::HistoryRemove(id)),
+            _ => ParsedInput::InvalidCommand("用法: /history rm <数字房间号>".into()),
+        };
     }
-    ParsedInput::InvalidCommand("用法: /history 或 /history rm <房间号>".to_string())
-}
-
-fn parse_raw_args(rest: &str) -> ParsedInput {
-    if rest.is_empty() {
-        return ParsedInput::Command(CliCommand::RawStatus);
-    }
-    if let Some(enabled) = parse_toggle(rest) {
-        ParsedInput::Command(CliCommand::RawSet(enabled))
-    } else {
-        ParsedInput::InvalidCommand("用法: /raw [on|off]".to_string())
-    }
+    ParsedInput::InvalidCommand("用法: /history 或 /history rm <房间号>".into())
 }
 
 fn parse_filter_args(rest: &str) -> ParsedInput {
@@ -156,26 +127,22 @@ fn parse_filter_args(rest: &str) -> ParsedInput {
     let Some(first) = parts.next() else {
         return ParsedInput::Command(CliCommand::Filter(FilterCommand::Status));
     };
-    match (
-        first.to_ascii_lowercase().as_str(),
-        parts.next(),
-        parts.next(),
-    ) {
+    let sub = first.to_ascii_lowercase();
+    match (sub.as_str(), parts.next(), parts.next()) {
         ("all", _, _) => ParsedInput::Command(CliCommand::Filter(FilterCommand::All)),
         ("chat", _, _) => ParsedInput::Command(CliCommand::Filter(FilterCommand::ChatOnly)),
         ("paid" | "gift", _, _) => {
             ParsedInput::Command(CliCommand::Filter(FilterCommand::PaidOnly))
         }
-        ("enter", Some(val_raw), None) => match parse_toggle(val_raw) {
-            Some(val) => ParsedInput::Command(CliCommand::Filter(FilterCommand::SetEnter(val))),
-            None => ParsedInput::InvalidCommand("用法: /filter enter <on|off>".to_string()),
-        },
-        ("like", Some(val_raw), None) => match parse_toggle(val_raw) {
-            Some(val) => ParsedInput::Command(CliCommand::Filter(FilterCommand::SetLike(val))),
-            None => ParsedInput::InvalidCommand("用法: /filter like <on|off>".to_string()),
+        (k @ ("enter" | "like"), Some(val_raw), None) => match parse_toggle(val_raw) {
+            Some(v) if k == "enter" => {
+                ParsedInput::Command(CliCommand::Filter(FilterCommand::SetEnter(v)))
+            }
+            Some(v) => ParsedInput::Command(CliCommand::Filter(FilterCommand::SetLike(v))),
+            None => ParsedInput::InvalidCommand(format!("用法: /filter {k} <on|off>")),
         },
         _ => ParsedInput::InvalidCommand(
-            "用法: /filter [all|chat|paid|enter <on|off>|like <on|off>]".to_string(),
+            "用法: /filter [all|chat|paid|enter <on|off>|like <on|off>]".into(),
         ),
     }
 }
@@ -186,35 +153,25 @@ pub fn complete_command(input: &str) -> Option<String> {
     if !trimmed.starts_with('/') || trimmed.contains(char::is_whitespace) {
         return None;
     }
-
     let lower = trimmed.to_ascii_lowercase();
-    let mut match_count = 0usize;
-    let mut common: Option<&str> = None;
-    for &cmd in CANONICAL_COMMANDS {
-        if !cmd.starts_with(&lower) {
-            continue;
-        }
-        match_count += 1;
-        common = Some(match common {
-            None => cmd,
-            Some(prev) => {
-                let byte_len: usize = prev
+    let (count, common) = CANONICAL_COMMANDS
+        .iter()
+        .copied()
+        .filter(|cmd| cmd.starts_with(&lower))
+        .fold((0usize, None::<&str>), |(n, acc), cmd| {
+            let next = acc.map_or(cmd, |prev| {
+                let len: usize = prev
                     .chars()
                     .zip(cmd.chars())
                     .take_while(|(a, b)| a == b)
                     .map(|(ch, _)| ch.len_utf8())
                     .sum();
-                &prev[..byte_len]
-            }
+                &prev[..len]
+            });
+            (n + 1, Some(next))
         });
-    }
-
     let prefix = common?;
-    if match_count == 1 || prefix.len() > lower.len() {
-        Some(prefix.to_string())
-    } else {
-        None
-    }
+    (count == 1 || prefix.len() > lower.len()).then(|| prefix.to_string())
 }
 
 /// Concise Chinese help lines rendered when running `/help`.
@@ -245,170 +202,100 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_danmaku_and_escapes() {
-        assert_eq!(parse_input("   "), ParsedInput::Empty);
-        assert_eq!(
-            parse_input("  主播好呀  "),
-            ParsedInput::SendDanmaku("主播好呀".to_string())
-        );
-        assert_eq!(
-            parse_input("//666"),
-            ParsedInput::SendDanmaku("/666".to_string())
-        );
-        assert_eq!(parse_input("//"), ParsedInput::SendDanmaku("/".to_string()));
-        assert_eq!(
-            parse_input("///"),
-            ParsedInput::SendDanmaku("//".to_string())
-        );
-        assert_eq!(
-            parse_input("/say /help"),
-            ParsedInput::SendDanmaku("/help".to_string())
-        );
-        assert!(matches!(
-            parse_input("/say"),
-            ParsedInput::InvalidCommand(_)
-        ));
-    }
-
-    #[test]
-    fn test_parse_all_commands_and_aliases() {
-        assert_eq!(parse_input("/help"), ParsedInput::Command(CliCommand::Help));
-        assert_eq!(parse_input("/?"), ParsedInput::Command(CliCommand::Help));
-        assert_eq!(
-            parse_input("/room https://live.bilibili.com/21452505"),
-            ParsedInput::Command(CliCommand::Room(
-                "https://live.bilibili.com/21452505".to_string()
-            ))
-        );
-        assert_eq!(
-            parse_input("/r 512"),
-            ParsedInput::Command(CliCommand::Room("512".to_string()))
-        );
-        assert!(matches!(
-            parse_input("/room"),
-            ParsedInput::InvalidCommand(_)
-        ));
-        assert_eq!(
-            parse_input("/leave"),
-            ParsedInput::Command(CliCommand::Leave)
-        );
-        assert_eq!(parse_input("/info"), ParsedInput::Command(CliCommand::Info));
-        assert_eq!(parse_input("/me"), ParsedInput::Command(CliCommand::Me));
-        assert_eq!(
-            parse_input("/rooms"),
-            ParsedInput::Command(CliCommand::Rooms)
-        );
-        assert_eq!(
-            parse_input("/history"),
-            ParsedInput::Command(CliCommand::History)
-        );
-        assert_eq!(
-            parse_input("/history rm 21452505"),
-            ParsedInput::Command(CliCommand::HistoryRemove(21452505))
-        );
-        assert!(matches!(
-            parse_input("/history rm abc"),
-            ParsedInput::InvalidCommand(_)
-        ));
-        assert_eq!(
-            parse_input("/plugins"),
-            ParsedInput::Command(CliCommand::Plugins)
-        );
-        assert_eq!(
-            parse_input("/raw"),
-            ParsedInput::Command(CliCommand::RawStatus)
-        );
-        assert_eq!(
-            parse_input("/raw on"),
-            ParsedInput::Command(CliCommand::RawSet(true))
-        );
-        assert_eq!(
-            parse_input("/raw off"),
-            ParsedInput::Command(CliCommand::RawSet(false))
-        );
-        assert!(matches!(
-            parse_input("/raw maybe"),
-            ParsedInput::InvalidCommand(_)
-        ));
-        assert_eq!(
-            parse_input("/filter"),
-            ParsedInput::Command(CliCommand::Filter(FilterCommand::Status))
-        );
-        assert_eq!(
-            parse_input("/filter all extra"),
-            ParsedInput::Command(CliCommand::Filter(FilterCommand::All))
-        );
-        assert_eq!(
-            parse_input("/filter chat"),
-            ParsedInput::Command(CliCommand::Filter(FilterCommand::ChatOnly))
-        );
-        assert_eq!(
-            parse_input("/filter paid"),
-            ParsedInput::Command(CliCommand::Filter(FilterCommand::PaidOnly))
-        );
-        assert_eq!(
-            parse_input("/filter enter off"),
-            ParsedInput::Command(CliCommand::Filter(FilterCommand::SetEnter(false)))
-        );
-        assert!(matches!(
-            parse_input("/filter enter on extra"),
-            ParsedInput::InvalidCommand(_)
-        ));
-        assert_eq!(
-            parse_input("/filter like on"),
-            ParsedInput::Command(CliCommand::Filter(FilterCommand::SetLike(true)))
-        );
-        assert_eq!(
-            parse_input("/login"),
-            ParsedInput::Command(CliCommand::Login)
-        );
-        assert_eq!(
-            parse_input("/logout"),
-            ParsedInput::Command(CliCommand::Logout)
-        );
-        assert_eq!(
-            parse_input("/clear"),
-            ParsedInput::Command(CliCommand::Clear)
-        );
-        assert_eq!(parse_input("/q"), ParsedInput::Command(CliCommand::Quit));
-        assert!(matches!(
-            parse_input("/unknown"),
-            ParsedInput::InvalidCommand(_)
-        ));
+    fn test_parse_inputs_and_commands() {
+        use {CliCommand as C, FilterCommand as F, ParsedInput as P};
+        let cases = [
+            ("   ", P::Empty),
+            ("  主播好呀  ", P::SendDanmaku("主播好呀".into())),
+            ("//666", P::SendDanmaku("/666".into())),
+            ("//", P::SendDanmaku("/".into())),
+            ("///", P::SendDanmaku("//".into())),
+            ("/say /help", P::SendDanmaku("/help".into())),
+            ("/help", P::Command(C::Help)),
+            ("/?", P::Command(C::Help)),
+            (
+                "/room https://live.bilibili.com/21452505",
+                P::Command(C::Room("https://live.bilibili.com/21452505".into())),
+            ),
+            ("/r 512", P::Command(C::Room("512".into()))),
+            ("/leave", P::Command(C::Leave)),
+            ("/info", P::Command(C::Info)),
+            ("/me", P::Command(C::Me)),
+            ("/rooms", P::Command(C::Rooms)),
+            ("/history", P::Command(C::History)),
+            (
+                "/history rm 21452505",
+                P::Command(C::HistoryRemove(21452505)),
+            ),
+            ("/plugins", P::Command(C::Plugins)),
+            ("/lan", P::Command(C::Lan { selector: None })),
+            (
+                "/lan 2",
+                P::Command(C::Lan {
+                    selector: Some("2".into()),
+                }),
+            ),
+            (
+                "/lan /game24/m",
+                P::Command(C::Lan {
+                    selector: Some("/game24/m".into()),
+                }),
+            ),
+            ("/raw", P::Command(C::RawStatus)),
+            ("/raw on", P::Command(C::RawSet(true))),
+            ("/raw off", P::Command(C::RawSet(false))),
+            ("/filter", P::Command(C::Filter(F::Status))),
+            ("/filter all extra", P::Command(C::Filter(F::All))),
+            ("/filter chat", P::Command(C::Filter(F::ChatOnly))),
+            ("/filter paid", P::Command(C::Filter(F::PaidOnly))),
+            (
+                "/filter enter off",
+                P::Command(C::Filter(F::SetEnter(false))),
+            ),
+            ("/filter like on", P::Command(C::Filter(F::SetLike(true)))),
+            ("/login", P::Command(C::Login)),
+            ("/logout", P::Command(C::Logout)),
+            ("/clear", P::Command(C::Clear)),
+            ("/q", P::Command(C::Quit)),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(parse_input(input), expected, "input: {input}");
+        }
+        for invalid in [
+            "/say",
+            "/room",
+            "/history rm abc",
+            "/raw maybe",
+            "/filter enter on extra",
+            "/unknown",
+        ] {
+            assert!(
+                matches!(parse_input(invalid), P::InvalidCommand(_)),
+                "expected invalid: {invalid}"
+            );
+        }
     }
 
     #[test]
     fn test_complete_command() {
-        assert_eq!(complete_command("/he"), Some("/help".to_string()));
-        assert_eq!(complete_command("/help"), Some("/help".to_string()));
-        assert_eq!(complete_command("/pl"), Some("/plugins".to_string()));
-        assert_eq!(complete_command("/la"), Some("/lan".to_string()));
-        assert_eq!(complete_command("/ro"), Some("/room".to_string()));
-        assert_eq!(complete_command("/r"), None);
-        assert_eq!(complete_command("/lo"), Some("/log".to_string()));
-        assert_eq!(complete_command("/room "), None);
-        assert_eq!(complete_command("/中文"), None);
-        assert_eq!(complete_command("hello"), None);
-        assert_eq!(complete_command("/xyz"), None);
-    }
-
-    #[test]
-    fn test_parse_lan_command() {
-        assert_eq!(
-            parse_input("/lan"),
-            ParsedInput::Command(CliCommand::Lan { selector: None })
-        );
-        assert_eq!(
-            parse_input("/lan 2"),
-            ParsedInput::Command(CliCommand::Lan {
-                selector: Some("2".to_string())
-            })
-        );
-        assert_eq!(
-            parse_input("/lan /game24/m"),
-            ParsedInput::Command(CliCommand::Lan {
-                selector: Some("/game24/m".to_string())
-            })
-        );
+        for (input, expected) in [
+            ("/he", Some("/help")),
+            ("/help", Some("/help")),
+            ("/pl", Some("/plugins")),
+            ("/la", Some("/lan")),
+            ("/ro", Some("/room")),
+            ("/r", None),
+            ("/lo", Some("/log")),
+            ("/room ", None),
+            ("/中文", None),
+            ("hello", None),
+            ("/xyz", None),
+        ] {
+            assert_eq!(
+                complete_command(input).as_deref(),
+                expected,
+                "input: {input}"
+            );
+        }
     }
 }

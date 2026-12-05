@@ -17,34 +17,24 @@ fn resolve_config_path(raw: &str) -> String {
         return raw.to_string();
     }
 
-    if let Ok(exe_path) = std::env::current_exe() {
-        for dir in exe_path.ancestors().skip(1).take(6) {
-            let res_candidate = dir.join("Resources").join(raw);
-            if res_candidate.exists() {
-                return res_candidate.to_string_lossy().into_owned();
-            }
-            let candidate = dir.join(raw);
-            if candidate.exists() {
-                return candidate.to_string_lossy().into_owned();
-            }
-        }
-    }
+    let exe_path = std::env::current_exe().ok();
+    let exe_candidates = exe_path
+        .iter()
+        .flat_map(|p| p.ancestors().skip(1).take(6))
+        .flat_map(|dir| [dir.join("Resources").join(raw), dir.join(raw)]);
+    let repo_candidate = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(|root| root.join(raw));
 
-    if let Some(repo_root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
-        let candidate = repo_root.join(raw);
-        if candidate.exists() {
-            return candidate.to_string_lossy().into_owned();
-        }
-    }
-
-    raw.to_string()
+    exe_candidates
+        .chain(repo_candidate)
+        .find(|p| p.exists())
+        .map_or_else(|| raw.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
 fn main() {
-    let filtered_args = std::env::args().filter(|arg| !arg.starts_with("-psn_"));
-    let args = Args::parse_from(filtered_args);
-    let resolved_config = resolve_config_path(&args.config);
-    dambo_ui::run(&resolved_config);
+    let args = Args::parse_from(std::env::args().filter(|a| !a.starts_with("-psn_")));
+    dambo_ui::run(&resolve_config_path(&args.config));
 }
 
 #[cfg(test)]
@@ -61,14 +51,12 @@ mod tests {
         }
 
         let _cwd_guard = CwdGuard(std::env::current_dir().unwrap());
-        let temp = std::env::temp_dir();
-        std::env::set_current_dir(&temp).unwrap();
+        std::env::set_current_dir(std::env::temp_dir()).unwrap();
 
         let resolved = resolve_config_path("etc/config.sample.toml");
         assert!(
             Path::new(&resolved).exists(),
-            "Expected resolved config path {:?} to exist",
-            resolved
+            "Expected resolved config path {resolved:?} to exist"
         );
     }
 }

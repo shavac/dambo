@@ -70,6 +70,11 @@ pub struct StateStore {
     state_tx: watch::Sender<AppPersistedState>,
 }
 
+fn non_empty_trim(s: &str) -> Option<&str> {
+    let trimmed = s.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
 fn try_migrate_legacy_state(db: &Database, legacy_path: &Path) -> Option<AppPersistedState> {
     db::migrate_legacy_json(
         db,
@@ -78,28 +83,24 @@ fn try_migrate_legacy_state(db: &Database, legacy_path: &Path) -> Option<AppPers
         db::KEY_APP_STATE_MIGRATED,
         "state.json",
         |path| {
-            let raw = match fs::read_to_string(path) {
-                Ok(r) => r,
-                Err(e) => {
+            let raw = fs::read_to_string(path)
+                .map_err(|e| {
                     log::warn!(
                         "Failed to read legacy state file {:?} ({}); falling back to default runtime state",
                         path,
                         e
                     );
-                    return None;
-                }
-            };
-            let parsed = match serde_json::from_str::<AppPersistedState>(&raw) {
-                Ok(p) => p,
-                Err(e) => {
+                })
+                .ok()?;
+            let parsed = serde_json::from_str::<AppPersistedState>(&raw)
+                .map_err(|e| {
                     log::warn!(
                         "Failed to parse legacy state file {:?} ({}); falling back to default runtime state",
                         path,
                         e
                     );
-                    return None;
-                }
-            };
+                })
+                .ok()?;
             Some(StateStore::sanitize_state(
                 parsed,
                 &path.display().to_string(),
@@ -119,16 +120,15 @@ impl StateStore {
     /// migration from `legacy_state_path` if `redb` has no persisted state yet and has not migrated before.
     pub fn from_db(db: Arc<Database>, legacy_state_path: Option<&Path>) -> Self {
         let state = match db::read_meta(&db, db::KEY_APP_STATE) {
-            Ok(Some(bytes)) => match serde_json::from_slice::<AppPersistedState>(&bytes) {
-                Ok(parsed) => Self::sanitize_state(parsed, "redb:app_state"),
-                Err(e) => {
+            Ok(Some(bytes)) => serde_json::from_slice::<AppPersistedState>(&bytes)
+                .map(|parsed| Self::sanitize_state(parsed, "redb:app_state"))
+                .map_err(|e| {
                     log::warn!(
                         "Failed to parse app_state JSON from redb ({}); falling back to default runtime state",
                         e
                     );
-                    AppPersistedState::default()
-                }
-            },
+                })
+                .unwrap_or_default(),
             Err(e) => {
                 log::warn!(
                     "Failed to read app_state from redb ({}); falling back to default runtime state",
@@ -150,38 +150,33 @@ impl StateStore {
     }
 
     fn sanitize_state(mut state: AppPersistedState, source: &str) -> AppPersistedState {
-        state.locale = match state.locale {
-            Some(ref raw) if !raw.trim().is_empty() => {
-                if let Some(norm) = normalize_locale(raw) {
-                    Some(norm.to_string())
-                } else {
+        state.locale = state
+            .locale
+            .filter(|raw| !raw.trim().is_empty())
+            .and_then(|raw| {
+                normalize_locale(&raw).map(str::to_string).or_else(|| {
                     log::warn!(
                         "Unsupported persisted locale {:?} in {}; resetting to auto (None)",
                         raw,
                         source
                     );
                     None
-                }
-            }
-            _ => None,
-        };
+                })
+            });
         state.current_room_id = state.current_room_id.filter(|&id| id > 0);
 
         let mut seen = HashSet::new();
-        let mut cleaned_history =
-            Vec::with_capacity(state.room_history.len().min(MAX_ROOM_HISTORY));
-        for mut entry in state.room_history {
-            if entry.room_id == 0 || !seen.insert(entry.room_id) {
-                continue;
-            }
-            entry.uname = entry.uname.trim().to_string();
-            entry.title = entry.title.trim().to_string();
-            cleaned_history.push(entry);
-            if cleaned_history.len() >= MAX_ROOM_HISTORY {
-                break;
-            }
-        }
-        state.room_history = cleaned_history;
+        state.room_history = state
+            .room_history
+            .into_iter()
+            .filter(|e| e.room_id > 0 && seen.insert(e.room_id))
+            .take(MAX_ROOM_HISTORY)
+            .map(|mut e| {
+                e.uname = e.uname.trim().to_string();
+                e.title = e.title.trim().to_string();
+                e
+            })
+            .collect();
         state
     }
 
@@ -267,16 +262,8 @@ impl StateStore {
                     fallback_title = removed.title;
                 }
             }
-            let uname = if info.uname.trim().is_empty() {
-                fallback_uname.as_str()
-            } else {
-                info.uname.trim()
-            };
-            let title = if info.title.trim().is_empty() {
-                fallback_title.as_str()
-            } else {
-                info.title.trim()
-            };
+            let uname = non_empty_trim(&info.uname).unwrap_or(&fallback_uname);
+            let title = non_empty_trim(&info.title).unwrap_or(&fallback_title);
             Self::upsert_history_entry(
                 &mut state.room_history,
                 info.room_id,
@@ -342,21 +329,16 @@ impl StateStore {
             }
         };
 
-        let clean_uname = uname.trim();
-        if !clean_uname.is_empty() {
+        if let Some(clean_uname) = non_empty_trim(uname) {
             entry.uname = clean_uname.to_string();
         }
-        let clean_title = title.trim();
-        if !clean_title.is_empty() {
+        if let Some(clean_title) = non_empty_trim(title) {
             entry.title = clean_title.to_string();
         }
         entry.last_used_at = timestamp_secs;
 
-        history.retain(|e| e.room_id != room_id);
         history.insert(0, entry);
-        if history.len() > MAX_ROOM_HISTORY {
-            history.truncate(MAX_ROOM_HISTORY);
-        }
+        history.truncate(MAX_ROOM_HISTORY);
     }
 
     fn update_and_persist<F>(&self, mutator: F) -> Result<AppPersistedState>
@@ -380,27 +362,18 @@ impl StateStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::TempDirGuard;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static STATE_TEST_ID: AtomicU64 = AtomicU64::new(1);
-
-    fn temp_state_paths(tag: &str) -> (PathBuf, PathBuf) {
-        let id = STATE_TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "dambo_state_test_{}_{}_{}",
-            tag,
-            std::process::id(),
-            id
-        ));
-        let _ = fs::remove_dir_all(&dir);
+    fn temp_state_paths(tag: &str) -> (TempDirGuard, PathBuf, PathBuf) {
+        let dir = TempDirGuard::new(&format!("state_{tag}"));
         let var_dir = dir.join("var");
-        (var_dir.join("dambo.redb"), var_dir.join("state.json"))
+        (dir, var_dir.join("dambo.redb"), var_dir.join("state.json"))
     }
 
     #[test]
     fn test_state_store_missing_file_and_corrupt_json_fallback() {
-        let (db_path, legacy_path) = temp_state_paths("missing_corrupt");
+        let (_dir, db_path, legacy_path) = temp_state_paths("missing_corrupt");
 
         // 1. Missing legacy file falls back cleanly to default state in redb
         let store = StateStore::open(&db_path, Some(&legacy_path)).unwrap();
@@ -450,22 +423,31 @@ mod tests {
         // Reopening loads migrated state from redb cleanly
         let reopened = StateStore::open(&migrate_db, Some(&legacy_path)).unwrap();
         assert_eq!(reopened.snapshot(), s);
-        drop(reopened);
-
-        let _ = fs::remove_dir_all(db_path.parent().unwrap().parent().unwrap());
     }
 
     #[test]
     fn test_normalize_locale_and_set_locale_persistence() {
-        assert_eq!(normalize_locale("zh-CN"), Some("zh-CN"));
-        assert_eq!(normalize_locale("zh_TW.UTF-8"), Some("zh-CN"));
-        assert_eq!(normalize_locale("ja"), Some("ja"));
-        assert_eq!(normalize_locale("ja_JP"), Some("ja"));
-        assert_eq!(normalize_locale("en-US"), Some("en"));
-        assert_eq!(normalize_locale("fr-FR"), None);
-        assert_eq!(normalize_locale("   "), None);
+        for (raw, expected) in [
+            ("zh-CN", Some("zh-CN")),
+            ("zh_TW.UTF-8", Some("zh-CN")),
+            ("ZH", Some("zh-CN")),
+            ("zh_Hans_CN", Some("zh-CN")),
+            ("ja", Some("ja")),
+            ("ja_JP", Some("ja")),
+            ("ja-JP", Some("ja")),
+            ("en-US", Some("en")),
+            ("EN_US", Some("en")),
+            ("fr-FR", None),
+            ("   ", None),
+            ("", None),
+            ("z", None),
+            ("  fr-FR  ", None),
+            ("中文", None),
+        ] {
+            assert_eq!(normalize_locale(raw), expected, "locale={raw:?}");
+        }
 
-        let (db_path, _) = temp_state_paths("locale_persist");
+        let (_dir, db_path, _) = temp_state_paths("locale_persist");
         let store = StateStore::open(&db_path, None).unwrap();
 
         assert!(store.set_locale(Some("fr-FR".to_string())).is_err());
@@ -483,14 +465,11 @@ mod tests {
 
         let cleared = reloaded.set_locale(None).unwrap();
         assert_eq!(cleared.locale, None);
-        drop(reloaded);
-
-        let _ = fs::remove_dir_all(db_path.parent().unwrap().parent().unwrap());
     }
 
     #[test]
     fn test_state_store_room_history_dedup_reorder_and_cap_20() {
-        let (db_path, _) = temp_state_paths("history_cap");
+        let (_dir, db_path, _) = temp_state_paths("history_cap");
         let store = StateStore::open(&db_path, None).unwrap();
 
         // Insert 25 distinct rooms (1..=25) -> keeps latest 20 (25 down to 6)
@@ -539,20 +518,5 @@ mod tests {
 
         let reloaded = StateStore::open(&db_path, None).unwrap();
         assert!(reloaded.room_history().iter().all(|e| e.room_id != 25));
-        drop(reloaded);
-
-        let _ = fs::remove_dir_all(db_path.parent().unwrap().parent().unwrap());
-    }
-
-    #[test]
-    fn test_normalize_locale_edge_cases() {
-        assert_eq!(normalize_locale(""), None);
-        assert_eq!(normalize_locale("z"), None);
-        assert_eq!(normalize_locale("ZH"), Some("zh-CN"));
-        assert_eq!(normalize_locale("zh_Hans_CN"), Some("zh-CN"));
-        assert_eq!(normalize_locale("ja-JP"), Some("ja"));
-        assert_eq!(normalize_locale("EN_US"), Some("en"));
-        assert_eq!(normalize_locale("  fr-FR  "), None);
-        assert_eq!(normalize_locale("中文"), None);
     }
 }
