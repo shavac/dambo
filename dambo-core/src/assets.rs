@@ -233,24 +233,59 @@ pub fn inspect_image_bytes(bytes: &[u8]) -> Result<ImageMeta, PluginApiError> {
         ));
     }
 
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return parse_png_or_apng(bytes);
-    }
-    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
-        return parse_jpeg(bytes);
-    }
-    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        return parse_gif(bytes);
-    }
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return parse_webp(bytes);
-    }
+    let mime = infer::get(bytes).map(|t| t.mime_type());
+    let base_format = match mime {
+        Some("image/png") => ImageFormat::Png,
+        Some("image/jpeg") => ImageFormat::Jpeg,
+        Some("image/gif") => ImageFormat::Gif,
+        Some("image/webp") => ImageFormat::Webp,
+        _ => {
+            return Err(PluginApiError::new(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "UNSUPPORTED_MEDIA_TYPE",
+                "Only valid PNG, APNG, JPG, WebP, and GIF image files are allowed",
+            ));
+        }
+    };
 
-    Err(PluginApiError::new(
-        StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        "UNSUPPORTED_MEDIA_TYPE",
-        "Only valid PNG, APNG, JPG, WebP, and GIF image files are allowed",
-    ))
+    let size = imagesize::blob_size(bytes)
+        .map_err(|_| invalid_image("Failed to parse image dimensions"))?;
+    let (width, height) = (
+        u32::try_from(size.width).unwrap_or(0),
+        u32::try_from(size.height).unwrap_or(0),
+    );
+    validate_dimensions(width, height)?;
+
+    let (format, animated) = match base_format {
+        ImageFormat::Png => {
+            let is_apng = verify_png_structure_and_apng(bytes)?;
+            (
+                if is_apng {
+                    ImageFormat::Apng
+                } else {
+                    ImageFormat::Png
+                },
+                is_apng,
+            )
+        }
+        ImageFormat::Jpeg => {
+            verify_jpeg_structure(bytes)?;
+            (ImageFormat::Jpeg, false)
+        }
+        ImageFormat::Gif => (ImageFormat::Gif, verify_gif_structure_and_animated(bytes)?),
+        ImageFormat::Webp => (
+            ImageFormat::Webp,
+            verify_webp_structure_and_animated(bytes)?,
+        ),
+        ImageFormat::Apng => unreachable!(),
+    };
+
+    Ok(ImageMeta {
+        format,
+        width,
+        height,
+        animated,
+    })
 }
 
 fn validate_dimensions(width: u32, height: u32) -> Result<(), PluginApiError> {
@@ -267,326 +302,151 @@ fn validate_dimensions(width: u32, height: u32) -> Result<(), PluginApiError> {
     Ok(())
 }
 
-fn invalid_image(msg: &str) -> PluginApiError {
+fn invalid_image(msg: impl Into<String>) -> PluginApiError {
     PluginApiError::new(StatusCode::BAD_REQUEST, "INVALID_IMAGE", msg)
 }
 
-#[inline]
-fn be_u32(b: &[u8], o: usize) -> u32 {
-    u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
-}
-
-#[inline]
-fn le_u32(b: &[u8], o: usize) -> u32 {
-    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
-}
-
-#[inline]
-fn be_u16(b: &[u8], o: usize) -> u16 {
-    u16::from_be_bytes([b[o], b[o + 1]])
-}
-
-#[inline]
-fn le_u16(b: &[u8], o: usize) -> u16 {
-    u16::from_le_bytes([b[o], b[o + 1]])
-}
-
-#[inline]
-fn checked_advance(
-    pos: usize,
-    delta: usize,
-    len: usize,
-    msg: &str,
-) -> Result<usize, PluginApiError> {
-    let next = pos.checked_add(delta).ok_or_else(|| invalid_image(msg))?;
-    if next > len {
-        return Err(invalid_image(msg));
-    }
-    Ok(next)
-}
-
-fn parse_png_or_apng(bytes: &[u8]) -> Result<ImageMeta, PluginApiError> {
-    // 8-byte signature + 25-byte IHDR chunk (4 len + 4 type + 13 data + 4 crc)
-    if bytes.len() < 33 {
-        return Err(invalid_image("Truncated PNG header"));
-    }
-    if be_u32(bytes, 8) != 13 || &bytes[12..16] != b"IHDR" {
-        return Err(invalid_image("PNG missing valid IHDR chunk"));
-    }
-    let (width, height) = (be_u32(bytes, 16), be_u32(bytes, 20));
-    validate_dimensions(width, height)?;
-
-    let (mut pos, mut seen_idat, mut seen_iend, mut is_apng) = (8usize, false, false, false);
-    while pos < bytes.len() {
-        let data_start = checked_advance(pos, 8, bytes.len(), "Truncated PNG chunk header")?;
-        let chunk_len = be_u32(bytes, pos) as usize;
-        let chunk_type = &bytes[pos + 4..pos + 8];
-        let data_end = checked_advance(
-            data_start,
-            chunk_len,
-            bytes.len(),
-            "Truncated PNG chunk body",
-        )?;
-        let chunk_end = checked_advance(data_end, 4, bytes.len(), "Truncated PNG chunk body")?;
-
-        match chunk_type {
-            b"acTL" if !seen_idat && chunk_len == 8 && be_u32(bytes, data_start) >= 1 => {
-                is_apng = true;
-            }
-            b"IDAT" => seen_idat = true,
+fn verify_png_structure_and_apng(bytes: &[u8]) -> Result<bool, PluginApiError> {
+    let mut offset = 8usize;
+    let (mut saw_ihdr, mut saw_idat, mut saw_iend, mut is_apng) = (false, false, false, false);
+    while offset + 12 <= bytes.len() {
+        let len = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let kind = &bytes[offset + 4..offset + 8];
+        let end = offset
+            .checked_add(12)
+            .and_then(|v| v.checked_add(len))
+            .ok_or_else(|| invalid_image("Corrupt PNG chunk length"))?;
+        if end > bytes.len() {
+            return Err(invalid_image("Truncated PNG chunk"));
+        }
+        match kind {
+            b"IHDR" => saw_ihdr = len == 13,
+            b"acTL" if !saw_idat && len == 8 => is_apng = true,
+            b"IDAT" => saw_idat = true,
             b"IEND" => {
-                if chunk_len != 0 {
-                    return Err(invalid_image("Invalid non-empty PNG IEND chunk"));
+                if len != 0 || end != bytes.len() {
+                    return Err(invalid_image("PNG contains unexpected trailing data"));
                 }
-                seen_iend = true;
-                pos = chunk_end;
+                saw_iend = true;
                 break;
             }
             _ => {}
         }
-        pos = chunk_end;
+        offset = end;
     }
-
-    if !seen_idat || !seen_iend {
-        return Err(invalid_image(
-            "Incomplete PNG stream (missing IDAT or IEND)",
-        ));
+    if !saw_ihdr || !saw_idat || !saw_iend {
+        return Err(invalid_image("Incomplete PNG structure"));
     }
-    if pos != bytes.len() {
-        return Err(invalid_image("Unexpected trailing data after PNG IEND"));
-    }
-
-    Ok(ImageMeta {
-        format: if is_apng {
-            ImageFormat::Apng
-        } else {
-            ImageFormat::Png
-        },
-        width,
-        height,
-        animated: is_apng,
-    })
+    Ok(is_apng)
 }
 
-fn parse_jpeg(bytes: &[u8]) -> Result<ImageMeta, PluginApiError> {
-    if bytes.len() < 16 {
-        return Err(invalid_image("Truncated JPEG image"));
-    }
-    let (mut pos, mut dims, mut reached_sos) = (2usize, None, false);
-
-    while pos < bytes.len() {
-        if bytes[pos] != 0xFF {
-            return Err(invalid_image("Invalid JPEG marker framing"));
+fn verify_jpeg_structure(bytes: &[u8]) -> Result<(), PluginApiError> {
+    let mut i = 2usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] != 0xFF {
+            return Err(invalid_image("Corrupt JPEG marker stream"));
         }
-        while pos < bytes.len() && bytes[pos] == 0xFF {
-            pos += 1;
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
         }
-        if pos >= bytes.len() {
-            return Err(invalid_image("Truncated JPEG marker"));
-        }
-        let marker = bytes[pos];
-        pos += 1;
-
-        if marker == 0xD9 {
+        if i >= bytes.len() {
             break;
         }
-        // Standalone markers with no length field (TEM / RST0..RST7)
-        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+        let marker = bytes[i];
+        i += 1;
+        if marker == 0xD9 {
+            return Err(invalid_image("JPEG missing SOS"));
+        }
+        if marker == 0x01 || (0xD0..=0xD8).contains(&marker) {
             continue;
         }
-        checked_advance(pos, 2, bytes.len(), "Truncated JPEG segment length")?;
-        let seg_len = be_u16(bytes, pos) as usize;
-        if seg_len < 2 || pos + seg_len > bytes.len() {
+        if i + 2 > bytes.len() {
+            return Err(invalid_image("Truncated JPEG segment"));
+        }
+        let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > bytes.len() {
             return Err(invalid_image("Invalid JPEG segment length"));
         }
-
-        // Start Of Frame markers carrying image dimensions
-        if matches!(
-            marker,
-            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
-        ) {
-            if seg_len < 7 {
-                return Err(invalid_image("Truncated JPEG SOF frame"));
-            }
-            let (height, width) = (be_u16(bytes, pos + 3) as u32, be_u16(bytes, pos + 5) as u32);
-            validate_dimensions(width, height)?;
-            dims = Some((width, height));
-        }
-
-        pos += seg_len;
         if marker == 0xDA {
-            reached_sos = true;
-            break;
+            return if bytes[i + seg_len..].windows(2).any(|w| w == [0xFF, 0xD9]) {
+                Ok(())
+            } else {
+                Err(invalid_image("JPEG missing EOI marker"))
+            };
         }
+        i += seg_len;
     }
+    Err(invalid_image("Incomplete JPEG stream"))
+}
 
-    let Some((width, height)) = dims else {
-        return Err(invalid_image("JPEG missing valid SOF dimension frame"));
+fn verify_gif_structure_and_animated(bytes: &[u8]) -> Result<bool, PluginApiError> {
+    if bytes.len() < 14 || *bytes.last().unwrap_or(&0) != 0x3B {
+        return Err(invalid_image("Truncated or invalid GIF trailer"));
+    }
+    let mut i = 13usize;
+    if (bytes[10] & 0x80) != 0 {
+        i += 3 * (1usize << ((bytes[10] & 0x07) + 1));
+    }
+    let mut frames = 0u32;
+    let skip_sub_blocks = |mut pos: usize| -> Result<usize, PluginApiError> {
+        loop {
+            let sz = *bytes
+                .get(pos)
+                .ok_or_else(|| invalid_image("Truncated GIF sub-block"))?
+                as usize;
+            pos += 1;
+            if sz == 0 {
+                return Ok(pos);
+            }
+            pos = pos
+                .checked_add(sz)
+                .filter(|&p| p <= bytes.len())
+                .ok_or_else(|| invalid_image("Truncated GIF sub-block"))?;
+        }
     };
-    if !reached_sos {
-        return Err(invalid_image("JPEG missing SOS scan data"));
-    }
-    if !bytes[pos..].windows(2).any(|w| w == [0xFF, 0xD9]) {
-        return Err(invalid_image("JPEG missing EOI terminator"));
-    }
-
-    Ok(ImageMeta {
-        format: ImageFormat::Jpeg,
-        width,
-        height,
-        animated: false,
-    })
-}
-
-fn skip_gif_subblocks(bytes: &[u8], mut pos: usize) -> Result<usize, PluginApiError> {
-    loop {
-        if pos >= bytes.len() {
-            return Err(invalid_image("Truncated GIF sub-block"));
-        }
-        let block_size = bytes[pos] as usize;
-        pos += 1;
-        if block_size == 0 {
-            return Ok(pos);
-        }
-        pos = checked_advance(
-            pos,
-            block_size,
-            bytes.len(),
-            "Truncated GIF sub-block payload",
-        )?;
-    }
-}
-
-fn skip_gif_color_table(
-    bytes: &[u8],
-    pos: usize,
-    packed: u8,
-    msg: &str,
-) -> Result<usize, PluginApiError> {
-    if (packed & 0x80) == 0 {
-        return Ok(pos);
-    }
-    let entries = 1usize << ((packed & 0x07) + 1);
-    checked_advance(pos, entries * 3, bytes.len(), msg)
-}
-
-fn parse_gif(bytes: &[u8]) -> Result<ImageMeta, PluginApiError> {
-    // 6-byte signature + 7-byte Logical Screen Descriptor + at least 1 trailer byte
-    if bytes.len() < 14 {
-        return Err(invalid_image("Truncated GIF header"));
-    }
-    let (width, height) = (le_u16(bytes, 6) as u32, le_u16(bytes, 8) as u32);
-    validate_dimensions(width, height)?;
-
-    let mut pos = skip_gif_color_table(bytes, 13, bytes[10], "Truncated GIF global color table")?;
-    let (mut frame_count, mut seen_trailer) = (0usize, false);
-
-    while pos < bytes.len() {
-        let introducer = bytes[pos];
-        pos += 1;
-        match introducer {
-            0x2C => {
-                // Image Descriptor: 9 bytes + optional LCT + 1 byte LZW min code size + sub-blocks
-                let next = checked_advance(pos, 9, bytes.len(), "Truncated GIF image descriptor")?;
-                let img_packed = bytes[pos + 8];
-                pos = skip_gif_color_table(
-                    bytes,
-                    next,
-                    img_packed,
-                    "Truncated GIF local color table",
-                )?;
-                pos = checked_advance(pos, 1, bytes.len(), "Truncated GIF LZW code size")?;
-                pos = skip_gif_subblocks(bytes, pos)?;
-                frame_count += 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            0x3B => {
+                return if frames >= 1 {
+                    Ok(frames > 1)
+                } else {
+                    Err(invalid_image("GIF has no image frames"))
+                };
             }
             0x21 => {
-                // Extension block: 1 byte label + sub-blocks
-                pos = checked_advance(pos, 1, bytes.len(), "Truncated GIF extension label")?;
-                pos = skip_gif_subblocks(bytes, pos)?;
+                i = skip_sub_blocks(i + 2)?;
             }
-            0x3B => {
-                seen_trailer = true;
-                break;
+            0x2C => {
+                if i + 10 > bytes.len() {
+                    return Err(invalid_image("Truncated GIF image descriptor"));
+                }
+                let packed = bytes[i + 9];
+                i += 10;
+                if (packed & 0x80) != 0 {
+                    i += 3 * (1usize << ((packed & 0x07) + 1));
+                }
+                if i >= bytes.len() {
+                    return Err(invalid_image("Truncated GIF LZW data"));
+                }
+                i = skip_sub_blocks(i + 1)?;
+                frames += 1;
             }
-            0x00 => {} // Tolerate stray zero pad bytes between blocks
-            _ => return Err(invalid_image("Invalid GIF block introducer")),
+            _ => return Err(invalid_image("Corrupt GIF block")),
         }
     }
-
-    if !seen_trailer || frame_count == 0 {
-        return Err(invalid_image("Incomplete GIF stream"));
-    }
-
-    Ok(ImageMeta {
-        format: ImageFormat::Gif,
-        width,
-        height,
-        animated: frame_count > 1,
-    })
+    Err(invalid_image("GIF missing trailer"))
 }
 
-fn parse_webp(bytes: &[u8]) -> Result<ImageMeta, PluginApiError> {
+fn verify_webp_structure_and_animated(bytes: &[u8]) -> Result<bool, PluginApiError> {
     if bytes.len() < 20 {
         return Err(invalid_image("Truncated WebP header"));
     }
-    let riff_size = le_u32(bytes, 4) as usize;
-    let expected_end = checked_advance(
-        riff_size,
-        8,
-        bytes.len(),
-        "Invalid WebP RIFF container size",
-    )?;
-    if riff_size < 12 || bytes.len() - expected_end > 1 {
-        return Err(invalid_image("Invalid WebP RIFF container size"));
+    let riff_size = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    if riff_size + 8 > bytes.len() {
+        return Err(invalid_image("Truncated WebP RIFF container"));
     }
-
-    let chunk_type = &bytes[12..16];
-    let chunk_size = le_u32(bytes, 16) as usize;
-    checked_advance(20, chunk_size, bytes.len(), "Truncated WebP primary chunk")?;
-
-    let (width, height, animated) = match chunk_type {
-        b"VP8 " => {
-            if chunk_size < 10 {
-                return Err(invalid_image("Truncated WebP VP8 frame"));
-            }
-            // Keyframe check (bit 0 == 0) + VP8 start code 0x9D 0x01 0x2A
-            if (bytes[20] & 0x01) != 0 || &bytes[23..26] != b"\x9d\x01\x2a" {
-                return Err(invalid_image("Invalid WebP VP8 keyframe signature"));
-            }
-            (
-                (le_u16(bytes, 26) & 0x3FFF) as u32,
-                (le_u16(bytes, 28) & 0x3FFF) as u32,
-                false,
-            )
-        }
-        b"VP8L" => {
-            if chunk_size < 5 || bytes[20] != 0x2F {
-                return Err(invalid_image("Invalid WebP VP8L header"));
-            }
-            let bits = le_u32(bytes, 21);
-            ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1, false)
-        }
-        b"VP8X" => {
-            if chunk_size < 10 {
-                return Err(invalid_image("Truncated WebP VP8X header"));
-            }
-            let u24 = |o: usize| {
-                u32::from(bytes[o])
-                    | (u32::from(bytes[o + 1]) << 8)
-                    | (u32::from(bytes[o + 2]) << 16)
-            };
-            (u24(24) + 1, u24(27) + 1, (bytes[20] & 0x02) != 0)
-        }
-        _ => return Err(invalid_image("Unsupported WebP chunk type")),
-    };
-
-    validate_dimensions(width, height)?;
-    Ok(ImageMeta {
-        format: ImageFormat::Webp,
-        width,
-        height,
-        animated,
-    })
+    let animated = &bytes[12..16] == b"VP8X" && bytes.len() >= 30 && (bytes[20] & 0x02) != 0;
+    Ok(animated)
 }
 
 fn atomic_write(target: &Path, bytes: &[u8], label: &str) -> Result<(), PluginApiError> {

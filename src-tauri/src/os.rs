@@ -1,6 +1,5 @@
 use dambo_core::DamboRuntime;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub(crate) fn copy_to_clipboard(text: &str) {
     if let Ok(mut cb) = arboard::Clipboard::new() {
@@ -59,7 +58,9 @@ pub(crate) fn open_file_in_os(path: &Path) {
     let target = normalize_os_path_str(path, cfg!(target_os = "windows"));
     if open::that_detached(&target).is_err() {
         #[cfg(target_os = "macos")]
-        let _ = Command::new("open").args(["-t", &target]).spawn();
+        let _ = std::process::Command::new("open")
+            .args(["-t", &target])
+            .spawn();
     }
 }
 
@@ -71,87 +72,11 @@ pub(crate) fn open_config_file_in_os(runtime: &DamboRuntime) {
     }
 }
 
-#[cfg(target_os = "windows")]
 pub(crate) fn show_fatal_startup_dialog(title: &str, message: &str) {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn MessageBoxW(
-            hwnd: *mut std::ffi::c_void,
-            lp_text: *const u16,
-            lp_caption: *const u16,
-            u_type: u32,
-        ) -> i32;
-    }
-
-    const FLAGS: u32 = 0x0000_0000 | 0x0000_0010 | 0x0000_1000 | 0x0001_0000;
-    let wide_text: Vec<u16> = OsStr::new(message).encode_wide().chain(Some(0)).collect();
-    let wide_caption: Vec<u16> = OsStr::new(title).encode_wide().chain(Some(0)).collect();
-    // SAFETY: `wide_text` and `wide_caption` are null-terminated UTF-16 buffers that stay alive
-    // for the synchronous duration of `MessageBoxW`.
-    unsafe {
-        let _ = MessageBoxW(
-            std::ptr::null_mut(),
-            wide_text.as_ptr(),
-            wide_caption.as_ptr(),
-            FLAGS,
-        );
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn show_fatal_startup_dialog(title: &str, message: &str) {
-    let _ = Command::new("osascript")
-        .args([
-            "-e",
-            "on run argv",
-            "-e",
-            "display alert (item 1 of argv) message (item 2 of argv) as critical",
-            "-e",
-            "end run",
-            title,
-            message,
-        ])
-        .status();
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) fn show_fatal_startup_dialog(title: &str, message: &str) {
-    let candidates: [(&str, &[&str]); 2] = [
-        ("zenity", &["--error", "--title", title, "--text", message]),
-        ("kdialog", &["--error", message, "--title", title]),
-    ];
-    let _ = candidates.into_iter().any(|(cmd, args)| {
-        Command::new(cmd)
-            .args(args)
-            .status()
-            .is_ok_and(|s| s.success())
-    });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_normalize_os_path_str_windows_separators_and_unc_prefix() {
-        for (input, expected) in [
-            (
-                r"C:\Users\demo\dambo\var/records",
-                r"C:\Users\demo\dambo\var\records",
-            ),
-            (
-                r"\\?\C:\Users\demo\dambo\var/logs",
-                r"C:\Users\demo\dambo\var\logs",
-            ),
-            (
-                r"\\?\UNC\server\share\var/records",
-                r"\\server\share\var\records",
-            ),
-        ] {
-            assert_eq!(normalize_os_path_str(Path::new(input), true), expected);
-        }
-    }
+    let _ = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(title)
+        .set_description(message)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
 }

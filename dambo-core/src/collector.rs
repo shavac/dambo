@@ -681,11 +681,9 @@ mod tests {
 
     #[test]
     fn test_backoff_delay_secs() {
-        assert_eq!(backoff_delay_secs(0), 1);
-        assert_eq!(backoff_delay_secs(1), 2);
-        assert_eq!(backoff_delay_secs(5), 32);
-        assert_eq!(backoff_delay_secs(6), 60);
-        assert_eq!(backoff_delay_secs(40), 60);
+        for (attempt, expected) in [(0, 1), (1, 2), (5, 32), (6, 60), (40, 60)] {
+            assert_eq!(backoff_delay_secs(attempt), expected, "attempt={attempt}");
+        }
     }
 
     #[test]
@@ -693,9 +691,7 @@ mod tests {
         let mut norm = CollectorNormalizer::new(64);
         let payload = json!({
             "cmd": "INTERACT_WORD_V2",
-            "data": {
-                "pb": "CKC/+fEDEhjoh7TmlazkvKDlpYfmipfljovnjos0ODYiAgMBKAEwpq+9DjjUspPYBkDKpafcoDRKMwjal4D27cOaBhAEGgnlsI/mnpXpsrggjq3yAiiOrfICMI6t8gI4jq3yAkABYKavvQ5oE2IAeLrdiqSs7rT1GJoBALIB4QEIoL/58QMSZgoY6Ie05pWs5Lyg5aWH5oqX5Y6L546LNDg2EkpodHRwczovL2kxLmhkc2xiLmNvbS9iZnMvZmFjZS80YWNmZTM1OTcxYzYxOGY0MzVkZjAxOTRmYjM2ZGQzMjJiYWZhMmY1LmpwZxprCgnlsI/mnpXpsrgQBBiOrfICII6t8gIojq3yAjCOrfICOKicSEgBUNqXgPbtw5oGYBN6CSM1NzYyQTc5OYIBCSM1NzYyQTc5OYoBCSM1NzYyQTc5OZIBByNGRkZGRkaaAQkjNTc2MkE3RTYiAggfMgC6AXYKSmh0dHBzOi8vaTAuaGRzbGIuY29tL2Jmcy9saXZlL2EwNGEwYmVmZGJiMWVjNThjYjFmMDBiZGIzMDA2NzIwMWVhN2I2MTUucG5nEibov5HmnJ/mipXlloLov4fvvIzlpJrlpJrkuI5UQeS6kuWKqOWQpxgCwgEA"
-            }
+            "data": { "pb": "CKC/+fEDEhjoh7TmlazkvKDlpYfmipfljovnjos0ODYiAgMBKAEwpq+9DjjUspPYBkDKpafcoDRKMwjal4D27cOaBhAEGgnlsI/mnpXpsrggjq3yAiiOrfICMI6t8gI4jq3yAkABYKavvQ5oE2IAeLrdiqSs7rT1GJoBALIB4QEIoL/58QMSZgoY6Ie05pWs5Lyg5aWH5oqX5Y6L546LNDg2EkpodHRwczovL2kxLmhkc2xiLmNvbS9iZnMvZmFjZS80YWNmZTM1OTcxYzYxOGY0MzVkZjAxOTRmYjM2ZGQzMjJiYWZhMmY1LmpwZxprCgnlsI/mnpXpsrgQBBiOrfICII6t8gIojq3yAjCOrfICOKicSEgBUNqXgPbtw5oGYBN6CSM1NzYyQTc5OYIBCSM1NzYyQTc5OYoBCSM1NzYyQTc5OZIBByNGRkZGRkaaAQkjNTc2MkE3RTYiAggfMgC6AXYKSmh0dHBzOi8vaTAuaGRzbGIuY29tL2Jmcy9saXZlL2EwNGEwYmVmZGJiMWVjNThjYjFmMDBiZGIzMDA2NzIwMWVhN2I2MTUucG5nEibov5HmnJ/mipXlloLov4fvvIzlpJrlpJrkuI5UQeS6kuWKqOWQpxgCwgEA" }
         });
         let out = norm.process_payload("INTERACT_WORD_V2", &payload, 21465419, "主播A");
         assert_eq!(out.len(), 1);
@@ -708,87 +704,55 @@ mod tests {
     fn test_normalize_current_room_guard_level_extracts_danmu_and_strips_cross_room_medals() {
         let mut norm = CollectorNormalizer::new(64);
         let (room_id, anchor_uid) = (21465419u64, 10001u64);
-
+        let danmu = |ts: u64,
+                     extra: serde_json::Value,
+                     uid: u64,
+                     medal_room: u64,
+                     medal_ruid: u64,
+                     medal_g: u32,
+                     info_g: u32| {
+            json!({
+                "cmd": "DANMU_MSG",
+                "info": [
+                    [0, 1, 25, 16777215, ts, 0, 0, "", 0, 0, 0, "", 0, "{}", "{}", extra],
+                    "msg", [uid, "用户", 0, 0, 0, 10000, 1, ""],
+                    [24, "牌", "主播", medal_room, 0, "", 0, 0, 0, 0, medal_g, 1, medal_ruid],
+                    [10, 0, 0, 0, 0], [], 0, info_g
+                ]
+            })
+        };
+        let cross_extra = json!({"user":{"guard":{"level":0},"medal":{"name":"别家牌","level":35,"ruid":99999,"guard_level":1}}});
+        let cross_medal = json!({"medal_name":"别家牌","medal_level":28,"anchor_roomid":88888888,"target_id":99999,"guard_level":2});
+        let cross_uinfo = json!({"uid":34567,"guard":{"level":0},"medal":{"name":"别家牌","level":28,"ruid":99999,"guard_level":2}});
         let cases = [
-            // 1. DANMU_MSG with current-room Captain (`info[7] == 3`)
+            // 1. DANMU_MSG current-room Captain (`info[7] == 3`)
             (
                 "DANMU_MSG",
-                json!({
-                    "cmd": "DANMU_MSG",
-                    "info": [
-                        [0, 1, 25, 16777215, 1730000000000u64, 0, 0, "", 0, 0, 0, "", 0, "{}", "{}", {}],
-                        "舰长打卡",
-                        [12345, "本房舰长", 0, 0, 0, 10000, 1, ""],
-                        [24, "本房牌", "主播A", room_id, 0, "", 0, 0, 0, 0, 3, 1, anchor_uid],
-                        [10, 0, 0, 0, 0], [], 0, 3
-                    ]
-                }),
+                danmu(1730000000000, json!({}), 12345, room_id, anchor_uid, 3, 3),
                 Some(3),
             ),
-            // 2. DANMU_MSG wearing ANOTHER room's Governor medal with `info[7] == 0`
+            // 2. DANMU_MSG cross-room Governor medal with `info[7] == 0`
             (
                 "DANMU_MSG",
-                json!({
-                    "cmd": "DANMU_MSG",
-                    "info": [
-                        [0, 1, 25, 16777215, 1730000000001u64, 0, 0, "", 0, 0, 0, "", 0, "{}", "{}", {
-                            "user": {
-                                "guard": { "level": 0 },
-                                "medal": { "name": "别家牌", "level": 35, "ruid": 99999, "guard_level": 1 }
-                            }
-                        }],
-                        "路过看看",
-                        [23456, "外房总督", 0, 0, 0, 10000, 1, ""],
-                        [35, "别家牌", "主播B", 88888888, 0, "", 0, 0, 0, 0, 1, 1, 99999],
-                        [10, 0, 0, 0, 0], [], 0, 0
-                    ]
-                }),
+                danmu(1730000000001, cross_extra, 23456, 88888888, 99999, 1, 0),
                 None,
             ),
-            // 3. SUPER_CHAT_MESSAGE wearing cross-room Admiral medal must NOT leak
+            // 3. SUPER_CHAT_MESSAGE cross-room Admiral medal must NOT leak
             (
                 "SUPER_CHAT_MESSAGE",
-                json!({
-                    "cmd": "SUPER_CHAT_MESSAGE",
-                    "data": {
-                        "uid": 34567, "price": 30, "message": "路过投喂",
-                        "user_info": { "uname": "外房提督", "guard_level": 0 },
-                        "medal_info": { "medal_name": "别家牌", "medal_level": 28, "anchor_roomid": 88888888, "target_id": 99999, "guard_level": 2 },
-                        "uinfo": {
-                            "uid": 34567, "guard": { "level": 0 },
-                            "medal": { "name": "别家牌", "level": 28, "ruid": 99999, "guard_level": 2 }
-                        }
-                    }
-                }),
+                json!({"cmd":"SUPER_CHAT_MESSAGE","data":{"uid":34567,"price":30,"message":"hi","user_info":{"uname":"u","guard_level":0},"medal_info":cross_medal,"uinfo":cross_uinfo}}),
                 None,
             ),
-            // 4. SUPER_CHAT_MESSAGE with current-room Governor (`user_info.guard_level == 1`)
+            // 4. SUPER_CHAT_MESSAGE current-room Governor
             (
                 "SUPER_CHAT_MESSAGE",
-                json!({
-                    "cmd": "SUPER_CHAT_MESSAGE",
-                    "data": {
-                        "uid": 45678, "price": 100, "message": "本房总督支持",
-                        "user_info": { "uname": "本房总督", "guard_level": 1 }
-                    }
-                }),
+                json!({"cmd":"SUPER_CHAT_MESSAGE","data":{"uid":45678,"price":100,"message":"hi","user_info":{"uname":"u","guard_level":1}}}),
                 Some(1),
             ),
-            // 5. SEND_GIFT wearing cross-room Captain medal must NOT leak when `data.guard_level == 0`
+            // 5. SEND_GIFT cross-room Captain medal must NOT leak when `data.guard_level == 0`
             (
                 "SEND_GIFT",
-                json!({
-                    "cmd": "SEND_GIFT",
-                    "data": {
-                        "uid": 56789, "uname": "外房舰长", "giftName": "小花花",
-                        "num": 1, "price": 100, "coin_type": "gold", "guard_level": 0,
-                        "medal_info": { "medal_name": "别家牌", "medal_level": 21, "anchor_roomid": 88888888, "target_id": 99999, "guard_level": 3 },
-                        "sender_uinfo": {
-                            "uid": 56789, "guard": { "level": 0 },
-                            "medal": { "name": "别家牌", "level": 21, "ruid": 99999, "guard_level": 3 }
-                        }
-                    }
-                }),
+                json!({"cmd":"SEND_GIFT","data":{"uid":56789,"uname":"u","giftName":"花","num":1,"price":100,"coin_type":"gold","guard_level":0,"medal_info":cross_medal,"sender_uinfo":cross_uinfo}}),
                 None,
             ),
         ];
@@ -804,7 +768,7 @@ mod tests {
                 anchor_uid,
                 &mut evs[0],
             );
-            assert_eq!(evs[0].guard_level, expected, "case {idx}");
+            assert_eq!(evs[0].guard_level, expected, "case {idx} ({cmd})");
         }
     }
 }

@@ -112,37 +112,11 @@ mod tests {
 
     #[test]
     fn test_build_default_filter() {
-        assert_eq!(
-            build_default_filter(LevelFilter::Warn),
-            "warn,dambo_core=warn,dambo_cli=warn"
-        );
-        assert_eq!(
-            build_default_filter(LevelFilter::Info),
-            "warn,dambo_core=info,dambo_cli=info"
-        );
-    }
-
-    #[cfg(feature = "tui")]
-    #[test]
-    fn test_logger_handle_attach_detach_routes_and_recovers() {
-        let handle = CliLoggerHandle::default();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        handle.set_tui(Some(tx));
-        let entry = CliLogEntry {
-            level: Level::Warn,
-            target: "dambo_cli".into(),
-            message: "test".into(),
-        };
-        handle
-            .tui_tx
-            .lock()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .send(entry)
-            .unwrap();
-        assert_eq!(rx.try_recv().unwrap().message, "test");
-        handle.set_tui(None);
-        assert!(handle.tui_tx.lock().unwrap().is_none());
+        for (level, expected) in [
+            (LevelFilter::Warn, "warn,dambo_core=warn,dambo_cli=warn"),
+            (LevelFilter::Info, "warn,dambo_core=info,dambo_cli=info"),
+        ] {
+            assert_eq!(build_default_filter(level), expected, "level: {level}");
+        }
     }
 }

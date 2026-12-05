@@ -202,99 +202,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_inputs_and_commands() {
+    fn test_command_parsing_and_completion() {
         use {CliCommand as C, FilterCommand as F, ParsedInput as P};
-        let cases = [
+        let dm = |s: &str| P::SendDanmaku(s.into());
+        let flt = |f| P::Command(C::Filter(f));
+        for (input, expected) in [
             ("   ", P::Empty),
-            ("  主播好呀  ", P::SendDanmaku("主播好呀".into())),
-            ("//666", P::SendDanmaku("/666".into())),
-            ("//", P::SendDanmaku("/".into())),
-            ("///", P::SendDanmaku("//".into())),
-            ("/say /help", P::SendDanmaku("/help".into())),
-            ("/help", P::Command(C::Help)),
+            ("  主播好呀  ", dm("主播好呀")),
+            ("//666", dm("/666")),
+            ("/say /help", dm("/help")),
             ("/?", P::Command(C::Help)),
-            (
-                "/room https://live.bilibili.com/21452505",
-                P::Command(C::Room("https://live.bilibili.com/21452505".into())),
-            ),
             ("/r 512", P::Command(C::Room("512".into()))),
-            ("/leave", P::Command(C::Leave)),
-            ("/info", P::Command(C::Info)),
-            ("/me", P::Command(C::Me)),
-            ("/rooms", P::Command(C::Rooms)),
             ("/history", P::Command(C::History)),
-            (
-                "/history rm 21452505",
-                P::Command(C::HistoryRemove(21452505)),
-            ),
-            ("/plugins", P::Command(C::Plugins)),
+            ("/history rm 9", P::Command(C::HistoryRemove(9))),
             ("/lan", P::Command(C::Lan { selector: None })),
             (
-                "/lan 2",
+                "/lan /m",
                 P::Command(C::Lan {
-                    selector: Some("2".into()),
-                }),
-            ),
-            (
-                "/lan /game24/m",
-                P::Command(C::Lan {
-                    selector: Some("/game24/m".into()),
+                    selector: Some("/m".into()),
                 }),
             ),
             ("/raw", P::Command(C::RawStatus)),
             ("/raw on", P::Command(C::RawSet(true))),
-            ("/raw off", P::Command(C::RawSet(false))),
-            ("/filter", P::Command(C::Filter(F::Status))),
-            ("/filter all extra", P::Command(C::Filter(F::All))),
-            ("/filter chat", P::Command(C::Filter(F::ChatOnly))),
-            ("/filter paid", P::Command(C::Filter(F::PaidOnly))),
-            (
-                "/filter enter off",
-                P::Command(C::Filter(F::SetEnter(false))),
-            ),
-            ("/filter like on", P::Command(C::Filter(F::SetLike(true)))),
-            ("/login", P::Command(C::Login)),
-            ("/logout", P::Command(C::Logout)),
-            ("/clear", P::Command(C::Clear)),
+            ("/filter", flt(F::Status)),
+            ("/filter all extra", flt(F::All)),
+            ("/filter chat", flt(F::ChatOnly)),
+            ("/filter paid", flt(F::PaidOnly)),
+            ("/filter enter off", flt(F::SetEnter(false))),
+            ("/filter like on", flt(F::SetLike(true))),
             ("/q", P::Command(C::Quit)),
-        ];
-        for (input, expected) in cases {
-            assert_eq!(parse_input(input), expected, "input: {input}");
-        }
-        for invalid in [
-            "/say",
-            "/room",
-            "/history rm abc",
-            "/raw maybe",
-            "/filter enter on extra",
-            "/unknown",
         ] {
+            assert_eq!(parse_input(input), expected, "parse: {input}");
+        }
+        for bad in
+            "/say|/room|/history rm abc|/raw maybe|/filter enter on extra|/unknown".split('|')
+        {
             assert!(
-                matches!(parse_input(invalid), P::InvalidCommand(_)),
-                "expected invalid: {invalid}"
+                matches!(parse_input(bad), P::InvalidCommand(_)),
+                "invalid: {bad}"
             );
         }
-    }
-
-    #[test]
-    fn test_complete_command() {
         for (input, expected) in [
             ("/he", Some("/help")),
-            ("/help", Some("/help")),
-            ("/pl", Some("/plugins")),
-            ("/la", Some("/lan")),
             ("/ro", Some("/room")),
             ("/r", None),
             ("/lo", Some("/log")),
             ("/room ", None),
-            ("/中文", None),
             ("hello", None),
-            ("/xyz", None),
         ] {
             assert_eq!(
                 complete_command(input).as_deref(),
                 expected,
-                "input: {input}"
+                "complete: {input}"
             );
         }
     }

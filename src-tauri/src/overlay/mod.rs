@@ -1,19 +1,24 @@
+pub(crate) mod hotzone;
+
+use crate::app_util::{AppExt, CmdResult, WindowSpec, build_webview_window, focus_window};
+use crate::bridge::{AppContext, active_locale, sync_scene_ui_state_excluding};
+use crate::i18n;
 use crate::os::open_in_os;
-use crate::{AppContext, active_locale, i18n, sync_scene_ui_state_excluding};
 use dambo_core::DamboRuntime;
 use dambo_core::plugin::PluginInfo;
 use dambo_core::presence::PluginOpenSummary;
+use hotzone::{
+    OverlayHotzoneHit, cursor_overlay_hotzone, is_linux_wayland_session, primary_cursor_scale,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow};
 
 pub(crate) const PLUGIN_OVERLAY_PREFIX: &str = "plugin-overlay-";
 const OVERLAY_MIN_WIDTH: f64 = 220.0;
 const OVERLAY_MIN_HEIGHT: f64 = 120.0;
-const OVERLAY_TOP_HOTZONE_HEIGHT: f64 = 46.0;
-const OVERLAY_RESIZE_BORDER_PX: f64 = 8.0;
 const OVERLAY_HOTZONE_POLL_INTERVAL: Duration = Duration::from_millis(33);
 const OVERLAY_INTERACT_GRACE: Duration = Duration::from_millis(700);
 const OVERLAY_GEOMETRY_GRACE: Duration = Duration::from_millis(300);
@@ -53,12 +58,6 @@ pub(crate) struct OverlayPinStateDto {
 pub(crate) struct OverlayMetaDto {
     pub(crate) plugin_title: String,
     pub(crate) scene_label: String,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct OverlayHotzoneHit {
-    in_hotzone: bool,
-    in_top_bar: bool,
 }
 
 #[derive(Debug, Default)]
@@ -106,155 +105,30 @@ pub(crate) struct OverlayRegistry {
     inner: Arc<Mutex<OverlayRegistryInner>>,
 }
 
-fn is_linux_wayland_session() -> bool {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
-            && !std::env::var("GDK_BACKEND")
-                .ok()
-                .is_some_and(|v| v.eq_ignore_ascii_case("x11"))
-    }
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
-    false
-}
-
-#[derive(Clone, Copy, Debug)]
-struct OverlayBounds {
-    outer_x: i32,
-    outer_y: i32,
-    inner_w: u32,
-    inner_h: u32,
-    scale: f64,
-}
-
-fn valid_scale(s: f64, fallback: f64) -> f64 {
-    if s > 0.0 && s.is_finite() {
-        s
-    } else {
-        fallback
-    }
-}
-
-fn compute_overlay_local_logical_point(
-    cursor_physical: (f64, f64),
-    cursor_scale: f64,
-    bounds: OverlayBounds,
-    macos_mixed_dpi_space: bool,
-) -> (f64, f64, f64, f64) {
-    let ws = valid_scale(bounds.scale, 1.0);
-    let (w, h) = (
-        f64::from(bounds.inner_w) / ws,
-        f64::from(bounds.inner_h) / ws,
-    );
-    if macos_mixed_dpi_space {
-        let cs = valid_scale(cursor_scale, ws);
-        (
-            cursor_physical.0 / cs - f64::from(bounds.outer_x) / ws,
-            cursor_physical.1 / cs - f64::from(bounds.outer_y) / ws,
-            w,
-            h,
-        )
-    } else {
-        (
-            (cursor_physical.0 - f64::from(bounds.outer_x)) / ws,
-            (cursor_physical.1 - f64::from(bounds.outer_y)) / ws,
-            w,
-            h,
-        )
-    }
-}
-
-fn evaluate_overlay_hotzone(lx: f64, ly: f64, w: f64, h: f64) -> OverlayHotzoneHit {
-    if ![lx, ly, w, h].into_iter().all(f64::is_finite)
-        || w <= 0.0
-        || h <= 0.0
-        || lx < 0.0
-        || ly < 0.0
-        || lx > w
-        || ly > h
-    {
-        return OverlayHotzoneHit::default();
-    }
-    if ly <= OVERLAY_TOP_HOTZONE_HEIGHT {
-        return OverlayHotzoneHit {
-            in_hotzone: true,
-            in_top_bar: true,
-        };
-    }
-    let on_edge = lx <= OVERLAY_RESIZE_BORDER_PX
-        || lx >= w - OVERLAY_RESIZE_BORDER_PX
-        || ly >= h - OVERLAY_RESIZE_BORDER_PX;
-    OverlayHotzoneHit {
-        in_hotzone: on_edge,
-        in_top_bar: false,
-    }
-}
-
 pub(crate) fn overlay_plugin_name_from_label(label: &str) -> Option<&str> {
     label
         .strip_prefix(PLUGIN_OVERLAY_PREFIX)
         .filter(|name| !name.is_empty())
 }
 
-fn require_overlay_plugin(label: &str) -> Result<&str, String> {
+fn require_overlay_plugin(label: &str) -> CmdResult<&str> {
     overlay_plugin_name_from_label(label)
-        .ok_or_else(|| "Command is restricted to plugin overlay windows".to_string())
+        .ok_or_else(|| "Command is restricted to plugin overlay windows".into())
 }
 
-fn dispatch_overlay_event(
-    win: &tauri::WebviewWindow,
-    target: &str,
-    event: &str,
-    detail_json: &str,
-) {
+fn dispatch_overlay_event(win: &WebviewWindow, target: &str, event: &str, detail_json: &str) {
     let _ = win.eval(format!(
         "{target}dispatchEvent(new CustomEvent('{event}',{{detail:{detail_json}}}));"
     ));
 }
 
-fn set_overlay_hotzone_ui(win: &tauri::WebviewWindow, active: bool, in_top_bar: bool) {
+fn set_overlay_hotzone_ui(win: &WebviewWindow, active: bool, in_top_bar: bool) {
     dispatch_overlay_event(
         win,
         OVERLAY_HOST_TARGET,
         "dambo-hotzone",
         &format!("{{active:{active},inTopBar:{in_top_bar}}}"),
     );
-}
-
-fn cursor_overlay_hotzone(
-    win: &tauri::WebviewWindow,
-    cursor_pos: tauri::PhysicalPosition<f64>,
-    cursor_scale: f64,
-) -> Option<OverlayHotzoneHit> {
-    let (outer_pos, inner_size) = (win.outer_position().ok()?, win.inner_size().ok()?);
-    let (lx, ly, w, h) = compute_overlay_local_logical_point(
-        (cursor_pos.x, cursor_pos.y),
-        cursor_scale,
-        OverlayBounds {
-            outer_x: outer_pos.x,
-            outer_y: outer_pos.y,
-            inner_w: inner_size.width,
-            inner_h: inner_size.height,
-            scale: win.scale_factor().unwrap_or(1.0),
-        },
-        cfg!(target_os = "macos"),
-    );
-    Some(evaluate_overlay_hotzone(lx, ly, w, h))
-}
-
-fn primary_cursor_scale(app: &AppHandle) -> f64 {
-    #[cfg(target_os = "macos")]
-    {
-        app.primary_monitor()
-            .ok()
-            .flatten()
-            .map_or(1.0, |m| m.scale_factor())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        1.0
-    }
 }
 
 impl OverlayRegistry {
@@ -289,7 +163,7 @@ impl OverlayRegistry {
         }
     }
 
-    pub(crate) fn set_interacting(&self, window: &tauri::WebviewWindow, active: bool, touch: bool) {
+    pub(crate) fn set_interacting(&self, window: &WebviewWindow, active: bool, touch: bool) {
         let mut need_unignore = false;
         if let Ok(mut guard) = self.inner.lock() {
             let st = guard.windows.entry(window.label().to_string()).or_default();
@@ -312,14 +186,12 @@ impl OverlayRegistry {
 
     pub(crate) fn set_always_on_top(
         &self,
-        window: &tauri::WebviewWindow,
+        window: &WebviewWindow,
         enabled: bool,
-    ) -> Result<OverlayPinStateDto, String> {
+    ) -> CmdResult<OverlayPinStateDto> {
         let label = window.label();
         require_overlay_plugin(label)?;
-        window
-            .set_always_on_top(enabled)
-            .map_err(|e| e.to_string())?;
+        window.set_always_on_top(enabled)?;
         Ok(self.inner.lock().map_or(
             OverlayPinStateDto {
                 pinned: enabled,
@@ -336,29 +208,23 @@ impl OverlayRegistry {
     pub(crate) fn set_passthrough(
         &self,
         app: &AppHandle,
-        window: &tauri::WebviewWindow,
+        window: &WebviewWindow,
         enabled: bool,
-    ) -> Result<OverlayPinStateDto, String> {
+    ) -> CmdResult<OverlayPinStateDto> {
         let label = window.label();
         require_overlay_plugin(label)?;
 
         if !enabled || is_linux_wayland_session() {
-            let (should_warn, state) = self.inner.lock().map_or(
-                (
-                    false,
-                    OverlayPinStateDto {
-                        pinned: false,
-                        passthrough: false,
-                    },
-                ),
-                |mut guard| {
-                    let st = guard.windows.entry(label.to_string()).or_default();
-                    st.disable_passthrough();
-                    let pin = st.pin_state();
-                    let warn = enabled && !std::mem::replace(&mut guard.wayland_warned, true);
-                    (warn, pin)
-                },
-            );
+            let (should_warn, state) =
+                self.inner
+                    .lock()
+                    .map_or((false, OverlayPinStateDto::default()), |mut guard| {
+                        let st = guard.windows.entry(label.to_string()).or_default();
+                        st.disable_passthrough();
+                        let pin = st.pin_state();
+                        let warn = enabled && !std::mem::replace(&mut guard.wayland_warned, true);
+                        (warn, pin)
+                    });
             if should_warn {
                 log::warn!(
                     "Linux Wayland session detected: global cursor coordinates are unavailable for click-through hotzones; keeping mouse passthrough disabled"
@@ -420,9 +286,7 @@ impl OverlayRegistry {
                     let Ok(mut guard) = registry.inner.lock() else {
                         break;
                     };
-                    guard
-                        .windows
-                        .retain(|label, _| app.get_webview_window(label).is_some());
+                    guard.windows.retain(|label, _| app.win(label).is_some());
                     let labels: Vec<String> = guard
                         .windows
                         .iter()
@@ -442,7 +306,7 @@ impl OverlayRegistry {
                 let (cursor_scale, now) = (primary_cursor_scale(&app), Instant::now());
 
                 for label in active_labels {
-                    let Some(win) = app.get_webview_window(&label) else {
+                    let Some(win) = app.win(&label) else {
                         registry.remove_window(&label);
                         continue;
                     };
@@ -486,65 +350,65 @@ impl OverlayRegistry {
 }
 
 #[tauri::command]
-async fn get_overlay_state(
-    window: tauri::WebviewWindow,
-    ctx: State<'_, AppContext>,
-) -> Result<OverlayPinStateDto, String> {
+fn get_overlay_state(window: WebviewWindow) -> CmdResult<OverlayPinStateDto> {
     require_overlay_plugin(window.label())?;
-    Ok(ctx.overlays.pin_state(window.label()))
+    Ok(window.ctx().overlays.pin_state(window.label()))
 }
 
 #[tauri::command]
-async fn set_always_on_top(
-    window: tauri::WebviewWindow,
-    enabled: bool,
-    ctx: State<'_, AppContext>,
-) -> Result<OverlayPinStateDto, String> {
-    ctx.overlays.set_always_on_top(&window, enabled)
+fn set_always_on_top(window: WebviewWindow, enabled: bool) -> CmdResult<OverlayPinStateDto> {
+    window.ctx().overlays.set_always_on_top(&window, enabled)
 }
 
 #[tauri::command]
-async fn set_passthrough(
-    window: tauri::WebviewWindow,
-    enabled: bool,
-    ctx: State<'_, AppContext>,
-) -> Result<OverlayPinStateDto, String> {
-    ctx.overlays
+fn set_passthrough(window: WebviewWindow, enabled: bool) -> CmdResult<OverlayPinStateDto> {
+    window
+        .ctx()
+        .overlays
         .set_passthrough(window.app_handle(), &window, enabled)
 }
 
 #[tauri::command]
-async fn open_manage(
-    window: tauri::WebviewWindow,
-    ctx: State<'_, AppContext>,
-) -> Result<String, String> {
-    open_plugin_manage_page(&ctx.runtime, require_overlay_plugin(window.label())?)
+fn open_manage(window: WebviewWindow) -> CmdResult<String> {
+    open_plugin_manage_page(
+        &window.ctx().runtime,
+        require_overlay_plugin(window.label())?,
+    )
 }
 
 #[tauri::command]
-async fn set_interacting(
-    window: tauri::WebviewWindow,
-    active: bool,
-    touch: Option<bool>,
-    ctx: State<'_, AppContext>,
-) -> Result<(), String> {
+fn set_interacting(window: WebviewWindow, active: bool, touch: Option<bool>) -> CmdResult<()> {
     require_overlay_plugin(window.label())?;
-    ctx.overlays
+    window
+        .ctx()
+        .overlays
         .set_interacting(&window, active, touch.unwrap_or(false));
     Ok(())
 }
 
 #[tauri::command]
-async fn get_overlay_meta(
-    window: tauri::WebviewWindow,
-    ctx: State<'_, AppContext>,
-) -> Result<OverlayMetaDto, String> {
+fn get_overlay_meta(window: WebviewWindow) -> CmdResult<OverlayMetaDto> {
     let plugin_name = require_overlay_plugin(window.label())?;
-    Ok(resolve_overlay_meta(
-        &ctx.runtime,
-        plugin_name,
-        active_locale(&ctx.runtime),
-    ))
+    let rt = &window.ctx().runtime;
+    Ok(resolve_overlay_meta(rt, plugin_name, active_locale(rt)))
+}
+
+#[tauri::command]
+pub(crate) fn open_plugin_desktop(app: AppHandle, plugin_name: String) -> CmdResult<()> {
+    open_plugin_desktop_window(&app, &app.ctx().runtime, &plugin_name)
+}
+
+#[tauri::command]
+pub(crate) fn close_plugin_desktop(app: AppHandle, plugin_name: String) -> CmdResult<()> {
+    close_plugin_desktop_window(&app, &app.ctx().runtime, &plugin_name)
+}
+
+#[tauri::command]
+pub(crate) fn open_plugin_manage(
+    plugin_name: String,
+    ctx: State<'_, AppContext>,
+) -> CmdResult<String> {
+    open_plugin_manage_page(&ctx.runtime, &plugin_name)
 }
 
 pub(crate) fn init_overlay_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
@@ -570,7 +434,7 @@ pub(crate) fn is_plugin_desktop_open(
     excluding_label: Option<&str>,
 ) -> bool {
     let label = plugin_overlay_label(plugin_name);
-    excluding_label != Some(label.as_str()) && app.get_webview_window(&label).is_some()
+    excluding_label != Some(label.as_str()) && app.win(&label).is_some()
 }
 
 fn desktop_overlay_url(runtime: &DamboRuntime, name: &str, scene_id: u32) -> String {
@@ -695,7 +559,7 @@ pub(crate) fn resolve_overlay_meta(
     }
 }
 
-fn push_overlay_meta_to_window(win: &tauri::WebviewWindow, meta: &OverlayMetaDto) {
+fn push_overlay_meta_to_window(win: &WebviewWindow, meta: &OverlayMetaDto) {
     if let Ok(detail_json) = serde_json::to_string(meta) {
         dispatch_overlay_event(win, OVERLAY_HOST_TARGET, "dambo-overlay-meta", &detail_json);
     }
@@ -758,7 +622,7 @@ pub(crate) fn build_overlay_control_script(
     ];
     let title_json = serde_json::to_string(plugin_title).unwrap_or_else(|_| "\"\"".to_string());
     let scene_json = serde_json::to_string(scene_label).unwrap_or_else(|_| "\"\"".to_string());
-    let base = include_str!("overlay_control.js")
+    let base = include_str!("../overlay_control.js")
         .replace("__DAMBO_PLUGIN_TITLE__", &title_json)
         .replace("__DAMBO_SCENE_LABEL__", &scene_json);
     TITLE_KEYS
@@ -774,7 +638,7 @@ pub(crate) fn open_plugin_desktop_window(
     app: &AppHandle,
     runtime: &DamboRuntime,
     plugin_name: &str,
-) -> Result<(), String> {
+) -> CmdResult<()> {
     let plugin = runtime
         .plugins
         .get(plugin_name)
@@ -786,42 +650,43 @@ pub(crate) fn open_plugin_desktop_window(
         .map_err(|e| format!("Invalid plugin URL '{raw_url}': {e}"))?;
 
     let label = plugin_overlay_label(&plugin.name);
-    if let Some(win) = app.get_webview_window(&label) {
+    if let Some(win) = app.win(&label) {
         if win.url().ok().as_ref() != Some(&parsed_url) {
             let _ = win.navigate(parsed_url);
         }
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
+        focus_window(&win);
     } else {
         if (plugin.name.eq_ignore_ascii_case("scene") || plugin.name.eq_ignore_ascii_case("canvas"))
             && active_scene == dambo_core::scene::DEFAULT_SCENE_ID
         {
-            return Err("Select a business scene first".to_string());
+            return Err("Select a business scene first".into());
         }
         let width = f64::from(plugin.obs_width.unwrap_or(420)).max(OVERLAY_MIN_WIDTH);
         let height = f64::from(plugin.obs_height.unwrap_or(720)).max(OVERLAY_MIN_HEIGHT);
         let locale = active_locale(runtime);
         let meta = resolve_overlay_meta(runtime, &plugin.name, locale);
-        let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed_url))
-            .title(&meta.plugin_title)
-            .inner_size(width, height)
-            .min_inner_size(OVERLAY_MIN_WIDTH, OVERLAY_MIN_HEIGHT)
-            .resizable(true)
-            .decorations(false)
-            .transparent(true)
-            .always_on_top(false)
-            .shadow(false)
-            .skip_taskbar(false)
-            .initialization_script(build_overlay_control_script(
-                locale,
-                &meta.plugin_title,
-                &meta.scene_label,
-            ))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let script = build_overlay_control_script(locale, &meta.plugin_title, &meta.scene_label);
+        let win = build_webview_window(
+            app,
+            WindowSpec {
+                label: &label,
+                url: WebviewUrl::External(parsed_url),
+                title: &meta.plugin_title,
+                size: (width, height),
+                resizable: true,
+                always_on_top: false,
+            },
+            |b| {
+                b.min_inner_size(OVERLAY_MIN_WIDTH, OVERLAY_MIN_HEIGHT)
+                    .decorations(false)
+                    .transparent(true)
+                    .shadow(false)
+                    .skip_taskbar(false)
+                    .initialization_script(script)
+            },
+        )?;
         let _ = win.set_ignore_cursor_events(false);
-        if let Some(ctx) = app.try_state::<AppContext>() {
+        if let Some(ctx) = app.try_ctx() {
             ctx.overlays.register_window(&label);
         }
     }
@@ -837,16 +702,16 @@ pub(crate) fn close_plugin_desktop_window(
     app: &AppHandle,
     runtime: &DamboRuntime,
     plugin_name: &str,
-) -> Result<(), String> {
+) -> CmdResult<()> {
     let label = plugin_overlay_label(plugin_name);
-    if let Some(ctx) = app.try_state::<AppContext>() {
+    if let Some(ctx) = app.try_ctx() {
         ctx.overlays.remove_window(&label);
     }
     runtime.instances.unregister_desktop(plugin_name);
-    if let Some(win) = app.get_webview_window(&label)
+    if let Some(win) = app.win(&label)
         && win.close().is_err()
     {
-        win.destroy().map_err(|e| e.to_string())?;
+        win.destroy()?;
     }
     sync_scene_ui_state_excluding(app, runtime, Some(&label));
     Ok(())
@@ -914,7 +779,7 @@ pub(crate) fn open_url(url: String) -> String {
 pub(crate) fn open_plugin_manage_page(
     runtime: &DamboRuntime,
     plugin_name: &str,
-) -> Result<String, String> {
+) -> CmdResult<String> {
     let plugin = runtime
         .plugins
         .get(plugin_name)
@@ -923,149 +788,4 @@ pub(crate) fn open_plugin_manage_page(
         &plugin.name,
         runtime.active_scene(),
     )))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_plugin_overlay_label_and_injected_control_script() {
-        assert_eq!(
-            plugin_overlay_label("transparent-danmu"),
-            "plugin-overlay-transparent-danmu"
-        );
-        assert_eq!(
-            overlay_plugin_name_from_label("plugin-overlay-scoreboard"),
-            Some("scoreboard")
-        );
-        assert_eq!(overlay_plugin_name_from_label("plugin-overlay-"), None);
-        assert_eq!(overlay_plugin_name_from_label("main"), None);
-
-        let zh_script = build_overlay_control_script(i18n::LOCALE_ZH_CN, "透明弹幕", "杂谈");
-        for needle in [
-            "window.self !== window.top",
-            "dambo-overlay-host",
-            "attachShadow",
-            "plugin:window|start_dragging",
-            "plugin:window|start_resize_dragging",
-            "plugin:window|outer_position",
-            "plugin:window|scale_factor",
-            "plugin:window|set_position",
-            "plugin:window|close",
-            "plugin:dambo-overlay|get_overlay_state",
-            "plugin:dambo-overlay|set_always_on_top",
-            "plugin:dambo-overlay|set_passthrough",
-            "plugin:dambo-overlay|open_manage",
-            "plugin:dambo-overlay|set_interacting",
-            "plugin:dambo-overlay|get_overlay_meta",
-            "touch-action: none;",
-            "setPointerCapture",
-            "dambo-topbar",
-            "dambo-pin-btn",
-            "dambo-passthrough-btn",
-            "dambo-settings-btn",
-            "dambo-close-btn",
-            "dambo-hotzone",
-            "dambo-overlay-meta",
-            "rotate(45deg)",
-            "Escape",
-            "透明弹幕",
-            "杂谈",
-            "拖动窗口",
-            "插件设置",
-            "置顶窗口",
-            "取消置顶",
-            "开启鼠标穿透",
-            "关闭鼠标穿透",
-            "关闭窗口 (Esc)",
-        ] {
-            assert!(
-                zh_script.contains(needle),
-                "Missing '{needle}' in zh script"
-            );
-        }
-        assert!(!zh_script.contains("dambo-drag-btn"));
-        let pos = [
-            "id=\"dambo-pin-btn\"",
-            "id=\"dambo-passthrough-btn\"",
-            "id=\"dambo-settings-btn\"",
-            "id=\"dambo-close-btn\"",
-        ]
-        .map(|id| zh_script.find(id).unwrap());
-        assert!(pos.windows(2).all(|w| w[0] < w[1]));
-
-        let ja_script = build_overlay_control_script(i18n::LOCALE_JA, "透過弾幕", "雑談");
-        for needle in [
-            "ウィンドウをドラッグ",
-            "プラグイン設定",
-            "常に手前に表示",
-            "最前面表示を解除",
-            "マウス透過をオン",
-            "マウス透過をオフ",
-            "ウィンドウを閉じる (Esc)",
-        ] {
-            assert!(
-                ja_script.contains(needle),
-                "Missing '{needle}' in ja script"
-            );
-        }
-    }
-
-    #[test]
-    fn test_overlay_hotzone_geometry_and_mixed_dpi_coordinates() {
-        let (w, h) = (420.0, 720.0);
-        for (x, y, hot, top) in [
-            (210.0, 360.0, false, false),
-            (210.0, 24.0, true, true),
-            (24.0, 24.0, true, true),
-            (68.0, 32.0, true, true),
-            (w - 24.0, 24.0, true, true),
-            (w - 68.0, 32.0, true, true),
-            (210.0, OVERLAY_TOP_HOTZONE_HEIGHT + 2.0, false, false),
-            (-1.0, 10.0, false, false),
-            (w + 1.0, 10.0, false, false),
-            (210.0, 4.0, true, true),
-            (210.0, h - 4.0, true, false),
-            (4.0, 360.0, true, false),
-            (w - 4.0, 360.0, true, false),
-            (w - 3.0, h - 3.0, true, false),
-        ] {
-            let hit = evaluate_overlay_hotzone(x, y, w, h);
-            assert_eq!((hit.in_hotzone, hit.in_top_bar), (hot, top));
-        }
-
-        for (cursor, c_scale, bounds, mixed_dpi) in [
-            (
-                (3240.0, 60.0),
-                2.0,
-                OverlayBounds {
-                    outer_x: 1600,
-                    outer_y: 10,
-                    inner_w: 420,
-                    inner_h: 720,
-                    scale: 1.0,
-                },
-                true,
-            ),
-            (
-                (180.0, 180.0),
-                1.0,
-                OverlayBounds {
-                    outer_x: 150,
-                    outer_y: 150,
-                    inner_w: 630,
-                    inner_h: 1080,
-                    scale: 1.5,
-                },
-                false,
-            ),
-        ] {
-            let (lx, ly, lw, lh) =
-                compute_overlay_local_logical_point(cursor, c_scale, bounds, mixed_dpi);
-            assert!((lx - 20.0).abs() < 1e-6 && (ly - 20.0).abs() < 1e-6);
-            assert!((lw - 420.0).abs() < 1e-6 && (lh - 720.0).abs() < 1e-6);
-            assert!(evaluate_overlay_hotzone(lx, ly, lw, lh).in_hotzone);
-        }
-    }
 }

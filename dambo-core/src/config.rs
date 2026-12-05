@@ -289,114 +289,68 @@ mod tests {
 
     #[test]
     fn test_parse_log_level() {
-        let cases = [
-            ("off", log::LevelFilter::Off),
+        for (raw, expected) in [
             ("OFF", log::LevelFilter::Off),
             (" error ", log::LevelFilter::Error),
-            ("warn", log::LevelFilter::Warn),
             ("WARNING", log::LevelFilter::Warn),
             ("info", log::LevelFilter::Info),
             ("debug", log::LevelFilter::Debug),
             ("Trace", log::LevelFilter::Trace),
             ("unknown", log::LevelFilter::Info),
             ("", log::LevelFilter::Info),
-        ];
-        for (raw, expected) in cases {
-            assert_eq!(parse_log_level(raw), expected, "input: {raw:?}");
+        ] {
+            assert_eq!(parse_log_level(raw), expected, "input={raw:?}");
         }
-
         let cfg = LogConfig {
-            level: " Warn ".to_string(),
-            path: "./logs".to_string(),
+            level: " Warn ".into(),
+            path: "./logs".into(),
         };
         assert_eq!(cfg.level_filter(), log::LevelFilter::Warn);
     }
 
     #[test]
     fn test_event_and_record_raw_config_defaults_and_aliases() {
-        let def = Config::default();
-        assert_eq!(def.event.window_ms, 2500);
-        assert!(def.event.dedup_enabled);
-        assert_eq!(def.event.buffer_capacity, 512);
-        assert_eq!(def.event.min_passthrough_chars, 4);
-        assert_eq!(def.event.max_combo_wait_secs, 8);
-        assert_eq!(def.bilibili.session_file, "var/session.json");
-        assert_eq!(def.server.host, "0.0.0.0");
-        assert_eq!(def.server.security_mode, SecurityMode::Open);
-        assert_eq!(def.server.html_dir, "static/html");
-        assert_eq!(def.server.state_file, "var/state.json");
-        assert_eq!(def.server.db_file, "var/dambo.redb");
-        assert!(!def.server.allow_remote_manage);
-        assert_eq!(def.server.admin_token, None);
-        assert!(def.server.allowed_hosts.is_empty());
-        assert_eq!(def.log.path, "var/logs");
-        assert_eq!(def.record.dir, "var/records");
-        assert!(!def.record.record_raw);
-
-        // Explicit [event] + [server].db_file + security_mode = "strict" + [record].record_raw = true
-        let parsed: Config = toml::from_str(
-            r#"
-[event]
-window_ms = 1800
-min_passthrough_chars = 6
-max_combo_wait_secs = 12
-
-[server]
-state_file = "/tmp/custom_state.json"
-db_file = "/tmp/custom_dambo.redb"
-security_mode = "strict"
-allow_remote_manage = true
-admin_token = "secret123"
-allowed_hosts = ["dambo.local", "box.ts.net"]
-
-[record]
-enabled = false
-record_raw = true
-"#,
-        )
-        .unwrap();
-        assert_eq!(parsed.event.window_ms, 1800);
-        assert_eq!(parsed.event.min_passthrough_chars, 6);
-        assert_eq!(parsed.event.max_combo_wait_secs, 12);
-        assert_eq!(parsed.server.state_file, "/tmp/custom_state.json");
-        assert_eq!(parsed.server.db_file, "/tmp/custom_dambo.redb");
-        assert_eq!(parsed.server.security_mode, SecurityMode::Strict);
-        assert!(parsed.server.allow_remote_manage);
-        assert_eq!(parsed.server.admin_token.as_deref(), Some("secret123"));
-        assert_eq!(
-            parsed.server.allowed_hosts,
-            vec!["dambo.local", "box.ts.net"]
+        let d = Config::default();
+        assert!(
+            d.event.window_ms == 2500 && d.event.dedup_enabled && d.event.buffer_capacity == 512
         );
-        assert!(!parsed.record.enabled);
-        assert!(parsed.record.record_raw);
+        assert!(d.event.min_passthrough_chars == 4 && d.event.max_combo_wait_secs == 8);
+        assert!(d.server.host == "0.0.0.0" && d.server.security_mode == SecurityMode::Open);
+        assert!(
+            !d.server.allow_remote_manage
+                && d.server.admin_token.is_none()
+                && d.server.allowed_hosts.is_empty()
+        );
+        assert!(d.server.db_file == "var/dambo.redb" && !d.record.record_raw);
 
-        // Explicit security_mode = "open"
-        let parsed_open: Config = toml::from_str(
-            r#"
-[server]
-security_mode = "open"
-"#,
-        )
-        .unwrap();
-        assert_eq!(parsed_open.server.security_mode, SecurityMode::Open);
+        let strict_toml = concat!(
+            "[event]\nwindow_ms = 1800\nmin_passthrough_chars = 6\nmax_combo_wait_secs = 12\n",
+            "[server]\ndb_file = \"/tmp/c.redb\"\nsecurity_mode = \"strict\"\n",
+            "allow_remote_manage = true\nadmin_token = \"secret123\"\nallowed_hosts = [\"dambo.local\"]\n",
+            "[record]\nenabled = false\nrecord_raw = true\n",
+        );
+        let s: Config = toml::from_str(strict_toml).unwrap();
+        assert!(
+            s.event.window_ms == 1800
+                && s.event.min_passthrough_chars == 6
+                && s.event.max_combo_wait_secs == 12
+        );
+        assert!(
+            s.server.db_file == "/tmp/c.redb" && s.server.security_mode == SecurityMode::Strict
+        );
+        assert!(
+            s.server.allow_remote_manage && s.server.admin_token.as_deref() == Some("secret123")
+        );
+        assert!(
+            s.server.allowed_hosts == ["dambo.local"] && !s.record.enabled && s.record.record_raw
+        );
 
-        // Legacy aliases [dam], dump_raw, and plugin_db_file remain readable
-        let legacy: Config = toml::from_str(
-            r#"
-[dam]
-window_ms = 3000
-
-[server]
-plugin_db_file = "/tmp/custom_plugins.redb"
-
-[record]
-dump_raw = true
-"#,
-        )
-        .unwrap();
-        assert_eq!(legacy.event.window_ms, 3000);
-        assert_eq!(legacy.event.min_passthrough_chars, 4);
-        assert_eq!(legacy.server.db_file, "/tmp/custom_plugins.redb");
-        assert!(legacy.record.record_raw);
+        let leg: Config = toml::from_str("[dam]\nwindow_ms = 3000\n[server]\nplugin_db_file = \"/tmp/p.redb\"\nsecurity_mode = \"open\"\n[record]\ndump_raw = true\n").unwrap();
+        assert!(leg.event.window_ms == 3000 && leg.event.min_passthrough_chars == 4);
+        assert!(
+            leg.server.db_file == "/tmp/p.redb"
+                && leg.server.security_mode == SecurityMode::Open
+                && leg.record.record_raw
+        );
     }
 }

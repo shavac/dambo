@@ -330,69 +330,44 @@ impl StateHub {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn mk_raw(seq: u64, kind: &str, content: &str) -> RawBiliEvent {
-        RawBiliEvent {
-            seq,
-            offset_ms: 0,
-            timestamp: 1763280000000,
-            room_id: 21452505,
-            room_uname: "主播A".to_string(),
-            kind: kind.to_string(),
-            uid: 101,
-            uname: "观众甲".to_string(),
-            face: Some("https://face/101.jpg".to_string()),
-            medal_name: Some("星光".to_string()),
-            medal_level: Some(12),
-            content: content.to_string(),
-            price: 0,
-            raw_cmd: kind.to_uppercase(),
-            ..Default::default()
-        }
-    }
+    use crate::test_util::sample_event;
 
     #[test]
     fn test_ring_buffer_protection_and_realtime_broadcast() {
-        let cfg = FeedConfig {
+        let hub = StateHub::new(&FeedConfig {
             max_history: 2,
             show_enter: true,
             show_medal: true,
-        };
-        let hub = StateHub::new(&cfg);
+        });
         let mut ws_rx = hub.subscribe_ws();
-        hub.reset_room(
-            21452505,
-            "主播A".to_string(),
-            "杂谈".to_string(),
-            false,
-            true,
-        );
+        hub.reset_room(21452505, "主播A".into(), "杂谈".into(), false, true);
         assert!(matches!(ws_rx.try_recv(), Ok(ChannelAMessage::Snapshot(_))));
 
-        hub.push_event(&mk_raw(1, "chat", "one"));
-        // High-frequency `like` & `enter` plus social events MUST broadcast live over /ws, but NEVER enter Snapshot history!
-        hub.push_event(&mk_raw(2, "like", "为主播点赞了"));
-        hub.push_event(&RawBiliEvent {
-            msg_type: Some(1),
-            ..mk_raw(3, "enter", "")
-        });
-        hub.push_event(&RawBiliEvent {
-            msg_type: Some(4),
-            ..mk_raw(4, "special_follow", "特别关注了直播间")
-        });
-        hub.push_event(&RawBiliEvent {
-            msg_type: Some(5),
-            ..mk_raw(5, "mutual_follow", "互粉了直播间")
-        });
-        hub.push_event(&RawBiliEvent {
-            batch_combo_id: Some("combo:gift:1".to_string()),
-            combo_stay_time: 5,
-            ..mk_raw(6, "gift", "牛哇 x1")
-        });
-        hub.push_event(&mk_raw(7, "superchat", "加油"));
+        let mut gift = sample_event(6, "gift", "牛哇 x1");
+        gift.batch_combo_id = Some("combo:gift:1".into());
+        gift.combo_stay_time = 5;
+        for ev in [
+            sample_event(1, "chat", "one"),
+            sample_event(2, "like", "赞"),
+            RawBiliEvent {
+                msg_type: Some(1),
+                ..sample_event(3, "enter", "")
+            },
+            RawBiliEvent {
+                msg_type: Some(4),
+                ..sample_event(4, "special_follow", "特关")
+            },
+            RawBiliEvent {
+                msg_type: Some(5),
+                ..sample_event(5, "mutual_follow", "互粉")
+            },
+            gift,
+            sample_event(7, "superchat", "加油"),
+        ] {
+            hub.push_event(&ev);
+        }
 
-        // Verify all 7 events were pushed live over /ws
-        for expected_kind in [
+        for kind in [
             "chat",
             "like",
             "enter",
@@ -401,86 +376,66 @@ mod tests {
             "gift",
             "superchat",
         ] {
-            let msg = ws_rx.try_recv().unwrap();
-            assert!(matches!(&msg, ChannelAMessage::Event(item) if item.kind == expected_kind));
-            if let ChannelAMessage::Event(item) = msg
-                && item.kind == "gift"
-            {
-                assert_eq!(item.batch_combo_id.as_deref(), Some("combo:gift:1"));
-                assert_eq!(item.combo_stay_time, 5);
+            let ChannelAMessage::Event(it) = ws_rx.try_recv().unwrap() else {
+                panic!("{kind}")
+            };
+            assert_eq!(it.kind, kind);
+            if kind == "gift" {
+                assert!(
+                    it.batch_combo_id.as_deref() == Some("combo:gift:1") && it.combo_stay_time == 5
+                );
             }
         }
-
-        // Snapshot ring buffer (cap 2) holds only the latest 2 core visual events (`gift`, `superchat`)
         let snap = hub.snapshot();
-        assert_eq!(snap.room_title, "杂谈");
-        assert_eq!(snap.items.len(), 2);
-        assert_eq!(snap.items[0].kind, "gift");
-        assert_eq!(snap.items[1].kind, "superchat");
+        assert!(snap.room_title == "杂谈" && snap.items.len() == 2);
+        assert!(snap.items[0].kind == "gift" && snap.items[1].kind == "superchat");
 
-        hub.reset_room(999, "主播B".to_string(), "歌回".to_string(), true, true);
-        let snap2 = hub.snapshot();
-        assert_eq!(snap2.room_id, 999);
-        assert_eq!(snap2.room_title, "歌回");
-        assert!(snap2.items.is_empty());
-        assert!(snap2.is_live);
+        hub.reset_room(999, "主播B".into(), "歌回".into(), true, true);
+        let s2 = hub.snapshot();
+        assert!(s2.room_id == 999 && s2.room_title == "歌回" && s2.items.is_empty() && s2.is_live);
     }
 
     #[test]
-    fn test_live_and_preparing_watch_updates() {
+    fn test_live_and_preparing_watch_updates_and_flags() {
         let hub = StateHub::new(&FeedConfig::default());
         let rx = hub.subscribe_room_state();
         let mut ws_rx = hub.subscribe_ws();
 
-        hub.reset_room(
-            21452505,
-            "主播A".to_string(),
-            "原标题".to_string(),
-            false,
-            true,
+        hub.reset_room(21452505, "主播A".into(), "原标题".into(), false, true);
+        assert!(
+            !rx.borrow().is_live && matches!(ws_rx.try_recv(), Ok(ChannelAMessage::Snapshot(_)))
         );
-        assert!(!rx.borrow().is_live);
-        assert!(matches!(ws_rx.try_recv(), Ok(ChannelAMessage::Snapshot(_))));
 
-        hub.push_event(&mk_raw(1, "live", "直播开始"));
+        hub.push_event(&sample_event(1, "live", "直播开始"));
         assert!(rx.borrow().is_live);
         assert!(matches!(ws_rx.try_recv(), Ok(ChannelAMessage::RoomState(s)) if s.is_live));
         assert!(matches!(ws_rx.try_recv(), Ok(ChannelAMessage::Event(_))));
 
-        hub.update_room_state(true, true, None, Some("新标题".to_string()));
+        hub.update_room_state(true, true, None, Some("新标题".into()));
         assert_eq!(rx.borrow().room_title, "新标题");
-        assert!(matches!(
-            ws_rx.try_recv(),
-            Ok(ChannelAMessage::RoomState(s)) if s.room_title == "新标题"
-        ));
+        assert!(
+            matches!(ws_rx.try_recv(), Ok(ChannelAMessage::RoomState(s)) if s.room_title == "新标题")
+        );
 
-        hub.push_event(&mk_raw(2, "preparing", "直播结束"));
+        hub.push_event(&sample_event(2, "preparing", "直播结束"));
         assert!(!rx.borrow().is_live);
         assert!(matches!(ws_rx.try_recv(), Ok(ChannelAMessage::RoomState(s)) if !s.is_live));
-    }
 
-    #[test]
-    fn test_show_enter_and_show_medal_flags() {
-        let cfg = FeedConfig {
+        // show_enter = false & show_medal = false
+        let hub2 = StateHub::new(&FeedConfig {
             max_history: 10,
             show_enter: false,
             show_medal: false,
+        });
+        let mut rx2 = hub2.subscribe_ws();
+        hub2.reset_room(21452505, "主播A".into(), String::new(), true, true);
+        let _ = rx2.try_recv();
+        hub2.push_event(&sample_event(1, "enter", ""));
+        assert!(rx2.try_recv().is_err());
+        hub2.push_event(&sample_event(2, "chat", "hello"));
+        let ChannelAMessage::Event(chat) = rx2.try_recv().unwrap() else {
+            panic!("chat")
         };
-        let hub = StateHub::new(&cfg);
-        let mut ws_rx = hub.subscribe_ws();
-        hub.reset_room(21452505, "主播A".to_string(), String::new(), true, true);
-        let _ = ws_rx.try_recv();
-
-        hub.push_event(&mk_raw(1, "enter", ""));
-        assert!(ws_rx.try_recv().is_err());
-
-        hub.push_event(&mk_raw(2, "chat", "hello"));
-        match ws_rx.try_recv() {
-            Ok(ChannelAMessage::Event(chat)) => {
-                assert_eq!(chat.medal_name, None);
-                assert_eq!(chat.medal_level, None);
-            }
-            other => panic!("expected Event for chat, got {other:?}"),
-        }
+        assert!(chat.medal_name.is_none() && chat.medal_level.is_none());
     }
 }

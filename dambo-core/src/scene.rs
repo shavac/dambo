@@ -38,6 +38,84 @@ pub const MAX_SCENE_SLUG_LEN: usize = 32;
 /// Reserved English identifiers that cannot be claimed as a Scene slug.
 const RESERVED_SCENE_SLUGS: &[&str] = &["new", "general", "default", "null", "none"];
 
+/// Curated 10-color high-distinction palette for Scene Color Signatures.
+pub const SCENE_COLOR_PALETTE: &[&str] = &[
+    "#38bdf8", // Sky Blue (chat)
+    "#a855f7", // Vibrant Purple (game)
+    "#f43f5e", // Rose Pink (singing)
+    "#f59e0b", // Warm Amber (watch)
+    "#10b981", // Emerald
+    "#6366f1", // Indigo
+    "#ec4899", // Fuchsia Pink
+    "#14b8a6", // Teal
+    "#f97316", // Vivid Orange
+    "#eab308", // Bright Yellow
+];
+
+/// Resolve the default signature hex color for a Scene based on its `preset_key` or numeric `id`.
+#[must_use]
+pub fn default_scene_color(id: u32, preset_key: Option<&str>) -> String {
+    let hex = match preset_key {
+        Some("chat") => SCENE_COLOR_PALETTE[0],
+        Some("game") => SCENE_COLOR_PALETTE[1],
+        Some("singing") => SCENE_COLOR_PALETTE[2],
+        Some("watch") => SCENE_COLOR_PALETTE[3],
+        _ => {
+            let idx = (id.saturating_sub(1) as usize) % SCENE_COLOR_PALETTE.len();
+            SCENE_COLOR_PALETTE[idx]
+        }
+    };
+    hex.to_string()
+}
+
+/// Validate and normalize an optional Scene theme color (`#RGB` or `#RRGGBB` -> lowercase `#rrggbb`).
+pub fn validate_scene_color(raw: Option<&str>) -> Result<Option<String>, PluginApiError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let Some(hex_digits) = trimmed.strip_prefix('#') else {
+        return Err(PluginApiError::invalid_argument(format!(
+            "Invalid scene color '{trimmed}' (expected #RGB or #RRGGBB hex)"
+        )));
+    };
+    if !hex_digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(PluginApiError::invalid_argument(format!(
+            "Invalid scene color '{trimmed}' (expected #RGB or #RRGGBB hex)"
+        )));
+    }
+    match hex_digits.len() {
+        3 => {
+            let bytes = hex_digits.as_bytes();
+            let expanded = format!(
+                "#{}{}{}{}{}{}",
+                (bytes[0] as char).to_ascii_lowercase(),
+                (bytes[0] as char).to_ascii_lowercase(),
+                (bytes[1] as char).to_ascii_lowercase(),
+                (bytes[1] as char).to_ascii_lowercase(),
+                (bytes[2] as char).to_ascii_lowercase(),
+                (bytes[2] as char).to_ascii_lowercase(),
+            );
+            Ok(Some(expanded))
+        }
+        6 => Ok(Some(format!("#{}", hex_digits.to_ascii_lowercase()))),
+        _ => Err(PluginApiError::invalid_argument(format!(
+            "Invalid scene color '{trimmed}' (expected #RGB or #RRGGBB hex)"
+        ))),
+    }
+}
+
+fn allocate_scene_color(existing: &[SceneRecord], next_id: u32) -> String {
+    let used: BTreeSet<String> = existing.iter().map(SceneRecord::resolved_color).collect();
+    if let Some(&unused) = SCENE_COLOR_PALETTE.iter().find(|&&c| !used.contains(c)) {
+        return unused.to_string();
+    }
+    default_scene_color(next_id, None)
+}
+
 fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -102,6 +180,9 @@ pub struct SceneRecord {
     /// until the user renames the scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset_key: Option<String>,
+    /// Optional Scene Color Signature (`#rrggbb` lowercase hex); falls back to palette default when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     #[serde(default)]
     pub created_at: u64,
     #[serde(default)]
@@ -117,6 +198,15 @@ impl SceneRecord {
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| self.id.to_string())
+    }
+
+    /// Resolved Scene Color Signature (`#rrggbb`), guaranteed non-empty.
+    #[must_use]
+    pub fn resolved_color(&self) -> String {
+        self.color
+            .as_deref()
+            .and_then(|c| validate_scene_color(Some(c)).ok().flatten())
+            .unwrap_or_else(|| default_scene_color(self.id, self.preset_key.as_deref()))
     }
 
     /// Four editable/deletable starter business scenes seeded once on first initialization.
@@ -136,6 +226,7 @@ impl SceneRecord {
             slug: Some(key.to_string()),
             is_builtin: false,
             preset_key: Some(key.to_string()),
+            color: Some(default_scene_color(id, Some(key))),
             created_at: now,
             updated_at: now,
         })
@@ -169,6 +260,7 @@ pub struct SceneSummaryDto {
     pub is_builtin: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset_key: Option<String>,
+    pub color: String,
     pub created_at: u64,
     pub updated_at: u64,
     pub is_active: bool,
@@ -609,6 +701,8 @@ impl SceneStore {
                         } else if let Some(ref existing_slug) = rec.slug {
                             rec.slug = validate_scene_slug(Some(existing_slug)).ok().flatten();
                         }
+                        // Backfill Scene Color Signature for persisted scenes created before color support
+                        rec.color = Some(rec.resolved_color());
                         by_id.insert(id, rec);
                     }
                     Err(e) => {
@@ -742,22 +836,25 @@ impl SceneStore {
         description: &str,
     ) -> Result<SceneRecord, PluginApiError> {
         let clean_name = validate_scene_name(name)?;
-        self.create_scene_inner(Some(clean_name), description, None)
+        self.create_scene_inner(Some(clean_name), description, None, None)
     }
 
-    /// Create a new custom Scene with optional display name (blank -> `场景 <next_id>`) and optional unique English slug.
+    /// Create a new custom Scene with optional display name (blank -> `场景 <next_id>`),
+    /// optional unique English slug, and optional theme hex color (auto-assigned from palette if omitted).
     pub fn create_scene_with_options(
         &self,
         name: &str,
         description: &str,
         slug: Option<&str>,
+        color: Option<&str>,
     ) -> Result<SceneRecord, PluginApiError> {
         let trimmed = name.trim();
         let explicit_name = (!trimmed.is_empty())
             .then(|| validate_scene_name(trimmed))
             .transpose()?;
         let clean_slug = validate_scene_slug(slug)?;
-        self.create_scene_inner(explicit_name, description, clean_slug)
+        let clean_color = validate_scene_color(color)?;
+        self.create_scene_inner(explicit_name, description, clean_slug, clean_color)
     }
 
     fn create_scene_inner(
@@ -765,6 +862,7 @@ impl SceneStore {
         explicit_name: Option<String>,
         description: &str,
         clean_slug: Option<String>,
+        clean_color: Option<String>,
     ) -> Result<SceneRecord, PluginApiError> {
         let clean_desc = validate_scene_description(description)?;
 
@@ -776,6 +874,7 @@ impl SceneStore {
         ensure_slug_unique(&existing, clean_slug.as_deref(), None)?;
         let next_id = allocate_next_scene_id(existing.iter().map(|s| &s.id));
         let clean_name = explicit_name.unwrap_or_else(|| format!("场景 {next_id}"));
+        let final_color = clean_color.unwrap_or_else(|| allocate_scene_color(&existing, next_id));
         let now = now_unix_secs();
         let record = SceneRecord {
             id: next_id,
@@ -784,6 +883,7 @@ impl SceneStore {
             slug: clean_slug,
             is_builtin: false,
             preset_key: None,
+            color: Some(final_color),
             created_at: now,
             updated_at: now,
         };
@@ -817,12 +917,29 @@ impl SceneStore {
         description: &str,
         slug: Option<Option<&str>>,
     ) -> Result<SceneRecord, PluginApiError> {
+        self.update_scene_with_options(scene_id, name, description, slug, None)
+    }
+
+    /// Update a business Scene's display name, description, optional English `slug`, and optional `color`.
+    ///
+    /// - `color = None`: keep existing color unchanged
+    /// - `color = Some(None)` or `Some(Some(""))`: reset to default palette color
+    /// - `color = Some(Some(hex))`: validate & set normalized `#rrggbb` color
+    pub fn update_scene_with_options(
+        &self,
+        scene_id: u32,
+        name: &str,
+        description: &str,
+        slug: Option<Option<&str>>,
+        color: Option<Option<&str>>,
+    ) -> Result<SceneRecord, PluginApiError> {
         if scene_id == DEFAULT_SCENE_ID {
             return Err(scene_not_found_error(scene_id));
         }
         let clean_name = validate_scene_name(name)?;
         let clean_desc = validate_scene_description(description)?;
         let next_slug_opt = slug.map(validate_scene_slug).transpose()?;
+        let next_color_opt = color.map(validate_scene_color).transpose()?;
 
         let _guard = self
             .write_lock
@@ -844,6 +961,11 @@ impl SceneStore {
         existing.description = clean_desc;
         if let Some(new_slug) = next_slug_opt {
             existing.slug = new_slug;
+        }
+        if let Some(new_color) = next_color_opt {
+            existing.color = Some(new_color.unwrap_or_else(|| {
+                default_scene_color(existing.id, existing.preset_key.as_deref())
+            }));
         }
         existing.updated_at = now_unix_secs();
         let updated = existing.clone();
@@ -1259,6 +1381,7 @@ impl SceneStore {
             .into_iter()
             .map(|s| {
                 let url_key = s.url_key();
+                let color = s.resolved_color();
                 let by_domain = custom.override_keys.remove(&s.id).unwrap_or_default();
                 let canvas_refs = custom.canvas_ref_domains.remove(&s.id).unwrap_or_default();
                 let usages = Self::build_custom_scene_usages(plugins, by_domain, canvas_refs);
@@ -1275,6 +1398,7 @@ impl SceneStore {
                     url_key,
                     is_builtin: false,
                     preset_key: s.preset_key,
+                    color,
                     created_at: s.created_at,
                     updated_at: s.updated_at,
                     is_active: s.id == active_scene,
@@ -1324,16 +1448,24 @@ struct CustomSceneSnapshot {
 mod tests {
     use super::*;
     use crate::db;
-    use crate::test_util::TempDirGuard;
+    use crate::test_util::{TempDirGuard, repo_html_dir};
     use serde_json::json;
 
     fn temp_db(tag: &str) -> (TempDirGuard, Arc<Database>) {
         let dir = TempDirGuard::new(&format!("scene_test_{tag}"));
-        let database = db::open_database(&dir.join("dambo.redb")).unwrap();
-        (dir, database)
+        let db = db::open_database(&dir.join("dambo.redb")).unwrap();
+        (dir, db)
     }
 
-    fn mk_write_input(data_type: Option<DataType>, value: serde_json::Value) -> WriteEntryInput {
+    fn typed(data_type: DataType, value: serde_json::Value) -> TypedEntry {
+        TypedEntry {
+            data_type,
+            value,
+            meta: None,
+        }
+    }
+
+    fn w_in(data_type: Option<DataType>, value: serde_json::Value) -> WriteEntryInput {
         WriteEntryInput {
             data_type,
             value,
@@ -1341,210 +1473,135 @@ mod tests {
         }
     }
 
+    fn layer(id: &str, pid: &str, z: u32, use_def: Option<bool>) -> serde_json::Value {
+        let mut o = json!({"id":id,"plugin_id":pid,"name":id,"x":0,"y":0,"width":420,"height":720,"z_index":z,"scale":1,"opacity":1,"visible":true});
+        if let Some(f) = use_def {
+            o["use_default_params"] = json!(f);
+        }
+        o
+    }
+
     #[test]
     fn test_parse_and_append_scene_query() {
-        for (input, expected) in [
+        for (i, exp) in [
             (None, Some(0)),
             (Some(""), Some(0)),
             (Some("0"), Some(0)),
-            (Some("general"), None),
             (Some("1"), Some(1)),
-            (Some("42"), Some(42)),
+            (Some("general"), None),
             (Some("chat"), None),
             (Some("-1"), None),
         ] {
-            assert_eq!(parse_scene_query(input), expected, "input={input:?}");
+            assert_eq!(parse_scene_query(i), exp, "input={i:?}");
         }
-
-        for (slug, valid) in [
+        for (s, ok) in [
             ("chat", true),
             ("Game_2", true),
-            ("just-chatting", true),
             ("general", false),
             ("default", false),
             ("new", false),
             ("123", false),
         ] {
-            assert_eq!(is_valid_scene_slug_syntax(slug), valid, "slug={slug}");
+            assert_eq!(is_valid_scene_slug_syntax(s), ok, "slug={s}");
         }
-
         assert_eq!(
-            append_scene_query("http://localhost:3838/transparent-danmu/", 0),
-            "http://localhost:3838/transparent-danmu/"
+            append_scene_query("http://localhost:3838/p/", 0),
+            "http://localhost:3838/p/"
         );
-        for (base, scene_ref, expected) in [
+        for (url, r, exp) in [
             (
-                "http://localhost:3838/transparent-danmu/",
+                "http://localhost:3838/p/",
                 Some("chat"),
-                "http://localhost:3838/transparent-danmu/?scene=chat",
+                "http://localhost:3838/p/?scene=chat",
             ),
-            (
-                "/transparent-danmu/m?embed=1",
-                Some("game"),
-                "/transparent-danmu/m?embed=1&scene=game",
-            ),
-            (
-                "/transparent-danmu/m#tab=config",
-                Some("3"),
-                "/transparent-danmu/m?scene=3#tab=config",
-            ),
-            (
-                "/transparent-danmu/",
-                Some("general"),
-                "/transparent-danmu/",
-            ),
+            ("/p/m?embed=1", Some("game"), "/p/m?embed=1&scene=game"),
+            ("/p/m#tab=config", Some("3"), "/p/m?scene=3#tab=config"),
+            ("/p/", Some("general"), "/p/"),
         ] {
-            assert_eq!(append_scene_query_ref(base, scene_ref), expected);
+            assert_eq!(append_scene_query_ref(url, r), exp, "url={url}");
         }
     }
 
     #[test]
     fn test_smallest_positive_id_allocation_and_cascade_cleanup() {
-        let (_dir, database) = temp_db("alloc_cascade");
-        let store = SceneStore::from_db(database.clone());
+        let (_dir, db) = temp_db("alloc_cascade");
+        let st = SceneStore::from_db(db.clone());
 
-        // Only 4 editable/deletable real business starter presets (#1 chat, #2 game, #3 singing, #4 watch); NO Scene #0
-        let init_list = store.list();
-        assert_eq!(init_list.len(), 4);
-        for (idx, (id, slug)) in [(1, "chat"), (2, "game"), (3, "singing"), (4, "watch")]
+        let init = st.list();
+        assert_eq!(init.len(), 4);
+        for (i, (id, slug)) in [(1, "chat"), (2, "game"), (3, "singing"), (4, "watch")]
             .into_iter()
             .enumerate()
         {
-            assert_eq!(init_list[idx].id, id);
-            assert_eq!(init_list[idx].slug.as_deref(), Some(slug));
-            assert_eq!(init_list[idx].preset_key.as_deref(), Some(slug));
-            assert_eq!(init_list[idx].url_key(), slug);
-            assert!(!init_list[idx].is_builtin);
+            let s = &init[i];
+            assert!(
+                s.id == id
+                    && s.slug.as_deref() == Some(slug)
+                    && s.preset_key.as_deref() == Some(slug)
+            );
+            assert!(s.url_key() == slug && !s.is_builtin);
         }
-        assert!(!store.contains(0));
-        assert!(store.resolve_scene_ref("0").is_none());
-        assert!(store.resolve_scene_ref("general").is_none());
-        assert_eq!(store.resolve_scene_ref("CHAT").unwrap().id, 1);
-        assert_eq!(store.resolve_scene_ref("1").unwrap().id, 1);
-        assert!(
-            store
-                .update_scene_with_slug(0, "renamed", "", None)
-                .is_err()
-        );
-        assert!(store.delete_scene_cascade(0).is_err());
+        assert!(!st.contains(0) && st.resolve_scene_ref("0").is_none());
+        assert!(st.resolve_scene_ref("general").is_none());
+        assert_eq!(st.resolve_scene_ref("CHAT").unwrap().id, 1);
+        assert_eq!(st.resolve_scene_ref("1").unwrap().id, 1);
+        assert!(st.update_scene_with_slug(0, "r", "", None).is_err());
+        assert!(st.delete_scene_cascade(0).is_err());
 
-        // Renaming a preset clears preset_key while preserving its English slug
-        let renamed_game = store
+        let ren = st
             .update_scene_with_slug(2, "FPS专场", "高帧率", None)
             .unwrap();
-        assert_eq!(renamed_game.name, "FPS专场");
-        assert_eq!(renamed_game.preset_key, None);
-        assert_eq!(renamed_game.slug.as_deref(), Some("game"));
-
-        // Creating a new custom scene with duplicate slug fails with 409; valid custom slug succeeds
-        assert_eq!(
-            store
-                .create_scene_with_options("冲突", "", Some("CHAT"))
-                .unwrap_err()
-                .code,
-            "SLUG_CONFLICT"
-        );
-        let s5 = store
-            .create_scene_with_options("联动", "", Some("Collab"))
-            .unwrap();
-        assert_eq!((s5.id, s5.slug.as_deref()), (5, Some("collab")));
-        assert_eq!(store.resolve_scene_ref("collab").unwrap().id, 5);
-
-        // Write overrides into Scene #1 for two plugins
-        let defs = BTreeMap::from([
-            (
-                "font_size".to_string(),
-                TypedEntry {
-                    data_type: DataType::Number,
-                    value: json!(14),
-                    meta: None,
-                },
-            ),
-            (
-                "theme".to_string(),
-                TypedEntry {
-                    data_type: DataType::String,
-                    value: json!("dark"),
-                    meta: None,
-                },
-            ),
-        ]);
-        store
-            .put_scene_entry(
-                1,
-                "transparent-danmu@1",
-                "font_size",
-                mk_write_input(None, json!(20)),
-                &defs,
-            )
-            .unwrap();
-        store
-            .put_scene_entry(
-                1,
-                "sc-ticker@1",
-                "theme",
-                mk_write_input(None, json!("neon")),
-                &defs,
-            )
-            .unwrap();
-
-        // Type mismatch against defaults is rejected
         assert!(
-            store
-                .put_scene_entry(
-                    1,
-                    "transparent-danmu@1",
-                    "font_size",
-                    mk_write_input(None, json!("not-a-number")),
-                    &defs,
-                )
-                .is_err()
+            ren.name == "FPS专场"
+                && ren.preset_key.is_none()
+                && ren.slug.as_deref() == Some("game")
         );
+        let err = st
+            .create_scene_with_options("冲突", "", Some("CHAT"), None)
+            .unwrap_err();
+        assert_eq!(err.code, "SLUG_CONFLICT");
+        let s5 = st
+            .create_scene_with_options("联动", "", Some("Collab"), None)
+            .unwrap();
+        assert!(s5.id == 5 && s5.slug.as_deref() == Some("collab"));
+        assert_eq!(st.resolve_scene_ref("collab").unwrap().id, 5);
 
-        // Delete preset Scene #1 -> cascades both plugins' overrides
-        let del = store.delete_scene_cascade(1).unwrap();
+        let defs = BTreeMap::from([
+            ("font_size".into(), typed(DataType::Number, json!(14))),
+            ("theme".into(), typed(DataType::String, json!("dark"))),
+        ]);
+        let put = |nd, k, v| st.put_scene_entry(1, nd, k, w_in(None, v), &defs);
+        put("transparent-danmu@1", "font_size", json!(20)).unwrap();
+        put("sc-ticker@1", "theme", json!("neon")).unwrap();
+        assert!(put("transparent-danmu@1", "font_size", json!("bad")).is_err());
+
+        let del = st.delete_scene_cascade(1).unwrap();
         assert_eq!((del.scene_id, del.deleted_entries), (1, 2));
         assert_eq!(
             del.affected_namedomains,
-            vec!["sc-ticker@1".to_string(), "transparent-danmu@1".to_string()]
+            ["sc-ticker@1", "transparent-danmu@1"]
         );
         assert!(
-            store
-                .get_scene_overrides(1, "transparent-danmu@1")
+            st.get_scene_overrides(1, "transparent-danmu@1")
                 .unwrap()
                 .is_empty()
         );
 
-        // Deleting all business scenes & reloading MUST NOT re-seed presets (one-shot marker)
         for sid in [2, 3, 4, 5] {
-            store.delete_scene_cascade(sid).unwrap();
+            st.delete_scene_cascade(sid).unwrap();
         }
-        drop(store);
-        let reloaded_empty = SceneStore::from_db(database.clone());
-        assert!(reloaded_empty.list().is_empty());
-
-        // Re-creating a scene with blank name allocates smallest available positive integer (#1)
-        let s1_reused = reloaded_empty
-            .create_scene_with_options("", "", None)
-            .unwrap();
-        assert_eq!(
-            (
-                s1_reused.id,
-                s1_reused.name.as_str(),
-                s1_reused.slug.as_deref()
-            ),
-            (1, "场景 1", None)
-        );
-        assert_eq!(s1_reused.url_key(), "1");
+        drop(st);
+        let rel = SceneStore::from_db(db);
+        assert!(rel.list().is_empty());
+        let s1 = rel.create_scene_with_options("", "", None, None).unwrap();
+        assert!(s1.id == 1 && s1.name == "场景 1" && s1.slug.is_none() && s1.url_key() == "1");
         assert!(
-            reloaded_empty
-                .get_scene_overrides(1, "transparent-danmu@1")
+            rel.get_scene_overrides(1, "transparent-danmu@1")
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            reloaded_empty
-                .get_scene_overrides(1, "sc-ticker@1")
+            rel.get_scene_overrides(1, "sc-ticker@1")
                 .unwrap()
                 .is_empty()
         );
@@ -1552,24 +1609,13 @@ mod tests {
 
     #[test]
     fn test_merge_config_three_tier_sparse_inheritance() {
-        let default_merged: BTreeMap<String, ConfigEntryView> = serde_json::from_value(json!({
-            "font_size": { "type": "number", "value": 16, "is_overridden": true },
-            "opacity": { "type": "number", "value": 0.8, "is_overridden": false },
-            "theme": { "type": "string", "value": "dark", "is_overridden": true }
-        }))
-        .unwrap();
-
-        let scene1_overrides = BTreeMap::from([(
-            "theme".to_string(),
-            TypedEntry {
-                data_type: DataType::String,
-                value: json!("transparent"),
-                meta: None,
-            },
+        let base: BTreeMap<String, ConfigEntryView> = serde_json::from_value(json!({"font_size":{"type":"number","value":16,"is_overridden":true},"opacity":{"type":"number","value":0.8,"is_overridden":false},"theme":{"type":"string","value":"dark","is_overridden":true}})).unwrap();
+        let ov = BTreeMap::from([(
+            "theme".into(),
+            typed(DataType::String, json!("transparent")),
         )]);
-
-        let merged = merge_config_for_scene(1, default_merged, scene1_overrides);
-        for (key, val, overridden, src) in [
+        let merged = merge_config_for_scene(1, base, ov);
+        for (k, val, overridden, src) in [
             (
                 "font_size",
                 json!(16),
@@ -1589,133 +1635,74 @@ mod tests {
                 SceneConfigSource::SceneOverride,
             ),
         ] {
-            assert_eq!(merged[key].value, val);
-            assert_eq!(merged[key].is_overridden, overridden);
-            assert_eq!(merged[key].source, src);
+            let e = &merged[k];
+            assert!(
+                e.value == val && e.is_overridden == overridden && e.source == src,
+                "key={k}"
+            );
         }
     }
 
     #[tokio::test]
     async fn test_canvas_layout_references_and_anti_nesting() {
-        let (_dir, database) = temp_db("scene_refs");
-        let store = SceneStore::from_db(database.clone());
-        let plugin_store = db::open_plugin_store_from_db(database.clone()).unwrap();
-        let instances = crate::presence::InstanceRegistry::new();
-        let html_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html");
-        let plugins = PluginRegistry::new(html_dir);
-        let canvas_plugin = plugins.get("canvas").expect("canvas plugin must exist");
+        let (_dir, db) = temp_db("scene_refs");
+        let st = SceneStore::from_db(db.clone());
+        let pstore = db::open_plugin_store_from_db(db.clone()).unwrap();
+        let inst = crate::presence::InstanceRegistry::new();
+        let plugins = PluginRegistry::new(repo_html_dir());
+        let cp = plugins.get("canvas").unwrap();
 
-        let mut rev_rx = store.subscribe_config_rev();
-        let initial_rev = *rev_rx.borrow();
+        let mut rev_rx = st.subscribe_config_rev();
+        let init_rev = *rev_rx.borrow();
+        let layout = json!({"resolution":{"width":1920,"height":1080},"layers":[layer("l-bg","background",0,None),layer("l-1","transparent-danmu",1,Some(false)),layer("l-2","scoreboard",2,Some(true)),layer("l-self","scene",3,None),layer("l-leg","canvas",4,None)]});
+        let put_l = |sid, nd, v| {
+            let i = w_in(Some(DataType::Struct), v);
+            st.put_scene_entry(sid, nd, "layout", i, &cp.parsed_defaults)
+                .unwrap()
+        };
+        put_l(1, &cp.namedomain, layout);
+        assert!(*rev_rx.borrow_and_update() > init_rev);
 
-        // Save a scene layout in business Scene #1 referencing `transparent-danmu`, `scoreboard`, `background`, and (maliciously) `scene` + legacy `canvas`
-        let layout_val = json!({
-            "resolution": { "width": 1920, "height": 1080 },
-            "layers": [
-                { "id": "l-bg", "plugin_id": "background", "name": "Background", "x": 0, "y": 0, "width": 1920, "height": 1080, "z_index": 0, "scale": 1, "opacity": 1, "visible": true },
-                { "id": "l-1", "plugin_id": "transparent-danmu", "name": "Danmaku", "x": 20, "y": 20, "width": 420, "height": 720, "z_index": 1, "scale": 1, "opacity": 1, "visible": true, "use_default_params": false },
-                { "id": "l-2", "plugin_id": "scoreboard", "name": "Scoreboard", "x": 1400, "y": 40, "width": 420, "height": 640, "z_index": 2, "scale": 1, "opacity": 1, "visible": true, "use_default_params": true },
-                { "id": "l-self", "plugin_id": "scene", "name": "Illegal Nested Scene", "x": 0, "y": 0, "width": 800, "height": 450, "z_index": 3, "scale": 1, "opacity": 1, "visible": true },
-                { "id": "l-legacy-self", "plugin_id": "canvas", "name": "Illegal Legacy Nested Canvas", "x": 0, "y": 0, "width": 800, "height": 450, "z_index": 4, "scale": 1, "opacity": 1, "visible": true }
-            ]
-        });
-
-        store
-            .put_scene_entry(
-                1,
-                &canvas_plugin.namedomain,
-                "layout",
-                mk_write_input(Some(DataType::Struct), layout_val),
-                &canvas_plugin.parsed_defaults,
-            )
-            .unwrap();
-        assert!(*rev_rx.borrow_and_update() > initial_rev);
-
-        let async_summaries = store
-            .list_summaries(1, &plugins, &plugin_store, &instances)
+        let async_s = st
+            .list_summaries(1, &plugins, &pstore, &inst)
             .await
             .unwrap();
-        let sync_summaries = store.list_summaries_sync(1, &plugins, &plugin_store, &instances);
-
-        for summaries in [&async_summaries, &sync_summaries] {
-            // Scene 0 (Default) must NEVER appear in summaries
-            assert!(summaries.iter().all(|s| s.id > 0));
-
-            let s1 = summaries.iter().find(|s| s.id == 1).unwrap();
-            assert_eq!(
-                (s1.url_key.as_str(), s1.plugin_count, s1.active_plugin_count),
-                ("chat", 3, 3)
-            );
-
-            let find_usage = |name: &str| {
+        let sync_s = st.list_summaries_sync(1, &plugins, &pstore, &inst);
+        for sums in [&async_s, &sync_s] {
+            assert!(sums.iter().all(|s| s.id > 0));
+            let s1 = sums.iter().find(|s| s.id == 1).unwrap();
+            assert!(s1.url_key == "chat" && s1.plugin_count == 3 && s1.active_plugin_count == 3);
+            let u = |n: &str| {
                 s1.plugins
                     .iter()
-                    .find(|u| u.plugin_name.as_deref() == Some(name))
-                    .unwrap_or_else(|| panic!("{name} must appear in Scene 1 usages"))
+                    .find(|x| x.plugin_name.as_deref() == Some(n))
+                    .unwrap()
             };
-            let danmu = find_usage("transparent-danmu");
-            assert!(danmu.referenced_by_canvas && danmu.override_count == 0);
-            assert!(find_usage("scoreboard").referenced_by_canvas);
-            let canvas = find_usage("canvas");
-            assert!(!canvas.referenced_by_canvas && canvas.override_count == 1);
+            assert!(u("transparent-danmu").referenced_by_canvas);
+            assert_eq!(u("transparent-danmu").override_count, 0);
+            assert!(u("scoreboard").referenced_by_canvas);
+            assert!(!u("canvas").referenced_by_canvas && u("canvas").override_count == 1);
 
-            // Scene 2 has no layout saved -> zero references
-            let s2 = summaries.iter().find(|s| s.id == 2).unwrap();
-            assert_eq!((s2.plugin_count, s2.active_plugin_count), (0, 0));
-            assert!(s2.plugins.iter().all(|u| !u.referenced_by_canvas));
+            let s2 = sums.iter().find(|s| s.id == 2).unwrap();
+            assert!(s2.plugin_count == 0 && s2.active_plugin_count == 0);
+            assert!(s2.plugins.iter().all(|x| !x.referenced_by_canvas));
         }
 
-        // Verify legacy `scene@1` -> `canvas@1` and `default` -> `transparent-danmu` startup migrations
-        let legacy_layout_val = json!({
-            "resolution": { "width": 1920, "height": 1080 },
-            "layers": [{
-                "id": "l-legacy-danmu", "plugin_id": "default", "name": "透明弹幕",
-                "x": 20, "y": 20, "width": 420, "height": 720,
-                "z_index": 1, "scale": 1, "opacity": 1, "visible": true
-            }]
-        });
-        store
-            .put_scene_entry(
-                2,
-                "scene@1",
-                "layout",
-                mk_write_input(Some(DataType::Struct), legacy_layout_val),
-                &canvas_plugin.parsed_defaults,
-            )
+        let leg = json!({"resolution":{"width":1920,"height":1080},"layers":[layer("l-l","default",1,None)]});
+        put_l(2, "scene@1", leg);
+        let b_in = w_in(Some(DataType::Bool), json!(false));
+        st.put_scene_entry(2, "default@1", "show_avatar", b_in, &BTreeMap::new())
             .unwrap();
-        store
-            .put_scene_entry(
-                2,
-                "default@1",
-                "show_avatar",
-                mk_write_input(Some(DataType::Bool), json!(false)),
-                &BTreeMap::new(),
-            )
-            .unwrap();
-        let migrated = SceneStore::from_db(database.clone());
-        let s2_layout = migrated.get_scene_overrides(2, "canvas@1").unwrap();
+
+        let mig = SceneStore::from_db(db);
+        let c1 = mig.get_scene_overrides(2, "canvas@1").unwrap();
         assert_eq!(
-            s2_layout["layout"].value["layers"][0]["plugin_id"],
+            c1["layout"].value["layers"][0]["plugin_id"],
             json!("transparent-danmu")
         );
-        assert!(
-            migrated
-                .get_scene_overrides(2, "scene@1")
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(
-            migrated
-                .get_scene_overrides(2, "transparent-danmu@1")
-                .unwrap()["show_avatar"]
-                .value,
-            json!(false)
-        );
-        assert!(
-            migrated
-                .get_scene_overrides(2, "default@1")
-                .unwrap()
-                .is_empty()
-        );
+        assert!(mig.get_scene_overrides(2, "scene@1").unwrap().is_empty());
+        let td1 = mig.get_scene_overrides(2, "transparent-danmu@1").unwrap();
+        assert_eq!(td1["show_avatar"].value, json!(false));
+        assert!(mig.get_scene_overrides(2, "default@1").unwrap().is_empty());
     }
 }

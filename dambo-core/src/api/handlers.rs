@@ -224,6 +224,8 @@ struct SceneUpsertBody {
     #[serde(default)]
     description: String,
     slug: Option<String>,
+    #[serde(default)]
+    color: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -912,6 +914,7 @@ async fn post_scene(
         &body.name,
         &body.description,
         body.slug.as_deref(),
+        body.color.as_deref(),
     )?;
     publish_scenes_changed(&state.plugin_hub);
     notify_active_plugins_changed(&state);
@@ -930,8 +933,17 @@ async fn put_scene(
         .slug
         .as_deref()
         .map(|s| Some(s.trim()).filter(|t| !t.is_empty()));
-    let updated =
-        scene_store.update_scene_with_slug(scene_id, &body.name, &body.description, slug_update)?;
+    let color_update = body
+        .color
+        .as_deref()
+        .map(|c| Some(c.trim()).filter(|t| !t.is_empty()));
+    let updated = scene_store.update_scene_with_options(
+        scene_id,
+        &body.name,
+        &body.description,
+        slug_update,
+        color_update,
+    )?;
     publish_scenes_changed(&state.plugin_hub);
     notify_active_plugins_changed(&state);
     Ok(Json(json!({ "scene": updated })))

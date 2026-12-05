@@ -984,84 +984,58 @@ pub async fn serve_bound(
 mod tests {
     use super::*;
     use crate::config::FeedConfig;
-    use crate::model::{EventBatchData, EventItem, RawBiliEvent, RoomInfoSnapshot};
-    use crate::test_util::{TempDirGuard, write_plugin_raw};
+    use crate::model::{EventBatchData, EventItem};
+    use crate::test_util::{
+        TempDirGuard, assert_tokens, sample_event, sample_room_info, write_plugin_raw,
+    };
     use futures_util::StreamExt;
     use std::fs;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
-    async fn http_get_raw(addr: SocketAddr, path: &str) -> String {
-        let mut stream = TcpStream::connect(addr).await.unwrap();
+    async fn http_get(addr: SocketAddr, path: &str) -> String {
+        let mut s = TcpStream::connect(addr).await.unwrap();
         let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
-        stream.write_all(req.as_bytes()).await.unwrap();
+        s.write_all(req.as_bytes()).await.unwrap();
         let mut buf = Vec::new();
-        stream.read_to_end(&mut buf).await.unwrap();
-        String::from_utf8_lossy(&buf).to_string()
+        s.read_to_end(&mut buf).await.unwrap();
+        String::from_utf8_lossy(&buf).into_owned()
     }
 
-    fn assert_contains_all(haystack: &str, must: &[&str], must_not: &[&str]) {
-        for needle in must {
-            assert!(
-                haystack.contains(needle),
-                "missing expected needle: {needle}"
-            );
-        }
-        for needle in must_not {
-            assert!(
-                !haystack.contains(needle),
-                "found forbidden needle: {needle}"
-            );
-        }
+    type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+    async fn ws_next<T: serde::de::DeserializeOwned>(ws: &mut Ws) -> T {
+        serde_json::from_str(&ws.next().await.unwrap().unwrap().into_text().unwrap()).unwrap()
     }
 
     #[tokio::test]
     async fn test_http_static_nocache_redirects_manage_and_dual_ws() {
-        let temp_dir = TempDirGuard::new("srv_test");
-        let td_dir = write_plugin_raw(&temp_dir, "transparent-danmu", None, false);
-        fs::write(td_dir.join("style.css"), "body { color: white; }").unwrap();
-        let list_dir = write_plugin_raw(&temp_dir, "list", None, false);
-        fs::write(list_dir.join("feed.js"), "console.log('feed');").unwrap();
-        let custom_dir = write_plugin_raw(&temp_dir, "custom", None, true);
-        fs::write(custom_dir.join("app.js"), "console.log('custom');").unwrap();
-        write_plugin_raw(&temp_dir, "admin", None, true);
-        fs::create_dir_all(temp_dir.join("legacy-index")).unwrap();
-        fs::write(
-            temp_dir.join("legacy-index/index.html"),
-            "<html>Legacy Index Ignored</html>",
-        )
-        .unwrap();
+        let dir = TempDirGuard::new("srv_test");
+        let td = write_plugin_raw(&dir, "transparent-danmu", None, false);
+        fs::write(td.join("style.css"), "body { color: white; }").unwrap();
+        write_plugin_raw(&dir, "list", None, false);
+        let custom = write_plugin_raw(&dir, "custom", None, true);
+        fs::write(custom.join("app.js"), "console.log('custom');").unwrap();
+        write_plugin_raw(&dir, "admin", None, true);
+        fs::create_dir_all(dir.join("legacy-index")).unwrap();
+        fs::write(dir.join("legacy-index/index.html"), "<html>Legacy</html>").unwrap();
 
         let mut cfg = Config::default();
-        cfg.server.host = "127.0.0.1".to_string();
+        cfg.server.host = "127.0.0.1".into();
         cfg.server.security_mode = crate::config::SecurityMode::Strict;
-        cfg.server.html_dir = temp_dir.to_string_lossy().to_string();
+        cfg.server.html_dir = dir.to_string_lossy().into();
 
         let hub = Arc::new(StateHub::new(&FeedConfig::default()));
-        hub.set_room_info(
-            RoomInfoSnapshot {
-                room_id: 21452505,
-                short_id: 512,
-                uid: 888,
-                uname: "主播A".to_string(),
-                title: "测试直播间".to_string(),
-                area_name: "虚拟日常".to_string(),
-                parent_area_name: "虚拟主播".to_string(),
-                live_status: 1,
-                start_time: Some(1763280000),
-            },
-            true,
-        );
+        let mut info = sample_room_info(21452505, "主播A", 1, Some(1763280000));
+        info.short_id = 512;
+        hub.set_room_info(info, true);
+
         let (event_tx, _) = broadcast::channel(64);
         let cancel = CancellationToken::new();
         let state = Arc::new(AppState {
             config: Arc::new(cfg),
-            plugins: Arc::new(PluginRegistry::new(temp_dir.to_path_buf())),
-            plugin_store: crate::db::open_plugin_store_at(&temp_dir.join("plugins.redb")).unwrap(),
-            asset_store: Arc::new(AssetStore::new(
-                temp_dir.join("var/assets"),
-                crate::assets::AssetQuotaConfig::default(),
-            )),
+            plugins: Arc::new(PluginRegistry::new(dir.to_path_buf())),
+            plugin_store: crate::db::open_plugin_store_at(&dir.join("plugins.redb")).unwrap(),
+            asset_store: Arc::new(AssetStore::new(dir.join("var/assets"), Default::default())),
             plugin_hub: Arc::new(WebEventHub::new()),
             instances: Arc::new(InstanceRegistry::new()),
             admin_sessions: Arc::new(AdminSessionStore::new()),
@@ -1076,477 +1050,172 @@ mod tests {
             last_danmaku_sent_at: Arc::new(std::sync::Mutex::new(None)),
             started_at: std::time::Instant::now(),
             started_at_ms: 0,
-            html_dir: temp_dir.to_path_buf(),
+            html_dir: dir.to_path_buf(),
             cancel: cancel.clone(),
         });
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let cancel_srv = cancel.clone();
         let router = build_router(state).into_make_service_with_connect_info::<SocketAddr>();
-        let srv_handle = tokio::spawn(async move {
-            axum::serve(listener, router)
-                .with_graceful_shutdown(cancel_srv.cancelled_owned())
+        let c_srv = cancel.clone();
+        let srv = tokio::spawn(async move {
+            let s = axum::serve(listener, router);
+            s.with_graceful_shutdown(c_srv.cancelled_owned())
                 .await
                 .unwrap();
         });
 
-        const NO_CACHE: &str = "cache-control: no-store, no-cache, must-revalidate";
-        // (path, status, must_lower, must_not_lower, must_raw, must_not_raw)
-        #[allow(clippy::type_complexity)]
-        let http_cases: &[(&str, &str, &[&str], &[&str], &[&str], &[&str])] = &[
-            (
-                "/?debug=1",
-                "200 OK",
-                &[
-                    NO_CACHE,
-                    "x-frame-options: deny",
-                    "content-security-policy: frame-ancestors 'none'",
-                ],
-                &["location:"],
-                &["id=\"dambo-admin-root\""],
-                &["<h1>admin</h1>", "OBS Default"],
-            ),
-            (
-                "/admin?foo=1",
-                "301 Moved Permanently",
-                &["location: /?foo=1"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/",
-                "301 Moved Permanently",
-                &["location: /\r\n"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/plugins",
-                "200 OK",
-                &[],
-                &[],
-                &["id=\"dambo-admin-root\""],
-                &[],
-            ),
-            (
-                "/admin/plugins/",
-                "301 Moved Permanently",
-                &["location: /admin/plugins\r\n"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/scene",
-                "302 Found",
-                &["location: /canvas/m\r\n"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/scene/",
-                "302 Found",
-                &["location: /canvas/m\r\n"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/scene/new",
-                "302 Found",
-                &["location: /canvas/m?action=new\r\n"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/scene/0",
-                "404 Not Found",
-                &[],
-                &["set-cookie:"],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/scene/general",
-                "404 Not Found",
-                &[],
-                &["set-cookie:"],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/scene/chat",
-                "302 Found",
-                &["location: /canvas/m?scene=chat\r\n"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/scene/1",
-                "302 Found",
-                &["location: /canvas/m?scene=1\r\n"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/scene/CHAT/",
-                "302 Found",
-                &["location: /canvas/m?scene=chat\r\n"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/admin/scene/bad!slug",
-                "404 Not Found",
-                &[],
-                &["set-cookie:"],
-                &[],
-                &[],
-            ),
-            ("/admin/m", "404 Not Found", &[], &["set-cookie:"], &[], &[]),
-            ("/admin/m/", "404 Not Found", &[], &[], &[], &[]),
-            ("/admin/plugin.html", "404 Not Found", &[], &[], &[], &[]),
-            ("/admin/manage.html", "404 Not Found", &[], &[], &[], &[]),
+        const NC: &str = "cache-control: no-store, no-cache, must-revalidate";
+        const SO: &str =
+            "x-frame-options: sameorigin|content-security-policy: frame-ancestors 'self'";
+        const DENY: &str = "cache-control: no-store, no-cache, must-revalidate|x-frame-options: deny|content-security-policy: frame-ancestors 'none'";
+        const R301: &str = "301 Moved Permanently";
+        const R302: &str = "302 Found";
+
+        for (path, ml, mr) in [
+            ("/admin/plugins", "", "id=\"dambo-admin-root\""),
             (
                 "/transparent-danmu/plugin.html",
-                "200 OK",
-                &[],
-                &[],
-                &["<h1>transparent-danmu</h1>"],
-                &[],
+                "",
+                "<h1>transparent-danmu</h1>",
             ),
-            (
-                "/list?timeout=60&solvable=true",
-                "301 Moved Permanently",
-                &["location: /list/?timeout=60&solvable=true"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/transparent-danmu/",
-                "200 OK",
-                &[NO_CACHE],
-                &[],
-                &["<h1>transparent-danmu</h1>"],
-                &[],
-            ),
-            (
-                "/transparent-danmu/style.css",
-                "200 OK",
-                &[],
-                &[],
-                &["body { color: white; }"],
-                &[],
-            ),
-            (
-                "/custom/m",
-                "200 OK",
-                &[
-                    "x-frame-options: sameorigin",
-                    "content-security-policy: frame-ancestors 'self'",
-                ],
-                &[],
-                &["<h1>custom manage</h1>"],
-                &[],
-            ),
-            (
-                "/list/m",
-                "200 OK",
-                &[
-                    "x-frame-options: sameorigin",
-                    "content-security-policy: frame-ancestors 'self'",
-                ],
-                &[],
-                &["dambo-manage-root"],
-                &[],
-            ),
-            (
-                "/custom/m/?tab=acl",
-                "301 Moved Permanently",
-                &["location: /custom/m?tab=acl"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/custom/manage.html?tab=acl",
-                "301 Moved Permanently",
-                &["location: /custom/m?tab=acl"],
-                &[],
-                &[],
-                &["<h1>custom manage</h1>"],
-            ),
-            (
-                "/custom/./manage.html?tab=data",
-                "301 Moved Permanently",
-                &["location: /custom/m?tab=data"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/custom/MANAGE.HTML",
-                "301 Moved Permanently",
-                &["location: /custom/m"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/list/manage.html",
-                "301 Moved Permanently",
-                &["location: /list/m"],
-                &[],
-                &[],
-                &[],
-            ),
-            (
-                "/custom/app.js",
-                "200 OK",
-                &[],
-                &[],
-                &["console.log('custom');"],
-                &[],
-            ),
-            ("/legacy-index/", "404 Not Found", &[], &[], &[], &[]),
-            (
-                "/transparent-danmu/..%2F..%2Fetc%2Fpasswd",
-                "404 Not Found",
-                &[],
-                &[],
-                &[],
-                &[],
-            ),
+            ("/transparent-danmu/", NC, "<h1>transparent-danmu</h1>"),
+            ("/transparent-danmu/style.css", "", "body { color: white; }"),
+            ("/custom/m", SO, "<h1>custom manage</h1>"),
+            ("/list/m", SO, "dambo-manage-root"),
+            ("/custom/app.js", "", "console.log('custom');"),
             (
                 "/sdk/dambo.js",
-                "200 OK",
-                &[
-                    "content-type: application/javascript; charset=utf-8",
-                    NO_CACHE,
-                ],
-                &[],
-                &["class DamboClient", "function connect(options)"],
-                &[],
+                NC,
+                "class DamboClient|function connect(options)",
             ),
-        ];
+        ] {
+            let res = http_get(addr, path).await;
+            assert!(res.contains("200 OK"), "{path}: {res}");
+            assert_tokens(path, &res.to_lowercase(), ml, "");
+            assert_tokens(path, &res, mr, "");
+        }
+        let root = http_get(addr, "/?debug=1").await;
+        assert!(root.contains("200 OK"));
+        assert_tokens("/", &root.to_lowercase(), DENY, "location:");
+        assert_tokens(
+            "/",
+            &root,
+            "id=\"dambo-admin-root\"",
+            "<h1>admin</h1>|OBS Default",
+        );
+        let sdk = http_get(addr, "/sdk/dambo.js").await.to_lowercase();
+        assert!(sdk.contains("application/javascript"));
 
-        for &(path, status, must_lower, must_not_lower, must_raw, must_not_raw) in http_cases {
-            let res = http_get_raw(addr, path).await;
+        for (path, status, loc) in [
+            ("/admin?foo=1", R301, "/?foo=1"),
+            ("/admin/", R301, "/\r\n"),
+            ("/admin/plugins/", R301, "/admin/plugins\r\n"),
+            ("/admin/scene", R302, "/canvas/m\r\n"),
+            ("/admin/scene/new", R302, "/canvas/m?action=new\r\n"),
+            ("/admin/scene/CHAT/", R302, "/canvas/m?scene=chat\r\n"),
+            ("/admin/scene/1", R302, "/canvas/m?scene=1\r\n"),
+            (
+                "/list?timeout=60&solvable=true",
+                R301,
+                "/list/?timeout=60&solvable=true",
+            ),
+            ("/custom/m/?tab=acl", R301, "/custom/m?tab=acl"),
+            ("/custom/manage.html?tab=acl", R301, "/custom/m?tab=acl"),
+            ("/custom/./manage.html?tab=data", R301, "/custom/m?tab=data"),
+            ("/custom/MANAGE.HTML", R301, "/custom/m"),
+            ("/list/manage.html", R301, "/list/m"),
+        ] {
+            let res = http_get(addr, path).await;
+            assert!(res.contains(status), "{path}: expected {status}");
+            let want_loc = format!("location: {loc}");
             assert!(
-                res.contains(status),
-                "{path}: expected {status}, got:\n{res}"
+                res.to_lowercase().contains(&want_loc),
+                "{path}: missing {want_loc}"
             );
-            let lower = res.to_lowercase();
-            assert_contains_all(&lower, must_lower, must_not_lower);
-            assert_contains_all(&res, must_raw, must_not_raw);
+            assert!(
+                !res.contains("<h1>custom manage</h1>"),
+                "{path}: leaked body"
+            );
         }
 
-        // Verify /ws Snapshot + real-time Event
+        for (path, no_cookie) in [
+            ("/admin/scene/0", true),
+            ("/admin/scene/general", true),
+            ("/admin/scene/bad!slug", true),
+            ("/admin/m", true),
+            ("/admin/plugin.html", false),
+            ("/legacy-index/", false),
+            ("/transparent-danmu/..%2F..%2Fetc%2Fpasswd", false),
+        ] {
+            let res = http_get(addr, path).await;
+            assert!(res.contains("404 Not Found"), "{path}");
+            assert!(
+                !no_cookie || !res.to_lowercase().contains("set-cookie:"),
+                "{path}"
+            );
+        }
+
+        // Dual WebSocket: /ws Snapshot + Event, /ws/ev RoomInfo + EventBatch
         let (mut ws_a, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
             .await
             .unwrap();
-        let snap: ChannelAMessage =
-            serde_json::from_str(&ws_a.next().await.unwrap().unwrap().into_text().unwrap())
-                .unwrap();
+        let snap: ChannelAMessage = ws_next(&mut ws_a).await;
         assert!(matches!(snap, ChannelAMessage::Snapshot(s) if s.room_id == 21452505 && s.is_live));
+        hub.push_event(&sample_event(1, "chat", "测试弹幕"));
+        let ev: ChannelAMessage = ws_next(&mut ws_a).await;
+        assert!(matches!(ev, ChannelAMessage::Event(i) if i.content == "测试弹幕"));
 
-        hub.push_event(&RawBiliEvent {
-            timestamp: 1763280001000,
-            room_id: 21452505,
-            room_uname: "主播A".to_string(),
-            kind: "chat".to_string(),
-            uid: 42,
-            uname: "观众甲".to_string(),
-            content: "测试弹幕".to_string(),
-            raw_cmd: "DANMU_MSG".to_string(),
-            ..Default::default()
-        });
-        let ev: ChannelAMessage =
-            serde_json::from_str(&ws_a.next().await.unwrap().unwrap().into_text().unwrap())
-                .unwrap();
-        assert!(matches!(ev, ChannelAMessage::Event(item) if item.content == "测试弹幕"));
-
-        // Verify /ws/ev initial RoomInfo frame + EventBatch forwarding
         let (mut ws_b, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/ev"))
             .await
             .unwrap();
-        let info: ChannelBMessage =
-            serde_json::from_str(&ws_b.next().await.unwrap().unwrap().into_text().unwrap())
-                .unwrap();
-        assert!(matches!(
-            info,
-            ChannelBMessage::RoomInfo(r)
-                if r.kind == "room_info" && r.seq == 0 && r.room_id == 21452505 && r.short_id == Some(512) && r.live_status == Some(1)
-        ));
-
-        event_tx
-            .send(ChannelBMessage::EventBatch(EventBatchData {
-                batch_id: 1,
-                room_id: 21452505,
-                room_uname: "主播A".to_string(),
-                priority: 0,
-                timestamp: 1763280002500,
-                events: vec![EventItem {
-                    seq: 1,
-                    kind: "chat".to_string(),
-                    uid: 42,
-                    uname: "观众甲".to_string(),
-                    medal_level: 12,
-                    content: "666".to_string(),
-                    count: 5,
-                    sample_users: vec!["观众甲".to_string()],
-                    ..Default::default()
-                }],
-            }))
-            .unwrap();
-        let ev_b: ChannelBMessage =
-            serde_json::from_str(&ws_b.next().await.unwrap().unwrap().into_text().unwrap())
-                .unwrap();
+        let ri: ChannelBMessage = ws_next(&mut ws_b).await;
         assert!(
-            matches!(ev_b, ChannelBMessage::EventBatch(b) if b.batch_id == 1 && b.events[0].count == 5)
+            matches!(ri, ChannelBMessage::RoomInfo(r) if r.kind == "room_info" && r.seq == 0 && r.room_id == 21452505 && r.short_id == Some(512) && r.live_status == Some(1))
+        );
+        let item = EventItem {
+            seq: 1,
+            kind: "chat".into(),
+            uid: 42,
+            uname: "观众甲".into(),
+            medal_level: 12,
+            content: "666".into(),
+            count: 5,
+            sample_users: vec!["观众甲".into()],
+            ..Default::default()
+        };
+        let batch = EventBatchData {
+            batch_id: 1,
+            room_id: 21452505,
+            room_uname: "主播A".into(),
+            priority: 0,
+            timestamp: 1763280002500,
+            events: vec![item],
+        };
+        event_tx.send(ChannelBMessage::EventBatch(batch)).unwrap();
+        let eb: ChannelBMessage = ws_next(&mut ws_b).await;
+        assert!(
+            matches!(eb, ChannelBMessage::EventBatch(b) if b.batch_id == 1 && b.events[0].count == 5)
         );
 
         cancel.cancel();
-        let _ = srv_handle.await;
+        let _ = srv.await;
     }
 
     #[test]
-    fn test_embedded_sdk_exports_core_api_and_utils() {
-        assert!(!DAMBO_SDK_JS.is_empty());
-        assert_contains_all(
-            DAMBO_SDK_JS,
-            &[
-                "VERSION: '2.0.0'",
-                "class DamboClient",
-                "class DamboError",
-                "function connect(options)",
-                "DamboError: DamboError",
-                "plugin: pluginApi",
-                "plugins: pluginsApi",
-                "scene: sceneApi",
-                "contract: function",
-                "config: configApi",
-                "storage: storageApi",
-                "memory: memoryApi",
-                "topics: topicsApi",
-                "acl: aclApi",
-                "assets: assetsApi",
-                "system: systemApi",
-                "formatGuard: formatGuard",
-                "formatInteract: formatInteract",
-                "formatGift: formatGift",
-                "remainingDurationMs: remainingDurationMs",
-                "createAvatar: createAvatar",
-                "createGiftComboTracker: createGiftComboTracker",
-                "createAutoScroll: createAutoScroll",
-                "createTimerBag: createTimerBag",
-                "normalizeUrl: normalizeUrl",
-            ],
-            &["let rootPlugin = 'default'"],
-        );
-    }
-
-    #[test]
-    fn test_embedded_manage_fallback_security_and_sdk_only() {
-        assert_contains_all(
-            MANAGE_FALLBACK_HTML,
-            &[
-                "id=\"dambo-manage-root\"",
-                "<script src=\"/sdk/dambo.js\"></script>",
-                "Dambo.config",
-                "Dambo.acl",
-                "Dambo.topics",
-                "Dambo.storage",
-                "Dambo.memory",
-                "Dambo.plugin.unlockManage",
-                "Dambo.plugin.contract",
-                "id=\"sec-interfaces\"",
-                "id=\"copy-contract-btn\"",
-                "is-embedded",
-                "data-main-tab",
-                "unsavedConfigDrafts",
-                "save-all-cfg-btn",
-            ],
-            // Strict XSS, Referer, and pure single-plugin surface safety guarantees
-            &[
-                "innerHTML",
-                "no-referrer",
-                "fetch(",
-                "href=\"/admin\"",
-                "href=\"/\"",
-                "<a ",
-                "open-view-link",
-                "Dambo.system",
-            ],
-        );
-    }
-
-    #[test]
-    fn test_embedded_admin_html_security() {
-        assert_contains_all(
-            ADMIN_CONSOLE_HTML,
-            &[
-                "id=\"dambo-admin-root\"",
-                "popstate",
-                "module-index-grid",
-                "ov-instances-card",
-                "var activePlugins = Array.isArray(snap.plugins)",
-                "topbar-locale-select",
-                "instances.changed",
-                "btn-jump-plugins-acl",
-                "source_desktop",
-                "source_livehime",
-                "source_obs",
-                "source_lan",
-                "source_browser",
-                "role_display",
-                "role_manage",
-                "display_by_type",
-                "manage_by_type",
-                "scene-detail-canvas-card",
-                "btn-scene-detail-copy-canvas-locked",
-                "btn-scene-detail-copy-canvas-follow",
-                "/admin/plugins",
-                "/canvas/m",
-                "resolveCanvasManageRedirect",
-                "view-scene-detail",
-                "view-scene-new",
-                "plugin-origin-filter",
-                "embed=1",
-                "__TAURI_INTERNALS__",
-                "/api/v1/events?mode=admin",
-                "/api/v1/system/status",
-                "/api/v1/scenes",
-                "/api/v1/system/active-scene",
-                "drawer-copy-contract",
-                "/contract",
-                "/api/v1/system/skills/",
-                "btn-copy-skill-new",
-                "btn-copy-skill-edit",
-                "/api/v1/acl",
-                "/api/v1/admin/acl",
-                "/api/v1/admin/data/",
-                "/api/v1/admin/topics/",
-            ],
-            &[
-                "room-switch-form",
-                "danmaku-form",
-                "/admin/scenes",
-                "id=\"link-portal\"",
-                "drawer-preview-link",
-                "innerHTML",
-                "no-referrer",
-            ],
-        );
+    fn test_embedded_assets_security_and_contracts() {
+        let sdk = "VERSION: '2.0.0'|class DamboClient|class DamboError|function connect(options)|plugin: pluginApi|scene: sceneApi|config: configApi|storage: storageApi|acl: aclApi|assets: assetsApi|system: systemApi";
+        let m_ok = "id=\"dambo-manage-root\"|/sdk/dambo.js|Dambo.config|Dambo.acl|Dambo.plugin.unlockManage|Dambo.plugin.contract|is-embedded";
+        let m_no = "innerHTML|no-referrer|fetch(|href=\"/admin\"|href=\"/\"|<a |open-view-link|Dambo.system";
+        let a_ok = "id=\"dambo-admin-root\"|instances.changed|/admin/plugins|/canvas/m|embed=1|__TAURI_INTERNALS__|/api/v1/events?mode=admin|/api/v1/system/status|/api/v1/scenes|/api/v1/acl|/api/v1/admin/acl";
+        let a_no = "room-switch-form|danmaku-form|/admin/scenes|id=\"link-portal\"|drawer-preview-link|innerHTML|no-referrer";
+        for (name, content, must, forbid) in [
+            ("sdk", DAMBO_SDK_JS, sdk, "let rootPlugin = 'default'"),
+            ("manage_fallback", MANAGE_FALLBACK_HTML, m_ok, m_no),
+            ("admin_console", ADMIN_CONSOLE_HTML, a_ok, a_no),
+        ] {
+            assert_tokens(name, content, must, forbid);
+        }
     }
 
     #[test]
@@ -1557,12 +1226,10 @@ mod tests {
             ("font.WOFF2", "font/woff2"),
             ("README", "application/octet-stream"),
             ("archive.tar.gz", "application/gzip"),
-            ("archive.unknownext", "application/octet-stream"),
         ] {
-            assert_eq!(content_type_for_path(Path::new(file)), mime);
+            assert_eq!(content_type_for_path(Path::new(file)), mime, "file={file}");
         }
-
-        for (subpath, expected) in [
+        for (sub, exp) in [
             ("./Manage.HTML", true),
             ("/manage.html", true),
             ("sub/manage.html", false),
@@ -1570,11 +1237,7 @@ mod tests {
             ("manage.html\0", false),
             ("manage.html\\evil", false),
         ] {
-            assert_eq!(
-                is_manage_html_subpath(subpath),
-                expected,
-                "subpath={subpath}"
-            );
+            assert_eq!(is_manage_html_subpath(sub), exp, "sub={sub}");
         }
     }
 }

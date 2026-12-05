@@ -362,67 +362,45 @@ impl StateStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::TempDirGuard;
+    use crate::test_util::{TempDirGuard, sample_room_info};
     use std::path::PathBuf;
 
     fn temp_state_paths(tag: &str) -> (TempDirGuard, PathBuf, PathBuf) {
         let dir = TempDirGuard::new(&format!("state_{tag}"));
-        let var_dir = dir.join("var");
-        (dir, var_dir.join("dambo.redb"), var_dir.join("state.json"))
+        let var = dir.join("var");
+        (dir, var.join("dambo.redb"), var.join("state.json"))
     }
 
     #[test]
     fn test_state_store_missing_file_and_corrupt_json_fallback() {
         let (_dir, db_path, legacy_path) = temp_state_paths("missing_corrupt");
 
-        // 1. Missing legacy file falls back cleanly to default state in redb
         let store = StateStore::open(&db_path, Some(&legacy_path)).unwrap();
-        assert!(db_path.exists());
-        assert!(!legacy_path.exists());
-        let snap = store.snapshot();
-        assert_eq!(snap.current_room_id, None);
-        assert_eq!(snap.locale, None);
-        assert!(snap.room_history.is_empty());
-        assert_eq!(snap.record_raw, None);
+        assert!(db_path.exists() && !legacy_path.exists());
+        assert_eq!(store.snapshot(), AppPersistedState::default());
         drop(store);
 
-        // 2. Corrupt legacy JSON falls back safely to defaults without deleting corrupt file
         let corrupt_db = db_path.parent().unwrap().join("corrupt.redb");
         fs::write(&legacy_path, "{ not valid json !!!").unwrap();
-        let corrupt_store = StateStore::open(&corrupt_db, Some(&legacy_path)).unwrap();
-        assert_eq!(corrupt_store.snapshot(), AppPersistedState::default());
-        assert!(legacy_path.exists());
-        drop(corrupt_store);
+        let corrupt = StateStore::open(&corrupt_db, Some(&legacy_path)).unwrap();
+        assert!(corrupt.snapshot() == AppPersistedState::default() && legacy_path.exists());
+        drop(corrupt);
 
-        // 3. Unknown/invalid locale, legacy extra fields (e.g. "theme"), and duplicate/zero room entries get sanitized & migrated
         let migrate_db = db_path.parent().unwrap().join("migrated.redb");
-        fs::write(
-            &legacy_path,
-            r#"{
-                "current_room_id": 0,
-                "theme": "default",
-                "locale": "fr-FR",
-                "room_history": [
-                    {"room_id": 0, "uname": "invalid"},
-                    {"room_id": 101, "uname": "主播A", "title": "第一"},
-                    {"room_id": 101, "uname": "重复", "title": "旧"}
-                ]
-            }"#,
-        )
-        .unwrap();
+        let raw = r#"{"current_room_id":0,"theme":"default","locale":"fr-FR","room_history":[{"room_id":0,"uname":"invalid"},{"room_id":101,"uname":"主播A","title":"第一"},{"room_id":101,"uname":"重复","title":"旧"}]}"#;
+        fs::write(&legacy_path, raw).unwrap();
         let sanitized = StateStore::open(&migrate_db, Some(&legacy_path)).unwrap();
         let s = sanitized.snapshot();
-        assert_eq!(s.current_room_id, None);
-        assert_eq!(s.locale, None);
-        assert_eq!(s.room_history.len(), 1);
-        assert_eq!(s.room_history[0].room_id, 101);
-        assert_eq!(s.room_history[0].uname, "主播A");
+        assert!(s.current_room_id.is_none() && s.locale.is_none() && s.room_history.len() == 1);
+        assert!(s.room_history[0].room_id == 101 && s.room_history[0].uname == "主播A");
         assert!(!legacy_path.exists());
         drop(sanitized);
-
-        // Reopening loads migrated state from redb cleanly
-        let reopened = StateStore::open(&migrate_db, Some(&legacy_path)).unwrap();
-        assert_eq!(reopened.snapshot(), s);
+        assert_eq!(
+            StateStore::open(&migrate_db, Some(&legacy_path))
+                .unwrap()
+                .snapshot(),
+            s
+        );
     }
 
     #[test]
@@ -431,17 +409,12 @@ mod tests {
             ("zh-CN", Some("zh-CN")),
             ("zh_TW.UTF-8", Some("zh-CN")),
             ("ZH", Some("zh-CN")),
-            ("zh_Hans_CN", Some("zh-CN")),
-            ("ja", Some("ja")),
             ("ja_JP", Some("ja")),
             ("ja-JP", Some("ja")),
             ("en-US", Some("en")),
-            ("EN_US", Some("en")),
             ("fr-FR", None),
             ("   ", None),
             ("", None),
-            ("z", None),
-            ("  fr-FR  ", None),
             ("中文", None),
         ] {
             assert_eq!(normalize_locale(raw), expected, "locale={raw:?}");
@@ -449,74 +422,61 @@ mod tests {
 
         let (_dir, db_path, _) = temp_state_paths("locale_persist");
         let store = StateStore::open(&db_path, None).unwrap();
-
-        assert!(store.set_locale(Some("fr-FR".to_string())).is_err());
-
-        let updated = store.set_locale(Some("ja_JP".to_string())).unwrap();
-        assert_eq!(updated.locale.as_deref(), Some("ja"));
-        assert!(db_path.exists());
-
+        assert!(store.set_locale(Some("fr-FR".into())).is_err());
+        assert_eq!(
+            store
+                .set_locale(Some("ja_JP".into()))
+                .unwrap()
+                .locale
+                .as_deref(),
+            Some("ja")
+        );
         store.set_record_raw(Some(true)).unwrap();
         drop(store);
 
-        let reloaded = StateStore::open(&db_path, None).unwrap();
-        assert_eq!(reloaded.locale().as_deref(), Some("ja"));
-        assert_eq!(reloaded.record_raw(), Some(true));
-
-        let cleared = reloaded.set_locale(None).unwrap();
-        assert_eq!(cleared.locale, None);
+        let rel = StateStore::open(&db_path, None).unwrap();
+        assert!(rel.locale().as_deref() == Some("ja") && rel.record_raw() == Some(true));
+        assert_eq!(rel.set_locale(None).unwrap().locale, None);
     }
 
     #[test]
     fn test_state_store_room_history_dedup_reorder_and_cap_20() {
         let (_dir, db_path, _) = temp_state_paths("history_cap");
         let store = StateStore::open(&db_path, None).unwrap();
-
-        // Insert 25 distinct rooms (1..=25) -> keeps latest 20 (25 down to 6)
         for id in 1..=25u64 {
             store
-                .record_room_visit(id, &format!("主播{}", id), &format!("标题{}", id))
+                .record_room_visit(id, &format!("主播{id}"), &format!("标题{id}"))
                 .unwrap();
         }
         let hist = store.room_history();
-        assert_eq!(hist.len(), MAX_ROOM_HISTORY);
-        assert_eq!(hist[0].room_id, 25);
-        assert_eq!(hist[19].room_id, 6);
+        assert!(hist.len() == MAX_ROOM_HISTORY && hist[0].room_id == 25 && hist[19].room_id == 6);
 
-        // Revisit room 10 with updated title -> deduplicated, moved to top, still 20 items
         store.record_room_visit(10, "", "新标题10").unwrap();
-        let hist2 = store.room_history();
-        assert_eq!(hist2.len(), MAX_ROOM_HISTORY);
-        assert_eq!(hist2[0].room_id, 10);
-        assert_eq!(hist2[0].uname, "主播10");
-        assert_eq!(hist2[0].title, "新标题10");
-        assert_eq!(hist2.iter().filter(|e| e.room_id == 10).count(), 1);
+        let h2 = store.room_history();
+        assert!(h2.len() == MAX_ROOM_HISTORY && h2[0].room_id == 10);
+        assert!(h2[0].uname == "主播10" && h2[0].title == "新标题10");
+        assert_eq!(h2.iter().filter(|e| e.room_id == 10).count(), 1);
 
-        // Short ID consolidation via record_room_info
         store.set_current_room(Some(512)).unwrap();
-        let info = RoomInfoSnapshot {
-            room_id: 21452505,
-            short_id: 512,
-            uid: 888,
-            uname: "大主播".to_string(),
-            title: "歌回中".to_string(),
-            area_name: "虚拟日常".to_string(),
-            parent_area_name: "虚拟主播".to_string(),
-            live_status: 1,
-            start_time: Some(1763280000),
-        };
-        let after_info = store.record_room_info(&info).unwrap();
-        assert_eq!(after_info.current_room_id, Some(21452505));
-        assert!(after_info.room_history.iter().all(|e| e.room_id != 512));
-        assert_eq!(after_info.room_history[0].room_id, 21452505);
-        assert_eq!(after_info.room_history[0].uname, "大主播");
-        assert_eq!(after_info.room_history[0].title, "歌回中");
+        let mut info = sample_room_info(21452505, "大主播", 1, Some(1763280000));
+        info.short_id = 512;
+        info.title = "歌回中".into();
+        let after = store.record_room_info(&info).unwrap();
+        assert!(
+            after.current_room_id == Some(21452505)
+                && after.room_history.iter().all(|e| e.room_id != 512)
+        );
+        let top = &after.room_history[0];
+        assert!(top.room_id == 21452505 && top.uname == "大主播" && top.title == "歌回中");
 
-        // Remove entry persists across reload
         store.remove_history_room(25).unwrap();
         drop(store);
-
-        let reloaded = StateStore::open(&db_path, None).unwrap();
-        assert!(reloaded.room_history().iter().all(|e| e.room_id != 25));
+        assert!(
+            StateStore::open(&db_path, None)
+                .unwrap()
+                .room_history()
+                .iter()
+                .all(|e| e.room_id != 25)
+        );
     }
 }

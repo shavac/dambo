@@ -1,10 +1,14 @@
-use crate::{active_locale, i18n};
+use crate::app_util::{
+    AppExt, CmdError, CmdResult, EmitExt, QR_WINDOW, WindowSpec, build_webview_window, focus_window,
+};
+use crate::bridge::active_locale;
+use crate::i18n;
 use dambo_core::DamboRuntime;
 use dambo_core::auth::QrPollStatus;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, WebviewUrl};
 use tokio::sync::watch;
 
 pub(crate) type QrPollSlot = Arc<Mutex<Option<watch::Sender<bool>>>>;
@@ -25,8 +29,7 @@ pub(crate) fn cancel_qr_poll(qr_slot: &QrPollSlot) {
 }
 
 fn emit_qr_update(app: &AppHandle, svg: String, message: impl Into<String>, show_refresh: bool) {
-    let _ = app.emit_to(
-        "bili-qr-login",
+    app.emit_qr(
         "qr_code_updated",
         QrCodePayload {
             svg,
@@ -36,7 +39,12 @@ fn emit_qr_update(app: &AppHandle, svg: String, message: impl Into<String>, show
     );
 }
 
-fn emit_qr_error(app: &AppHandle, locale: &str, key: &str, err: &impl std::fmt::Display) -> String {
+fn emit_qr_error(
+    app: &AppHandle,
+    locale: &str,
+    key: &str,
+    err: &impl std::fmt::Display,
+) -> CmdError {
     let err_str = err.to_string();
     emit_qr_update(
         app,
@@ -44,24 +52,28 @@ fn emit_qr_error(app: &AppHandle, locale: &str, key: &str, err: &impl std::fmt::
         i18n::t_fmt(locale, key, &[("error", &err_str)]),
         true,
     );
-    err_str
+    CmdError(err_str)
 }
 
-pub(crate) fn ensure_qr_window(app: &AppHandle, locale: &str) -> Result<bool, String> {
-    if let Some(win) = app.get_webview_window("bili-qr-login") {
-        let _ = win.set_title(i18n::t(locale, "qr.window_title"));
-        let _ = win.show();
-        let _ = win.set_focus();
+pub(crate) fn ensure_qr_window(app: &AppHandle, locale: &str) -> CmdResult<bool> {
+    let title = i18n::t(locale, "qr.window_title");
+    if let Some(win) = app.qr_win() {
+        let _ = win.set_title(title);
+        focus_window(&win);
         return Ok(false);
     }
-
-    WebviewWindowBuilder::new(app, "bili-qr-login", WebviewUrl::App("login.html".into()))
-        .title(i18n::t(locale, "qr.window_title"))
-        .inner_size(320.0, 380.0)
-        .resizable(false)
-        .always_on_top(true)
-        .build()
-        .map_err(|e| e.to_string())?;
+    build_webview_window(
+        app,
+        WindowSpec {
+            label: QR_WINDOW,
+            url: WebviewUrl::App("login.html".into()),
+            title,
+            size: (320.0, 380.0),
+            resizable: false,
+            always_on_top: true,
+        },
+        |b| b,
+    )?;
     Ok(true)
 }
 
@@ -69,11 +81,9 @@ pub(crate) async fn start_qr_poll_flow(
     app: AppHandle,
     runtime: Arc<DamboRuntime>,
     qr_slot: QrPollSlot,
-) -> Result<(), String> {
+) -> CmdResult<()> {
     let mut poll_cancel = {
-        let mut guard = qr_slot
-            .lock()
-            .map_err(|_| "QR poll mutex poisoned".to_string())?;
+        let mut guard = qr_slot.lock().map_err(|_| "QR poll mutex poisoned")?;
         if let Some(prev) = guard.take() {
             let _ = prev.send(true);
         }
@@ -97,7 +107,7 @@ pub(crate) async fn start_qr_poll_flow(
                 _ = poll_cancel.wait_for(|&cancelled| cancelled) => break,
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
             }
-            if app.get_webview_window("bili-qr-login").is_none() {
+            if app.qr_win().is_none() {
                 break;
             }
             let cur_locale = active_locale(&runtime);
@@ -125,9 +135,9 @@ pub(crate) async fn start_qr_poll_flow(
                     }
                 },
                 Ok(QrPollStatus::Success(_)) => {
-                    let _ = app.emit_to("bili-qr-login", "qr_login_success", ());
+                    app.emit_qr("qr_login_success", ());
                     tokio::time::sleep(Duration::from_millis(500)).await;
-                    if let Some(win) = app.get_webview_window("bili-qr-login") {
+                    if let Some(win) = app.qr_win() {
                         let _ = win.close();
                     }
                     break;
@@ -145,4 +155,28 @@ pub(crate) async fn start_qr_poll_flow(
     });
 
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn open_qr_login(app: AppHandle) -> CmdResult<()> {
+    let (runtime, qr_slot) = {
+        let ctx = app.ctx();
+        (ctx.runtime.clone(), ctx.qr_poll_cancel.clone())
+    };
+    if runtime.auth.current_state().is_login {
+        let _ = runtime.auth.logout();
+    }
+    if !ensure_qr_window(&app, active_locale(&runtime))? {
+        start_qr_poll_flow(app, runtime, qr_slot).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn refresh_qr_code(app: AppHandle) -> CmdResult<()> {
+    let (runtime, qr_slot) = {
+        let ctx = app.ctx();
+        (ctx.runtime.clone(), ctx.qr_poll_cancel.clone())
+    };
+    start_qr_poll_flow(app, runtime, qr_slot).await
 }

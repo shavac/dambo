@@ -1175,199 +1175,104 @@ fn count_wrapped_lines(lines: &[Line<'_>], width: u16) -> usize {
 mod tests {
     use super::*;
 
-    fn sample_snapshot_item(idx: u64) -> SnapshotItem {
-        SnapshotItem {
-            id: idx + 1,
-            seq: idx + 1,
-            kind: "chat".into(),
-            msg_type: None,
-            uid: 100 + idx,
-            uname: format!("u{idx}"),
-            face: None,
-            medal_name: None,
-            medal_level: None,
-            content: format!("msg_{idx}"),
-            emoticon: None,
-            emots: None,
-            price: 0,
-            num: None,
-            guard_level: None,
-            ids: None,
-            batch_combo_id: None,
-            combo_stay_time: 0,
-            timestamp: 1_700_000_000_000 + idx,
-        }
-    }
-
     #[test]
-    fn test_input_state_cjk_editing_history_and_slices() {
-        let mut input = InputState::default();
-        for ch in "你好ab👋".chars() {
-            input.insert_char(ch);
-        }
-        assert_eq!((input.text(), input.char_count()), ("你好ab👋", 5));
-
-        input.move_left();
-        input.backspace();
-        assert_eq!(input.text(), "你好a👋");
-
-        input.move_home();
-        input.move_right();
-        input.insert_char('啊');
-        assert_eq!(input.text(), "你啊好a👋");
-
-        input.move_end();
-        input.backspace();
-        assert_eq!(input.text(), "你啊好a");
-
-        input.move_home();
-        input.delete();
-        assert_eq!(input.text(), "啊好a");
-
-        assert_eq!(input.visible_slice(6), ("啊好a".into(), 0));
-        input.move_end();
-        let (vis_end, cursor_end) = input.visible_slice(5);
-        assert!(usize::from(cursor_end) == vis_end.width() && vis_end.width() <= 5);
-
-        assert_eq!(input.take_submitted(), "啊好a");
-        assert_eq!(input.text(), "");
-        input.insert_char('草');
-        input.history_prev();
-        assert_eq!(input.text(), "啊好a");
-        input.history_next();
-        assert_eq!(input.text(), "草");
-    }
-
-    #[test]
-    fn test_ephemeral_notice_replace_filter_and_expire() {
-        let mut filter = DisplayFilter::new(true);
-        let t0 = Instant::now();
-        let mut slot = Some(EphemeralNotice::new(
-            "enter".into(),
-            0,
-            Line::from("→ 甲 进入了直播间"),
-            t0,
-        ));
+    fn test_input_state_and_ephemeral_notice() {
+        let mut inp = InputState::default();
+        "你好ab👋".chars().for_each(|c| inp.insert_char(c));
+        assert_eq!((inp.text(), inp.char_count()), ("你好ab👋", 5));
+        inp.move_left();
+        inp.backspace();
+        inp.move_home();
+        inp.move_right();
+        inp.insert_char('啊');
+        inp.move_end();
+        inp.backspace();
+        inp.move_home();
+        inp.delete();
         assert_eq!(
-            active_ephemeral_line(&slot, &filter)
-                .map(ToString::to_string)
-                .as_deref(),
-            Some("→ 甲 进入了直播间")
+            (inp.text(), inp.visible_slice(6)),
+            ("啊好a", ("啊好a".into(), 0))
         );
 
-        let t1 = t0 + Duration::from_secs(2);
-        slot = Some(EphemeralNotice::new(
-            "guard_enter".into(),
-            0,
-            Line::from("欢迎 舰长 乙 进入直播间"),
-            t1,
-        ));
-        assert_eq!(
-            active_ephemeral_line(&slot, &filter)
-                .map(ToString::to_string)
-                .as_deref(),
-            Some("欢迎 舰长 乙 进入直播间")
-        );
+        inp.clear();
+        "你👋好a".chars().for_each(|c| inp.insert_char(c));
+        assert_eq!(inp.visible_slice(0), (String::new(), 0));
+        inp.move_home();
+        inp.move_right();
+        inp.move_right();
+        for w in 1..=6 {
+            let (vis, cur) = inp.visible_slice(w);
+            assert!(vis.width() <= w && usize::from(cur) <= vis.width(), "w={w}");
+        }
+        inp.move_end();
+        let (ve, ce) = inp.visible_slice(4);
+        assert!(ve.width() <= 4 && usize::from(ce) == ve.width());
+        assert_eq!(inp.take_submitted(), "你👋好a");
+        inp.insert_char('草');
+        inp.history_prev();
+        assert_eq!(inp.text(), "你👋好a");
+        inp.history_next();
+        assert_eq!(inp.text(), "草");
+
+        let show = |s: &Option<EphemeralNotice>, f: &DisplayFilter| {
+            active_ephemeral_line(s, f).map(ToString::to_string)
+        };
+        let mk =
+            |k: &str, t: &'static str, at| Some(EphemeralNotice::new(k.into(), 0, t.into(), at));
+        let mut f = DisplayFilter::new(true);
+        let (t0, t1) = (Instant::now(), Instant::now() + Duration::from_secs(2));
+        let mut slot = mk("enter", "→ 甲 进入了直播间", t0);
+        assert_eq!(show(&slot, &f).as_deref(), Some("→ 甲 进入了直播间"));
+        slot = mk("guard_enter", "欢迎 舰长 乙 进入直播间", t1);
         assert!(
             slot.take_if(|n| n.is_expired(t1 + Duration::from_secs(4), EPHEMERAL_TTL))
                 .is_none()
         );
-        assert!(active_ephemeral_line(&slot, &filter).is_some());
-
-        filter.show_enter = false;
-        assert!(active_ephemeral_line(&slot, &filter).is_none());
-        assert!(slot.take_if(|n| !n.allowed(&filter)).is_some() && slot.take().is_none());
-
-        filter.show_enter = true;
-        slot = Some(EphemeralNotice::new(
-            "like".into(),
-            0,
-            Line::from("♥ 丙 为主播点赞了"),
-            t1,
-        ));
+        f.show_enter = false;
+        assert!(show(&slot, &f).is_none() && slot.take_if(|n| !n.allowed(&f)).is_some());
+        f.show_enter = true;
+        slot = mk("like", "♥ 丙 为主播点赞了", t1);
         assert!(
             slot.take_if(|n| n.is_expired(t1 + EPHEMERAL_TTL, EPHEMERAL_TTL))
                 .is_some()
         );
-        assert!(active_ephemeral_line(&slot, &filter).is_none());
-    }
-
-    #[test]
-    fn test_input_state_visible_slice_zero_and_cjk_emoji_boundary() {
-        let mut input = InputState::default();
-        for ch in "你👋好a".chars() {
-            input.insert_char(ch);
-        }
-        assert_eq!(input.visible_slice(0), (String::new(), 0));
-
-        input.move_home();
-        input.move_right();
-        input.move_right();
-        for max_cols in 1..=6 {
-            let (vis, cursor) = input.visible_slice(max_cols);
-            assert!(vis.width() <= max_cols && usize::from(cursor) <= vis.width());
-        }
-        input.move_end();
-        let (vis_end, cursor_end) = input.visible_slice(4);
-        assert!(vis_end.width() <= 4 && usize::from(cursor_end) == vis_end.width());
+        assert!(show(&slot, &f).is_none());
     }
 
     #[test]
     fn test_drain_burst_channels_lagged_resyncs_snapshot() {
         let tmp = std::env::temp_dir().join(format!("dambo_tui_lag_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        let runtime =
-            Arc::new(DamboRuntime::from_config_path(tmp.join("etc/config.toml")).unwrap());
-        runtime.hub.update_room_state(
-            true,
-            true,
-            Some("ResyncAnchor".into()),
-            Some("ResyncTitle".into()),
-        );
-
+        let rt = Arc::new(DamboRuntime::from_config_path(tmp.join("etc/config.toml")).unwrap());
+        rt.hub
+            .update_room_state(true, true, Some("Anchor".into()), Some("Title".into()));
         let (ws_tx, ws_rx) = broadcast::channel::<ChannelAMessage>(1);
-        for idx in 0..3 {
-            let _ = ws_tx.send(ChannelAMessage::Event(Box::new(sample_snapshot_item(idx))));
+        for idx in 0..3u64 {
+            let mut it = crate::format::tests::sample_item("chat", &format!("m{idx}"), 0, None);
+            (it.id, it.seq) = (idx + 1, idx + 1);
+            let _ = ws_tx.send(ChannelAMessage::Event(Box::new(it)));
         }
-
-        let (_r_tx, room_rx) = watch::channel(RoomStateSnapshot::default());
-        let (_a_tx, auth_rx) = watch::channel(AuthState::default());
-        let (_e_tx, event_rx) = broadcast::channel::<ChannelBMessage>(1);
         let mut ch = TuiChannels {
             ws_rx,
-            room_rx,
-            auth_rx,
-            event_rx,
+            room_rx: watch::channel(RoomStateSnapshot::default()).1,
+            auth_rx: watch::channel(AuthState::default()).1,
+            event_rx: broadcast::channel::<ChannelBMessage>(1).1,
             logger_handle: CliLoggerHandle::default(),
         };
-        let (_l_tx, mut log_rx) = mpsc::unbounded_channel();
-        let (_act_tx, mut action_rx) = mpsc::unbounded_channel();
-        let mut app = TuiApp::new(Arc::clone(&runtime));
+        let (mut log_rx, mut act_rx) = (mpsc::unbounded_channel().1, mpsc::unbounded_channel().1);
+        let mut app = TuiApp::new(Arc::clone(&rt));
         app.room_state = RoomStateSnapshot::default();
+        drain_burst_channels(&mut app, &mut ch, &mut log_rx, &mut act_rx);
 
-        drain_burst_channels(&mut app, &mut ch, &mut log_rx, &mut action_rx);
-
+        let s = &app.room_state;
         assert_eq!(
-            (
-                app.room_state.room_uname.as_str(),
-                app.room_state.room_title.as_str()
-            ),
-            ("ResyncAnchor", "ResyncTitle")
+            (s.room_uname.as_str(), s.room_title.as_str()),
+            ("Anchor", "Title")
         );
-        assert!(app.room_state.is_live && app.room_state.connected);
-        assert!(app.entries.iter().any(|e| {
-            e.line
-                .to_string()
-                .contains("实时弹幕流滞后 2 条，已同步最新快照")
-        }));
-        assert!(
-            app.entries
-                .iter()
-                .any(|e| e.line.to_string().contains("msg_2"))
-        );
-
-        drop(app);
-        drop(runtime);
+        assert!(s.is_live && s.connected);
+        let joined: String = app.entries.iter().map(|e| e.line.to_string()).collect();
+        assert!(joined.contains("滞后 2 条，已同步最新快照") && joined.contains("m2"));
+        drop((app, rt));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

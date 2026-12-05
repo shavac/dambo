@@ -26,6 +26,7 @@ const I18N_TABLE = {
     edit_scene_desc: ['修改当前直播场景的显示名称与英文标识，保存后同步更新场景链接。', 'Update the display name and English slug for the current live scene.', '現在の配信シーンの表示名と英字IDを編集します。'],
     scene_modal_name_label: ['场景名称', 'Scene Name', 'シーン名'],
     scene_modal_slug_label: ['英文标识 (Slug)', 'English Slug', '英字ID (Slug)'],
+    scene_modal_color_label: ['场景主题色', 'Scene Color', 'シーンテーマカラー'],
     scene_modal_slug_hint: ['须以英文字母开头，仅限字母、数字、-、_（1–32 字符，唯一且选填）', 'Must start with a letter; letters, digits, -, _ only (1–32 chars, unique, optional)', '英字で始まり、英数字・-・_のみ（1〜32文字・重複不可・任意）'],
     create_scene_submit: ['确认创建', 'Create Scene', '作成する'],
     edit_scene_submit: ['保存修改', 'Save Changes', '変更を保存'],
@@ -268,6 +269,7 @@ const dom = {
     fltShadowColor: $('insp-flt-shadow-color'),
     sceneModal: $('scene-modal'), sceneModalForm: $('scene-modal-form'),
     sceneModalName: $('scene-modal-name-input'), sceneModalSlug: $('scene-modal-slug-input'),
+    sceneModalColor: $('scene-modal-color-input'), sceneModalSwatches: $('scene-modal-color-swatches'),
     sceneModalErr: $('scene-modal-error-text'), btnSceneModalCancel: $('btn-scene-modal-cancel'),
     btnSceneModalSubmit: $('btn-scene-modal-submit'),
     authModal: $('auth-modal'), authForm: $('auth-form'), authInput: $('auth-token-input'), authErr: $('auth-error-text'),
@@ -478,6 +480,7 @@ function syncSceneModalText() {
     setText('ui-scene-modal-name-label', t('scene_modal_name_label'));
     setText('ui-scene-modal-slug-label', t('scene_modal_slug_label'));
     setText('ui-scene-modal-slug-hint', t('scene_modal_slug_hint'));
+    setText('ui-scene-modal-color-label', t('scene_modal_color_label'));
     if (dom.sceneModalName) dom.sceneModalName.placeholder = t('scene_name_placeholder');
     if (dom.sceneModalSlug) dom.sceneModalSlug.placeholder = t('scene_slug_placeholder');
     setText('btn-scene-modal-cancel', t('auth_cancel'));
@@ -958,6 +961,36 @@ function validateSceneSlugInput(rawSlug, excludeId) {
     return { ok: true, slug };
 }
 
+const SCENE_COLOR_PALETTE = ['#38bdf8', '#a855f7', '#f43f5e', '#f59e0b', '#10b981', '#6366f1', '#ec4899', '#14b8a6', '#f97316', '#eab308'];
+function pickNextUnusedSceneColor() {
+    const used = new Set(businessScenes.map((s) => String(s?.color || '').trim().toLowerCase()).filter(Boolean));
+    const unused = SCENE_COLOR_PALETTE.find((hex) => !used.has(hex));
+    return unused || SCENE_COLOR_PALETTE[businessScenes.length % SCENE_COLOR_PALETTE.length];
+}
+function syncSceneModalColorSwatches(selectedHex) {
+    const wrap = dom.sceneModalSwatches;
+    if (!wrap) return;
+    const norm = String(selectedHex || '').trim().toLowerCase();
+    if (!wrap.childElementCount) {
+        SCENE_COLOR_PALETTE.forEach((hex) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'scene-modal-color-swatch';
+            btn.style.background = hex;
+            btn.title = hex;
+            btn.dataset.color = hex;
+            btn.addEventListener('click', () => {
+                if (dom.sceneModalColor) dom.sceneModalColor.value = hex;
+                syncSceneModalColorSwatches(hex);
+            });
+            wrap.appendChild(btn);
+        });
+    }
+    wrap.querySelectorAll('.scene-modal-color-swatch').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.color === norm);
+    });
+}
+
 function openSceneModal(mode) {
     const isEdit = mode === 'edit';
     if (isEdit) {
@@ -967,12 +1000,18 @@ function openSceneModal(mode) {
         syncSceneModalText();
         dom.sceneModalName.value = String(active.name || '');
         dom.sceneModalSlug.value = active.slug ? String(active.slug) : '';
+        const col = /^#[0-9a-f]{6}$/i.test(active.color || '') ? active.color.toLowerCase() : SCENE_COLOR_PALETTE[0];
+        if (dom.sceneModalColor) dom.sceneModalColor.value = col;
+        syncSceneModalColorSwatches(col);
     } else {
         if (dirty && !window.confirm(t('toast_unsaved_confirm'))) return;
         sceneModalMode = 'create';
         syncSceneModalText();
         dom.sceneModalName.value = '';
         dom.sceneModalSlug.value = '';
+        const col = pickNextUnusedSceneColor();
+        if (dom.sceneModalColor) dom.sceneModalColor.value = col;
+        syncSceneModalColorSwatches(col);
     }
     dom.sceneModalErr.textContent = '';
     dom.sceneModalErr.classList.add('hidden');
@@ -987,12 +1026,13 @@ const showSceneModalError = (msg) => {
     else showToast(String(msg || ''), 'danger');
 };
 
-async function submitSceneModal(mode, nameVal, slugVal) {
+async function submitSceneModal(mode, nameVal, slugVal, colorVal) {
     const isEdit = mode === 'edit';
     const cleanName = String(nameVal || '').trim();
     if (!cleanName) { showSceneModalError(t('err_scene_name_empty')); dom.sceneModalName?.focus(); return; }
     const slugCheck = validateSceneSlugInput(slugVal, isEdit ? editingSceneId : 0);
     if (!slugCheck.ok) { showSceneModalError(slugCheck.error); dom.sceneModalSlug?.focus(); return; }
+    const cleanColor = /^#[0-9a-f]{6}$/i.test(String(colorVal || '').trim()) ? String(colorVal).trim().toLowerCase() : '';
     dom.sceneModalErr.textContent = '';
     dom.sceneModalErr.classList.add('hidden');
     dom.btnSceneModalSubmit.disabled = true;
@@ -1001,7 +1041,9 @@ async function submitSceneModal(mode, nameVal, slugVal) {
         if (isEdit) {
             const active = findBusinessSceneByRef(editingSceneId);
             if (!active) { closeSceneModal(); return; }
-            const res = await Dambo.scene.update(editingSceneId, { name: cleanName, description: active.description || '', slug: slugCheck.slug });
+            const body = { name: cleanName, description: active.description || '', slug: slugCheck.slug };
+            if (cleanColor) body.color = cleanColor;
+            const res = await Dambo.scene.update(editingSceneId, body);
             closeSceneModal();
             const updated = res?.scene || null;
             if (updated) {
@@ -1017,6 +1059,7 @@ async function submitSceneModal(mode, nameVal, slugVal) {
             showToast(t('toast_scene_meta_saved', { name: updated ? formatSceneLabelWithKey(updated) : cleanName }), 'ok');
         } else {
             const payload = slugCheck.slug ? { name: cleanName, slug: slugCheck.slug } : { name: cleanName };
+            if (cleanColor) payload.color = cleanColor;
             const res = await Dambo.scene.create(payload);
             closeSceneModal();
             const created = res?.scene || null;
@@ -1026,7 +1069,7 @@ async function submitSceneModal(mode, nameVal, slugVal) {
     } catch (err) {
         if (err && (err.status === 401 || err.status === 403)) {
             closeSceneModal();
-            openAuthModal(() => submitSceneModal(mode, cleanName, slugCheck.slug));
+            openAuthModal(() => submitSceneModal(mode, cleanName, slugCheck.slug, cleanColor));
         } else {
             showSceneModalError(err?.message || err);
         }
@@ -1222,7 +1265,8 @@ function bindEvents() {
 
     dom.btnSceneModalCancel?.addEventListener('click', closeSceneModal);
     dom.sceneModal?.addEventListener('click', (ev) => { if (ev.target === dom.sceneModal) closeSceneModal(); });
-    dom.sceneModalForm?.addEventListener('submit', (ev) => { ev.preventDefault(); submitSceneModal(sceneModalMode, dom.sceneModalName.value, dom.sceneModalSlug.value); });
+    dom.sceneModalColor?.addEventListener('input', (ev) => syncSceneModalColorSwatches(ev.target.value));
+    dom.sceneModalForm?.addEventListener('submit', (ev) => { ev.preventDefault(); submitSceneModal(sceneModalMode, dom.sceneModalName.value, dom.sceneModalSlug.value, dom.sceneModalColor?.value || ''); });
 
     $('btn-auth-cancel').addEventListener('click', closeAuthModal);
     dom.authForm.addEventListener('submit', async (ev) => {

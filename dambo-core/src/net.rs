@@ -198,27 +198,12 @@ pub fn build_lan_urls_with_hosts(
 mod tests {
     use super::*;
 
+    fn ips(list: &[[u8; 4]]) -> Vec<Ipv4Addr> {
+        list.iter().copied().map(Ipv4Addr::from).collect()
+    }
+
     #[test]
     fn test_private_ipv4_filtering_and_priority_sorting() {
-        let inputs = vec![
-            Ipv4Addr::new(8, 8, 8, 8),       // public -> excluded
-            Ipv4Addr::new(127, 0, 0, 1),     // loopback -> excluded
-            Ipv4Addr::new(169, 254, 10, 5),  // link-local -> excluded
-            Ipv4Addr::new(100, 64, 1, 2),    // CGNAT -> excluded
-            Ipv4Addr::new(172, 17, 0, 1),    // Docker default bridge -> excluded
-            Ipv4Addr::new(172, 17, 255, 2),  // Docker default bridge -> excluded
-            Ipv4Addr::new(172, 15, 0, 1),    // outside 172.16/12 -> excluded
-            Ipv4Addr::new(172, 32, 0, 1),    // outside 172.16/12 -> excluded
-            Ipv4Addr::new(172, 20, 10, 4),   // 172.16/12 (non-17) -> priority 2
-            Ipv4Addr::new(172, 18, 0, 2),    // 172.16/12 just above Docker -> priority 2
-            Ipv4Addr::new(10, 0, 2, 15),     // 10/8 -> priority 1
-            Ipv4Addr::new(192, 168, 50, 10), // 192.168/16 -> priority 0
-            Ipv4Addr::new(192, 168, 1, 88),  // 192.168/16 -> priority 0 (sorts before .50)
-            Ipv4Addr::new(192, 168, 1, 88),  // duplicate -> deduped
-            Ipv4Addr::new(172, 16, 0, 9),    // 172.16/12 -> priority 2 (before .20)
-            Ipv4Addr::new(172, 31, 255, 10), // 172.16/12 upper bound -> priority 2
-        ];
-
         for (octets, expected) in [
             ([192, 168, 0, 1], true),
             ([10, 255, 255, 254], true),
@@ -228,27 +213,44 @@ mod tests {
             ([172, 15, 255, 255], false),
             ([172, 32, 0, 1], false),
         ] {
-            assert_eq!(is_lan_private_ipv4(Ipv4Addr::from(octets)), expected);
+            assert_eq!(
+                is_lan_private_ipv4(Ipv4Addr::from(octets)),
+                expected,
+                "ip={octets:?}"
+            );
         }
-
-        let sorted = filter_and_sort_lan_ipv4s(inputs);
-        assert_eq!(
-            sorted,
-            vec![
-                Ipv4Addr::new(192, 168, 1, 88),
-                Ipv4Addr::new(192, 168, 50, 10),
-                Ipv4Addr::new(10, 0, 2, 15),
-                Ipv4Addr::new(172, 16, 0, 9),
-                Ipv4Addr::new(172, 18, 0, 2),
-                Ipv4Addr::new(172, 20, 10, 4),
-                Ipv4Addr::new(172, 31, 255, 10),
-            ]
-        );
+        let input = ips(&[
+            [8, 8, 8, 8],
+            [127, 0, 0, 1],
+            [169, 254, 10, 5],
+            [100, 64, 1, 2],
+            [172, 17, 0, 1],
+            [172, 15, 0, 1],
+            [172, 32, 0, 1],
+            [172, 20, 10, 4],
+            [172, 18, 0, 2],
+            [10, 0, 2, 15],
+            [192, 168, 50, 10],
+            [192, 168, 1, 88],
+            [192, 168, 1, 88],
+            [172, 16, 0, 9],
+            [172, 31, 255, 10],
+        ]);
+        let expected = ips(&[
+            [192, 168, 1, 88],
+            [192, 168, 50, 10],
+            [10, 0, 2, 15],
+            [172, 16, 0, 9],
+            [172, 18, 0, 2],
+            [172, 20, 10, 4],
+            [172, 31, 255, 10],
+        ]);
+        assert_eq!(filter_and_sort_lan_ipv4s(input), expected);
     }
 
     #[test]
     fn test_discover_lan_hosts_dispatch_modes() {
-        for (host, expected_hosts, expected_local) in [
+        for (host, exp_hosts, exp_local) in [
             ("127.0.0.1", vec![], true),
             ("localhost", vec![], true),
             ("::1", vec![], true),
@@ -256,11 +258,8 @@ mod tests {
             ("192.168.31.100", vec!["192.168.31.100"], false),
             ("[fe80::1]", vec!["fe80::1"], false),
         ] {
-            let expected = (
-                expected_hosts.into_iter().map(str::to_string).collect(),
-                expected_local,
-            );
-            assert_eq!(discover_lan_hosts(host), expected, "host={host}");
+            let exp: Vec<String> = exp_hosts.into_iter().map(str::to_string).collect();
+            assert_eq!(discover_lan_hosts(host), (exp, exp_local), "host={host}");
         }
     }
 
@@ -278,71 +277,47 @@ mod tests {
             assert_eq!(normalize_lan_path(raw), expected, "raw={raw:?}");
         }
 
-        let mut open_cfg = ServerConfig {
-            host: "0.0.0.0".to_string(),
+        let base = ServerConfig {
+            host: "0.0.0.0".into(),
             port: 3838,
-            security_mode: SecurityMode::Open,
-            admin_token: Some("tok#123".to_string()),
+            admin_token: Some("tok#123".into()),
             ..Default::default()
         };
-
-        let open_payload = build_lan_urls_with_hosts(
-            &open_cfg,
+        let check =
+            |mode: SecurityMode, path: Option<&str>, tok: bool, hosts: &[&str], suffix: &str| {
+                let cfg = ServerConfig {
+                    security_mode: mode,
+                    ..base.clone()
+                };
+                let hs = hosts.iter().map(|s| (*s).into()).collect();
+                let p = build_lan_urls_with_hosts(&cfg, path, tok, hs, false);
+                assert!(!p.local_only && p.security_mode == mode && p.urls.len() == hosts.len());
+                assert_eq!(p.local_url, format!("http://localhost:3838{suffix}"));
+                assert_eq!(p.urls[0].url, format!("http://192.168.1.20:3838{suffix}"));
+                assert!(p.urls[0].qr_svg.contains("<svg") && !p.urls[0].terminal_qr.is_empty());
+            };
+        check(
+            SecurityMode::Open,
             Some("/game24/m"),
             true,
-            vec!["192.168.1.20".to_string(), "10.0.0.5".to_string()],
-            false,
+            &["192.168.1.20", "10.0.0.5"],
+            "/game24/m",
         );
-        assert!(!open_payload.local_only);
-        assert_eq!(open_payload.security_mode, SecurityMode::Open);
-        assert_eq!(open_payload.path, "/game24/m");
-        assert_eq!(open_payload.local_url, "http://localhost:3838/game24/m");
-        assert_eq!(open_payload.urls.len(), 2);
-        assert_eq!(
-            open_payload.urls[0].url,
-            "http://192.168.1.20:3838/game24/m"
-        );
-        assert!(open_payload.urls[0].qr_svg.contains("<svg"));
-        assert!(!open_payload.urls[0].terminal_qr.is_empty());
-
-        // Strict mode appends `#t=<admin_token>` when `include_admin_token` is true
-        open_cfg.security_mode = SecurityMode::Strict;
-        let strict_with_tok = build_lan_urls_with_hosts(
-            &open_cfg,
+        check(
+            SecurityMode::Strict,
             None,
             true,
-            vec!["192.168.1.20".to_string()],
-            false,
+            &["192.168.1.20"],
+            "/#t=tok%23123",
         );
-        assert_eq!(
-            strict_with_tok.local_url,
-            "http://localhost:3838/#t=tok%23123"
-        );
-        assert_eq!(
-            strict_with_tok.urls[0].url,
-            "http://192.168.1.20:3838/#t=tok%23123"
-        );
-        assert!(strict_with_tok.urls[0].qr_svg.contains("<svg"));
+        check(SecurityMode::Strict, None, false, &["192.168.1.20"], "/");
 
-        // Strict mode without token permission omits `#t=`
-        let strict_no_tok = build_lan_urls_with_hosts(
-            &open_cfg,
-            None,
-            false,
-            vec!["192.168.1.20".to_string()],
-            false,
-        );
-        assert_eq!(strict_no_tok.urls[0].url, "http://192.168.1.20:3838/");
-
-        // Loopback host returns local_only = true and empty urls
-        let loopback_cfg = ServerConfig {
-            host: "127.0.0.1".to_string(),
+        let lp_cfg = ServerConfig {
+            host: "127.0.0.1".into(),
             port: 3939,
             ..Default::default()
         };
-        let loopback_payload = build_lan_urls(&loopback_cfg, None, true);
-        assert!(loopback_payload.local_only);
-        assert!(loopback_payload.urls.is_empty());
-        assert_eq!(loopback_payload.local_url, "http://127.0.0.1:3939/");
+        let lp = build_lan_urls(&lp_cfg, None, true);
+        assert!(lp.local_only && lp.urls.is_empty() && lp.local_url == "http://127.0.0.1:3939/");
     }
 }

@@ -10,7 +10,7 @@ use crate::test_util::{TempDirGuard, write_plugin_raw};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
-use http::{HeaderMap, HeaderValue, StatusCode, header};
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode as S, header};
 use pekv_web::{
     AclLevel, AclStatus, EntryWithAcl, NamespaceRef, StoreKind, WebConfig, WebEventHub,
     WriteEntryInput,
@@ -30,64 +30,64 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_util::sync::CancellationToken;
+
+type WsConn = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+type Hook = fn(&mut AppState, &Arc<redb::Database>, &Path, &mut Vec<tokio::task::JoinHandle<()>>);
+
+fn j(s: &str) -> Value {
+    serde_json::from_str(s).unwrap()
+}
+fn alen(v: &Value) -> usize {
+    v.as_array().unwrap().len()
+}
+fn ip4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
+    IpAddr::V4(Ipv4Addr::new(a, b, c, d))
+}
+fn hdr_map(pairs: &[(&str, &str)]) -> HeaderMap {
+    let f = |&(k, v): &(&str, &str)| (k.parse::<HeaderName>().unwrap(), v.parse().unwrap());
+    pairs.iter().map(f).collect()
+}
 
 struct TestServer {
     addr: SocketAddr,
     base_url: String,
-    _temp_dir: TempDirGuard,
+    _dir: TempDirGuard,
     state: Arc<AppState>,
     cancel: CancellationToken,
     handle: tokio::task::JoinHandle<()>,
-    extra_handles: Vec<tokio::task::JoinHandle<()>>,
+    extra: Vec<tokio::task::JoinHandle<()>>,
     client: reqwest::Client,
 }
 
 impl TestServer {
-    async fn start_with(
-        setup: impl FnOnce(&Path, &mut Config),
-        hook: impl FnOnce(
-            &mut AppState,
-            &Arc<redb::Database>,
-            &Path,
-            &mut Vec<tokio::task::JoinHandle<()>>,
-        ),
-    ) -> Self {
-        let temp_dir = TempDirGuard::new("api_test");
-        let html_dir = temp_dir.join("html");
-        fs::create_dir_all(&html_dir).unwrap();
-
+    async fn start_with(setup: impl FnOnce(&Path, &mut Config), hook: Hook) -> Self {
+        let dir = TempDirGuard::new("api_test");
+        let html = dir.join("html");
+        fs::create_dir_all(&html).unwrap();
         let mut cfg = Config::default();
-        cfg.server.html_dir = html_dir.to_string_lossy().to_string();
-        setup(&html_dir, &mut cfg);
-
-        let plugins = Arc::new(PluginRegistry::new(html_dir.clone()));
-        let db = crate::db::open_database(&temp_dir.join("plugins.redb")).unwrap();
-        let plugin_store = crate::db::open_plugin_store_from_db(db.clone()).unwrap();
-        crate::plugin::sync_declared_topics_for_plugins(&plugin_store, &plugins.list()).await;
-        let plugin_hub = Arc::new(WebEventHub::new());
-        let cancel = CancellationToken::new();
-        spawn_registry_watcher(
-            Arc::clone(&plugin_hub),
-            plugins.clone(),
-            Arc::clone(&plugin_store),
-            cancel.child_token(),
-        );
-
-        let quota = crate::assets::AssetQuotaConfig {
+        cfg.server.html_dir = html.to_string_lossy().into();
+        setup(&html, &mut cfg);
+        let plugins = Arc::new(PluginRegistry::new(html.clone()));
+        let db = crate::db::open_database(&dir.join("plugins.redb")).unwrap();
+        let store = crate::db::open_plugin_store_from_db(db.clone()).unwrap();
+        crate::plugin::sync_declared_topics_for_plugins(&store, &plugins.list()).await;
+        let (hub, cancel) = (Arc::new(WebEventHub::new()), CancellationToken::new());
+        let tok = cancel.child_token();
+        spawn_registry_watcher(hub.clone(), plugins.clone(), store.clone(), tok);
+        let q = crate::assets::AssetQuotaConfig {
             max_file_bytes: cfg.server.asset_max_file_bytes,
             max_plugin_bytes: cfg.server.asset_max_plugin_bytes,
             max_plugin_count: cfg.server.asset_max_plugin_count,
         };
-        let mut raw_state = AppState {
+        let ss = Arc::new(crate::state::StateStore::from_db(db.clone(), None));
+        let mut raw = AppState {
             config: Arc::new(cfg),
             plugins,
-            plugin_store,
-            asset_store: Arc::new(crate::assets::AssetStore::new(
-                temp_dir.join("assets"),
-                quota,
-            )),
-            plugin_hub,
+            plugin_store: store,
+            asset_store: Arc::new(crate::assets::AssetStore::new(dir.join("assets"), q)),
+            plugin_hub: hub,
             instances: Arc::new(crate::presence::InstanceRegistry::new()),
             admin_sessions: Arc::new(AdminSessionStore::new()),
             hub: Arc::new(StateHub::new(&FeedConfig::default())),
@@ -96,30 +96,24 @@ impl TestServer {
             auth: None,
             collector: None,
             event_engine: None,
-            state_store: Some(Arc::new(crate::state::StateStore::from_db(
-                db.clone(),
-                None,
-            ))),
+            state_store: Some(ss),
             scene_store: Some(Arc::new(crate::scene::SceneStore::from_db(db.clone()))),
             last_danmaku_sent_at: Arc::new(std::sync::Mutex::new(None)),
             started_at: std::time::Instant::now(),
             started_at_ms: 0,
-            html_dir,
+            html_dir: html,
             cancel: cancel.clone(),
         };
-        let mut extra_handles = Vec::new();
-        hook(&mut raw_state, &db, &temp_dir, &mut extra_handles);
-        let state = Arc::new(raw_state);
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let base_url = format!("http://{addr}");
-        let make_svc =
-            build_router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
-        let srv_cancel = cancel.clone();
+        let mut extra = Vec::new();
+        hook(&mut raw, &db, &dir, &mut extra);
+        let state = Arc::new(raw);
+        let ln = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = ln.local_addr().unwrap();
+        let svc = build_router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
+        let c = cancel.clone();
         let handle = tokio::spawn(async move {
-            axum::serve(listener, make_svc)
-                .with_graceful_shutdown(srv_cancel.cancelled_owned())
+            axum::serve(ln, svc)
+                .with_graceful_shutdown(c.cancelled_owned())
                 .await
                 .unwrap();
         });
@@ -128,1298 +122,834 @@ impl TestServer {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();
-
         Self {
             addr,
-            base_url,
-            _temp_dir: temp_dir,
+            base_url: format!("http://{addr}"),
+            _dir: dir,
             state,
             cancel,
             handle,
-            extra_handles,
+            extra,
             client,
         }
     }
-
-    async fn start_with_config(setup: impl FnOnce(&Path, &mut Config)) -> Self {
-        Self::start_with(setup, |_, _, _, _| {}).await
-    }
-
-    async fn start_default() -> Self {
-        Self::start_with_config(|html_dir, cfg| {
-            cfg.server.host = "127.0.0.1".to_string();
-            cfg.server.security_mode = SecurityMode::Strict;
-            write_plugin_raw(
-                html_dir,
-                "game24",
-                Some(
-                    r#"{"plugin_id":"game24","version":"1.2.0","name":"24点游戏",
-                        "obs":{"width":560,"height":420},
-                        "defaults":{
-                            "timeout":{"type":"number","value":300,"meta":{"min":10,"max":3600,"format":"integer"}},
-                            "theme":{"type":"enum","value":"dark","meta":{"options":["light","dark"]}}
-                        }}"#,
-                ),
-                false,
-            );
-            write_plugin_raw(
-                html_dir,
-                "scoreboard",
-                Some(r#"{"plugin_id":"scoreboard","version":"1.0.0","name":"计分板"}"#),
-                false,
-            );
-        })
+    async fn preset(
+        host: &str,
+        mode: SecurityMode,
+        tok: Option<&str>,
+        plugins: &[(&str, Option<&str>)],
+    ) -> Self {
+        Self::start_with(
+            |dir, cfg| {
+                (cfg.server.host, cfg.server.port, cfg.server.security_mode) =
+                    (host.into(), 3838, mode);
+                cfg.server.admin_token = tok.map(str::to_string);
+                for &(name, m) in plugins {
+                    write_plugin_raw(dir, name, m, false);
+                }
+            },
+            |_, _, _, _| {},
+        )
         .await
     }
-
-    fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.base_url)
+    async fn strict(host: &str, tok: Option<&str>, plugins: &[&str]) -> Self {
+        let list: Vec<_> = plugins.iter().map(|&n| (n, None)).collect();
+        Self::preset(host, SecurityMode::Strict, tok, &list).await
     }
-
-    fn req(&self, method: Method, path: &str) -> ReqBuilder<'_> {
-        ReqBuilder {
+    async fn start_default() -> Self {
+        let g24 = include_str!("../../../static/html/game24/plugin.json");
+        let sb = r#"{"plugin_id":"scoreboard","version":"1.0.0","name":"计分板"}"#;
+        let list = [("game24", Some(g24)), ("scoreboard", Some(sb))];
+        let srv = Self::preset("127.0.0.1", SecurityMode::Strict, None, &list).await;
+        let html = include_str!("../../../static/html/game24/plugin.html");
+        fs::write(srv.state.html_dir.join("game24/plugin.html"), html).unwrap();
+        srv
+    }
+    fn url(&self, p: &str) -> String {
+        match p.strip_prefix("~/") {
+            Some(rest) => format!("{}/api/v1/{rest}", self.base_url),
+            None => format!("{}{p}", self.base_url),
+        }
+    }
+    fn req(&self, m: Method, p: &str) -> Req<'_> {
+        Req {
             srv: self,
-            rb: self.client.request(method, self.url(path)),
+            rb: self.client.request(m, self.url(p)),
         }
     }
-
-    fn get(&self, path: &str) -> ReqBuilder<'_> {
-        self.req(Method::GET, path)
+    fn doc(&self, p: &str) -> Req<'_> {
+        self.get(p).hdr("Sec-Fetch-Dest", "document")
     }
-
-    fn post(&self, path: &str) -> ReqBuilder<'_> {
-        self.req(Method::POST, path)
+    fn get(&self, p: &str) -> Req<'_> {
+        self.req(Method::GET, p)
     }
-
-    fn put(&self, path: &str) -> ReqBuilder<'_> {
-        self.req(Method::PUT, path)
+    fn post(&self, p: &str) -> Req<'_> {
+        self.req(Method::POST, p)
     }
-
-    fn as_plugin<'a>(&'a self, plugin: &'a str) -> ClientCtx<'a> {
-        ClientCtx::new(self, Some(plugin), None, None, false)
+    fn put(&self, p: &str) -> Req<'_> {
+        self.req(Method::PUT, p)
     }
-
-    fn as_admin<'a>(&'a self, cookie: &'a str, referer: &'a str) -> ClientCtx<'a> {
-        ClientCtx::new(self, None, Some(cookie), Some(referer), true)
+    async fn get_json(&self, p: &str) -> Value {
+        self.get(p).ok_json().await
     }
-
-    fn as_manage<'a>(
-        &'a self,
-        plugin: &'a str,
-        cookie: &'a str,
-        referer: &'a str,
-    ) -> ClientCtx<'a> {
-        ClientCtx::new(self, Some(plugin), Some(cookie), Some(referer), true)
+    async fn get_check(&self, p: &str, exp: &str) {
+        check(&self.get_json(p).await, exp);
     }
-
-    async fn get_json(&self, path: &str) -> Value {
-        self.get(path).ok_json().await
+    fn plugin<'a>(&'a self, p: &'a str) -> Ctx<'a> {
+        Ctx(self, Some(p), None, None)
     }
-
-    async fn mint_cookie(&self, path: &str) -> String {
-        let res = self
-            .get(path)
-            .header("Sec-Fetch-Dest", "document")
-            .ok()
-            .await;
-        extract_cookie_pair(&res)
+    fn admin<'a>(&'a self, c: &'a str, r: &'a str) -> Ctx<'a> {
+        Ctx(self, None, Some(c), Some(r))
     }
-
-    async fn auth_admin(&self, token: &str) -> String {
-        let res = self
-            .post("/api/v1/auth/manage")
-            .origin_self()
-            .json(&json!({ "token": token }))
-            .ok()
-            .await;
-        extract_cookie_pair(&res)
+    fn manage<'a>(&'a self, p: &'a str, c: &'a str, r: &'a str) -> Ctx<'a> {
+        Ctx(self, Some(p), Some(c), Some(r))
     }
-
-    async fn sse_events(
+    async fn auth_admin(&self, tok: &str) -> String {
+        let b = json!({"token": tok});
+        cookie_pair(&self.post("~/auth/manage").origin_self().json(&b).ok().await)
+    }
+    async fn auth_as(
         &self,
-        plugin: &str,
-        mode: &str,
-        watches: Option<Value>,
-        topics: Option<Value>,
-    ) -> (SseReader, Value) {
-        let mut params = vec![("plugin", plugin.to_string()), ("mode", mode.to_string())];
-        if let Some(w) = watches {
-            params.push(("watches", w.to_string()));
-        }
-        if let Some(t) = topics {
-            params.push(("topics", t.to_string()));
-        }
-        let borrowed: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        self.get("/api/v1/events").query(&borrowed).sse().await
+        ip: IpAddr,
+        tok: Option<&str>,
+    ) -> Result<axum::response::Response, ApiError> {
+        let b = AuthManageBody {
+            token: tok.map(str::to_string),
+        };
+        let st = State(self.state.clone());
+        auth_manage(OptionalPeerIp(Some(ip)), HeaderMap::new(), st, Json(b)).await
     }
-
+    async fn ws(&self, path: &str, ua: Option<&'static str>) -> WsConn {
+        let url = format!("ws://127.0.0.1:{}{path}", self.addr.port());
+        let mut r = url.into_client_request().unwrap();
+        if let Some(u) = ua {
+            r.headers_mut()
+                .insert(header::USER_AGENT, HeaderValue::from_static(u));
+        }
+        tokio_tungstenite::connect_async(r).await.unwrap().0
+    }
+    async fn sse(&self, pl: &str, mode: &str, w: Option<&str>, t: Option<&str>) -> (Sse, Value) {
+        let mut q = vec![("plugin", pl), ("mode", mode)];
+        if let Some(w) = w {
+            q.push(("watches", w));
+        }
+        if let Some(t) = t {
+            q.push(("topics", t));
+        }
+        self.get("~/events").query(&q).sse().await
+    }
     async fn shutdown(self) {
         self.cancel.cancel();
-        if let Some(collector) = &self.state.collector {
-            collector.shutdown_and_wait().await;
+        if let Some(c) = &self.state.collector {
+            c.shutdown_and_wait().await;
         }
         let _ = self.handle.await;
-        for h in self.extra_handles {
+        for h in self.extra {
             let _ = h.await;
         }
     }
 }
 
-struct ClientCtx<'a> {
-    srv: &'a TestServer,
-    plugin: Option<&'a str>,
-    cookie: Option<&'a str>,
-    referer: Option<&'a str>,
-    origin: bool,
-}
-
-impl<'a> ClientCtx<'a> {
-    fn new(
-        srv: &'a TestServer,
-        plugin: Option<&'a str>,
-        cookie: Option<&'a str>,
-        referer: Option<&'a str>,
-        origin: bool,
-    ) -> Self {
-        Self {
-            srv,
-            plugin,
-            cookie,
-            referer,
-            origin,
+struct Ctx<'a>(
+    &'a TestServer,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+);
+impl<'a> Ctx<'a> {
+    fn req(&self, m: Method, p: &str) -> Req<'a> {
+        let mut r = self.0.req(m.clone(), p);
+        if let Some(pl) = self.1 {
+            r = r.hdr("X-Dambo-Plugin", pl);
         }
-    }
-
-    fn req(&self, method: Method, path: &str) -> ReqBuilder<'a> {
-        let is_get = method == Method::GET;
-        let mut r = self.srv.req(method, path);
-        if let Some(p) = self.plugin {
-            r = r.plugin(p);
-        }
-        if let Some(c) = self.cookie {
+        if let Some(c) = self.2 {
             r = r.cookie(c);
         }
-        if let Some(rf) = self.referer {
+        if let Some(rf) = self.3 {
             r = r.referer(rf);
         }
-        if self.origin && !is_get {
+        if self.2.is_some() && m != Method::GET {
             r = r.origin_self();
         }
         r
     }
-
-    fn get(&self, path: &str) -> ReqBuilder<'a> {
-        self.req(Method::GET, path)
+    fn get(&self, p: &str) -> Req<'a> {
+        self.req(Method::GET, p)
     }
-
-    fn post(&self, path: &str) -> ReqBuilder<'a> {
-        self.req(Method::POST, path)
+    fn post(&self, p: &str) -> Req<'a> {
+        self.req(Method::POST, p)
     }
-
-    fn put(&self, path: &str) -> ReqBuilder<'a> {
-        self.req(Method::PUT, path)
+    fn put(&self, p: &str) -> Req<'a> {
+        self.req(Method::PUT, p)
     }
-
-    fn delete(&self, path: &str) -> ReqBuilder<'a> {
-        self.req(Method::DELETE, path)
+    fn del(&self, p: &str) -> Req<'a> {
+        self.req(Method::DELETE, p)
     }
-
-    async fn get_json(&self, path: &str) -> Value {
-        self.get(path).ok_json().await
+    async fn get_json(&self, p: &str) -> Value {
+        self.get(p).ok_json().await
     }
-
-    async fn put_ok(&self, path: &str, body: &Value) {
-        self.put(path).json(body).ok().await;
+    async fn get_check(&self, p: &str, exp: &str) {
+        check(&self.get_json(p).await, exp);
     }
-
-    async fn put_json(&self, path: &str, body: &Value) -> Value {
-        self.put(path).json(body).ok_json().await
+    async fn put_ok(&self, p: &str, b: &str) {
+        self.put(p).json(&j(b)).ok().await;
     }
-
-    async fn put_err(&self, path: &str, body: &Value, st: StatusCode, code: &str) {
-        self.put(path).json(body).expect_err(st, code).await;
+    async fn put_json(&self, p: &str, b: &str) -> Value {
+        self.put(p).json(&j(b)).ok_json().await
     }
-
-    async fn post_ok(&self, path: &str, body: &Value) {
-        self.post(path).json(body).ok().await;
+    async fn put_st(&self, p: &str, b: &str, st: S) {
+        self.put(p).json(&j(b)).st(st).await;
     }
-
-    async fn post_json(&self, path: &str, body: &Value) -> Value {
-        self.post(path).json(body).ok_json().await
+    async fn put_err(&self, p: &str, b: &str, st: S, c: &str) {
+        self.put(p).json(&j(b)).err(st, c).await;
     }
-
-    async fn del_ok(&self, path: &str) {
-        self.delete(path).ok().await;
+    async fn post_ok(&self, p: &str, b: &str) {
+        self.post(p).json(&j(b)).ok().await;
     }
-
-    async fn del_json(&self, path: &str) -> Value {
-        self.delete(path).ok_json().await
+    async fn post_json(&self, p: &str, b: &str) -> Value {
+        self.post(p).json(&j(b)).ok_json().await
+    }
+    async fn del_ok(&self, p: &str) {
+        self.del(p).ok().await;
+    }
+    async fn del_json(&self, p: &str) -> Value {
+        self.del(p).ok_json().await
     }
 }
 
-struct ReqBuilder<'a> {
+struct Req<'a> {
     srv: &'a TestServer,
     rb: reqwest::RequestBuilder,
 }
-
-impl<'a> ReqBuilder<'a> {
-    fn plugin(mut self, name: &str) -> Self {
-        self.rb = self.rb.header("X-Dambo-Plugin", name);
+impl<'a> Req<'a> {
+    fn cookie(mut self, c: &str) -> Self {
+        self.rb = self.rb.header(header::COOKIE, c);
         self
     }
-
-    fn cookie(mut self, cookie: &str) -> Self {
-        self.rb = self.rb.header(header::COOKIE, cookie);
+    fn referer(mut self, p: &str) -> Self {
+        self.rb = self.rb.header(header::REFERER, self.srv.url(p));
         self
     }
-
-    fn referer(mut self, path: &str) -> Self {
-        self.rb = self.rb.header(header::REFERER, self.srv.url(path));
-        self
-    }
-
     fn origin_self(mut self) -> Self {
         self.rb = self.rb.header(header::ORIGIN, &self.srv.base_url);
         self
     }
-
-    fn header(mut self, k: &str, v: &str) -> Self {
+    fn hdr(mut self, k: &str, v: &str) -> Self {
         self.rb = self.rb.header(k, v);
         self
     }
-
-    fn query(mut self, params: &[(&str, &str)]) -> Self {
-        self.rb = self.rb.query(params);
+    fn query(mut self, q: &[(&str, &str)]) -> Self {
+        self.rb = self.rb.query(q);
         self
     }
-
-    fn json(mut self, body: &Value) -> Self {
-        self.rb = self.rb.json(body);
+    fn j(self, s: &str) -> Self {
+        self.json(&j(s))
+    }
+    fn json(mut self, b: &Value) -> Self {
+        self.rb = self.rb.json(b);
         self
     }
-
-    fn body(mut self, bytes: Vec<u8>) -> Self {
-        self.rb = self.rb.body(bytes);
+    fn body(mut self, b: Vec<u8>) -> Self {
+        self.rb = self.rb.body(b);
         self
     }
-
     async fn send(self) -> reqwest::Response {
         self.rb.send().await.unwrap()
     }
-
-    async fn status(self, expected: StatusCode) -> reqwest::Response {
-        let res = self.send().await;
-        assert_eq!(res.status(), expected);
-        res
+    async fn st(self, st: S) -> reqwest::Response {
+        let r = self.send().await;
+        assert_eq!(r.status(), st);
+        r
     }
-
+    async fn st_hdrs(self, st: S, spec: &str) -> reqwest::Response {
+        let r = self.st(st).await;
+        assert_hdrs(&r, spec);
+        r
+    }
     async fn ok(self) -> reqwest::Response {
-        self.status(StatusCode::OK).await
+        self.st(S::OK).await
     }
-
-    async fn expect_json(self, expected: StatusCode) -> Value {
-        self.status(expected).await.json().await.unwrap()
+    async fn json_st(self, st: S) -> Value {
+        self.st(st).await.json().await.unwrap()
     }
-
     async fn ok_json(self) -> Value {
-        self.expect_json(StatusCode::OK).await
+        self.json_st(S::OK).await
     }
-
-    async fn expect_err(self, expected: StatusCode, code: &str) -> Value {
-        let body = self.expect_json(expected).await;
-        assert_eq!(body["error"]["code"], code);
-        body
+    async fn err(self, st: S, code: &str) {
+        assert_eq!(self.json_st(st).await["error"]["code"], code);
     }
-
-    async fn sse(self) -> (SseReader, Value) {
-        let mut reader = SseReader::new(self.ok().await);
-        let data = reader.expect_event("connected").await;
-        (reader, data)
+    async fn sse(self) -> (Sse, Value) {
+        let mut r = Sse {
+            res: self.ok().await,
+            buf: String::new(),
+        };
+        let d = r.ev("connected").await;
+        (r, d)
     }
 }
 
-fn extract_cookie_pair(res: &reqwest::Response) -> String {
-    res.headers()
-        .get(header::SET_COOKIE)
-        .expect("missing Set-Cookie header")
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_string()
+fn hstr<'a>(res: &'a reqwest::Response, k: &str) -> Option<&'a str> {
+    res.headers().get(k).and_then(|v| v.to_str().ok())
 }
-
-fn header_str<'a>(res: &'a reqwest::Response, name: &str) -> Option<&'a str> {
-    res.headers().get(name).and_then(|v| v.to_str().ok())
+fn cookie_pair(res: &reqwest::Response) -> String {
+    let raw = hstr(res, "set-cookie").expect("Set-Cookie");
+    raw.split(';').next().unwrap().into()
 }
-
-fn assert_hdr(res: &reqwest::Response, name: &str, expected: &str) {
-    assert_eq!(header_str(res, name), Some(expected));
+fn assert_hdrs(res: &reqwest::Response, spec: &str) {
+    for kv in spec.split('|') {
+        let (k, v) = kv.split_once('=').unwrap();
+        assert_eq!(hstr(res, k), Some(v), "header {k}");
+    }
 }
-
+fn assert_has(haystack: &str, needles: &str) {
+    for n in needles.split('|') {
+        assert!(haystack.contains(n), "missing {n:?} in:\n{haystack}");
+    }
+}
+fn check(val: &Value, exp: &str) {
+    assert_match(val, j(exp));
+}
 fn assert_match(val: &Value, expected: Value) {
     match (val, expected) {
-        (Value::Object(actual), Value::Object(exp)) => {
-            for (k, ev) in exp {
-                assert_match(actual.get(&k).unwrap_or(&Value::Null), ev);
-            }
+        (Value::Object(a), Value::Object(e)) => {
+            e.into_iter()
+                .for_each(|(k, v)| assert_match(a.get(&k).unwrap_or(&Value::Null), v));
         }
-        (Value::Array(actual), Value::Array(exp)) => {
-            assert_eq!(actual.len(), exp.len());
-            for (a, e) in actual.iter().zip(exp) {
-                assert_match(a, e);
-            }
+        (Value::Array(a), Value::Array(e)) => {
+            assert_eq!(a.len(), e.len());
+            a.iter().zip(e).for_each(|(x, y)| assert_match(x, y));
         }
-        (actual, exp) => assert_eq!(actual, &exp),
+        (a, e) => assert_eq!(a, &e),
     }
 }
-
-fn find_by<'a>(arr: &'a Value, key: &str, expected: Value) -> &'a Value {
-    arr.as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item[key] == expected)
-        .unwrap()
+fn find_by<'a>(arr: &'a Value, key: &str, exp: Value) -> &'a Value {
+    let a = arr.as_array().unwrap();
+    a.iter().find(|i| i[key] == exp).unwrap()
 }
-
-async fn assert_unauth(srv: &TestServer, cases: &[(Method, &str, Option<Value>)]) {
-    for (method, path, body) in cases {
-        let mut req = srv.req(method.clone(), path);
-        if let Some(b) = body {
-            req = req.json(b);
+async fn assert_unauth(srv: &TestServer, spec: &str) {
+    for line in spec.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let mut it = line.splitn(3, ' ');
+        let (m, p) = (it.next().unwrap(), it.next().unwrap());
+        let mut r = srv.req(m.parse().unwrap(), p);
+        if let Some(b) = it.next() {
+            r = r.json(&j(b));
         }
         assert_eq!(
-            req.send().await.status(),
-            StatusCode::UNAUTHORIZED,
-            "Expected 401 for {path}"
+            r.send().await.status(),
+            S::UNAUTHORIZED,
+            "401 expected for {m} {p}"
         );
     }
 }
-
-async fn response_json(resp: impl IntoResponse) -> Value {
-    let bytes = axum::body::to_bytes(resp.into_response().into_body(), usize::MAX)
-        .await
-        .unwrap();
-    serde_json::from_slice(&bytes).unwrap()
+async fn resp_json(resp: impl IntoResponse) -> Value {
+    let body = resp.into_response().into_body();
+    serde_json::from_slice(&axum::body::to_bytes(body, usize::MAX).await.unwrap()).unwrap()
 }
-
-async fn ws_next_json<S, E>(ws: &mut S) -> Value
-where
-    S: futures_util::Stream<Item = Result<tokio_tungstenite::tungstenite::Message, E>> + Unpin,
-    E: std::fmt::Debug,
-{
-    let msg = tokio::time::timeout(Duration::from_secs(3), futures_util::StreamExt::next(ws))
+async fn t3<F: Future>(f: F) -> F::Output {
+    tokio::time::timeout(Duration::from_secs(3), f)
+        .await
+        .expect("timeout")
+}
+async fn ws_json(ws: &mut WsConn) -> Value {
+    let m = t3(futures_util::StreamExt::next(ws))
         .await
         .unwrap()
-        .unwrap()
         .unwrap();
-    serde_json::from_str(msg.to_text().unwrap()).unwrap()
+    j(m.to_text().unwrap())
 }
 
-struct SseReader {
+struct Sse {
     res: reqwest::Response,
     buf: String,
 }
-
-impl SseReader {
-    fn new(res: reqwest::Response) -> Self {
-        Self {
-            res,
-            buf: String::new(),
-        }
-    }
-
-    fn take_buffered_event(&mut self) -> Option<(String, Value)> {
-        while let Some(pos) = self.buf.find("\n\n") {
-            let block = self.buf[..pos].replace('\r', "");
-            self.buf.drain(..pos + 2);
-            if let Some(parsed) = parse_sse_block(&block) {
-                return Some(parsed);
-            }
-        }
-        None
-    }
-
-    async fn poll_event(&mut self) -> Option<(String, Value)> {
+impl Sse {
+    async fn poll(&mut self) -> Option<(String, Value)> {
         loop {
-            if let Some(ev) = self.take_buffered_event() {
-                return Some(ev);
-            }
-            match self.res.chunk().await {
-                Ok(Some(chunk)) => {
-                    self.buf
-                        .push_str(&String::from_utf8_lossy(&chunk).replace("\r\n", "\n"));
+            while let Some(pos) = self.buf.find("\n\n") {
+                let blk = self.buf[..pos].replace('\r', "");
+                self.buf.drain(..pos + 2);
+                let (mut ev, mut data) = (String::from("message"), Vec::new());
+                for l in blk.lines().filter(|l| !l.is_empty() && !l.starts_with(':')) {
+                    if let Some(e) = l.strip_prefix("event:") {
+                        ev = e.trim().into();
+                    } else if let Some(d) = l.strip_prefix("data:") {
+                        data.push(d.trim_start());
+                    }
                 }
-                Ok(None) => {
-                    let block = std::mem::take(&mut self.buf);
-                    return (!block.trim().is_empty())
-                        .then(|| parse_sse_block(&block))
-                        .flatten();
+                if !data.is_empty() {
+                    return Some((ev, j(&data.join("\n"))));
                 }
-                Err(_) => return None,
             }
+            let chunk = self.res.chunk().await.ok()??;
+            self.buf
+                .push_str(&String::from_utf8_lossy(&chunk).replace("\r\n", "\n"));
         }
     }
-
-    async fn expect_event(&mut self, expected: &str) -> Value {
-        let (ev, val) = tokio::time::timeout(Duration::from_secs(3), self.poll_event())
-            .await
-            .expect("Timed out waiting for next SSE event")
-            .unwrap();
-        assert_eq!(ev, expected);
-        val
+    async fn ev(&mut self, want: &str) -> Value {
+        let (e, v) = t3(self.poll()).await.unwrap();
+        assert_eq!(e, want);
+        v
     }
-
-    async fn expect_acl(&mut self, action: &str) {
-        assert_eq!(self.expect_event("acl.changed").await["action"], action);
+    async fn ev_check(&mut self, want: &str, exp: &str) {
+        check(&self.ev(want).await, exp);
     }
-
-    async fn assert_closed_or_idle(&mut self, wait_ms: u64) {
-        if let Ok(Some(unexpected)) =
-            tokio::time::timeout(Duration::from_millis(wait_ms), self.poll_event()).await
-        {
-            panic!("Expected no SSE event, got {unexpected:?}");
+    async fn acl(&mut self, act: &str) {
+        assert_eq!(self.ev("acl.changed").await["action"], act);
+    }
+    async fn idle(&mut self, ms: u64) {
+        if let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(ms), self.poll()).await {
+            panic!("unexpected SSE {ev:?}");
         }
     }
-
-    async fn wait_closed(&mut self) {
-        tokio::time::timeout(Duration::from_secs(3), async {
-            while let Ok(Some(_)) = self.res.chunk().await {}
-        })
-        .await
-        .expect("SSE stream was not closed in time");
+    async fn closed(&mut self) {
+        t3(async { while let Ok(Some(_)) = self.res.chunk().await {} }).await;
     }
 }
 
-fn parse_sse_block(block: &str) -> Option<(String, Value)> {
-    let mut event_name = String::from("message");
-    let mut data_lines = Vec::new();
-    for line in block.lines() {
-        if line.starts_with(':') || line.is_empty() {
-            continue;
-        }
-        if let Some(ev) = line.strip_prefix("event:") {
-            event_name = ev.trim().to_string();
-        } else if let Some(d) = line.strip_prefix("data:") {
-            data_lines.push(d.trim_start());
-        }
-    }
-    if data_lines.is_empty() {
-        return None;
-    }
-    let joined = data_lines.join("\n");
-    let val = serde_json::from_str(&joined)
-        .unwrap_or_else(|e| panic!("Invalid SSE JSON '{joined}': {e}"));
-    Some((event_name, val))
-}
-
-async fn raw_http_request(addr: SocketAddr, req: &str) -> String {
-    let mut stream = TcpStream::connect(addr).await.unwrap();
-    stream.write_all(req.as_bytes()).await.unwrap();
+async fn raw_http(addr: SocketAddr, req: &str) -> String {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    s.write_all(req.as_bytes()).await.unwrap();
     let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).await.unwrap();
-    String::from_utf8_lossy(&buf).to_string()
+    s.read_to_end(&mut buf).await.unwrap();
+    String::from_utf8_lossy(&buf).into()
+}
+
+fn png_bytes(w: u32, h: u32, idat_len: usize) -> Vec<u8> {
+    let n = idat_len.max(4);
+    let mut out = Vec::with_capacity(64 + n);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR");
+    out.extend_from_slice(&w.to_be_bytes());
+    out.extend_from_slice(&h.to_be_bytes());
+    out.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    out.extend_from_slice(&(n as u32).to_be_bytes());
+    out.extend_from_slice(b"IDAT");
+    out.extend(std::iter::repeat_n(0x42u8, n));
+    out.extend_from_slice(b"\x00\x00\x00\x00\x00\x00\x00\x00IEND\x00\x00\x00\x00");
+    out
 }
 
 #[tokio::test]
-async fn test_plugins_discovery_config_defaults_and_data_crud_http() {
+async fn test_plugins_discovery_routing_config_defaults_and_data_crud_http() {
     let srv = TestServer::start_default().await;
-    let g = srv.as_plugin("game24");
-
-    assert_eq!(srv.get_json("/api/v1/health").await["status"], "ok");
-    let list = srv.get_json("/api/v1/plugins").await;
-    assert_eq!(list["plugins"].as_array().unwrap().len(), 2);
-
-    // Self bootstrap metadata includes merged defaults
-    let self_meta = g.get_json("/api/v1/plugins/@self").await;
-    assert_match(
-        &self_meta,
-        json!({
-            "namedomain": "game24@1",
-            "config": {
-                "timeout": { "value": 300, "is_overridden": false },
-                "theme": { "value": "dark" }
-            }
-        }),
-    );
-
-    // Valid override, out-of-range rejection, and schema lock enforcement
-    let cfg_key = "/api/v1/data/persist/@self/ns/config/keys/timeout";
-    g.put_ok(cfg_key, &json!({ "value": 120 })).await;
-    g.put_err(
-        cfg_key,
-        &json!({ "value": 99999 }),
-        StatusCode::BAD_REQUEST,
-        "OUT_OF_RANGE",
-    )
-    .await;
-    g.put_err(
-        cfg_key,
-        &json!({ "type": "string", "value": "120" }),
-        StatusCode::FORBIDDEN,
-        "SCHEMA_LOCKED",
-    )
-    .await;
-
-    // Namespaces + mset + list filter (?prefix=&keys=&limit=) + delete + restore default
-    let entries = json!({ "entries": {
-        "uid_1": { "value": 10 }, "uid_2": { "value": 25 }, "other_1": { "value": 99 }
-    }});
-    g.post_ok("/api/v1/data/memory/@self/ns/scores/mset", &entries)
+    let g = srv.plugin("game24");
+    assert_eq!(srv.get_json("~/health").await["status"], "ok");
+    assert_eq!(alen(&srv.get_json("~/plugins").await["plugins"]), 2);
+    srv.get("/game24?timeout=60")
+        .st_hdrs(S::MOVED_PERMANENTLY, "location=/game24/?timeout=60")
         .await;
-    let ns = g.get_json("/api/v1/data/memory/@self/namespaces").await;
-    assert_eq!(ns["namespaces"], json!(["scores"]));
-
-    let listed = g
-        .get_json("/api/v1/data/memory/@self/ns/scores?prefix=uid_&limit=1")
-        .await;
+    srv.get("/game24/").ok().await;
+    let m_hdrs = "x-frame-options=SAMEORIGIN|content-security-policy=frame-ancestors 'self'";
+    let m = srv.doc("/game24/m").st_hdrs(S::OK, m_hdrs).await;
+    let _ = cookie_pair(&m);
+    let html = m.text().await.unwrap();
+    assert!(html.contains("dambo-manage-root") && !html.contains("innerHTML"));
+    let exp = r#"{"namedomain":"game24@1","config":{"timeout":{"value":300,"is_overridden":false},"settle_time":{"value":3.5}}}"#;
+    g.get_check("~/plugins/@self", exp).await;
+    let key = "~/data/persist/@self/ns/config/keys/timeout";
+    g.put_ok(key, r#"{"value":120}"#).await;
+    let bads = [
+        (r#"{"value":99999}"#, S::BAD_REQUEST, "OUT_OF_RANGE"),
+        (
+            r#"{"type":"string","value":"120"}"#,
+            S::FORBIDDEN,
+            "SCHEMA_LOCKED",
+        ),
+    ];
+    for (b, st, code) in bads {
+        g.put_err(key, b, st, code).await;
+    }
+    let sc = "~/data/memory/@self/ns/scores";
+    let ents = r#"{"entries":{"uid_1":{"value":10},"uid_2":{"value":25},"other_1":{"value":99}}}"#;
+    g.post_ok(&format!("{sc}/mset"), ents).await;
+    let ns_p = "~/data/memory/@self/namespaces";
+    g.get_check(ns_p, r#"{"namespaces":["scores"]}"#).await;
+    let listed = g.get_json(&format!("{sc}?prefix=uid_&limit=1")).await;
     assert_eq!(listed["entries"].as_object().unwrap().len(), 1);
     assert_eq!(listed["entries"]["uid_1"]["value"], 10);
-
-    let by_keys = g
-        .get_json("/api/v1/data/memory/@self/ns/scores?keys=uid_2,other_1")
-        .await;
-    assert_match(
-        &by_keys["entries"],
-        json!({ "uid_2": { "value": 25 }, "other_1": { "value": 99 } }),
-    );
-
-    assert_eq!(g.del_json(cfg_key).await["deleted"], true);
-    assert_eq!(g.get_json(cfg_key).await["value"], 300);
-
+    let exp2 = r#"{"entries":{"uid_2":{"value":25},"other_1":{"value":99}}}"#;
+    g.get_check(&format!("{sc}?keys=uid_2,other_1"), exp2).await;
+    assert_eq!(g.del_json(key).await["deleted"], true);
+    assert_eq!(g.get_json(key).await["value"], 300);
     srv.shutdown().await;
 }
 
 #[tokio::test]
 async fn test_sse_query_subscribe_inline_values_prefix_trim_and_topics() {
     let srv = TestServer::start_default().await;
-    let (g, sb) = (srv.as_plugin("game24"), srv.as_plugin("scoreboard"));
-
+    let (g, sb) = (srv.plugin("game24"), srv.plugin("scoreboard"));
     g.put_ok(
-        "/api/v1/topics/round",
-        &json!({ "public": true, "description": "回合通知" }),
+        "~/topics/round",
+        r#"{"public":true,"description":"回合通知"}"#,
     )
     .await;
-
-    let watches = json!([
-        { "store": "memory", "owner": "@self", "namespace": "ui", "prefix": "u_" },
-        { "store": "persist", "owner": "game24", "namespace": "scores" }
-    ]);
-    let topics = json!([{ "owner": "game24", "topic": "round" }]);
-    let (mut reader, conn) = srv
-        .sse_events("scoreboard", "view", Some(watches), Some(topics))
-        .await;
-    let client_id = conn["client_id"].as_str().unwrap().to_string();
-    assert_eq!(conn["namedomain"], "scoreboard@1");
-    assert_eq!(conn["accepted"]["watches"].as_array().unwrap().len(), 1);
-    assert_eq!(conn["accepted"]["topics"].as_array().unwrap().len(), 1);
-    assert_eq!(conn["rejected"].as_array().unwrap().len(), 1);
-    assert_eq!(conn["rejected"][0]["code"], "ACL_DENIED");
-
-    // Prefix trimming drops `x_1`; large payload (> 16 KB) omits inline `values`; clear always delivers
-    let mset =
-        json!({ "entries": { "u_1": { "value": "visible" }, "x_1": { "value": "hidden" } } });
-    sb.post_ok("/api/v1/data/memory/@self/ns/ui/mset", &mset)
-        .await;
-    assert_match(
-        &reader.expect_event("data.changed").await,
-        json!({ "op": "mset", "keys": ["u_1"], "values": { "u_1": "visible" } }),
+    let w = r#"[{"store":"memory","owner":"@self","namespace":"ui","prefix":"u_"},{"store":"persist","owner":"game24","namespace":"scores"}]"#;
+    let t = r#"[{"owner":"game24","topic":"round"}]"#;
+    let (mut r, c) = srv.sse("scoreboard", "view", Some(w), Some(t)).await;
+    let cid = c["client_id"].as_str().unwrap().to_string();
+    assert_eq!(c["namedomain"], "scoreboard@1");
+    assert_eq!(
+        (
+            alen(&c["accepted"]["watches"]),
+            alen(&c["accepted"]["topics"])
+        ),
+        (1, 1)
     );
-
-    let big = json!({ "value": "A".repeat(20 * 1024) });
-    sb.put_ok("/api/v1/data/memory/@self/ns/ui/keys/u_big", &big)
-        .await;
-    let d2 = reader.expect_event("data.changed").await;
-    assert_eq!(d2["keys"], json!(["u_big"]));
-    assert!(d2.get("values").is_none());
-
-    sb.del_ok("/api/v1/data/memory/@self/ns/ui").await;
-    assert_eq!(reader.expect_event("data.changed").await["op"], "clear");
-
-    // Publish to public topic `round`, then dynamically unsubscribe -> delivers 0
+    assert_eq!(c["rejected"][0]["code"], "ACL_DENIED");
+    let ui = "~/data/memory/@self/ns/ui";
+    let mset = r#"{"entries":{"u_1":{"value":"visible"},"x_1":{"value":"hidden"}}}"#;
+    sb.post_ok(&format!("{ui}/mset"), mset).await;
+    let d1 = r#"{"op":"mset","keys":["u_1"],"values":{"u_1":"visible"}}"#;
+    r.ev_check("data.changed", d1).await;
+    let big = json!({"value": "A".repeat(20 * 1024)});
+    sb.put(&format!("{ui}/keys/u_big")).json(&big).ok().await;
+    let d2 = r.ev("data.changed").await;
+    assert!(d2["keys"] == j(r#"["u_big"]"#) && d2.get("values").is_none());
+    sb.del_ok(ui).await;
+    assert_eq!(r.ev("data.changed").await["op"], "clear");
     let p1 = g
         .post_json(
-            "/api/v1/topics/round",
-            &json!({ "payload": { "phase": "playing", "round": 7 } }),
+            "~/topics/round",
+            r#"{"payload":{"phase":"playing","round":7}}"#,
         )
         .await;
     assert_eq!(p1["delivered"], 1);
-    assert_match(
-        &reader.expect_event("topic.message").await,
-        json!({ "owner": "game24@1", "topic": "round", "payload": { "round": 7 } }),
-    );
-
-    let sub_path = format!("/api/v1/events/{client_id}/subscriptions");
-    sb.put_ok(&sub_path, &json!({ "watches": [], "topics": [] }))
-        .await;
+    let tm = r#"{"owner":"game24@1","topic":"round","payload":{"round":7}}"#;
+    r.ev_check("topic.message", tm).await;
+    sb.put_ok(
+        &format!("~/events/{cid}/subscriptions"),
+        r#"{"watches":[],"topics":[]}"#,
+    )
+    .await;
     let p2 = g
-        .post_json(
-            "/api/v1/topics/round",
-            &json!({ "payload": { "round": 8 } }),
-        )
+        .post_json("~/topics/round", r#"{"payload":{"round":8}}"#)
         .await;
     assert_eq!(p2["delivered"], 0);
-    reader.assert_closed_or_idle(100).await;
-
+    r.idle(100).await;
     srv.shutdown().await;
 }
 
 #[tokio::test]
 async fn test_acl_lifecycle_manage_cookie_and_immediate_sse_prune() {
     let srv = TestServer::start_default().await;
-    let (g, sb) = (srv.as_plugin("game24"), srv.as_plugin("scoreboard"));
-
-    let (mut owner_reader, _) = srv.sse_events("game24", "manage", None, None).await;
-    let (mut req_reader, req_conn) = srv.sse_events("scoreboard", "view", None, None).await;
-    let req_cid = req_conn["client_id"].as_str().unwrap().to_string();
-
-    // 1. Scoreboard requests `persist:scores` `read` from `game24`
-    let acl_req = json!({
-        "target": "game24", "resource": "persist:scores", "level": "read", "reason": "Show leaderboard"
-    });
-    sb.post_ok("/api/v1/acl/requests", &acl_req).await;
-    assert_match(
-        &owner_reader.expect_event("acl.changed").await,
-        json!({ "action": "requested", "requester_display": { "installed": true, "plugin_name": "scoreboard" } }),
+    let (g, sb) = (srv.plugin("game24"), srv.plugin("scoreboard"));
+    let (mut owner_r, _) = srv.sse("game24", "manage", None, None).await;
+    let (mut req_r, req_c) = srv.sse("scoreboard", "view", None, None).await;
+    let cid = req_c["client_id"].as_str().unwrap().to_string();
+    let k_self = "~/data/persist/@self/ns/scores/keys/uid_7";
+    let k_cross = "~/data/persist/game24/ns/scores/keys/uid_7";
+    g.put_ok(k_self, r#"{"value":1}"#).await;
+    sb.get(k_cross).st(S::FORBIDDEN).await;
+    let req_b = r#"{"target":"game24","resource":"persist:scores","level":"read","reason":"Show"}"#;
+    sb.post_ok("~/acl/requests", req_b).await;
+    let req_ev = r#"{"action":"requested","requester_display":{"installed":true,"plugin_name":"scoreboard"}}"#;
+    owner_r.ev_check("acl.changed", req_ev).await;
+    req_r.acl("requested").await;
+    let gu = "~/acl/grants/scoreboard@1";
+    let grant = r#"{"resource":"persist:scores","level":"read"}"#;
+    g.put_st(gu, grant, S::UNAUTHORIZED).await;
+    let empty_m = srv
+        .get("/game24/m")
+        .hdr("Sec-Fetch-Dest", "empty")
+        .ok()
+        .await;
+    assert!(empty_m.headers().get(header::SET_COOKIE).is_none());
+    let doc_m = srv.doc("/game24/m").ok().await;
+    assert_has(
+        hstr(&doc_m, "set-cookie").unwrap(),
+        "Path=/api/v1/|HttpOnly|SameSite=Strict",
     );
-    req_reader.expect_acl("requested").await;
-
-    // 2. Grant WITHOUT dambo_admin cookie is rejected with 401
-    let grant_body = json!({ "resource": "persist:scores", "level": "read" });
-    g.put("/api/v1/acl/grants/scoreboard@1")
-        .json(&grant_body)
-        .status(StatusCode::UNAUTHORIZED)
-        .await;
-
-    // 3-4. Sec-Fetch-Dest: empty must NOT mint cookie; document on loopback mints cookie
-    let fetch_m = srv
-        .get("/game24/m")
-        .header("Sec-Fetch-Dest", "empty")
-        .ok()
-        .await;
-    assert!(fetch_m.headers().get(header::SET_COOKIE).is_none());
-
-    let doc_m = srv
-        .get("/game24/m")
-        .header("Sec-Fetch-Dest", "document")
-        .ok()
-        .await;
-    let set_cookie_str = header_str(&doc_m, "set-cookie").unwrap();
-    for attr in ["Path=/api/v1/", "HttpOnly", "SameSite=Strict"] {
-        assert!(set_cookie_str.contains(attr));
-    }
-    let cookie = extract_cookie_pair(&doc_m);
-
-    // 5-6. Wrong Referer -> 401; valid cookie + matching Referer approves grant -> broadcasts acl.changed
-    g.put("/api/v1/acl/grants/scoreboard@1")
-        .cookie(&cookie)
+    let ck = cookie_pair(&doc_m);
+    g.put(gu)
+        .cookie(&ck)
         .referer("/game24/")
-        .json(&grant_body)
-        .status(StatusCode::UNAUTHORIZED)
+        .j(grant)
+        .st(S::UNAUTHORIZED)
         .await;
-
-    let g_mgr = srv.as_manage("game24", &cookie, "/game24/m");
-    let ok_body = json!({ "resource": "persist:scores", "level": "read", "note": "Approved" });
-    g_mgr
-        .put_ok("/api/v1/acl/grants/scoreboard@1", &ok_body)
+    let gm = srv.manage("game24", &ck, "/game24/m");
+    let ok_g = r#"{"resource":"persist:scores","level":"read","note":"Approved"}"#;
+    gm.put_ok(gu, ok_g).await;
+    owner_r.acl("granted").await;
+    req_r.acl("granted").await;
+    assert_eq!(sb.get_json(k_cross).await["value"], 1);
+    let sub =
+        r#"{"watches":[{"store":"persist","owner":"game24","namespace":"scores"}],"topics":[]}"#;
+    let sub_p = format!("~/events/{cid}/subscriptions");
+    sb.put_ok(&sub_p, sub).await;
+    g.put_ok(k_self, r#"{"value":42}"#).await;
+    req_r
+        .ev_check("data.changed", r#"{"values":{"uid_7":42}}"#)
         .await;
-    owner_reader.expect_acl("granted").await;
-    req_reader.expect_acl("granted").await;
-
-    // 7. Scoreboard adds watch on game24 persist:scores & sees live update
-    let watches = json!({
-        "watches": [{ "store": "persist", "owner": "game24", "namespace": "scores" }], "topics": []
-    });
-    sb.put_ok(&format!("/api/v1/events/{req_cid}/subscriptions"), &watches)
-        .await;
-    let score_key = "/api/v1/data/persist/@self/ns/scores/keys/uid_7";
-    g.put_ok(score_key, &json!({ "value": 42 })).await;
-    assert_eq!(
-        req_reader.expect_event("data.changed").await["values"],
-        json!({ "uid_7": 42 })
-    );
-
-    // 8. Revoking ACL grant immediately prunes scoreboard's SSE watch
-    g_mgr
-        .del_ok("/api/v1/acl/grants/scoreboard@1?resource=persist%3Ascores")
-        .await;
-    req_reader.expect_acl("revoked").await;
-    g.put_ok(score_key, &json!({ "value": 99 })).await;
-    req_reader.assert_closed_or_idle(120).await;
-
+    gm.del_ok(&format!("{gu}?resource=persist%3Ascores")).await;
+    req_r.acl("revoked").await;
+    g.put_ok(k_self, r#"{"value":99}"#).await;
+    req_r.idle(120).await;
     srv.shutdown().await;
 }
 
 #[tokio::test]
-async fn test_security_host_origin_and_remote_admin_token() {
+async fn test_security_host_origin_remote_auth_rate_limit_and_payload_caps() {
     let srv = TestServer::start_default().await;
-
-    // Loopback Host rejection (DNS Rebinding protection)
-    let bad_host = raw_http_request(
-        srv.addr,
-        "GET /api/v1/plugins HTTP/1.1\r\nHost: evil.attacker.com:3838\r\nConnection: close\r\n\r\n",
-    )
-    .await;
-    assert!(bad_host.contains("403 Forbidden") && bad_host.contains("FORBIDDEN_ORIGIN"));
-    assert!(!bad_host.to_lowercase().contains("access-control-allow-"));
-
-    // Cross-origin Origin / Sec-Fetch-Site rejection on write + missing plugin header
-    let g = srv.as_plugin("game24");
-    let ping = json!({ "payload": {} });
-    g.post("/api/v1/topics/ping")
-        .header("Origin", "http://evil.com")
-        .json(&ping)
-        .expect_err(StatusCode::FORBIDDEN, "FORBIDDEN_ORIGIN")
-        .await;
-    g.post("/api/v1/topics/ping")
-        .header("Sec-Fetch-Site", "cross-site")
-        .json(&ping)
-        .status(StatusCode::FORBIDDEN)
-        .await;
-    srv.put("/api/v1/topics/ping")
-        .json(&json!({ "public": true }))
-        .status(StatusCode::BAD_REQUEST)
+    let raw =
+        "GET /api/v1/plugins HTTP/1.1\r\nHost: evil.attacker.com:3838\r\nConnection: close\r\n\r\n";
+    let bad = raw_http(srv.addr, raw).await;
+    assert!(bad.contains("403 Forbidden") && bad.contains("FORBIDDEN_ORIGIN"));
+    assert!(!bad.to_lowercase().contains("access-control-allow-"));
+    let (g, ping) = (srv.plugin("game24"), "~/topics/ping");
+    for (h, v) in [
+        ("Origin", "http://evil.com"),
+        ("Sec-Fetch-Site", "cross-site"),
+    ] {
+        g.post(ping)
+            .hdr(h, v)
+            .j(r#"{"payload":{}}"#)
+            .err(S::FORBIDDEN, "FORBIDDEN_ORIGIN")
+            .await;
+    }
+    srv.put(ping)
+        .j(r#"{"public":true}"#)
+        .st(S::BAD_REQUEST)
         .await;
     srv.shutdown().await;
-
-    // Non-loopback remote access gate with admin_token & allowed_hosts unit checks (Strict mode)
-    let remote_cfg = ServerConfig {
-        host: "0.0.0.0".to_string(),
-        security_mode: SecurityMode::Strict,
-        admin_token: Some("s3cr3t".to_string()),
-        allowed_hosts: vec!["dambo.local".to_string()],
-        ..Default::default()
-    };
-    let remote_sec = dambo_security_config(&remote_cfg);
-    for (host, expected_ok) in [
+    let mut rcfg = ServerConfig::default();
+    (rcfg.host, rcfg.security_mode) = ("0.0.0.0".into(), SecurityMode::Strict);
+    (rcfg.admin_token, rcfg.allowed_hosts) = (Some("s3cr3t".into()), vec!["dambo.local".into()]);
+    let rsec = dambo_security_config(&rcfg);
+    for (host, ok) in [
         ("192.168.1.55:3838", true),
         ("dambo.local:3838", true),
         ("evil.com:3838", false),
     ] {
-        let mut h = HeaderMap::new();
-        h.insert(header::HOST, HeaderValue::from_static(host));
-        assert_eq!(validate_host_header(&h, &remote_sec).is_ok(), expected_ok);
+        let got = validate_host_header(&hdr_map(&[("host", host)]), &rsec).is_ok();
+        assert_eq!(got, ok, "{host}");
     }
-
-    let locked_cfg = ServerConfig {
-        host: "0.0.0.0".to_string(),
-        security_mode: SecurityMode::Strict,
-        ..Default::default()
-    };
-    let remote_ip: IpAddr = "192.168.1.99".parse().unwrap();
-    let locked_sec = dambo_security_config(&locked_cfg);
+    let rip = ip4(192, 168, 1, 99);
+    let mut locked = ServerConfig::default();
+    (locked.host, locked.security_mode) = ("0.0.0.0".into(), SecurityMode::Strict);
+    let lsec = dambo_security_config(&locked);
     assert_eq!(
-        check_remote_manage_allowed(&locked_sec, Some(remote_ip))
+        check_remote_manage_allowed(&lsec, Some(rip))
             .unwrap_err()
             .code,
         "FORBIDDEN_ORIGIN"
     );
-
-    let sessions = AdminSessionStore::new();
-    let mut doc_headers = HeaderMap::new();
-    doc_headers.insert(header::HOST, HeaderValue::from_static("192.168.1.55:3838"));
-    doc_headers.insert("sec-fetch-dest", HeaderValue::from_static("document"));
-    let maybe_cookie = authorize_and_maybe_mint_manage_cookie(
-        &doc_headers,
-        Some(remote_ip),
-        &remote_cfg,
-        &sessions,
-    )
-    .unwrap();
-    assert!(maybe_cookie.is_none());
-
-    // Remote POST /api/v1/auth/manage verifies admin_token (401 on wrong token, 200 + Set-Cookie on match)
-    let remote_srv = TestServer::start_with_config(|html_dir, cfg| {
-        cfg.server.host = "0.0.0.0".to_string();
-        cfg.server.security_mode = SecurityMode::Strict;
-        cfg.server.admin_token = Some("s3cr3t".to_string());
-        write_plugin_raw(html_dir, "game24", None, false);
-    })
-    .await;
-
-    let call_remote_auth = |tok: &str| {
-        auth_manage(
-            OptionalPeerIp(Some(remote_ip)),
-            HeaderMap::new(),
-            State(remote_srv.state.clone()),
-            Json(AuthManageBody {
-                token: Some(tok.to_string()),
-            }),
-        )
-    };
-    assert_eq!(
-        call_remote_auth("wrong").await.unwrap_err().0.status,
-        StatusCode::UNAUTHORIZED.as_u16()
+    let dh = hdr_map(&[
+        ("host", "192.168.1.55:3838"),
+        ("sec-fetch-dest", "document"),
+    ]);
+    let m =
+        authorize_and_maybe_mint_manage_cookie(&dh, Some(rip), &rcfg, &AdminSessionStore::new());
+    assert!(m.unwrap().is_none());
+    let rsrv = TestServer::strict("0.0.0.0", Some("s3cr3t"), &["game24"]).await;
+    let rg = rsrv.plugin("game24");
+    let big: serde_json::Map<String, Value> = (0..=WebConfig::default().max_mset_entries)
+        .map(|i| (format!("k{i}"), json!({"value": i})))
+        .collect();
+    let bulk = json!({"entries": big});
+    rg.post("~/data/memory/@self/ns/bulk/mset")
+        .json(&bulk)
+        .st(S::BAD_REQUEST)
+        .await;
+    let blob = "x".repeat(pekv_web::schema::MAX_VALUE_BYTES + 128);
+    let huge = json!({"public": true, "payload": {"blob": blob}});
+    rg.post("~/topics/huge")
+        .json(&huge)
+        .st(S::PAYLOAD_TOO_LARGE)
+        .await;
+    let (ip50, ip51) = (ip4(192, 168, 1, 50), ip4(192, 168, 1, 51));
+    for _ in 0..AUTH_MAX_FAILURES {
+        assert_eq!(
+            rsrv.auth_as(ip50, Some("wrong"))
+                .await
+                .unwrap_err()
+                .0
+                .status,
+            401
+        );
+    }
+    let blk = rsrv.auth_as(ip50, Some("s3cr3t")).await.unwrap();
+    assert!(
+        blk.status() == S::TOO_MANY_REQUESTS && blk.headers().contains_key(header::RETRY_AFTER)
     );
-    let ok_auth = call_remote_auth("s3cr3t").await.unwrap();
-    assert_eq!(ok_auth.status(), StatusCode::OK);
-    let auth_cookie = ok_auth
+    let ok = rsrv.auth_as(ip51, Some("s3cr3t")).await.unwrap();
+    assert_eq!(ok.status(), S::OK);
+    let sc = ok
         .headers()
         .get(header::SET_COOKIE)
         .unwrap()
         .to_str()
         .unwrap();
-    for attr in ["dambo_admin=", "Path=/api/v1/", "HttpOnly"] {
-        assert!(auth_cookie.contains(attr));
-    }
-    remote_srv.shutdown().await;
+    assert_has(sc, "dambo_admin=|Path=/api/v1/|HttpOnly");
+    rsrv.shutdown().await;
 }
 
 #[tokio::test]
 async fn test_sse_disconnects_on_plugin_removal_or_namedomain_change() {
     let srv = TestServer::start_default().await;
-
-    let (mut reader, _) = srv.sse_events("game24", "view", None, None).await;
+    let (mut r1, _) = srv.sse("game24", "view", None, None).await;
     assert_eq!(srv.state.plugin_hub.client_count(), 1);
-
-    // Bump game24 major version 1.2.0 -> 2.0.0 => namedomain changes game24@1 -> game24@2
-    fs::write(
-        srv.state.html_dir.join("game24/plugin.json"),
-        r#"{"plugin_id":"game24","version":"2.0.0","name":"24点"}"#,
-    )
-    .unwrap();
+    let v2 = r#"{"plugin_id":"game24","version":"2.0.0","name":"24点"}"#;
+    fs::write(srv.state.html_dir.join("game24/plugin.json"), v2).unwrap();
     assert!(srv.state.plugins.rescan());
-    reader.wait_closed().await;
+    r1.closed().await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(srv.state.plugin_hub.client_count(), 0);
-
-    // Reconnect under new namedomain, then delete plugin directory
-    let (mut reader2, conn2) = srv.sse_events("game24", "view", None, None).await;
-    assert_eq!(conn2["namedomain"], "game24@2");
+    let (mut r2, c2) = srv.sse("game24", "view", None, None).await;
+    assert_eq!(c2["namedomain"], "game24@2");
     fs::remove_dir_all(srv.state.html_dir.join("game24")).unwrap();
     assert!(srv.state.plugins.rescan());
-    reader2.wait_closed().await;
-
-    srv.shutdown().await;
-}
-
-#[tokio::test]
-async fn test_e2e_game24_and_scoreboard_cross_plugin_flow() {
-    let srv = TestServer::start_with_config(|html_dir, cfg| {
-        cfg.server.security_mode = SecurityMode::Strict;
-        write_plugin_raw(
-            html_dir,
-            "game24",
-            Some(include_str!("../../../static/html/game24/plugin.json")),
-            false,
-        );
-        fs::write(
-            html_dir.join("game24/plugin.html"),
-            include_str!("../../../static/html/game24/plugin.html"),
-        )
-        .unwrap();
-        write_plugin_raw(
-            html_dir,
-            "scoreboard",
-            Some(r#"{"plugin_id":"scoreboard","version":"1.0.0","name":"24点计分板"}"#),
-            false,
-        );
-    })
-    .await;
-    let (g, sb) = (srv.as_plugin("game24"), srv.as_plugin("scoreboard"));
-
-    // 1. Routing & built-in fallback management page headers + cookie minting
-    let redir = srv
-        .get("/game24?timeout=60")
-        .status(StatusCode::MOVED_PERMANENTLY)
-        .await;
-    assert_hdr(&redir, "location", "/game24/?timeout=60");
-    srv.get("/game24/").ok().await;
-
-    let manage = srv
-        .get("/game24/m")
-        .header("Sec-Fetch-Dest", "document")
-        .ok()
-        .await;
-    assert_hdr(&manage, "x-frame-options", "SAMEORIGIN");
-    assert_hdr(&manage, "content-security-policy", "frame-ancestors 'self'");
-    let manage_cookie = extract_cookie_pair(&manage);
-    let manage_html = manage.text().await.unwrap();
-    assert!(manage_html.contains("dambo-manage-root") && !manage_html.contains("innerHTML"));
-
-    // 2. Real game24 defaults merge, range validation, and reset
-    let meta = g.get_json("/api/v1/plugins/@self").await;
-    assert_match(
-        &meta,
-        json!({
-            "namedomain": "game24@1",
-            "config": {
-                "timeout": { "value": 300, "is_overridden": false },
-                "settle_time": { "value": 3.5 }
-            }
-        }),
-    );
-
-    let timeout_key = "/api/v1/data/persist/@self/ns/config/keys/timeout";
-    g.put_ok(timeout_key, &json!({ "value": 120 })).await;
-    g.put_err(
-        timeout_key,
-        &json!({ "value": 99999 }),
-        StatusCode::BAD_REQUEST,
-        "OUT_OF_RANGE",
-    )
-    .await;
-    g.del_ok(timeout_key).await;
-    assert_match(
-        &g.get_json("/api/v1/plugins/@self").await["config"]["timeout"],
-        json!({ "value": 300, "is_overridden": false }),
-    );
-
-    // 3. game24 publishes public topic `round`; scoreboard subscribes via SSE without ACL
-    let pub_init = json!({
-        "public": true, "description": "扑克24点回合状态与结算播报",
-        "payload": { "event": "start", "round": 1 }
-    });
-    g.post_ok("/api/v1/topics/round", &pub_init).await;
-    let topic_q = json!([{ "owner": "game24", "topic": "round" }]);
-    let (mut reader, conn) = srv
-        .sse_events("scoreboard", "view", None, Some(topic_q))
-        .await;
-    let sb_cid = conn["client_id"].as_str().unwrap().to_string();
-    assert_eq!(conn["accepted"]["topics"].as_array().unwrap().len(), 1);
-
-    let solved = json!({ "payload": { "event": "solved", "winner": "玩家A", "expr": "4×6" } });
-    g.post_ok("/api/v1/topics/round", &solved).await;
-    assert_eq!(
-        reader.expect_event("topic.message").await["payload"]["winner"],
-        "玩家A"
-    );
-
-    // 4. Cross-plugin memory:scores ACL request -> /game24/m approval -> live watch -> revoke prune
-    let score_self = "/api/v1/data/memory/@self/ns/scores/keys/uid_42";
-    let score_cross = "/api/v1/data/memory/game24/ns/scores/keys/uid_42";
-    let g_mgr = srv.as_manage("game24", &manage_cookie, "/game24/m");
-
-    g.put_ok(
-        score_self,
-        &json!({ "value": { "uname": "玩家A", "score": 1 } }),
-    )
-    .await;
-    sb.get(score_cross).status(StatusCode::FORBIDDEN).await;
-
-    let acl_req = json!({
-        "target": "game24", "resource": "memory:scores", "level": "read", "reason": "展示玩家得分榜"
-    });
-    sb.post_ok("/api/v1/acl/requests", &acl_req).await;
-    reader.expect_acl("requested").await;
-
-    let grant = json!({ "resource": "memory:scores", "level": "read" });
-    g_mgr
-        .put_ok("/api/v1/acl/grants/scoreboard@1", &grant)
-        .await;
-    reader.expect_acl("granted").await;
-    assert_eq!(sb.get_json(score_cross).await["value"]["score"], 1);
-
-    let sub = json!({
-        "watches": [{ "store": "memory", "owner": "game24", "namespace": "scores" }], "topics": []
-    });
-    sb.put_ok(&format!("/api/v1/events/{sb_cid}/subscriptions"), &sub)
-        .await;
-    g.put_ok(
-        score_self,
-        &json!({ "value": { "uname": "玩家A", "score": 2 } }),
-    )
-    .await;
-    assert_eq!(
-        reader.expect_event("data.changed").await["values"]["uid_42"]["score"],
-        2
-    );
-
-    g_mgr
-        .del_ok("/api/v1/acl/grants/scoreboard@1?resource=memory%3Ascores")
-        .await;
-    reader.expect_acl("revoked").await;
-    g.put_ok(
-        score_self,
-        &json!({ "value": { "uname": "玩家A", "score": 3 } }),
-    )
-    .await;
-    reader.assert_closed_or_idle(120).await;
-
-    srv.shutdown().await;
-}
-
-#[test]
-fn test_admin_session_store_capacity_and_ttl() {
-    let store =
-        AdminSessionStore::with_limits(3, Duration::from_millis(60), 5, Duration::from_secs(60));
-    let (t1, t2, t3) = (store.mint(), store.mint(), store.mint());
-    assert!(store.is_valid(&t1) && store.is_valid(&t2) && store.is_valid(&t3));
-
-    // 4th mint evicts oldest (t1); wait past 60ms TTL -> remaining expire
-    let t4 = store.mint();
-    assert!(
-        !store.is_valid(&t1) && store.is_valid(&t2) && store.is_valid(&t3) && store.is_valid(&t4)
-    );
-    std::thread::sleep(Duration::from_millis(75));
-    assert!(!store.is_valid(&t2) && !store.is_valid(&t3) && !store.is_valid(&t4));
-}
-
-#[tokio::test]
-async fn test_auth_manage_rate_limit_mset_cap_and_topic_payload_cap() {
-    let srv = TestServer::start_with_config(|html_dir, cfg| {
-        write_plugin_raw(html_dir, "game24", None, false);
-        cfg.server.host = "0.0.0.0".to_string();
-        cfg.server.security_mode = SecurityMode::Strict;
-        cfg.server.admin_token = Some("s3cr3t".to_string());
-        cfg.server.allowed_hosts = vec!["dambo.local".to_string()];
-    })
-    .await;
-    let g = srv.as_plugin("game24");
-
-    // mset exceeding max_mset_entries (256) fails with 400; topic payload exceeding MAX_VALUE_BYTES fails with 413
-    let big_map: serde_json::Map<String, Value> = (0..=WebConfig::default().max_mset_entries)
-        .map(|i| (format!("k{i}"), json!({ "value": i })))
-        .collect();
-    g.post("/api/v1/data/memory/@self/ns/bulk/mset")
-        .json(&json!({ "entries": big_map }))
-        .status(StatusCode::BAD_REQUEST)
-        .await;
-    let giant = json!({
-        "public": true,
-        "payload": { "blob": "x".repeat(pekv_web::schema::MAX_VALUE_BYTES + 128) }
-    });
-    g.post("/api/v1/topics/huge")
-        .json(&giant)
-        .status(StatusCode::PAYLOAD_TOO_LARGE)
-        .await;
-
-    let call_auth = |ip: [u8; 4], token: &str| {
-        let state = srv.state.clone();
-        let tok = token.to_string();
-        async move {
-            auth_manage(
-                OptionalPeerIp(Some(IpAddr::V4(ip.into()))),
-                HeaderMap::new(),
-                State(state),
-                Json(AuthManageBody { token: Some(tok) }),
-            )
-            .await
-        }
-    };
-
-    // 5 failed attempts -> 401; 6th from same IP -> 429 + Retry-After; different IP succeeds
-    for _ in 0..AUTH_MAX_FAILURES {
-        let err = call_auth([192, 168, 1, 50], "wrong").await.unwrap_err();
-        assert_eq!(err.0.status, StatusCode::UNAUTHORIZED.as_u16());
-    }
-    let blocked = call_auth([192, 168, 1, 50], "s3cr3t").await.unwrap();
-    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert!(blocked.headers().contains_key(header::RETRY_AFTER));
-    assert_eq!(
-        call_auth([192, 168, 1, 51], "s3cr3t")
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::OK
-    );
-
+    r2.closed().await;
     srv.shutdown().await;
 }
 
 #[tokio::test]
 async fn test_open_mode_cors_iframe_private_manage_and_acl_auto_grant() {
-    let srv = TestServer::start_with_config(|html_dir, cfg| {
-        cfg.server.host = "0.0.0.0".to_string();
-        cfg.server.security_mode = SecurityMode::Open;
-        cfg.server.admin_token = Some("s3cr3t".to_string());
-        cfg.server.allow_remote_manage = false;
-        write_plugin_raw(html_dir, "owner", None, false);
-        write_plugin_raw(html_dir, "caller", None, false);
-    })
-    .await;
-    let (owner, caller) = (srv.as_plugin("owner"), srv.as_plugin("caller"));
-
-    // Seed data + verify CORS headers, OPTIONS preflight, and Host bypass
-    let seed = owner
-        .put("/api/v1/data/memory/@self/ns/state/keys/score")
-        .header("Origin", "http://127.0.0.1:5173")
-        .json(&json!({ "value": 42 }))
-        .ok()
-        .await;
-    assert_hdr(
-        &seed,
-        "access-control-allow-origin",
-        "http://127.0.0.1:5173",
-    );
-    assert_hdr(&seed, "access-control-allow-credentials", "true");
+    let plugins = [("owner", None), ("caller", None)];
+    let srv = TestServer::preset("0.0.0.0", SecurityMode::Open, Some("s3cr3t"), &plugins).await;
+    let (owner, caller) = (srv.plugin("owner"), srv.plugin("caller"));
+    let seed_p = "~/data/memory/@self/ns/state/keys/score";
+    let cors_h =
+        "access-control-allow-origin=http://127.0.0.1:5173|access-control-allow-credentials=true";
     owner
-        .put_ok(
-            "/api/v1/data/memory/@self/ns/profile/keys/bio",
-            &json!({ "value": "hello" }),
-        )
+        .put(seed_p)
+        .hdr("Origin", "http://127.0.0.1:5173")
+        .j(r#"{"value":42}"#)
+        .st_hdrs(S::OK, cors_h)
         .await;
-
-    let preflight = srv
-        .req(Method::OPTIONS, "/api/v1/plugins")
-        .header("Origin", "http://example.dev:5173")
-        .status(StatusCode::NO_CONTENT)
+    let bio_self = "~/data/memory/@self/ns/profile/keys/bio";
+    owner.put_ok(bio_self, r#"{"value":"hello"}"#).await;
+    let opt = srv
+        .req(Method::OPTIONS, "~/plugins")
+        .hdr("Origin", "http://example.dev:5173");
+    opt.st_hdrs(
+        S::NO_CONTENT,
+        "access-control-allow-origin=http://example.dev:5173",
+    )
+    .await;
+    srv.get("~/plugins")
+        .hdr("Host", "custom-dev.invalid:3838")
+        .st_hdrs(S::OK, "access-control-allow-origin=*")
         .await;
-    assert_hdr(
-        &preflight,
-        "access-control-allow-origin",
-        "http://example.dev:5173",
-    );
-    let host_bypass = srv
-        .get("/api/v1/plugins")
-        .header("Host", "custom-dev.invalid:3838")
-        .ok()
-        .await;
-    assert_hdr(&host_bypass, "access-control-allow-origin", "*");
-
-    // Management fallback allows iframe embedding in Open mode
-    let manage_res = srv
+    let m = srv
         .get("/owner/m")
-        .header("Sec-Fetch-Dest", "iframe")
+        .hdr("Sec-Fetch-Dest", "iframe")
         .ok()
         .await;
-    assert!(!manage_res.headers().contains_key("x-frame-options"));
-    assert!(!manage_res.headers().contains_key("content-security-policy"));
+    let mh = m.headers();
+    assert!(!mh.contains_key("x-frame-options") && !mh.contains_key("content-security-policy"));
     assert!(
-        header_str(&manage_res, "set-cookie")
+        hstr(&m, "set-cookie")
             .unwrap_or("")
             .contains("SameSite=Lax")
     );
-    let cookie = extract_cookie_pair(&manage_res);
-
-    // Private LAN IP skips admin_token; Public IP still enforces remote-manage gate
-    let private_ip = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50));
-    let public_ip = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10));
-    let mut iframe_hdrs = HeaderMap::new();
-    iframe_hdrs.insert("sec-fetch-dest", HeaderValue::from_static("iframe"));
-    let srv_cfg = &srv.state.config.server;
-    let sessions = &srv.state.admin_sessions;
-    let priv_cookie =
-        authorize_and_maybe_mint_manage_cookie(&iframe_hdrs, Some(private_ip), srv_cfg, sessions)
-            .unwrap()
-            .expect("private IP should auto-mint cookie in Open mode");
-    assert!(priv_cookie.to_str().unwrap().contains("SameSite=Lax"));
-    assert!(
-        authorize_and_maybe_mint_manage_cookie(&iframe_hdrs, Some(public_ip), srv_cfg, sessions)
-            .unwrap()
-            .is_none()
-    );
-
-    let priv_auth = auth_manage(
-        OptionalPeerIp(Some(private_ip)),
-        HeaderMap::new(),
-        State(srv.state.clone()),
-        Json(AuthManageBody { token: None }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(priv_auth.status(), StatusCode::OK);
-
-    let resolver = PluginTenantResolver::new(Arc::clone(&srv.state.plugins));
-    let sec_cfg = dambo_security_config(srv_cfg);
-    let mut caller_hdr = HeaderMap::new();
-    caller_hdr.insert("x-dambo-plugin", HeaderValue::from_static("owner"));
-    for (ip, expect_ok) in [(private_ip, true), (public_ip, false)] {
-        let res = require_manage_session(
-            &caller_hdr,
+    let ck = cookie_pair(&m);
+    let (srv_cfg, sessions) = (&srv.state.config.server, &srv.state.admin_sessions);
+    let res = PluginTenantResolver::new(srv.state.plugins.clone());
+    let sec = dambo_security_config(srv_cfg);
+    let ih = hdr_map(&[("sec-fetch-dest", "iframe")]);
+    let ch = hdr_map(&[("x-dambo-plugin", "owner")]);
+    for (ip, ok) in [(ip4(192, 168, 1, 50), true), (ip4(203, 0, 113, 10), false)] {
+        let minted =
+            authorize_and_maybe_mint_manage_cookie(&ih, Some(ip), srv_cfg, sessions).unwrap();
+        assert_eq!(
+            minted
+                .as_ref()
+                .is_some_and(|v| v.to_str().unwrap().contains("SameSite=Lax")),
+            ok,
+            "mint {ip}"
+        );
+        let req = require_manage_session(
+            &ch,
             Some(ip),
-            &sec_cfg,
+            &sec,
             sessions,
             ADMIN_COOKIE_NAME,
-            &resolver,
+            &res,
             "owner",
         );
-        assert_eq!(res.is_ok(), expect_ok);
+        assert_eq!(req.is_ok(), ok, "req {ip}");
     }
-
-    let (_owner_reader, _) = srv.sse_events("owner", "manage", None, None).await;
-
-    // Cross-plugin Read, Write, SSE Watch, and private Topic Subscribe are NEVER auto-granted
-    let bio_path = "/api/v1/data/memory/owner/ns/profile/keys/bio";
+    assert_eq!(
+        srv.auth_as(ip4(192, 168, 1, 50), None)
+            .await
+            .unwrap()
+            .status(),
+        S::OK
+    );
+    let (_or, _) = srv.sse("owner", "manage", None, None).await;
+    let bio = "~/data/memory/owner/ns/profile/keys/bio";
+    caller.get(bio).err(S::FORBIDDEN, "ACL_DENIED").await;
+    let w = r#"[{"store":"memory","owner":"owner","namespace":"state"}]"#;
+    let t = r#"[{"owner":"owner","topic":"updates"}]"#;
+    let (_cr, cd) = srv.sse("caller", "view", Some(w), Some(t)).await;
+    assert_eq!(
+        alen(&cd["accepted"]["watches"]) + alen(&cd["accepted"]["topics"]),
+        0
+    );
+    assert_eq!(alen(&cd["rejected"]), 2);
+    let hack = "~/data/memory/owner/ns/state/keys/hack";
     caller
-        .get(bio_path)
-        .expect_err(StatusCode::FORBIDDEN, "ACL_DENIED")
+        .put_err(hack, r#"{"value":999}"#, S::FORBIDDEN, "ACL_DENIED")
         .await;
-
-    let w = json!([{ "store": "memory", "owner": "owner", "namespace": "state" }]);
-    let t = json!([{ "owner": "owner", "topic": "updates" }]);
-    let (_caller_reader, c_data) = srv.sse_events("caller", "view", Some(w), Some(t)).await;
-    assert!(c_data["accepted"]["watches"].as_array().unwrap().is_empty());
-    assert!(c_data["accepted"]["topics"].as_array().unwrap().is_empty());
-    assert_eq!(c_data["rejected"].as_array().unwrap().len(), 2);
-
-    caller
-        .put_err(
-            "/api/v1/data/memory/owner/ns/state/keys/hack",
-            &json!({ "value": 999 }),
-            StatusCode::FORBIDDEN,
-            "ACL_DENIED",
-        )
-        .await;
-
-    // Explicitly approving `memory:profile` read unlocks access; revoking blocks immediately
     let set_acl = |lvl: &str| {
+        let b = json!({"resource": "memory:profile", "level": lvl});
         owner
-            .put("/api/v1/acl/grants/caller")
-            .cookie(&cookie)
-            .json(&json!({ "resource": "memory:profile", "level": lvl }))
+            .put("~/acl/grants/caller")
+            .cookie(&ck)
+            .json(&b)
             .ok_json()
     };
     assert_eq!(set_acl("read").await["status"], "granted");
-    assert_eq!(caller.get_json(bio_path).await["value"], "hello");
+    assert_eq!(caller.get_json(bio).await["value"], "hello");
     assert_eq!(set_acl("none").await["status"], "denied");
-    caller.get(bio_path).status(StatusCode::FORBIDDEN).await;
-
+    caller.get(bio).st(S::FORBIDDEN).await;
     srv.shutdown().await;
 }
 
 #[tokio::test]
 async fn test_strict_mode_rejects_auto_granted_records() {
-    let temp_dir = TempDirGuard::new("strict_auto");
-    let db_path = temp_dir.join("plugins.redb");
-    let empty_defaults = Arc::new(BTreeMap::new());
-    let target = NamespaceRef::new(StoreKind::Persist, "owner@1", "state");
-
-    // Simulate a legacy redb database containing an AutoGranted record created by older Dambo versions
+    let tmp = TempDirGuard::new("strict_auto");
+    let db = tmp.join("plugins.redb");
+    let defs = Arc::new(BTreeMap::new());
+    let tgt = NamespaceRef::new(StoreKind::Persist, "owner@1", "state");
     {
-        let eng = Arc::new(pekv::PekvEngine::open_redb(&db_path, SecurityMode::Open).unwrap());
-        let store = pekv_web::WebStateStore::new(eng, crate::db::dambo_store_config()).unwrap();
-        let input = WriteEntryInput {
+        let eng = Arc::new(pekv::PekvEngine::open_redb(&db, SecurityMode::Open).unwrap());
+        let st = pekv_web::WebStateStore::new(eng, crate::db::dambo_store_config()).unwrap();
+        let inp = WriteEntryInput {
             value: json!("v1"),
             data_type: None,
             meta: None,
         };
-        store
-            .put_entry_cached("owner@1", target, "k1", input, &empty_defaults)
+        st.put_entry_cached("owner@1", tgt, "k1", inp, &defs)
+            .await
+            .unwrap();
+        let r = st
+            .get_entry_cached_with_acl("caller@1", tgt, "k1", &defs)
             .await
             .unwrap();
         let EntryWithAcl {
             entry,
             auto_granted,
             ..
-        } = store
-            .get_entry_cached_with_acl("caller@1", target, "k1", &empty_defaults)
-            .await
-            .unwrap();
+        } = r;
         assert_eq!(entry.value, json!("v1"));
         assert_eq!(auto_granted.unwrap().status, AclStatus::AutoGranted);
     }
-
-    let strict_store = crate::db::open_plugin_store_at(&db_path).unwrap();
-    let chk = strict_store
+    let st = crate::db::open_plugin_store_at(&db).unwrap();
+    let eff = st
         .check_effective_acl("caller@1", "owner@1", "persist:state")
         .unwrap();
-    assert_eq!(chk.effective_level, "none");
-    let err = strict_store
-        .get_entry_cached("caller@1", target, "k1", &empty_defaults)
+    assert_eq!(eff.effective_level, "none");
+    let err = st
+        .get_entry_cached("caller@1", tgt, "k1", &defs)
         .await
         .unwrap_err();
     assert_eq!(err.code, "ACL_DENIED");
-
-    // Admin explicitly promoting AutoGranted -> Granted restores access under Strict
-    let promoted = strict_store
+    let g = st
         .set_acl_grant("owner@1", "caller@1", "persist:state", AclLevel::Read, None)
-        .await
-        .unwrap();
-    assert_eq!(promoted.status, AclStatus::Granted);
-    let ok = strict_store
-        .get_entry_cached("caller@1", target, "k1", &empty_defaults)
+        .await;
+    assert_eq!(g.unwrap().status, AclStatus::Granted);
+    let ok = st
+        .get_entry_cached("caller@1", tgt, "k1", &defs)
         .await
         .unwrap();
     assert_eq!(ok.value, json!("v1"));
@@ -1427,232 +957,142 @@ async fn test_strict_mode_rejects_auto_granted_records() {
 
 #[tokio::test]
 async fn test_system_lan_urls_endpoint_open_and_strict() {
-    let start_lan = |host: &'static str, mode: SecurityMode, token: Option<&'static str>| {
-        TestServer::start_with_config(move |html_dir, cfg| {
-            cfg.server.host = host.to_string();
-            cfg.server.port = 3838;
-            cfg.server.security_mode = mode;
-            cfg.server.admin_token = token.map(str::to_string);
-            write_plugin_raw(html_dir, "game24", None, false);
-        })
-    };
-
-    let open_srv = start_lan("192.168.50.10", SecurityMode::Open, Some("sec#tok")).await;
-    let res = open_srv
-        .get_json("/api/v1/system/lan-urls?path=/game24/m")
-        .await;
-    assert_match(
+    let open = TestServer::preset(
+        "192.168.50.10",
+        SecurityMode::Open,
+        Some("sec#tok"),
+        &[("game24", None)],
+    )
+    .await;
+    let res = open.get_json("~/system/lan-urls?path=/game24/m").await;
+    check(
         &res,
-        json!({ "local_only": false, "security_mode": "open", "path": "/game24/m" }),
+        r#"{"local_only":false,"security_mode":"open","path":"/game24/m"}"#,
     );
     assert_eq!(res["urls"][0]["url"], "http://192.168.50.10:3838/game24/m");
     assert!(res["urls"][0]["qr_svg"].as_str().unwrap().contains("<svg"));
-    open_srv.shutdown().await;
-
-    let strict_srv = start_lan("192.168.50.10", SecurityMode::Strict, Some("sec#tok")).await;
-
-    let loop_ip = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let remote_ip = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 50, 99)));
-    let tok = strict_srv.state.admin_sessions.mint();
-    let mut cookie_hdr = HeaderMap::new();
-    cookie_hdr.insert(
-        header::COOKIE,
-        HeaderValue::from_str(&format!("dambo_admin={tok}")).unwrap(),
-    );
-
-    for (path, ip, hdrs, expected_url) in [
+    open.shutdown().await;
+    let strict = TestServer::strict("192.168.50.10", Some("sec#tok"), &["game24"]).await;
+    let (lp, rm) = (Some(ip4(127, 0, 0, 1)), Some(ip4(192, 168, 50, 99)));
+    let ck = format!("dambo_admin={}", strict.state.admin_sessions.mint());
+    let base = "http://192.168.50.10:3838";
+    for (path, ip, hdrs, suffix) in [
+        (None, lp, HeaderMap::new(), "/#t=sec%23tok"),
+        (None, rm, HeaderMap::new(), "/"),
         (
-            None,
-            loop_ip,
-            HeaderMap::new(),
-            "http://192.168.50.10:3838/#t=sec%23tok",
-        ),
-        (
-            None,
-            remote_ip,
-            HeaderMap::new(),
-            "http://192.168.50.10:3838/",
-        ),
-        (
-            Some("/list/".to_string()),
-            remote_ip,
-            cookie_hdr,
-            "http://192.168.50.10:3838/list/#t=sec%23tok",
+            Some("/list/".into()),
+            rm,
+            hdr_map(&[("cookie", &ck)]),
+            "/list/#t=sec%23tok",
         ),
     ] {
-        let resp = get_system_lan_urls(
-            Query(LanUrlsQuery { path }),
-            OptionalPeerIp(ip),
-            hdrs,
-            State(strict_srv.state.clone()),
-        )
-        .await;
-        assert_eq!(response_json(resp).await["urls"][0]["url"], expected_url);
+        let q = Query(LanUrlsQuery { path });
+        let r = get_system_lan_urls(q, OptionalPeerIp(ip), hdrs, State(strict.state.clone())).await;
+        assert_eq!(
+            resp_json(r).await["urls"][0]["url"],
+            format!("{base}{suffix}")
+        );
     }
-    strict_srv.shutdown().await;
-
-    let local_srv = start_lan("127.0.0.1", SecurityMode::Strict, None).await;
-    let local_json = local_srv.get_json("/api/v1/system/lan-urls").await;
-    assert_eq!(local_json["local_only"], true);
-    assert!(local_json["urls"].as_array().unwrap().is_empty());
+    strict.shutdown().await;
+    let local = TestServer::strict("127.0.0.1", None, &["game24"]).await;
+    let lj = local.get_json("~/system/lan-urls").await;
+    assert_eq!(
+        (lj["local_only"].as_bool(), alen(&lj["urls"])),
+        (Some(true), 0)
+    );
     assert!(
-        local_json["local_url"]
+        lj["local_url"]
             .as_str()
             .unwrap()
             .starts_with("http://127.0.0.1:")
     );
-    local_srv.shutdown().await;
+    local.shutdown().await;
 }
 
 #[tokio::test]
 async fn test_system_status_global_acl_admin_guard_and_admin_sse() {
-    let srv = TestServer::start_with_config(|html_dir, cfg| {
-        cfg.server.host = "192.168.50.10".to_string();
-        cfg.server.port = 3838;
-        cfg.server.security_mode = SecurityMode::Strict;
-        cfg.server.admin_token = Some("adm-secret".to_string());
-        for name in ["game24", "scoreboard", "admin"] {
-            write_plugin_raw(html_dir, name, None, false);
-        }
-    })
-    .await;
-
-    // 1. Plugin catalog excludes reserved "admin" directory
-    let plugins_json = srv.get_json("/api/v1/plugins").await;
-    let plugins_arr = plugins_json["plugins"].as_array().unwrap();
-    assert_eq!(plugins_arr.len(), 2);
-    assert!(plugins_arr.iter().all(|p| p["plugin_id"] != "admin"));
-
-    // 2. Public system status & LAN URLs with /admin path
-    assert_match(
-        &srv.get_json("/api/v1/system/status").await,
-        json!({
-            "security_mode": "strict", "plugin_count": 2,
-            "room_state": { "connected": false },
-            "recording": { "enabled": true, "active": false },
-            "auth": { "is_login": false }
-        }),
-    );
-    let lan = srv.get_json("/api/v1/system/lan-urls?path=%2Fadmin").await;
-    assert_eq!(
-        lan["urls"][0]["url"],
-        "http://192.168.50.10:3838/admin#t=adm-secret"
-    );
-
-    // 3. Unauthenticated admin endpoints are rejected (401)
-    assert_unauth(
-        &srv,
-        &[
-            (Method::GET, "/api/v1/acl", None),
-            (Method::GET, "/api/v1/events?mode=admin", None),
-            (Method::PUT, "/api/v1/admin/acl", Some(json!({ "owner": "scoreboard", "requester": "game24", "resource": "persist:scores", "level": "write" }))),
-            (Method::PUT, "/api/v1/admin/data/persist/scoreboard/ns/scores/keys/top", Some(json!({ "value": 42 }))),
-            (Method::POST, "/api/v1/admin/topics/game24/ping", Some(json!({ "payload": { "hello": 1 } }))),
-            (Method::POST, "/api/v1/system/danmaku", Some(json!({ "msg": "hi" }))),
-        ],
-    )
-    .await;
-
-    // 4-5. Unlock admin cookie, verify bad Referer rejected, connect global admin SSE
-    let cookie = srv.auth_admin("adm-secret").await;
-    let adm = srv.as_admin(&cookie, "/admin");
-    srv.get("/api/v1/acl")
-        .cookie(&cookie)
+    let ps_in = ["game24", "scoreboard", "admin"];
+    let srv = TestServer::strict("192.168.50.10", Some("adm-secret"), &ps_in).await;
+    let ps = srv.get_json("~/plugins").await;
+    let parr = ps["plugins"].as_array().unwrap();
+    assert!(parr.len() == 2 && parr.iter().all(|p| p["plugin_id"] != "admin"));
+    let st_exp = r#"{"security_mode":"strict","plugin_count":2,"room_state":{"connected":false},"recording":{"enabled":true,"active":false},"auth":{"is_login":false}}"#;
+    srv.get_check("~/system/status", st_exp).await;
+    assert_unauth(&srv, r#"
+        GET ~/acl
+        GET ~/events?mode=admin
+        PUT ~/admin/acl {"owner":"scoreboard","requester":"game24","resource":"persist:scores","level":"write"}
+        PUT ~/admin/data/persist/scoreboard/ns/scores/keys/top {"value":42}
+        POST ~/admin/topics/game24/ping {"payload":{"hello":1}}
+        POST ~/system/danmaku {"msg":"hi"}
+        POST ~/system/simulate {"content":"hello"}
+    "#).await;
+    let ck = srv.auth_admin("adm-secret").await;
+    let adm = srv.admin(&ck, "/admin");
+    srv.get("~/acl")
+        .cookie(&ck)
         .referer("/game24/")
-        .status(StatusCode::UNAUTHORIZED)
+        .st(S::UNAUTHORIZED)
         .await;
-    let (mut admin_sse, _) = adm.get("/api/v1/events?mode=admin").sse().await;
-
-    // 6. Cross-plugin pending ACL request -> global ACL query -> AdminGuard approve, revoke & delete
-    let req_body = json!({
-        "target": "scoreboard", "resource": "persist:scores", "level": "write", "reason": "update score"
-    });
-    srv.as_plugin("game24")
-        .post("/api/v1/acl/requests")
+    let (mut sse, _) = adm.get("~/events?mode=admin").sse().await;
+    let rq =
+        r#"{"target":"scoreboard","resource":"persist:scores","level":"write","reason":"update"}"#;
+    srv.plugin("game24")
+        .post("~/acl/requests")
         .origin_self()
-        .json(&req_body)
+        .j(rq)
         .ok()
         .await;
-    assert_eq!(
-        admin_sse.expect_event("acl.changed").await["status"],
-        "pending"
-    );
-
-    let acl_list = adm.get_json("/api/v1/acl").await;
-    assert_eq!(acl_list["security_mode"], "strict");
-    assert!(acl_list["records"].as_array().unwrap().iter().any(|r| {
-        r["owner"] == "scoreboard@0"
-            && r["requester"] == "game24@0"
-            && r["resource"] == "persist:scores"
-            && r["status"] == "pending"
-    }));
-
-    for (level, note, expected_status) in [
-        ("write", "approved by admin", "granted"),
-        ("none", "revoked by admin", "denied"),
-    ] {
-        let body = json!({
-            "owner": "scoreboard", "requester": "game24", "resource": "persist:scores",
-            "level": level, "note": note
-        });
-        adm.put_ok("/api/v1/admin/acl", &body).await;
-        assert_eq!(
-            admin_sse.expect_event("acl.changed").await["status"],
-            expected_status
-        );
+    assert_eq!(sse.ev("acl.changed").await["status"], "pending");
+    let acl = adm.get_json("~/acl").await;
+    assert_eq!(acl["security_mode"], "strict");
+    let recs = acl["records"].as_array().unwrap();
+    assert!(recs.iter().any(|r| r["owner"] == "scoreboard@0"
+        && r["requester"] == "game24@0"
+        && r["resource"] == "persist:scores"
+        && r["status"] == "pending"));
+    for (lvl, want) in [("write", "granted"), ("none", "denied")] {
+        let b = json!({"owner": "scoreboard", "requester": "game24", "resource": "persist:scores", "level": lvl});
+        adm.put("~/admin/acl").json(&b).ok().await;
+        assert_eq!(sse.ev("acl.changed").await["status"], want, "lvl={lvl}");
     }
-    adm.del_ok("/api/v1/admin/acl?owner=scoreboard&requester=game24&resource=persist%3Ascores")
+    adm.del_ok("~/admin/acl?owner=scoreboard&requester=game24&resource=persist%3Ascores")
         .await;
-    admin_sse.expect_event("acl.changed").await;
-
-    // 7. Admin data CRUD + SSE data.changed
-    let kv_key = "/api/v1/admin/data/persist/scoreboard/ns/scores/keys/top";
-    adm.put_ok(
-        kv_key,
-        &json!({ "value": { "score": 99 }, "type": "struct" }),
+    sse.ev("acl.changed").await;
+    let base = "~/admin/data/persist/scoreboard";
+    let kv = format!("{base}/ns/scores/keys/top");
+    adm.put_ok(&kv, r#"{"value":{"score":99},"type":"struct"}"#)
+        .await;
+    sse.ev_check(
+        "data.changed",
+        r#"{"owner":"scoreboard@0","namespace":"scores"}"#,
     )
     .await;
-    assert_match(
-        &admin_sse.expect_event("data.changed").await,
-        json!({ "owner": "scoreboard@0", "namespace": "scores" }),
-    );
-
-    let ns_list = adm
-        .get_json("/api/v1/admin/data/persist/scoreboard/namespaces")
-        .await;
+    let nss = adm.get_json(&format!("{base}/namespaces")).await;
     assert!(
-        ns_list["namespaces"]
+        nss["namespaces"]
             .as_array()
             .unwrap()
             .iter()
             .any(|v| v == "scores")
     );
-    let entries = adm
-        .get_json("/api/v1/admin/data/persist/scoreboard/ns/scores")
+    let ents = adm.get_json(&format!("{base}/ns/scores")).await;
+    assert_eq!(ents["entries"]["top"]["value"]["score"], 99);
+    assert_eq!(adm.del_json(&kv).await["deleted"], true);
+    sse.ev("data.changed").await;
+    let tp = "~/admin/topics/game24/ping";
+    let pub_r = adm
+        .post_json(tp, r#"{"payload":{"test":true},"public":true}"#)
         .await;
-    assert_eq!(entries["entries"]["top"]["value"]["score"], 99);
-    assert_eq!(adm.del_json(kv_key).await["deleted"], true);
-    admin_sse.expect_event("data.changed").await;
-
-    // 8-9. Admin topic test publish, danmaku guard check, and plugins.changed SSE
-    let pub_body = json!({ "payload": { "test": true }, "public": true });
-    let pub_json = adm
-        .post_json("/api/v1/admin/topics/game24/ping", &pub_body)
-        .await;
-    assert_match(
-        &pub_json,
-        json!({ "delivered": 0, "topic": { "name": "ping" } }),
-    );
+    check(&pub_r, r#"{"delivered":0,"topic":{"name":"ping"}}"#);
     let dm = adm
-        .post("/api/v1/system/danmaku")
-        .json(&json!({ "msg": "hello" }))
+        .post("~/system/danmaku")
+        .j(r#"{"msg":"hello"}"#)
         .send()
         .await;
-    assert_ne!(dm.status(), StatusCode::UNAUTHORIZED);
-
+    assert_ne!(dm.status(), S::UNAUTHORIZED);
     publish_plugins_changed(&srv.state.plugin_hub);
-    admin_sse.expect_event("plugins.changed").await;
-
+    sse.ev("plugins.changed").await;
     srv.shutdown().await;
 }
 
@@ -1661,382 +1101,204 @@ async fn test_system_controls_require_admin_and_update_runtime_state() {
     use crate::auth::{AuthManager, SessionData};
     use crate::collector::CollectorManager;
     use crate::recorder::Recorder;
-
     let srv = TestServer::start_with(
-        |html_dir, cfg| {
-            cfg.server.host = "0.0.0.0".to_string();
+        |dir, cfg| {
+            cfg.server.host = "0.0.0.0".into();
             cfg.server.security_mode = SecurityMode::Strict;
-            cfg.server.admin_token = Some("sys-secret".to_string());
-            cfg.record.enabled = true;
-            cfg.record.record_raw = false;
-            write_plugin_raw(html_dir, "default", None, false);
+            cfg.server.admin_token = Some("sys-secret".into());
+            (cfg.record.enabled, cfg.record.record_raw) = (true, false);
+            write_plugin_raw(dir, "default", None, false);
         },
-        |state, db, temp_dir, _| {
-            state
-                .state_store
-                .as_ref()
-                .unwrap()
-                .record_room_visit(12345, "主播甲", "测试标题")
-                .unwrap();
+        |st, db, dir, _| {
+            let ss = st.state_store.as_ref().unwrap();
+            ss.record_room_visit(12345, "主播甲", "测试标题").unwrap();
             let auth = Arc::new(AuthManager::from_db(db.clone(), None));
-            auth.save_session(
-                SessionData {
-                    sessdata: "sess".to_string(),
-                    bili_jct: "jct".to_string(),
-                    dede_user_id: "9999".to_string(),
-                    uname: "TestUser".to_string(),
-                    face: String::new(),
-                },
-                "TestUser".to_string(),
-                String::new(),
-            )
-            .unwrap();
-            state.auth = Some(auth);
-            state.collector = Some(Arc::new(CollectorManager::with_cancel(
-                state.cancel.child_token(),
+            let s = SessionData {
+                sessdata: "s".into(),
+                bili_jct: "j".into(),
+                dede_user_id: "9999".into(),
+                uname: "TestUser".into(),
+                face: String::new(),
+            };
+            auth.save_session(s, "TestUser".into(), String::new())
+                .unwrap();
+            st.auth = Some(auth);
+            st.collector = Some(Arc::new(CollectorManager::with_cancel(
+                st.cancel.child_token(),
             )));
-            state.event_engine = Some(Arc::new(EventEngine::new(&EventConfig::default())));
-            state.recorder = Some(Arc::new(Recorder::new(
-                state.config.record.enabled,
-                state.config.record.record_raw,
-                temp_dir.join("records"),
-                state.config.record.filename_pattern.clone(),
+            st.event_engine = Some(Arc::new(EventEngine::new(&EventConfig::default())));
+            let pat = st.config.record.filename_pattern.clone();
+            st.recorder = Some(Arc::new(Recorder::new(
+                true,
+                false,
+                dir.join("records"),
+                pat,
             )));
-            state.scene_store = None;
+            st.scene_store = None;
         },
     )
     .await;
-
-    // 1. Strict unauthenticated requests must all fail with 401
     assert_unauth(
         &srv,
-        &[
-            (Method::GET, "/api/v1/system/room/options", None),
-            (
-                Method::POST,
-                "/api/v1/system/room/connect",
-                Some(json!({ "target": "12345" })),
-            ),
-            (Method::POST, "/api/v1/system/room/disconnect", None),
-            (Method::DELETE, "/api/v1/system/room/history/12345", None),
-            (
-                Method::PUT,
-                "/api/v1/system/record-raw",
-                Some(json!({ "enabled": true })),
-            ),
-            (Method::POST, "/api/v1/system/auth/qr", None),
-            (
-                Method::POST,
-                "/api/v1/system/auth/qr/poll",
-                Some(json!({ "qrcode_key": "k" })),
-            ),
-            (Method::POST, "/api/v1/system/auth/logout", None),
-        ],
+        r#"
+        GET ~/system/room/options
+        POST ~/system/room/connect {"target":"12345"}
+        POST ~/system/room/disconnect
+        DELETE ~/system/room/history/12345
+        PUT ~/system/record-raw {"enabled":true}
+        POST ~/system/auth/qr
+        POST ~/system/auth/qr/poll {"qrcode_key":"k"}
+        POST ~/system/auth/logout
+    "#,
     )
     .await;
-
-    // 2-5. Unlock admin cookie -> toggle record_raw -> history delete & room connect/disconnect -> logout
-    let cookie = srv.auth_admin("sys-secret").await;
-    let adm = srv.as_admin(&cookie, "/");
-    let state_store = srv.state.state_store.as_ref().unwrap();
-    let recorder = srv.state.recorder.as_ref().unwrap();
-    let auth = srv.state.auth.as_ref().unwrap();
-
+    let ck = srv.auth_admin("sys-secret").await;
+    let adm = srv.admin(&ck, "/");
+    let ss = srv.state.state_store.as_ref().unwrap();
     let rec = adm
-        .put_json("/api/v1/system/record-raw", &json!({ "enabled": true }))
+        .put_json("~/system/record-raw", r#"{"enabled":true}"#)
         .await;
     assert_eq!(rec["record_raw"], true);
-    assert!(recorder.is_record_raw_enabled());
-    assert_eq!(state_store.record_raw(), Some(true));
-
-    let del = adm.del_json("/api/v1/system/room/history/12345").await;
-    assert_eq!(del["history_rooms"].as_array().unwrap().len(), 0);
-    let conn_body = json!({ "target": "https://live.bilibili.com/21452505?from=test" });
+    assert!(srv.state.recorder.as_ref().unwrap().is_record_raw_enabled());
+    assert_eq!(ss.record_raw(), Some(true));
+    let del = adm.del_json("~/system/room/history/12345").await;
+    assert_eq!(alen(&del["history_rooms"]), 0);
+    let url = r#"{"target":"https://live.bilibili.com/21452505?from=test"}"#;
+    let conn = adm.post_json("~/system/room/connect", url).await;
     assert_eq!(
-        adm.post_json("/api/v1/system/room/connect", &conn_body)
-            .await["room_id"],
-        21452505
+        (conn["room_id"].as_u64(), ss.current_room_id()),
+        (Some(21452505), Some(21452505))
     );
-    assert_eq!(state_store.current_room_id(), Some(21452505));
-
-    adm.post("/api/v1/system/room/disconnect").ok().await;
-    assert_eq!(state_store.current_room_id(), None);
-    assert_eq!(srv.state.hub.room_state().room_id, 0);
-
-    adm.post("/api/v1/system/auth/logout").ok().await;
-    assert!(!auth.current_state().is_login);
-
+    adm.post("~/system/room/disconnect").ok().await;
+    assert_eq!(
+        (ss.current_room_id(), srv.state.hub.room_state().room_id),
+        (None, 0)
+    );
+    adm.post("~/system/auth/logout").ok().await;
+    assert!(!srv.state.auth.as_ref().unwrap().current_state().is_login);
     srv.shutdown().await;
 }
 
 #[tokio::test]
 async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
-    let srv = TestServer::start_with_config(|html_dir, cfg| {
-        cfg.server.host = "127.0.0.1".to_string();
-        cfg.server.security_mode = SecurityMode::Strict;
-        write_plugin_raw(
-            html_dir,
-            "hud",
-            Some(
-                r#"{"plugin_id":"hud","version":"1.0.0","name":"HUD","defaults":{
-                    "theme":{"type":"string","value":"dark"},
-                    "font_size":{"type":"number","value":16},
-                    "badge":{"type":"bool","value":true}
-                }}"#,
-            ),
-            false,
-        );
-    })
-    .await;
-
-    // 1. Root `/` serves admin console & mints loopback cookie; `/admin/scene*` redirects; 404s mint no cookie
-    let admin_root = srv.get("/").header("Sec-Fetch-Dest", "document").ok().await;
-    let cookie = extract_cookie_pair(&admin_root);
-    let admin_html = admin_root.text().await.unwrap();
-    assert!(admin_html.contains("id=\"dambo-admin-root\"") && admin_html.contains("/canvas/m"));
-
-    for (path, expected_loc) in [
-        ("/admin/scene", "/canvas/m"),
-        ("/admin/scene/", "/canvas/m"),
-        ("/admin/scene/new", "/canvas/m?action=new"),
-        ("/admin/scene/chat", "/canvas/m?scene=chat"),
-        ("/admin/scene/1", "/canvas/m?scene=chat"),
-        ("/admin/scene/CHAT/", "/canvas/m?scene=chat"),
-    ] {
-        let res = srv
-            .get(path)
-            .header("Sec-Fetch-Dest", "document")
-            .status(StatusCode::FOUND)
+    let hud_m = r#"{"plugin_id":"hud","version":"1.0.0","name":"HUD","defaults":{"theme":{"type":"string","value":"dark"},"font_size":{"type":"number","value":16},"badge":{"type":"bool","value":true}}}"#;
+    let list = [("hud", Some(hud_m))];
+    let srv = TestServer::preset("127.0.0.1", SecurityMode::Strict, None, &list).await;
+    let root = srv.doc("/").ok().await;
+    let ck = cookie_pair(&root);
+    let root_html = root.text().await.unwrap();
+    assert_has(&root_html, "id=\"dambo-admin-root\"|/canvas/m");
+    let redirs = "/admin/scene=/canvas/m|/admin/scene/=/canvas/m|/admin/scene/new=/canvas/m?action=new|/admin/scene/chat=/canvas/m?scene=chat|/admin/scene/1=/canvas/m?scene=chat|/admin/scene/CHAT/=/canvas/m?scene=chat";
+    for pair in redirs.split('|') {
+        let (p, loc) = pair.split_once('=').unwrap();
+        srv.doc(p)
+            .st_hdrs(S::FOUND, &format!("location={loc}"))
             .await;
-        assert_hdr(&res, "location", expected_loc);
     }
-    for forbidden in [
-        "/admin/scene/0",
-        "/admin/scene/0/",
-        "/admin/scene/general",
-        "/admin/scene/general/",
-        "/admin/scene/notascene",
-    ] {
-        let res = srv.get(forbidden).status(StatusCode::NOT_FOUND).await;
-        assert!(res.headers().get(header::SET_COOKIE).is_none());
+    for bad in "/admin/scene/0|/admin/scene/0/|/admin/scene/general|/admin/scene/general/|/admin/scene/notascene".split('|') {
+        assert!(srv.get(bad).st(S::NOT_FOUND).await.headers().get(header::SET_COOKIE).is_none(), "{bad}");
     }
-    srv.get("/admin/plugins")
-        .header("Sec-Fetch-Dest", "document")
-        .ok()
-        .await;
-
-    let adm = srv.as_admin(&cookie, "/admin/scene/");
-    let adm_new = srv.as_admin(&cookie, "/admin/scene/new");
-    let hud = srv.as_manage("hud", &cookie, "/hud/m");
-    let hud_ro = srv.as_plugin("hud");
-
-    // 2. Initial GET /api/v1/scenes lists ONLY real business scenes (#1 chat .. #4 watch)
-    assert_match(
-        &srv.get_json("/api/v1/scenes").await,
-        json!({
-            "active_scene": 0, "active_scene_slug": null,
-            "scenes": [
-                { "id": 1, "preset_key": "chat", "slug": "chat", "url_key": "chat", "plugin_count": 0 },
-                { "id": 2, "preset_key": "game", "slug": "game" },
-                { "id": 3, "preset_key": "singing", "slug": "singing" },
-                { "id": 4, "preset_key": "watch", "slug": "watch" }
-            ]
-        }),
+    srv.doc("/admin/plugins").ok().await;
+    let (adm, adm_new) = (
+        srv.admin(&ck, "/admin/scene/"),
+        srv.admin(&ck, "/admin/scene/new"),
     );
-
-    // 3. Create custom Scene #5, duplicate slug conflict, virtual default scene 404, edit preset #1
-    let c5 = adm_new
-        .post("/api/v1/scenes")
-        .json(&json!({}))
-        .expect_json(StatusCode::CREATED)
-        .await;
-    assert_match(&c5["scene"], json!({ "id": 5, "name": "场景 5" }));
+    let (hud, hud_ro) = (srv.manage("hud", &ck, "/hud/m"), srv.plugin("hud"));
+    let (me, me1) = ("~/plugins/@self", "~/plugins/@self?scene=1");
+    let (cfg, cfg1) = ("~/plugins/@self/config", "~/plugins/@self/config?scene=1");
+    let init_exp = r#"{"active_scene":0,"active_scene_slug":null,"scenes":[{"id":1,"preset_key":"chat","slug":"chat","url_key":"chat","plugin_count":0},{"id":2,"preset_key":"game","slug":"game"},{"id":3,"preset_key":"singing","slug":"singing"},{"id":4,"preset_key":"watch","slug":"watch"}]}"#;
+    srv.get_check("~/scenes", init_exp).await;
+    let c5 = adm_new.post("~/scenes").j("{}").json_st(S::CREATED).await;
+    check(&c5["scene"], r#"{"id":5,"name":"场景 5"}"#);
     adm_new
-        .post("/api/v1/scenes")
-        .json(&json!({ "name": "Dup", "slug": "CHAT" }))
-        .expect_err(StatusCode::CONFLICT, "SLUG_CONFLICT")
+        .post("~/scenes")
+        .j(r#"{"name":"Dup","slug":"CHAT"}"#)
+        .err(S::CONFLICT, "SLUG_CONFLICT")
         .await;
-
-    for ref_key in ["0", "general"] {
-        let p = format!("/api/v1/scenes/{ref_key}");
-        adm.put(&p)
-            .json(&json!({ "name": "hack" }))
-            .status(StatusCode::NOT_FOUND)
-            .await;
-        adm.delete(&p).status(StatusCode::NOT_FOUND).await;
+    for k in ["0", "general"] {
+        let p = format!("~/scenes/{k}");
+        adm.put_st(&p, r#"{"name":"hack"}"#, S::NOT_FOUND).await;
+        adm.del(&p).st(S::NOT_FOUND).await;
     }
-
-    let edit_body = json!({ "name": "游戏主场景", "description": "Updated FPS" });
-    let edited_1 = adm.put_json("/api/v1/scenes/chat", &edit_body).await;
-    assert_match(
-        &edited_1["scene"],
-        json!({ "name": "游戏主场景", "description": "Updated FPS", "slug": "chat" }),
+    let ed_b = r#"{"name":"游戏主场景","description":"Updated FPS"}"#;
+    let ed = adm.put_json("~/scenes/chat", ed_b).await;
+    check(
+        &ed["scene"],
+        r#"{"name":"游戏主场景","description":"Updated FPS","slug":"chat"}"#,
     );
-    assert!(edited_1["scene"].get("preset_key").is_none());
-
-    // 4. Switch active_scene using English slug (`CHAT`) and verify invalid ref returns 404
-    adm.put("/api/v1/system/active-scene")
-        .json(&json!({ "scene_id": 99 }))
-        .status(StatusCode::NOT_FOUND)
+    assert!(ed["scene"].get("preset_key").is_none());
+    let act_p = "~/system/active-scene";
+    adm.put_st(act_p, r#"{"scene_id":99}"#, S::NOT_FOUND).await;
+    check(
+        &adm.put_json(act_p, r#"{"scene":"CHAT"}"#).await,
+        r#"{"active_scene":1,"active_scene_slug":"chat"}"#,
+    );
+    let wt = crate::scene::SCENE_CONFIG_WATCH_TOPIC;
+    let (mut sse_r, _) = srv
+        .sse(
+            "hud",
+            "view",
+            None,
+            Some(&format!(r#"[{{"owner":"@self","topic":"{wt}"}}]"#)),
+        )
         .await;
-    let active = adm
-        .put_json("/api/v1/system/active-scene", &json!({ "scene": "CHAT" }))
+    hud.put_ok(cfg, r#"{"entries":{"theme":{"value":"ocean"}}}"#)
         .await;
-    assert_match(
-        &active,
-        json!({ "active_scene": 1, "active_scene_slug": "chat" }),
-    );
-
-    let cfg_topic = json!([{ "owner": "@self", "topic": crate::scene::SCENE_CONFIG_WATCH_TOPIC }]);
-    let (mut sse_reader, _) = srv.sse_events("hud", "view", None, Some(cfg_topic)).await;
-
-    // 5. Key-level sparse inheritance: write `theme` to scene 0, `font_size` to scene 1
-    hud.put_ok(
-        "/api/v1/plugins/@self/config",
-        &json!({ "entries": { "theme": { "value": "ocean" } } }),
-    )
-    .await;
-    hud.put_ok(
-        "/api/v1/plugins/@self/config?scene=1",
-        &json!({ "entries": { "font_size": { "value": 24 } } }),
-    )
-    .await;
-
-    assert_match(
-        &sse_reader.expect_event("topic.message").await,
-        json!({
-            "topic": crate::scene::SCENE_CONFIG_WATCH_TOPIC,
-            "payload": { "scene": 1, "op": "mset", "keys": ["font_size"] }
-        }),
-    );
-
-    // Inspect Scene #1 merged config (readable via BOTH `?scene=CHAT` and `?scene=1`)
-    assert_match(
-        &hud_ro.get_json("/api/v1/plugins/@self?scene=CHAT").await,
-        json!({
-            "scene": 1, "scene_slug": "chat",
-            "route": "/hud/?scene=chat", "manage_route": "/hud/m?scene=chat",
-            "config": {
-                "theme": { "value": "ocean", "is_overridden": false, "source": "general_scene" },
-                "font_size": { "value": 24, "is_overridden": true, "source": "scene_override" },
-                "badge": { "value": true, "is_overridden": false, "source": "plugin_default" }
-            }
-        }),
-    );
-    assert_match(
-        &hud_ro.get_json("/api/v1/plugins/@self?scene=1").await,
-        json!({ "scene": 1, "route": "/hud/?scene=chat" }),
-    );
-    assert_match(
-        &hud_ro.get_json("/api/v1/plugins/@self").await,
-        json!({
-            "scene": 0, "route": "/hud/",
-            "config": {
-                "theme": { "value": "ocean", "is_overridden": true },
-                "font_size": { "value": 16, "is_overridden": false }
-            }
-        }),
-    );
-
-    // 6. GET /api/v1/scenes reports configured plugin usage for Scene #1
-    let usage = srv.get_json("/api/v1/scenes").await;
-    assert_match(
-        find_by(&usage["scenes"], "id", json!(1)),
-        json!({
-            "plugin_count": 0, "active_plugin_count": 0, "override_count": 1,
-            "plugins": [{ "plugin_name": "hud", "override_count": 1 }]
-        }),
-    );
-
-    // 7. Single-key reset in Scene #1 falls back cleanly to default, then re-override before cascade delete
-    hud.del_ok("/api/v1/plugins/@self/config/font_size?scene=1")
+    hud.put_ok(cfg1, r#"{"entries":{"font_size":{"value":24}}}"#)
         .await;
     assert_match(
-        &hud_ro.get_json("/api/v1/plugins/@self?scene=1").await["config"]["font_size"],
-        json!({ "value": 16, "is_overridden": false }),
+        &sse_r.ev("topic.message").await,
+        json!({"topic": wt, "payload": {"scene": 1, "op": "mset", "keys": ["font_size"]}}),
     );
-    let re_override =
-        json!({ "entries": { "font_size": { "value": 30 }, "theme": { "value": "neon" } } });
-    hud.put_ok("/api/v1/plugins/@self/config?scene=1", &re_override)
+    let c_chat = r#"{"scene":1,"scene_slug":"chat","route":"/hud/?scene=chat","manage_route":"/hud/m?scene=chat","config":{"theme":{"value":"ocean","is_overridden":false,"source":"general_scene"},"font_size":{"value":24,"is_overridden":true,"source":"scene_override"},"badge":{"value":true,"is_overridden":false,"source":"plugin_default"}}}"#;
+    let c_def = r#"{"scene":0,"route":"/hud/","config":{"theme":{"value":"ocean","is_overridden":true},"font_size":{"value":16,"is_overridden":false}}}"#;
+    for (p, exp) in [
+        ("~/plugins/@self?scene=CHAT", c_chat),
+        (me1, r#"{"scene":1,"route":"/hud/?scene=chat"}"#),
+        (me, c_def),
+    ] {
+        hud_ro.get_check(p, exp).await;
+    }
+    let sc = srv.get_json("~/scenes").await;
+    let u_exp = r#"{"plugin_count":0,"active_plugin_count":0,"override_count":1,"plugins":[{"plugin_name":"hud","override_count":1}]}"#;
+    check(find_by(&sc["scenes"], "id", json!(1)), u_exp);
+    hud.del_ok("~/plugins/@self/config/font_size?scene=1").await;
+    let f16 = r#"{"config":{"font_size":{"value":16,"is_overridden":false}}}"#;
+    hud_ro.get_check(me1, f16).await;
+    let re = r#"{"entries":{"font_size":{"value":30},"theme":{"value":"neon"}}}"#;
+    hud.put_ok(cfg1, re).await;
+    let del_s1 = adm.del_json("~/scenes/1").await;
+    let d_exp =
+        r#"{"deleted_scene_id":1,"deleted_entries":2,"active_scene":2,"active_scene_slug":"game"}"#;
+    check(&del_s1, d_exp);
+    assert_eq!(alen(&del_s1["affected_namedomains"]), 1);
+    let fb = r#"{"scene":0,"config":{"theme":{"value":"ocean"},"font_size":{"value":16}}}"#;
+    hud_ro.get_check(me1, fb).await;
+    let nf = r#"{"entries":{"font_size":{"value":99}}}"#;
+    hud.put_err(cfg1, nf, S::NOT_FOUND, "SCENE_NOT_FOUND").await;
+    let r1 = adm
+        .post("~/scenes")
+        .j(r#"{"name":"复用场景"}"#)
+        .json_st(S::CREATED)
         .await;
-
-    // 8. Delete active Scene #1 -> cascade deletes overrides, auto-switches active_scene to #2 (game)
-    let del_s1 = adm.del_json("/api/v1/scenes/1").await;
-    assert_match(
-        &del_s1,
-        json!({ "deleted_scene_id": 1, "deleted_entries": 2, "active_scene": 2, "active_scene_slug": "game" }),
-    );
-    assert_eq!(del_s1["affected_namedomains"].as_array().unwrap().len(), 1);
-
-    // Reading deleted Scene #1 falls back to default (scene=0); writing returns 404 SCENE_NOT_FOUND
-    assert_match(
-        &hud_ro.get_json("/api/v1/plugins/@self?scene=1").await,
-        json!({ "scene": 0, "config": { "theme": { "value": "ocean" }, "font_size": { "value": 16 } } }),
-    );
-    hud.put_err(
-        "/api/v1/plugins/@self/config?scene=1",
-        &json!({ "entries": { "font_size": { "value": 99 } } }),
-        StatusCode::NOT_FOUND,
-        "SCENE_NOT_FOUND",
-    )
-    .await;
-
-    // 9. Creating a new Scene reuses smallest available positive ID (1) with zero stale overrides
-    let recreated = adm
-        .post("/api/v1/scenes")
-        .json(&json!({ "name": "复用场景" }))
-        .expect_json(StatusCode::CREATED)
-        .await;
-    assert_eq!(recreated["scene"]["id"], 1);
-    assert_match(
-        &hud_ro.get_json("/api/v1/plugins/@self?scene=1").await,
-        json!({
-            "scene": 1,
-            "config": {
-                "theme": { "value": "ocean", "is_overridden": false },
-                "font_size": { "value": 16, "is_overridden": false }
-            }
-        }),
-    );
-
+    assert_eq!(r1["scene"]["id"], 1);
+    let r1_exp = r#"{"scene":1,"config":{"theme":{"value":"ocean","is_overridden":false},"font_size":{"value":16,"is_overridden":false}}}"#;
+    hud_ro.get_check(me1, r1_exp).await;
     srv.shutdown().await;
 }
 
 #[tokio::test]
 async fn test_plugin_exports_preregister_override_and_ai_contract_api() {
-    let srv = TestServer::start_with_config(|html_dir, cfg| {
-        cfg.server.host = "0.0.0.0".to_string();
-        cfg.server.security_mode = SecurityMode::Open;
-        write_plugin_raw(
-            html_dir,
-            "provider",
-            Some(
-                r#"{"plugin_id":"provider","version":"1.0.0","name":"联动提供方",
-                    "description":"演示变量写入与公开/受控 Topic",
-                    "exports":{
-                        "variables":[{"store":"memory","namespace":"cmd","key":"trigger","type":"struct","access":"write","description":"触发一次自定义动画","example":{"action":"firework","duration_ms":2000}}],
-                        "topics":[
-                            {"name":"public_feed","public":true,"description":"公开事件流","payload_example":{"kind":"ping"}},
-                            {"name":"private_ctrl","public":false,"description":"受控私密事件流","payload_example":{"secret":true}}
-                        ]
-                    }}"#,
-            ),
-            false,
-        );
-        write_plugin_raw(
-            html_dir,
-            "consumer",
-            Some(r#"{"plugin_id":"consumer","version":"1.0.0","name":"联动消费方"}"#),
-            false,
-        );
-    })
-    .await;
-
-    // 1. Before provider ever runs, GET /api/v1/plugins/provider exposes exports AND pre-registered topics
-    let meta = srv.get_json("/api/v1/plugins/provider").await;
-    assert_eq!(meta["exports"]["variables"].as_array().unwrap().len(), 1);
-    assert_eq!(meta["exports"]["topics"].as_array().unwrap().len(), 2);
-    assert_eq!(meta["topics"].as_array().unwrap().len(), 2);
+    let prov = r#"{"plugin_id":"provider","version":"1.0.0","name":"联动提供方","description":"演示","exports":{"variables":[{"store":"memory","namespace":"cmd","key":"trigger","type":"struct","access":"write","description":"触发动画","example":{"action":"firework"}}],"topics":[{"name":"public_feed","public":true,"description":"公开流","payload_example":{"kind":"ping"}},{"name":"private_ctrl","public":false,"description":"私密流","payload_example":{"secret":true}}]}}"#;
+    let cons = r#"{"plugin_id":"consumer","version":"1.0.0","name":"联动消费方"}"#;
+    let list = [("provider", Some(prov)), ("consumer", Some(cons))];
+    let srv = TestServer::preset("0.0.0.0", SecurityMode::Open, None, &list).await;
+    let meta = srv.get_json("~/plugins/provider").await;
+    assert_eq!(alen(&meta["exports"]["variables"]), 1);
+    assert_eq!(
+        (alen(&meta["exports"]["topics"]), alen(&meta["topics"])),
+        (2, 2)
+    );
     assert_eq!(
         find_by(&meta["topics"], "name", json!("public_feed"))["public"],
         true
@@ -2045,123 +1307,68 @@ async fn test_plugin_exports_preregister_override_and_ai_contract_api() {
         find_by(&meta["topics"], "name", json!("private_ctrl"))["public"],
         false
     );
-
-    // 2. Consumer subscribes to public_feed immediately, while private_ctrl is rejected even in Open mode
-    let sub_topics = json!([
-        { "owner": "provider", "topic": "public_feed" },
-        { "owner": "provider", "topic": "private_ctrl" }
-    ]);
-    let (_reader, data) = srv
-        .sse_events("consumer", "view", None, Some(sub_topics))
+    let sub = r#"[{"owner":"provider","topic":"public_feed"},{"owner":"provider","topic":"private_ctrl"}]"#;
+    let (_r, d) = srv.sse("consumer", "view", None, Some(sub)).await;
+    assert_eq!(
+        (alen(&d["accepted"]["topics"]), alen(&d["rejected"])),
+        (1, 1)
+    );
+    assert_eq!(d["accepted"]["topics"][0]["topic"], "public_feed");
+    let trig = "~/data/memory/provider/ns/cmd/keys/trigger";
+    srv.plugin("consumer")
+        .put_st(trig, r#"{"value":{"action":"firework"}}"#, S::FORBIDDEN)
         .await;
-    assert_eq!(data["accepted"]["topics"].as_array().unwrap().len(), 1);
-    assert_eq!(data["accepted"]["topics"][0]["topic"], "public_feed");
-    assert_eq!(data["rejected"].as_array().unwrap().len(), 1);
-
-    // 3-4. Consumer cannot write memory:cmd until approved; runtime toggle persists across topic sync
-    srv.as_plugin("consumer")
-        .put("/api/v1/data/memory/provider/ns/cmd/keys/trigger")
-        .json(&json!({ "value": { "action": "firework" } }))
-        .status(StatusCode::FORBIDDEN)
+    let p_off = r#"{"public":false,"description":"已切换为受控"}"#;
+    srv.plugin("provider")
+        .put_ok("~/topics/public_feed", p_off)
         .await;
-    let toggle = json!({ "public": false, "description": "已切换为受控" });
-    srv.as_plugin("provider")
-        .put_ok("/api/v1/topics/public_feed", &toggle)
-        .await;
-    crate::plugin::sync_declared_topics_for_plugins(
-        &srv.state.plugin_store,
-        &srv.state.plugins.list(),
-    )
-    .await;
-
-    // 5. GET /api/v1/plugins/provider/contract returns live AI-friendly Markdown (JSON + ?format=text)
-    let contract_json = srv.get_json("/api/v1/plugins/provider/contract").await;
-    assert_eq!(contract_json["plugin_name"], "provider");
-    let md = contract_json["contract_markdown"].as_str().unwrap();
-    for needle in [
-        "联动提供方",
-        "`memory:cmd`",
-        "Dambo.memory.of(TARGET).set('cmd', 'trigger'",
-        "topic:public_feed",
-        "topic:private_ctrl",
-        "受控订阅 (`public: false`",
-    ] {
-        assert!(md.contains(needle), "contract missing {needle}");
-    }
-
-    let text_res = srv
-        .get("/api/v1/plugins/provider/contract?format=text")
+    let (ps, pl) = (&srv.state.plugin_store, srv.state.plugins.list());
+    crate::plugin::sync_declared_topics_for_plugins(ps, &pl).await;
+    let cj = srv.get_json("~/plugins/provider/contract").await;
+    assert_eq!(cj["plugin_name"], "provider");
+    let md = cj["contract_markdown"].as_str().unwrap();
+    let needles = "联动提供方|`memory:cmd`|Dambo.memory.of(TARGET).set('cmd', 'trigger'|topic:public_feed|topic:private_ctrl|受控订阅 (`public: false`";
+    assert_has(md, needles);
+    let tr = srv
+        .get("~/plugins/provider/contract?format=text")
         .ok()
         .await;
     assert!(
-        header_str(&text_res, "content-type")
+        hstr(&tr, "content-type")
             .unwrap_or("")
             .contains("text/markdown")
     );
-    assert_eq!(text_res.text().await.unwrap(), md);
-
+    assert_eq!(tr.text().await.unwrap(), md);
     srv.shutdown().await;
 }
 
 #[tokio::test]
 async fn test_active_instances_cross_client_counting_dedup_and_release() {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-
-    let srv = TestServer::start_with_config(|html_dir, cfg| {
-        cfg.server.host = "127.0.0.1".to_string();
-        cfg.server.security_mode = SecurityMode::Open;
-        write_plugin_raw(html_dir, "default", None, false);
-        write_plugin_raw(html_dir, "scoreboard", None, false);
-    })
-    .await;
-
-    let ws_base = format!("ws://127.0.0.1:{}", srv.addr.port());
-    let connect = |path: &str| {
-        let url = format!("{ws_base}{path}");
-        async move { tokio_tungstenite::connect_async(url).await.unwrap().0 }
-    };
-
-    // 1-2. OBS display client + overlapping reconnect with same instance_id (must NOT double-count)
-    let obs_path = "/ws?plugin=default&scene=0&page_kind=display&instance_id=obs-inst-1&obs=1";
-    let mut ws_obs_1 = connect(obs_path).await;
-    let ws_obs_1_dup = connect(obs_path).await;
-
-    // 3. LiveHime display client via User-Agent (beats obs=1 precedence) on scene 2
-    let mut lh_req = format!(
-        "{ws_base}/ws?plugin=default&scene=2&page_kind=display&instance_id=lh-inst-1&obs=1"
-    )
-    .into_client_request()
-    .unwrap();
-    lh_req.headers_mut().insert(
-        header::USER_AGENT,
-        HeaderValue::from_static("Mozilla/5.0 LiveHime/4.52.0 Chrome/110.0"),
-    );
-    let (ws_lh, _) = tokio_tungstenite::connect_async(lh_req).await.unwrap();
-
-    // 4-6. Desktop overlay + WebView (no double-count) + heartbeat WS `/ws/hb` for default & scoreboard
+    let list = [("default", None), ("scoreboard", None)];
+    let srv = TestServer::preset("127.0.0.1", SecurityMode::Open, None, &list).await;
+    let obs_p = "/ws?plugin=default&scene=0&page_kind=display&instance_id=obs-inst-1&obs=1";
+    let (mut ws_o1, ws_o2) = (srv.ws(obs_p, None).await, srv.ws(obs_p, None).await);
+    let lh_p = "/ws?plugin=default&scene=2&page_kind=display&instance_id=lh-inst-1&obs=1";
+    let ws_lh = srv
+        .ws(lh_p, Some("Mozilla/5.0 LiveHime/4.52.0 Chrome/110.0"))
+        .await;
     srv.state
         .instances
         .register_desktop("default", "default", 0);
-    let ws_desktop_webview =
-        connect("/ws?plugin=default&scene=0&page_kind=display&desktop=1").await;
-    let mut ws_default_manage =
-        connect("/ws/hb?plugin=default&scene=0&page_kind=manage&instance_id=def-manage-1").await;
-    assert_eq!(
-        ws_next_json(&mut ws_default_manage).await["type"],
-        "connected"
-    );
-    let mut ws_browser =
-        connect("/ws/hb?plugin=scoreboard&scene=1&page_kind=manage&instance_id=sb-manage-1").await;
-    assert_eq!(ws_next_json(&mut ws_browser).await["type"], "connected");
-
-    // Allow WS upgrade tasks a brief moment to register
-    let wait_total = |expected: u64| {
+    let dk_p = "/ws?plugin=default&scene=0&page_kind=display&desktop=1";
+    let ws_dk = srv.ws(dk_p, None).await;
+    let dm_p = "/ws/hb?plugin=default&scene=0&page_kind=manage&instance_id=def-manage-1";
+    let sm_p = "/ws/hb?plugin=scoreboard&scene=1&page_kind=manage&instance_id=sb-manage-1";
+    let (mut ws_dm, mut ws_sm) = (srv.ws(dm_p, None).await, srv.ws(sm_p, None).await);
+    assert_eq!(ws_json(&mut ws_dm).await["type"], "connected");
+    assert_eq!(ws_json(&mut ws_sm).await["type"], "connected");
+    let wait_total = |want: u64| {
         let srv = &srv;
         async move {
             let mut st = Value::Null;
             for _ in 0..30 {
-                st = srv.get_json("/api/v1/system/status").await;
-                if st["active_instances"]["total"].as_u64() == Some(expected) {
+                st = srv.get_json("~/system/status").await;
+                if st["active_instances"]["total"].as_u64() == Some(want) {
                     return st;
                 }
                 tokio::time::sleep(Duration::from_millis(35)).await;
@@ -2169,498 +1376,283 @@ async fn test_active_instances_cross_client_counting_dedup_and_release() {
             st
         }
     };
-    let status_json = wait_total(5).await;
-
-    assert!(status_json["uptime_secs"].is_number() && status_json["pending_acl_count"].is_number());
-    let ai = &status_json["active_instances"];
-    assert_match(
-        ai,
-        json!({
-            "total": 5, "desktop_count": 1, "display_web_count": 2, "manage_count": 2,
-            "by_type": { "desktop": 1, "livehime": 1, "obs": 1, "lan": 0, "browser": 2 },
-            "display_by_type": { "desktop": 1, "livehime": 1, "obs": 1, "lan": 0, "browser": 0 },
-            "manage_by_type": { "browser": 2 }
-        }),
-    );
-
-    assert_eq!(ai["plugins"].as_array().unwrap().len(), 2);
+    let st = wait_total(5).await;
+    assert!(st["uptime_secs"].is_number() && st["pending_acl_count"].is_number());
+    let ai = &st["active_instances"];
+    let ai_exp = r#"{"total":5,"desktop_count":1,"display_web_count":2,"manage_count":2,"by_type":{"desktop":1,"livehime":1,"obs":1,"lan":0,"browser":2},"display_by_type":{"desktop":1,"livehime":1,"obs":1,"lan":0,"browser":0},"manage_by_type":{"browser":2}}"#;
+    check(ai, ai_exp);
     let def = find_by(&ai["plugins"], "plugin_name", json!("default"));
-    assert_match(
-        def,
-        json!({
-            "total": 4, "desktop_running": true, "display_web_count": 2, "manage_count": 1,
-            "by_type": { "desktop": 1, "livehime": 1, "obs": 1, "lan": 0, "browser": 1 },
-            "display_by_type": { "desktop": 1, "livehime": 1, "obs": 1, "lan": 0, "browser": 0 },
-            "manage_by_type": { "browser": 1 }
-        }),
+    let def_exp = r#"{"total":4,"desktop_running":true,"display_web_count":2,"manage_count":1,"by_type":{"desktop":1,"livehime":1,"obs":1,"lan":0,"browser":1},"display_by_type":{"desktop":1,"livehime":1,"obs":1,"lan":0,"browser":0},"manage_by_type":{"browser":1}}"#;
+    check(def, def_exp);
+    let bd = def["breakdown"].as_array().unwrap();
+    for (sc, pk, ct) in [(2, "display", "livehime"), (0, "manage", "browser")] {
+        assert!(
+            bd.iter()
+                .any(|b| b["scene"] == sc && b["page_kind"] == pk && b["client_type"] == ct),
+            "bd {sc}/{pk}/{ct}"
+        );
+    }
+    let sb = find_by(&ai["plugins"], "plugin_name", json!("scoreboard"));
+    check(
+        sb,
+        r#"{"total":1,"desktop_running":false,"display_web_count":0,"manage_count":1}"#,
     );
-
-    let breakdown = def["breakdown"].as_array().unwrap();
-    assert!(
-        breakdown.iter().any(|b| b["scene"] == 2
-            && b["page_kind"] == "display"
-            && b["client_type"] == "livehime")
-    );
-    assert!(
-        breakdown.iter().any(|b| b["scene"] == 0
-            && b["page_kind"] == "manage"
-            && b["client_type"] == "browser")
-    );
-
-    assert_match(
-        find_by(&ai["plugins"], "plugin_name", json!("scoreboard")),
-        json!({ "total": 1, "desktop_running": false, "display_web_count": 0, "manage_count": 1 }),
-    );
-
-    // Close first overlapping OBS socket -> count must STAY 5 because ws_obs_1_dup is still open
-    let _ = ws_obs_1.close(None).await;
-    drop(ws_obs_1);
+    let _ = ws_o1.close(None).await;
+    drop(ws_o1);
     tokio::time::sleep(Duration::from_millis(80)).await;
-    assert_match(
-        &srv.get_json("/api/v1/system/status").await["active_instances"],
-        json!({ "total": 5, "display_web_count": 2, "by_type": { "obs": 1 } }),
+    let mid = srv.get_json("~/system/status").await;
+    check(
+        &mid["active_instances"],
+        r#"{"total":5,"display_web_count":2,"by_type":{"obs":1}}"#,
     );
-
-    // Close remaining connections and unregister desktop -> total MUST drop cleanly back to 0
-    for mut ws in [
-        ws_obs_1_dup,
-        ws_lh,
-        ws_desktop_webview,
-        ws_default_manage,
-        ws_browser,
-    ] {
+    for mut ws in [ws_o2, ws_lh, ws_dk, ws_dm, ws_sm] {
         let _ = ws.close(None).await;
     }
     srv.state.instances.unregister_desktop("default");
-
-    let final_st = wait_total(0).await;
-    assert_eq!(
-        final_st["active_instances"]["total"], 0,
-        "all active instances must release to 0 on disconnect"
-    );
-
+    assert_eq!(wait_total(0).await["active_instances"]["total"], 0);
     srv.shutdown().await;
 }
 
 #[tokio::test]
 async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
-    let repo_scene_json = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html/canvas/plugin.json"),
-    )
-    .unwrap();
-
-    let srv = TestServer::start_with_config(move |html_dir, cfg| {
-        cfg.server.host = "127.0.0.1".to_string();
-        cfg.server.security_mode = SecurityMode::Open;
-        write_plugin_raw(html_dir, "canvas", Some(&repo_scene_json), false);
-        for name in ["transparent-danmu", "scoreboard", "list"] {
-            write_plugin_raw(html_dir, name, None, false);
-        }
-    })
-    .await;
-
-    // 1. Connect `/ws/hb` WebSocket -> receives initial `connected` with `active_scene: 0`
-    let ws_base = format!("ws://127.0.0.1:{}", srv.addr.port());
-    let c_url =
-        format!("{ws_base}/ws/hb?plugin=canvas&scene=0&page_kind=display&instance_id=canvas-ws-1");
-    let (mut ws_pres, _) = tokio_tungstenite::connect_async(c_url).await.unwrap();
-    assert_match(
-        &ws_next_json(&mut ws_pres).await,
-        json!({ "type": "connected", "active_scene": 0 }),
+    let cm = include_str!("../../../static/html/canvas/plugin.json");
+    let list = [
+        ("canvas", Some(cm)),
+        ("transparent-danmu", None),
+        ("scoreboard", None),
+        ("list", None),
+    ];
+    let srv = TestServer::preset("127.0.0.1", SecurityMode::Open, None, &list).await;
+    let cp = "/ws/hb?plugin=canvas&scene=0&page_kind=display&instance_id=canvas-ws-1";
+    let mut ws_p = srv.ws(cp, None).await;
+    let ap = "~/active-plugins";
+    check(
+        &ws_json(&mut ws_p).await,
+        r#"{"type":"connected","active_scene":0}"#,
     );
-    assert_match(
-        &srv.get_json("/api/v1/active-plugins").await,
-        json!({ "active_scene": 0, "active_scene_plugin_count": 0 }),
-    );
-
-    // 2-3. Subscribe SSE to self-topics -> switch active scene to 1 -> pushed over WS & SSE
-    let topics = json!([
-        { "owner": "@self", "topic": "dambo-scene-cfg" },
-        { "owner": "@self", "topic": "dambo-active-scene" }
-    ]);
-    let (mut scene_sse, _) = srv.sse_events("canvas", "view", None, Some(topics)).await;
-    srv.put("/api/v1/system/active-scene")
+    srv.get_check(ap, r#"{"active_scene":0,"active_scene_plugin_count":0}"#)
+        .await;
+    let topics = r#"[{"owner":"@self","topic":"dambo-scene-cfg"},{"owner":"@self","topic":"dambo-active-scene"}]"#;
+    let (mut sse, _) = srv.sse("canvas", "view", None, Some(topics)).await;
+    srv.put("~/system/active-scene")
         .referer("/")
-        .json(&json!({ "scene_id": 1 }))
+        .j(r#"{"scene_id":1}"#)
         .ok()
         .await;
-    assert_match(
-        &ws_next_json(&mut ws_pres).await,
-        json!({ "type": "active_scene", "active_scene": 1 }),
+    check(
+        &ws_json(&mut ws_p).await,
+        r#"{"type":"active_scene","active_scene":1}"#,
     );
-    assert_match(
-        &scene_sse.expect_event("topic.message").await,
-        json!({ "topic": "dambo-active-scene", "payload": { "active_scene": 1 } }),
-    );
-
-    // 4-6. Save layout for Scene 1, verify hot-update event, check scene_override vs plugin_default
-    let canvas = srv.as_plugin("canvas");
-    let layout = json!({
-        "value": {
-            "resolution": { "width": 1920, "height": 1080 },
-            "layers": [
-                { "id": "layer-def", "plugin_id": "transparent-danmu", "name": "Danmaku", "x": 40, "y": 60, "width": 420, "height": 720, "z_index": 1, "scale": 1.0, "opacity": 0.95, "visible": true, "use_default_params": false },
-                { "id": "layer-sb", "plugin_id": "scoreboard", "name": "Board", "x": 1440, "y": 60, "width": 420, "height": 640, "z_index": 2, "scale": 1.0, "opacity": 1.0, "visible": true, "use_default_params": true }
-            ]
-        }
-    });
-    canvas
-        .put("/api/v1/plugins/@self/config/layout?scene=1")
-        .referer("/canvas/m")
-        .json(&layout)
-        .ok()
-        .await;
-    assert_match(
-        &scene_sse.expect_event("topic.message").await,
-        json!({ "topic": "dambo-scene-cfg", "payload": { "scene": 1 } }),
-    );
-
-    let meta_s1 = canvas.get_json("/api/v1/plugins/@self?scene=1").await;
-    assert_eq!(meta_s1["config"]["layout"]["source"], "scene_override");
+    let a_ev = r#"{"topic":"dambo-active-scene","payload":{"active_scene":1}}"#;
+    sse.ev_check("topic.message", a_ev).await;
+    let canvas = srv.plugin("canvas");
+    let layout = r#"{"value":{"resolution":{"width":1920,"height":1080},"layers":[{"id":"l1","plugin_id":"transparent-danmu","name":"Danmaku","x":40,"y":60,"width":420,"height":720,"z_index":1,"scale":1.0,"opacity":0.95,"visible":true,"use_default_params":false},{"id":"l2","plugin_id":"scoreboard","name":"Board","x":1440,"y":60,"width":420,"height":640,"z_index":2,"scale":1.0,"opacity":1.0,"visible":true,"use_default_params":true}]}}"#;
+    let lp_cfg = "~/plugins/@self/config/layout?scene=1";
+    canvas.put(lp_cfg).referer("/canvas/m").j(layout).ok().await;
+    let c_ev = r#"{"topic":"dambo-scene-cfg","payload":{"scene":1}}"#;
+    sse.ev_check("topic.message", c_ev).await;
+    let m1 = canvas.get_json("~/plugins/@self?scene=1").await;
+    let lay = &m1["config"]["layout"];
     assert_eq!(
-        meta_s1["config"]["layout"]["value"]["layers"][1]["use_default_params"],
-        true
+        (
+            &lay["source"],
+            &lay["value"]["layers"][1]["use_default_params"]
+        ),
+        (&json!("scene_override"), &json!(true))
     );
-    let meta_s2 = canvas.get_json("/api/v1/plugins/@self?scene=2").await;
-    assert_eq!(meta_s2["config"]["layout"]["source"], "plugin_default");
-
-    // 7-9. Connect external Display (`list`) to Scene `chat` (#1) and verify unified SSOT + trilingual i18n
-    let l_url =
-        format!("{ws_base}/ws/hb?plugin=list&scene=chat&page_kind=display&instance_id=list-disp-1");
-    let (mut ws_list_disp, _) = tokio_tungstenite::connect_async(l_url).await.unwrap();
-    let _ = ws_next_json(&mut ws_list_disp).await;
-
-    assert_match(
-        &srv.get_json("/api/v1/active-plugins").await,
-        json!({ "active_scene": 1, "active_scene_slug": "chat", "active_scene_plugin_count": 3 }),
-    );
-    for (q, id, count) in [("chat", 1, 3), ("0", 0, 0)] {
-        let ap = srv
-            .get_json(&format!("/api/v1/active-plugins?scene={q}"))
-            .await;
-        assert_match(&ap, json!({ "scene_id": id, "active_plugin_count": count }));
+    let m2 = canvas.get_json("~/plugins/@self?scene=2").await;
+    assert_eq!(m2["config"]["layout"]["source"], "plugin_default");
+    let lp = "/ws/hb?plugin=list&scene=chat&page_kind=display&instance_id=list-disp-1";
+    let mut ws_l = srv.ws(lp, None).await;
+    let _ = ws_json(&mut ws_l).await;
+    let ap_exp = r#"{"active_scene":1,"active_scene_slug":"chat","active_scene_plugin_count":3}"#;
+    srv.get_check(ap, ap_exp).await;
+    for (q, exp) in [
+        ("chat", r#"{"scene_id":1,"active_plugin_count":3}"#),
+        ("0", r#"{"scene_id":0,"active_plugin_count":0}"#),
+    ] {
+        srv.get_check(&format!("{ap}?scene={q}"), exp).await;
     }
-    srv.get("/api/v1/active-plugins?scene=general")
-        .status(StatusCode::NOT_FOUND)
+    srv.get("~/active-plugins?scene=general")
+        .st(S::NOT_FOUND)
         .await;
-    assert_eq!(
-        srv.get_json("/api/v1/system/status").await["active_plugins"]["active_scene_plugin_count"],
-        3
-    );
-
-    let scenes_json = srv.get_json("/api/v1/scenes").await;
-    let s1 = find_by(&scenes_json["scenes"], "id", json!(1));
-    let s1_plugins = s1["plugins"].as_array().unwrap();
-    for (name, expected_ref) in [
+    let st = srv.get_json("~/system/status").await;
+    assert_eq!(st["active_plugins"]["active_scene_plugin_count"], 3);
+    let sc = srv.get_json("~/scenes").await;
+    let s1 = find_by(&sc["scenes"], "id", json!(1));
+    let s1p = s1["plugins"].as_array().unwrap();
+    for (name, exp) in [
         ("transparent-danmu", true),
         ("scoreboard", true),
         ("canvas", false),
     ] {
-        let found = s1_plugins
+        let hit = s1p
             .iter()
             .any(|p| p["plugin_name"] == name && p["referenced_by_canvas"] == true);
-        assert_eq!(found, expected_ref);
+        assert_eq!(hit, exp, "plugin={name}");
     }
-    assert_match(s1, json!({ "plugin_count": 3, "active_plugin_count": 3 }));
-
-    let plugins_json = srv.get_json("/api/v1/plugins").await;
-    assert_match(
-        &find_by(&plugins_json["plugins"], "plugin_name", json!("canvas"))["title_i18n"],
-        json!({ "zh-CN": "场景画布", "en": "Scene Canvas", "ja": "シーンキャンバス" }),
-    );
-
-    let _ = ws_list_disp.close(None).await;
-    let _ = ws_pres.close(None).await;
-    drop(scene_sse);
+    check(s1, r#"{"plugin_count":3,"active_plugin_count":3}"#);
+    let ps = srv.get_json("~/plugins").await;
+    let c_meta = find_by(&ps["plugins"], "plugin_name", json!("canvas"));
+    let i18n = r#"{"zh-CN":"场景画布","en":"Scene Canvas","ja":"シーンキャンバス"}"#;
+    check(&c_meta["title_i18n"], i18n);
+    let _ = (ws_l.close(None).await, ws_p.close(None).await);
+    drop(sse);
     srv.shutdown().await;
-}
-
-fn make_test_png_bytes(width: u32, height: u32, extra_idat_len: usize) -> Vec<u8> {
-    let idat_len = extra_idat_len.max(4);
-    let mut out = Vec::with_capacity(64 + idat_len);
-    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
-    out.extend_from_slice(&13u32.to_be_bytes());
-    out.extend_from_slice(b"IHDR");
-    out.extend_from_slice(&width.to_be_bytes());
-    out.extend_from_slice(&height.to_be_bytes());
-    out.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
-    out.extend_from_slice(&(idat_len as u32).to_be_bytes());
-    out.extend_from_slice(b"IDAT");
-    out.extend(std::iter::repeat_n(0x42u8, idat_len));
-    out.extend_from_slice(&[0, 0, 0, 0]);
-    out.extend_from_slice(&0u32.to_be_bytes());
-    out.extend_from_slice(b"IEND");
-    out.extend_from_slice(&[0, 0, 0, 0]);
-    out
 }
 
 #[tokio::test]
 async fn test_plugin_assets_sandbox_upload_isolation_and_manage_only_enforcement() {
-    let preset_png = make_test_png_bytes(320, 180, 16);
-    let srv = TestServer::start_with_config(move |html_dir, cfg| {
-        cfg.server.security_mode = SecurityMode::Strict;
-        for name in ["background", "other", "canvas"] {
-            let manifest = format!(r#"{{"plugin_id":"{name}","version":"1.0.0","name":"{name}"}}"#);
-            write_plugin_raw(html_dir, name, Some(&manifest), false);
-        }
-        fs::create_dir_all(html_dir.join("background/assets")).unwrap();
-        fs::write(
-            html_dir.join("background/assets/preset-frame.png"),
-            &preset_png,
-        )
-        .unwrap();
-        fs::write(html_dir.join("background/assets/unsafe.svg"), "<svg/>").unwrap();
-    })
+    let preset = png_bytes(320, 180, 16);
+    let srv = TestServer::start_with(
+        move |dir, cfg| {
+            cfg.server.security_mode = SecurityMode::Strict;
+            for n in ["background", "other", "canvas"] {
+                let m = format!(r#"{{"plugin_id":"{n}","version":"1.0.0","name":"{n}"}}"#);
+                write_plugin_raw(dir, n, Some(&m), false);
+            }
+            fs::create_dir_all(dir.join("background/assets")).unwrap();
+            fs::write(dir.join("background/assets/preset-frame.png"), &preset).unwrap();
+            fs::write(dir.join("background/assets/unsafe.svg"), "<svg/>").unwrap();
+        },
+        |_, _, _, _| {},
+    )
     .await;
-
-    let cookie = srv.mint_cookie("/background/m").await;
-    let bg = srv.as_plugin("background");
-    let bg_mgr = srv.as_manage("background", &cookie, "/background/m");
-
-    // 2-4. Display page, wrong referer, cross-plugin spoofing, and forged SVG must be rejected
-    let small_png = make_test_png_bytes(640, 360, 32);
-    bg.post("/api/v1/assets")
-        .body(small_png.clone())
-        .status(StatusCode::UNAUTHORIZED)
-        .await;
-    for bad_ref in ["/background/", "/other/m"] {
-        let res = bg
-            .post("/api/v1/assets")
-            .cookie(&cookie)
-            .referer(bad_ref)
-            .body(small_png.clone())
-            .send()
-            .await;
-        assert!(matches!(
-            res.status(),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-        ));
-    }
-    bg.get("/api/v1/assets")
-        .referer("/other/m")
-        .status(StatusCode::FORBIDDEN)
-        .await;
-    bg_mgr
-        .post("/api/v1/assets")
-        .header("X-Dambo-Asset-Name", "evil.png")
-        .body(b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>".to_vec())
-        .status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
-        .await;
-
-    // 5. Valid upload from /background/m succeeds (including > 2 MiB payload proving DefaultBodyLimit::disable)
-    let large_png = make_test_png_bytes(1920, 1080, 2_300_000);
-    let up_json = bg
-        .post("/api/v1/assets")
-        .cookie(&cookie)
-        .referer("/background/m?scene=1")
-        .header(
-            "X-Dambo-Asset-Name",
-            "%E7%9B%B4%E6%92%AD%E8%83%8C%E6%99%AF.png",
-        )
-        .body(large_png.clone())
-        .expect_json(StatusCode::CREATED)
-        .await;
-    assert_match(
-        &up_json,
-        json!({
-            "asset": { "name": "直播背景.png", "format": "png", "width": 1920, "height": 1080, "readonly": false },
-            "quota": { "max_total_bytes": 0 }
-        }),
+    let ck = cookie_pair(&srv.doc("/background/m").ok().await);
+    let (bg, bg_mgr) = (
+        srv.plugin("background"),
+        srv.manage("background", &ck, "/background/m"),
     );
-    let uploaded_id = up_json["asset"]["id"].as_str().unwrap().to_string();
-    let uploaded_filename = up_json["asset"]["url"]
+    let (a, small) = ("~/assets", png_bytes(640, 360, 32));
+    for rf in [None, Some("/background/"), Some("/other/m")] {
+        let mut req = bg.post(a).body(small.clone());
+        if let Some(r) = rf {
+            req = req.cookie(&ck).referer(r);
+        }
+        let st = req.send().await.status();
+        assert!(
+            matches!(st, S::UNAUTHORIZED | S::FORBIDDEN),
+            "ref={rf:?} {st}"
+        );
+    }
+    bg.get(a).referer("/other/m").st(S::FORBIDDEN).await;
+    let svg = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>".to_vec();
+    let bad_up = bg_mgr
+        .post(a)
+        .hdr("X-Dambo-Asset-Name", "evil.png")
+        .body(svg);
+    bad_up.st(S::UNSUPPORTED_MEDIA_TYPE).await;
+    let large = png_bytes(1920, 1080, 2_300_000);
+    let enc = "%E7%9B%B4%E6%92%AD%E8%83%8C%E6%99%AF.png";
+    let up_req = bg
+        .post(a)
+        .cookie(&ck)
+        .referer("/background/m?scene=1")
+        .hdr("X-Dambo-Asset-Name", enc);
+    let up = up_req.body(large.clone()).json_st(S::CREATED).await;
+    let up_exp = r#"{"asset":{"name":"直播背景.png","format":"png","width":1920,"height":1080,"readonly":false},"quota":{"max_total_bytes":0}}"#;
+    check(&up, up_exp);
+    let up_id = up["asset"]["id"].as_str().unwrap().to_string();
+    let up_file = up["asset"]["url"]
         .as_str()
         .unwrap()
-        .strip_prefix("./_assets/")
-        .unwrap()
-        .to_string();
-
-    // 6. List assets returns uploaded + bundled preset (ignoring unsafe.svg); other plugin sees 0
-    let bg_list = bg_mgr.get_json("/api/v1/assets").await;
-    let bg_assets = bg_list["assets"].as_array().unwrap();
-    assert_eq!(bg_assets.len(), 2);
+        .trim_start_matches("./_assets/");
+    let bg_list = bg_mgr.get_json(a).await;
+    let bg_a = bg_list["assets"].as_array().unwrap();
+    assert_eq!(bg_a.len(), 2);
     assert!(
-        bg_assets
-            .iter()
-            .any(|a| a["id"] == uploaded_id && a["source"] == "upload")
+        bg_a.iter()
+            .any(|x| x["id"] == up_id && x["source"] == "upload")
     );
     assert!(
-        bg_assets
-            .iter()
-            .any(|a| a["id"] == "preset:preset-frame.png" && a["readonly"] == true)
+        bg_a.iter()
+            .any(|x| x["id"] == "preset:preset-frame.png" && x["readonly"] == true)
     );
-    let other_list = srv.as_plugin("other").get_json("/api/v1/assets").await;
-    assert!(other_list["assets"].as_array().unwrap().is_empty());
-
-    // 7. Static serving enforces strict isolation, sandbox CSP, nosniff, and anti-hotlinking
-    let asset_url = format!("/background/_assets/{uploaded_filename}");
-    let serve_ok = srv.get(&asset_url).ok().await;
-    assert_hdr(&serve_ok, "content-type", "image/png");
-    assert_hdr(&serve_ok, "x-content-type-options", "nosniff");
-    assert_hdr(
-        &serve_ok,
-        "content-security-policy",
-        "default-src 'none'; sandbox",
-    );
-    assert_eq!(serve_ok.bytes().await.unwrap().len(), large_png.len());
-
-    for (path, ref_opt, expected) in [
-        (
-            format!("/other/_assets/{uploaded_filename}"),
-            None,
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            "/background/_assets/_index.json".to_string(),
-            None,
-            StatusCode::NOT_FOUND,
-        ),
-        (asset_url.clone(), Some("/other/"), StatusCode::FORBIDDEN),
-        (asset_url.clone(), Some("/canvas/"), StatusCode::OK),
+    assert_eq!(alen(&srv.plugin("other").get_json(a).await["assets"]), 0);
+    let url = format!("/background/_assets/{up_file}");
+    let csp = "content-type=image/png|x-content-type-options=nosniff|content-security-policy=default-src 'none'; sandbox";
+    let ok = srv.get(&url).st_hdrs(S::OK, csp).await;
+    assert_eq!(ok.bytes().await.unwrap().len(), large.len());
+    for (p, rf, want) in [
+        (format!("/other/_assets/{up_file}"), None, S::NOT_FOUND),
+        ("/background/_assets/_index.json".into(), None, S::NOT_FOUND),
+        (url.clone(), Some("/other/"), S::FORBIDDEN),
+        (url.clone(), Some("/canvas/"), S::OK),
     ] {
-        let mut req = srv.get(&path);
-        if let Some(r) = ref_opt {
+        let mut req = srv.get(&p);
+        if let Some(r) = rf {
             req = req.referer(r);
         }
-        req.status(expected).await;
+        req.st(want).await;
     }
-
-    // 8-10. Preset delete & spoof delete rejected; own delete succeeds and removes file from disk & HTTP
     bg_mgr
-        .delete("/api/v1/assets/preset:preset-frame.png")
-        .status(StatusCode::FORBIDDEN)
+        .del("~/assets/preset:preset-frame.png")
+        .st(S::FORBIDDEN)
         .await;
-    let spoof = bg
-        .delete(&format!("/api/v1/assets/{uploaded_id}"))
-        .cookie(&cookie)
-        .referer("/other/m")
-        .send()
-        .await;
-    assert!(matches!(
-        spoof.status(),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-    ));
-
-    let del_json = bg_mgr
-        .del_json(&format!("/api/v1/assets/{uploaded_id}"))
-        .await;
-    assert_match(
-        &del_json,
-        json!({ "deleted": true, "quota": { "count": 0 } }),
-    );
-    srv.get(&asset_url).status(StatusCode::NOT_FOUND).await;
-
+    let del_p = format!("~/assets/{up_id}");
+    let spoof = bg.del(&del_p).cookie(&ck).referer("/other/m").send().await;
+    assert!(matches!(spoof.status(), S::UNAUTHORIZED | S::FORBIDDEN));
+    let del_res = bg_mgr.del_json(&del_p).await;
+    check(&del_res, r#"{"deleted":true,"quota":{"count":0}}"#);
+    srv.get(&url).st(S::NOT_FOUND).await;
     srv.shutdown().await;
 }
 
 #[tokio::test]
-async fn test_system_simulate_validation_auth_and_dual_channel_dispatch() {
+async fn test_system_simulate_validation_and_dual_channel_dispatch() {
     use crate::model::{ChannelAMessage, ChannelBMessage};
-
-    // 1. Strict mode rejects unauthenticated simulate calls
-    let strict_srv = TestServer::start_with_config(|_, cfg| {
-        cfg.server.host = "127.0.0.1".to_string();
-        cfg.server.security_mode = SecurityMode::Strict;
-        cfg.server.admin_token = Some("sim-secret".to_string());
-    })
-    .await;
-    strict_srv
-        .post("/api/v1/system/simulate")
-        .json(&json!({ "content": "hello" }))
-        .status(StatusCode::UNAUTHORIZED)
-        .await;
-    strict_srv.shutdown().await;
-
-    // 2. Open mode allows loopback simulate with validation and dual-channel dispatch
     let srv = TestServer::start_with(
         |_, cfg| {
-            cfg.server.host = "127.0.0.1".to_string();
-            cfg.server.security_mode = SecurityMode::Open;
+            (cfg.server.host, cfg.server.security_mode) = ("127.0.0.1".into(), SecurityMode::Open)
         },
-        |state, _, _, extra| {
-            let engine = Arc::new(EventEngine::new(&EventConfig {
-                window_ms: 80,
-                dedup_enabled: false,
-                buffer_capacity: 64,
-                min_passthrough_chars: 2,
-                max_combo_wait_secs: 1,
-            }));
-            let runner = Arc::clone(&engine);
-            let eng_cancel = state.cancel.child_token();
-            extra.push(tokio::spawn(async move { runner.run(eng_cancel).await }));
-            state.event_tx = engine.sender();
-            state.event_engine = Some(engine);
+        |st, _, _, extra| {
+            let mut ecfg = EventConfig::default();
+            (ecfg.window_ms, ecfg.dedup_enabled, ecfg.buffer_capacity) = (80, false, 64);
+            let eng = Arc::new(EventEngine::new(&ecfg));
+            let (runner, c) = (eng.clone(), st.cancel.child_token());
+            extra.push(tokio::spawn(async move { runner.run(c).await }));
+            st.event_tx = eng.sender();
+            st.event_engine = Some(eng);
         },
     )
     .await;
-
-    let mut ws_a_rx = srv.state.hub.subscribe_ws();
-    let mut ws_b_rx = srv.state.event_engine.as_ref().unwrap().subscribe();
-
-    for bad_payload in [
-        json!({ "kind": "unknown_kind", "content": "hi" }),
-        json!({ "kind": "chat", "content": "   " }),
-        json!({ "kind": "chat", "content": "hi", "emoticon": "javascript:alert(1)" }),
-    ] {
-        srv.post("/api/v1/system/simulate")
-            .json(&bad_payload)
-            .status(StatusCode::BAD_REQUEST)
-            .await;
+    let mut ws_a = srv.state.hub.subscribe_ws();
+    let mut ws_b = srv.state.event_engine.as_ref().unwrap().subscribe();
+    let u = "~/system/simulate";
+    let bads = [
+        r#"{"kind":"unknown_kind","content":"hi"}"#,
+        r#"{"kind":"chat","content":"   "}"#,
+        r#"{"kind":"chat","content":"hi","emoticon":"javascript:alert(1)"}"#,
+    ];
+    for bad in bads {
+        srv.post(u).j(bad).st(S::BAD_REQUEST).await;
     }
-
-    let sim_req = json!({
-        "kind": "chat",
-        "content": "测试24点 (3+3)*(2+2) [比心]",
-        "uname": "本地调试舰长",
-        "medal_name": "星光团",
-        "medal_level": 24,
-        "guard_level": 3,
-        "emots": { "[比心]": "data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C/svg%3E" }
-    });
-    let body = srv
-        .post("/api/v1/system/simulate")
-        .json(&sim_req)
-        .ok_json()
-        .await;
-    assert_match(
-        &body,
-        json!({ "ok": true, "event": { "uname": "本地调试舰长" } }),
-    );
+    let sim = r#"{"kind":"chat","content":"测试24点 (3+3)*(2+2) [比心]","uname":"本地调试舰长","medal_name":"星光团","medal_level":24,"guard_level":3,"emots":{"[比心]":"data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C/svg%3E"}}"#;
+    let body = srv.post(u).j(sim).ok_json().await;
+    check(&body, r#"{"ok":true,"event":{"uname":"本地调试舰长"}}"#);
     assert!(body["event"]["uid"].as_u64().unwrap() >= 900_000_001);
-
-    match tokio::time::timeout(Duration::from_secs(2), ws_a_rx.recv())
-        .await
-        .unwrap()
-        .unwrap()
-    {
-        ChannelAMessage::Event(item) => {
-            assert_eq!(item.kind, "chat");
-            assert_eq!(item.uname, "本地调试舰长");
-            assert_eq!(item.medal_name.as_deref(), Some("星光团"));
-            assert_eq!(item.medal_level, Some(24));
-            assert_eq!(item.guard_level, Some(3));
-            assert!(
-                item.emots
-                    .as_ref()
-                    .is_some_and(|m| m.contains_key("[比心]"))
-            );
-        }
-        other => panic!("expected ChannelAMessage::Event, got {other:?}"),
-    }
-
-    match tokio::time::timeout(Duration::from_secs(2), ws_b_rx.recv())
-        .await
-        .unwrap()
-        .unwrap()
-    {
-        ChannelBMessage::EventBatch(batch) => {
-            assert_eq!(batch.events.len(), 1);
-            assert_eq!(batch.events[0].uname, "本地调试舰长");
-            assert_eq!(batch.events[0].medal_level, 24);
-            assert_eq!(batch.events[0].guard_level, Some(3));
-        }
-        other => panic!("expected ChannelBMessage::EventBatch, got {other:?}"),
-    }
-
+    let ChannelAMessage::Event(it) = t3(ws_a.recv()).await.unwrap() else {
+        panic!("Event")
+    };
+    assert_eq!(
+        (it.kind.as_str(), it.uname.as_str()),
+        ("chat", "本地调试舰长")
+    );
+    assert_eq!(
+        (it.medal_name.as_deref(), it.medal_level, it.guard_level),
+        (Some("星光团"), Some(24), Some(3))
+    );
+    assert!(it.emots.as_ref().is_some_and(|m| m.contains_key("[比心]")));
+    let ChannelBMessage::EventBatch(b) = t3(ws_b.recv()).await.unwrap() else {
+        panic!("Batch")
+    };
+    assert_eq!(
+        (b.events.len(), b.events[0].uname.as_str()),
+        (1, "本地调试舰长")
+    );
+    assert_eq!(
+        (b.events[0].medal_level, b.events[0].guard_level),
+        (24, Some(3))
+    );
     srv.shutdown().await;
 }

@@ -119,6 +119,13 @@
     .scene-spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid rgba(56, 189, 248, 0.25); border-top-color: var(--accent); animation: dambo-spin 0.8s linear infinite; }
     @keyframes dambo-spin { to { transform: rotate(360deg); } }
     .scene-detail-plugin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--panel-alt); border: 1px solid var(--border); }
+    .scene-color-dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; flex-shrink: 0; border: 1px solid rgba(255, 255, 255, 0.25); }
+    .scene-color-picker-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
+    .scene-color-swatches { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+    .scene-color-swatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 2px solid transparent; cursor: pointer; transition: transform 0.12s ease, border-color 0.12s ease; }
+    .scene-color-swatch:hover { transform: scale(1.12); }
+    .scene-color-swatch.active { border-color: #ffffff; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.65); }
+    .scene-color-input { width: 34px; height: 26px; padding: 1px; border-radius: 6px; border: 1px solid var(--border); background: transparent; cursor: pointer; }
     .metric-value { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; font-variant-numeric: tabular-nums; }
     .source-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--panel-alt); color: var(--text); white-space: nowrap; }
     .source-chip.source-desktop { border-color: rgba(56, 189, 248, 0.48); background: rgba(56, 189, 248, 0.13); color: #7dd3fc; }
@@ -428,6 +435,11 @@
                 <input id="scene-detail-slug-input" type="text" maxlength="32" placeholder="英文标识 (可选，如 chat)" class="mono" style="flex: 0.8; min-width: 150px;" />
                 <input id="scene-detail-desc-input" type="text" maxlength="256" placeholder="可选说明…" style="flex: 1.4; min-width: 180px;" />
                 <button type="submit" id="btn-scene-detail-save" class="primary sm">保存修改</button>
+                <div class="scene-color-picker-row">
+                  <span class="muted" style="font-size: 12px;">主题色：</span>
+                  <input id="scene-detail-color-input" class="scene-color-input" type="color" value="#38bdf8" title="自定义场景主题色" />
+                  <div id="scene-detail-color-swatches" class="scene-color-swatches"></div>
+                </div>
               </form>
             </div>
 
@@ -1978,9 +1990,11 @@
           const isActive = Number(scene.id) === Number(state.activeScene || 0);
           const pCount = getActivePluginCountForScene(scene.id);
           const usages = Array.isArray(scene.plugins) ? scene.plugins : [];
-          return el('div', { className: 'card stack', style: isActive ? { borderColor: 'rgba(56, 189, 248, 0.55)' } : null },
+          const sColor = scene.color || '#38bdf8';
+          return el('div', { className: 'card stack', style: isActive ? { borderColor: sColor } : null },
             el('div', 'between',
               el('div', 'row',
+                el('span', { className: 'scene-color-dot', style: { background: sColor }, title: sColor }),
                 el('strong', { style: { fontSize: '15px' } }, formatSceneName(scene)),
                 el('span', 'badge mono', scene.slug ? `${scene.slug} · #${scene.id}` : `#${scene.id}`),
                 isActive && el('span', 'badge ok', '当前激活'),
@@ -2046,10 +2060,14 @@
         $('scene-detail-url-hint').textContent = `插件链接参数：?scene=${urlKey}（兼容数字 ID：?scene=${scene.id}）`;
         $('scene-detail-form').style.display = 'flex';
         $('scene-detail-builtin-note').style.display = 'none';
-        const nameInput = $('scene-detail-name-input'), slugInput = $('scene-detail-slug-input'), descInput = $('scene-detail-desc-input');
+        const nameInput = $('scene-detail-name-input'), slugInput = $('scene-detail-slug-input'), descInput = $('scene-detail-desc-input'), colorInput = $('scene-detail-color-input');
         if (document.activeElement !== nameInput) nameInput.value = scene.name || '';
         if (slugInput && document.activeElement !== slugInput) slugInput.value = scene.slug || '';
         if (document.activeElement !== descInput) descInput.value = scene.description || '';
+        if (colorInput && document.activeElement !== colorInput) {
+          colorInput.value = /^#[0-9a-f]{6}$/i.test(scene.color || '') ? scene.color.toLowerCase() : '#38bdf8';
+          syncSceneDetailColorSwatches(colorInput.value);
+        }
         if (state.focusDetailNameOnce) { state.focusDetailNameOnce = false; nameInput.focus(); nameInput.select(); }
 
         const canvasCard = $('scene-detail-canvas-card');
@@ -2934,14 +2952,43 @@
           if (!tok) $('auth-error-msg').textContent = '请输入 admin_token'; else unlockWithToken(tok, false);
         });
 
+        const SCENE_COLOR_PALETTE = ['#38bdf8', '#a855f7', '#f43f5e', '#f59e0b', '#10b981', '#6366f1', '#ec4899', '#14b8a6', '#f97316', '#eab308'];
+        function syncSceneDetailColorSwatches(selectedHex) {
+          const wrap = $('scene-detail-color-swatches');
+          if (!wrap) return;
+          const norm = String(selectedHex || '').trim().toLowerCase();
+          if (!wrap.childElementCount) {
+            SCENE_COLOR_PALETTE.forEach((hex) => {
+              const btn = el('button', {
+                type: 'button',
+                className: 'scene-color-swatch',
+                style: { background: hex },
+                title: hex,
+                onClick: () => {
+                  const inp = $('scene-detail-color-input');
+                  if (inp) inp.value = hex;
+                  syncSceneDetailColorSwatches(hex);
+                },
+              });
+              btn.dataset.color = hex;
+              wrap.appendChild(btn);
+            });
+          }
+          wrap.querySelectorAll('.scene-color-swatch').forEach((btn) => {
+            btn.classList.toggle('active', btn.dataset.color === norm);
+          });
+        }
+        $('scene-detail-color-input')?.addEventListener('input', (e) => syncSceneDetailColorSwatches(e.target.value));
+
         $('scene-detail-form').addEventListener('submit', (e) => {
           e.preventDefault();
           if (state.detailSceneId === null || Number(state.detailSceneId) === 0) return;
           const name = $('scene-detail-name-input').value.trim(), slug = $('scene-detail-slug-input')?.value.trim() || '', desc = $('scene-detail-desc-input').value.trim();
+          const color = $('scene-detail-color-input')?.value?.trim() || '';
           if (!name) { showToast('场景名称不能为空', 'warn'); return; }
           $('btn-scene-detail-save').disabled = true;
           apiFetch('/api/v1/scenes/' + encodeURIComponent(String(state.detailSceneId)), {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, description: desc, slug })
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, description: desc, slug, color })
           }).then((res) => {
             showToast('场景设置已保存', 'ok');
             return refreshScenes().then(() => {

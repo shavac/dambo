@@ -1,10 +1,12 @@
+use crate::app_util::{AppExt, CmdError, CmdResult, MAIN_TRAY, focus_window};
+use crate::bridge::{active_locale, apply_locale_change};
+use crate::i18n;
 use crate::os::{copy_to_clipboard, open_config_file_in_os, open_dir_in_os};
 use crate::overlay::{
     close_plugin_desktop_window, is_plugin_desktop_open, open_plugin_desktop_window,
     open_plugin_manage_page, open_url,
 };
 use crate::qr::{self, QrPollSlot};
-use crate::{active_locale, apply_locale_change, i18n};
 use dambo_core::DamboRuntime;
 use dambo_core::model::RoomStateSnapshot;
 use dambo_core::plugin::PluginInfo;
@@ -14,7 +16,8 @@ use tauri::menu::{
     CheckMenuItemBuilder, Menu, MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem,
     SubmenuBuilder,
 };
-use tauri::{AppHandle, Manager};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 pub(crate) fn format_room_identity(state: &RoomStateSnapshot) -> String {
     let head = if state.room_uname.is_empty() {
@@ -224,12 +227,44 @@ pub(crate) fn build_tray_menu_excluding(
         .build()
 }
 
+pub(crate) fn init_tray(
+    app: &tauri::App,
+    runtime: &Arc<DamboRuntime>,
+    qr_slot: &QrPollSlot,
+) -> tauri::Result<()> {
+    let app_handle = app.handle();
+    let menu = build_tray_menu_excluding(app_handle, runtime, None)?;
+    let (rt_menu, qr_menu) = (runtime.clone(), qr_slot.clone());
+    let mut tray_builder = TrayIconBuilder::with_id(MAIN_TRAY)
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .tooltip(i18n::t(active_locale(runtime), "tray.tooltip_disconnected"))
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                toggle_main_window(tray.app_handle());
+            }
+        })
+        .on_menu_event(move |app, event| {
+            handle_tray_menu_event(app, event.id().as_ref(), &rt_menu, &qr_menu);
+        });
+    if let Some(icon) = app.default_window_icon().cloned() {
+        tray_builder = tray_builder.icon(icon);
+    }
+    tray_builder.build(app)?;
+    Ok(())
+}
+
 pub(crate) fn refresh_tray_ui_excluding(
     app: &AppHandle,
     runtime: &DamboRuntime,
     excluding_label: Option<&str>,
 ) {
-    if let Some(tray) = app.tray_by_id("main-tray") {
+    if let Some(tray) = app.tray_by_id(MAIN_TRAY) {
         let _ = tray.set_tooltip(Some(&format_tray_tooltip(
             active_locale(runtime),
             &runtime.hub.room_state(),
@@ -280,13 +315,14 @@ pub(crate) fn sync_macos_dock_policy_with_main_visible(
     excluding_label: Option<&str>,
     main_visible_override: Option<bool>,
 ) {
+    use crate::app_util::MAIN_WINDOW;
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 
     let windows = app.webview_windows();
     let main_visible = main_visible_override.unwrap_or_else(|| {
         windows
-            .get("main")
+            .get(MAIN_WINDOW)
             .is_some_and(|w| w.is_visible().unwrap_or(false))
     });
     let show_dock = main_visible
@@ -328,27 +364,36 @@ pub(crate) fn sync_macos_dock_policy_with_main_visible(
     }
 }
 
-pub(crate) fn hide_main_window_to_tray(win: &tauri::WebviewWindow) -> Result<(), String> {
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn sync_macos_dock_policy_with_main_visible(
+    _app: &AppHandle,
+    _excluding_label: Option<&str>,
+    _main_visible_override: Option<bool>,
+) {
+}
+
+pub(crate) fn hide_main_window_to_tray(win: &WebviewWindow) -> CmdResult<()> {
     #[cfg(not(target_os = "macos"))]
     let _ = win.set_skip_taskbar(true);
-    win.hide().map_err(|e| e.to_string())?;
-    #[cfg(target_os = "macos")]
+    win.hide()?;
     sync_macos_dock_policy_with_main_visible(win.app_handle(), None, Some(false));
     Ok(())
 }
 
-pub(crate) fn show_main_window_from_tray(win: &tauri::WebviewWindow) {
+#[tauri::command]
+pub(crate) fn minimize_window(window: WebviewWindow) -> CmdResult<()> {
+    hide_main_window_to_tray(&window)
+}
+
+pub(crate) fn show_main_window_from_tray(win: &WebviewWindow) {
     #[cfg(not(target_os = "macos"))]
     let _ = win.set_skip_taskbar(false);
-    #[cfg(target_os = "macos")]
     sync_macos_dock_policy_with_main_visible(win.app_handle(), None, Some(true));
-    let _ = win.unminimize();
-    let _ = win.show();
-    let _ = win.set_focus();
+    focus_window(win);
 }
 
 pub(crate) fn toggle_main_window(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
+    if let Some(win) = app.main_win() {
         if win.is_visible().unwrap_or(true) && !win.is_minimized().unwrap_or(false) {
             let _ = hide_main_window_to_tray(&win);
         } else {
@@ -357,9 +402,9 @@ pub(crate) fn toggle_main_window(app: &AppHandle) {
     }
 }
 
-fn warn_err<T, E: std::fmt::Display>(res: Result<T, E>, ctx: &str) {
+fn warn_err<T, E: Into<CmdError>>(res: Result<T, E>, ctx: &str) {
     if let Err(e) = res {
-        log::warn!("Tray {ctx} failed: {e}");
+        log::warn!("Tray {ctx} failed: {}", e.into().as_str());
     }
 }
 
@@ -450,102 +495,5 @@ pub(crate) fn handle_tray_menu_event(
             app.exit(0);
         }
         _ => {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_format_tray_tooltip_all_states() {
-        for (locale, (room_id, uname, title, connected, is_live), expected) in [
-            (
-                i18n::LOCALE_ZH_CN,
-                (0, "", "", false, false),
-                i18n::t(i18n::LOCALE_ZH_CN, "tray.tooltip_disconnected").to_string(),
-            ),
-            (
-                i18n::LOCALE_EN,
-                (0, "", "", false, false),
-                i18n::t(i18n::LOCALE_EN, "tray.tooltip_disconnected").to_string(),
-            ),
-            (
-                i18n::LOCALE_ZH_CN,
-                (21452505, "", "", false, false),
-                i18n::t_fmt(
-                    i18n::LOCALE_ZH_CN,
-                    "tray.tooltip_offline_room",
-                    &[("room", "21452505")],
-                ),
-            ),
-            (
-                i18n::LOCALE_EN,
-                (21452505, "主播A", "杂谈", true, false),
-                i18n::t_fmt(
-                    i18n::LOCALE_EN,
-                    "tray.tooltip_standby",
-                    &[("room", "21452505(主播A): 杂谈")],
-                ),
-            ),
-            (
-                i18n::LOCALE_ZH_CN,
-                (21452505, "主播A", "", true, true),
-                i18n::t_fmt(
-                    i18n::LOCALE_ZH_CN,
-                    "tray.tooltip_live",
-                    &[("room", "21452505(主播A)")],
-                ),
-            ),
-        ] {
-            let room = RoomStateSnapshot {
-                room_id,
-                room_uname: uname.to_string(),
-                room_title: title.to_string(),
-                is_live,
-                connected,
-                live_start_time: None,
-            };
-            assert_eq!(format_tray_tooltip(locale, &room), expected);
-        }
-    }
-
-    #[test]
-    fn test_format_history_menu_label_variants() {
-        for (uname, title, expected) in [
-            ("", "", "1001"),
-            ("Alice", "", "1001 (Alice)"),
-            ("", "Chat", "1001: Chat"),
-            ("Alice", "Chat", "1001 (Alice) - Chat"),
-        ] {
-            let entry = RoomHistoryEntry {
-                room_id: 1001,
-                uname: uname.to_string(),
-                title: title.to_string(),
-                last_used_at: 0,
-            };
-            assert_eq!(format_history_menu_label(&entry), expected);
-        }
-    }
-
-    #[test]
-    fn test_has_open_overlay_labels() {
-        assert!(!has_open_overlay_labels(["main", "bili-qr-login"], None));
-        assert!(has_open_overlay_labels(
-            ["main", "plugin-overlay-transparent-danmu"],
-            None
-        ));
-        assert!(!has_open_overlay_labels(
-            ["main", "plugin-overlay-transparent-danmu"],
-            Some("plugin-overlay-transparent-danmu")
-        ));
-        assert!(has_open_overlay_labels(
-            [
-                "main",
-                "plugin-overlay-transparent-danmu",
-                "plugin-overlay-list"
-            ],
-            Some("plugin-overlay-transparent-danmu")
-        ));
     }
 }

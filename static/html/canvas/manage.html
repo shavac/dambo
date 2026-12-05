@@ -383,6 +383,13 @@
         <input type="text" id="scene-modal-slug-input" class="insp-input mono" maxlength="32" autocomplete="off" placeholder="如 chat、game、singing" />
         <div class="insp-subhint" id="ui-scene-modal-slug-hint">须以英文字母开头，仅限字母、数字、-、_（1–32 字符，唯一且选填）</div>
       </div>
+      <div class="insp-field">
+        <label class="insp-label" for="scene-modal-color-input" id="ui-scene-modal-color-label">场景主题色</label>
+        <div class="scene-modal-color-row">
+          <input type="color" id="scene-modal-color-input" class="scene-modal-color-input" value="#38bdf8" />
+          <div id="scene-modal-color-swatches" class="scene-modal-color-swatches"></div>
+        </div>
+      </div>
       <div id="scene-modal-error-text" class="modal-error hidden"></div>
       <div class="modal-actions">
         <button type="button" id="btn-scene-modal-cancel" class="tb-btn">取消</button>

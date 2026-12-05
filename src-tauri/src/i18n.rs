@@ -13,7 +13,7 @@ pub const SUPPORTED_LOCALES: &[(&str, &str)] = &[
     (LOCALE_EN, "English"),
 ];
 
-fn dicts() -> &'static [HashMap<String, String>; 3] {
+pub(crate) fn dicts() -> &'static [HashMap<String, String>; 3] {
     static DICTS: OnceLock<[HashMap<String, String>; 3]> = OnceLock::new();
     DICTS.get_or_init(|| {
         [
@@ -114,60 +114,5 @@ pub fn build_payload(locale: &str) -> I18nPayload {
     I18nPayload {
         locale: norm,
         messages: messages(norm),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeSet;
-
-    #[test]
-    fn test_locale_dictionaries_have_identical_non_empty_keys() {
-        let [zh_map, ja_map, en_map] = dicts();
-        let zh: BTreeSet<&String> = zh_map.keys().collect();
-        let ja: BTreeSet<&String> = ja_map.keys().collect();
-        let en: BTreeSet<&String> = en_map.keys().collect();
-
-        assert_eq!(zh, ja, "zh-CN.json and ja.json key sets must match");
-        assert_eq!(zh, en, "zh-CN.json and en.json key sets must match");
-        assert!(!zh.is_empty());
-
-        for (name, map) in [("zh-CN", zh_map), ("ja", ja_map), ("en", en_map)] {
-            for (k, v) in map {
-                assert!(
-                    !v.trim().is_empty(),
-                    "Locale {name} has empty translation for key '{k}'"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_t_and_t_fmt_substitution() {
-        assert_eq!(t(LOCALE_ZH_CN, "tray.plugin_menu"), "插件");
-        assert_eq!(t(LOCALE_JA, "tray.plugin_menu"), "プラグイン");
-        assert_eq!(t(LOCALE_EN, "tray.plugin_menu"), "Plugins");
-        assert_eq!(t(LOCALE_EN, "missing.key"), "missing.key");
-        assert_eq!(
-            t_fmt(
-                LOCALE_ZH_CN,
-                "tray.tooltip_live",
-                &[("room", "21452505(主播A)")]
-            ),
-            "Dambo · 21452505(主播A) · 直播中"
-        );
-        assert_eq!(
-            t_fmt(LOCALE_JA, "plugin.trigger_label", &[("count", "3")]),
-            "プラグイン (3)"
-        );
-        assert_eq!(
-            t_fmt(
-                LOCALE_EN,
-                "{a}-{a} {unknown} {nest {a}} {} {unclosed",
-                &[("a", "{b}"), ("b", "NOPE")]
-            ),
-            "{b}-{b} {unknown} {nest {b}} {} {unclosed"
-        );
     }
 }

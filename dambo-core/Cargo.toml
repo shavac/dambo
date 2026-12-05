@@ -30,6 +30,9 @@ if-addrs = "0.13"
 percent-encoding = "2"
 tempfile = "3"
 mime_guess = "2"
+imagesize = "0.15"
+infer = "0.22"
+version-compare = "0.2"
 
 [dev-dependencies]
 futures-util = { workspace = true }

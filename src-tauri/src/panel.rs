@@ -1,15 +1,15 @@
-use crate::AppContext;
-use std::sync::{Arc, Mutex};
-use tauri::{LogicalSize, PhysicalPosition, Position, Size, State};
+use crate::app_util::{AppExt, CmdResult};
+use crate::bridge::AppContext;
+use tauri::{LogicalSize, PhysicalPosition, Position, Size, State, WebviewWindow};
 
 const PANEL_DEFAULT_WIDTH: f64 = 580.0;
 const PANEL_BASE_MIN_WIDTH: f64 = 520.0;
 const PANEL_MAX_WIDTH: f64 = 860.0;
 const PANEL_COLLAPSED_HEIGHT: f64 = 56.0;
-const PANEL_EXPANDED_HEIGHT: f64 = 440.0;
-const PANEL_MINI_MIN_WIDTH: f64 = 150.0;
-const PANEL_MINI_MAX_WIDTH: f64 = 300.0;
-const PANEL_MINI_DEFAULT_WIDTH: f64 = 220.0;
+pub(crate) const PANEL_EXPANDED_HEIGHT: f64 = 440.0;
+pub(crate) const PANEL_MINI_MIN_WIDTH: f64 = 150.0;
+pub(crate) const PANEL_MINI_MAX_WIDTH: f64 = 300.0;
+pub(crate) const PANEL_MINI_DEFAULT_WIDTH: f64 = 220.0;
 
 pub(crate) struct PanelGeometry {
     min_width: f64,
@@ -44,15 +44,15 @@ fn finite_bounds(requested_min: f64, floor: f64, ceiling: f64) -> (f64, f64) {
     (min_v, ceiling.max(min_v))
 }
 
-fn compute_panel_width_bounds(min_w: f64) -> (f64, f64) {
+pub(crate) fn compute_panel_width_bounds(min_w: f64) -> (f64, f64) {
     finite_bounds(min_w, PANEL_BASE_MIN_WIDTH, PANEL_MAX_WIDTH)
 }
 
-fn compute_panel_height_bounds(base_h: f64) -> (f64, f64) {
+pub(crate) fn compute_panel_height_bounds(base_h: f64) -> (f64, f64) {
     finite_bounds(base_h, PANEL_COLLAPSED_HEIGHT, PANEL_EXPANDED_HEIGHT)
 }
 
-fn clamp_panel_width(req: f64, min_w: f64) -> f64 {
+pub(crate) fn clamp_panel_width(req: f64, min_w: f64) -> f64 {
     let (lo, hi) = compute_panel_width_bounds(min_w);
     if req.is_finite() {
         req.round().clamp(lo, hi)
@@ -61,7 +61,7 @@ fn clamp_panel_width(req: f64, min_w: f64) -> f64 {
     }
 }
 
-fn clamp_panel_height(req: f64, base_h: f64) -> f64 {
+pub(crate) fn clamp_panel_height(req: f64, base_h: f64) -> f64 {
     let (lo, hi) = compute_panel_height_bounds(base_h);
     if req.is_finite() {
         req.ceil().clamp(lo, hi)
@@ -70,7 +70,7 @@ fn clamp_panel_height(req: f64, base_h: f64) -> f64 {
     }
 }
 
-fn clamp_mini_width(req: f64) -> f64 {
+pub(crate) fn clamp_mini_width(req: f64) -> f64 {
     if req.is_finite() {
         req.ceil().clamp(PANEL_MINI_MIN_WIDTH, PANEL_MINI_MAX_WIDTH)
     } else {
@@ -78,7 +78,12 @@ fn clamp_mini_width(req: f64) -> f64 {
     }
 }
 
-fn clamp_expanded_x_to_monitor(win_x: i32, target_w: i32, mon_x: i32, mon_w: i32) -> i32 {
+pub(crate) fn clamp_expanded_x_to_monitor(
+    win_x: i32,
+    target_w: i32,
+    mon_x: i32,
+    mon_w: i32,
+) -> i32 {
     if mon_w <= 0 || target_w <= 0 {
         return win_x;
     }
@@ -87,7 +92,7 @@ fn clamp_expanded_x_to_monitor(win_x: i32, target_w: i32, mon_x: i32, mon_w: i32
 }
 
 /// Keep the window's right edge anchored across collapse/expand/width updates, clamped to the current monitor.
-fn compute_right_anchored_x(
+pub(crate) fn compute_right_anchored_x(
     cur_x: i32,
     cur_w: i32,
     target_w: i32,
@@ -162,45 +167,40 @@ impl WindowAnchorSnapshot {
 }
 
 fn apply_logical_bounds(
-    win: &tauri::WebviewWindow,
+    win: &WebviewWindow,
     min: (f64, f64),
     max: (f64, f64),
     size: (f64, f64),
-) -> Result<(), String> {
-    win.set_min_size(Some(Size::Logical(LogicalSize::new(min.0, min.1))))
-        .map_err(|e| e.to_string())?;
-    win.set_max_size(Some(Size::Logical(LogicalSize::new(max.0, max.1))))
-        .map_err(|e| e.to_string())?;
-    win.set_size(Size::Logical(LogicalSize::new(size.0, size.1)))
-        .map_err(|e| e.to_string())
+) -> CmdResult<()> {
+    win.set_min_size(Some(Size::Logical(LogicalSize::new(min.0, min.1))))?;
+    win.set_max_size(Some(Size::Logical(LogicalSize::new(max.0, max.1))))?;
+    win.set_size(Size::Logical(LogicalSize::new(size.0, size.1)))?;
+    Ok(())
 }
 
 async fn run_on_main_result<F, T>(
-    window: &tauri::WebviewWindow,
+    window: &WebviewWindow,
     drop_err: &'static str,
     f: F,
-) -> Result<T, String>
+) -> CmdResult<T>
 where
-    F: FnOnce(&tauri::WebviewWindow) -> Result<T, String> + Send + 'static,
+    F: FnOnce(&WebviewWindow) -> CmdResult<T> + Send + 'static,
     T: Send + 'static,
 {
     let win = window.clone();
-    let (tx, rx) = tokio::sync::oneshot::channel::<Result<T, String>>();
-    window
-        .run_on_main_thread(move || {
-            let _ = tx.send(f(&win));
-        })
-        .map_err(|e| e.to_string())?;
-    rx.await.map_err(|_| drop_err.to_string())?
+    let (tx, rx) = tokio::sync::oneshot::channel::<CmdResult<T>>();
+    window.run_on_main_thread(move || {
+        let _ = tx.send(f(&win));
+    })?;
+    rx.await.map_err(|_| drop_err)?
 }
 
 async fn apply_panel_window_bounds_on_main(
-    window: tauri::WebviewWindow,
-    panel: &Arc<Mutex<PanelGeometry>>,
+    window: WebviewWindow,
     explicit_width: Option<f64>,
     keep_right_anchor: bool,
-) -> Result<(), String> {
-    let panel = panel.clone();
+) -> CmdResult<()> {
+    let panel = window.ctx().panel.clone();
     run_on_main_result(
         &window,
         "Panel resize task dropped before completing on main thread",
@@ -245,12 +245,11 @@ async fn apply_panel_window_bounds_on_main(
 
 #[tauri::command]
 pub(crate) async fn set_panel_mini_mode(
-    window: tauri::WebviewWindow,
+    window: WebviewWindow,
     enabled: bool,
     width: Option<f64>,
-    ctx: State<'_, AppContext>,
-) -> Result<bool, String> {
-    let panel = ctx.panel.clone();
+) -> CmdResult<bool> {
+    let panel = window.ctx().panel.clone();
     run_on_main_result(
         &window,
         "Panel mini-mode task dropped before completing on main thread",
@@ -273,7 +272,7 @@ pub(crate) async fn set_panel_mini_mode(
                         guard.base_height.max(PANEL_COLLAPSED_HEIGHT),
                     )
                 };
-                win.set_always_on_top(true).map_err(|e| e.to_string())?;
+                win.set_always_on_top(true)?;
                 apply_logical_bounds(
                     win,
                     (PANEL_MINI_MIN_WIDTH, mini_h),
@@ -295,7 +294,7 @@ pub(crate) async fn set_panel_mini_mode(
                 guard.target_height = target_h;
                 (min_w, max_w, min_h, max_h, target_w, target_h)
             };
-            win.set_always_on_top(false).map_err(|e| e.to_string())?;
+            win.set_always_on_top(false)?;
             let _ = win.set_resizable(true);
             apply_logical_bounds(win, (min_w, min_h), (max_w, max_h), (target_w, target_h))?;
             anchor.apply(win, target_w, true, true);
@@ -306,12 +305,8 @@ pub(crate) async fn set_panel_mini_mode(
 }
 
 #[tauri::command]
-pub(crate) async fn set_panel_mini_width(
-    window: tauri::WebviewWindow,
-    width: f64,
-    ctx: State<'_, AppContext>,
-) -> Result<(), String> {
-    let panel = ctx.panel.clone();
+pub(crate) async fn set_panel_mini_width(window: WebviewWindow, width: f64) -> CmdResult<()> {
+    let panel = window.ctx().panel.clone();
     run_on_main_result(
         &window,
         "Panel mini-width task dropped before completing on main thread",
@@ -328,8 +323,7 @@ pub(crate) async fn set_panel_mini_width(
                 )
             };
             let anchor = WindowAnchorSnapshot::capture(win);
-            win.set_size(Size::Logical(LogicalSize::new(target_w, mini_h)))
-                .map_err(|e| e.to_string())?;
+            win.set_size(Size::Logical(LogicalSize::new(target_w, mini_h)))?;
             anchor.apply(win, target_w, true, false);
             Ok(())
         },
@@ -339,54 +333,41 @@ pub(crate) async fn set_panel_mini_width(
 
 #[tauri::command]
 pub(crate) async fn set_panel_height(
-    window: tauri::WebviewWindow,
+    window: WebviewWindow,
     height: f64,
     width: Option<f64>,
     base_height: Option<f64>,
-    ctx: State<'_, AppContext>,
-) -> Result<(), String> {
-    if let Ok(mut guard) = ctx.panel.lock() {
+) -> CmdResult<()> {
+    if let Ok(mut guard) = window.ctx().panel.lock() {
         if let Some(bh) = base_height.filter(|v| v.is_finite()) {
             guard.base_height = guard.base_height.max(bh.max(PANEL_COLLAPSED_HEIGHT).ceil());
         }
         guard.target_height = clamp_panel_height(height, guard.base_height);
     }
-    apply_panel_window_bounds_on_main(window, &ctx.panel, width.filter(|w| w.is_finite()), true)
-        .await
+    apply_panel_window_bounds_on_main(window, width.filter(|w| w.is_finite()), true).await
 }
 
 #[tauri::command]
-pub(crate) async fn sync_panel_min_width(
-    window: tauri::WebviewWindow,
-    min_width: f64,
-    ctx: State<'_, AppContext>,
-) -> Result<(), String> {
-    if let Ok(mut guard) = ctx.panel.lock() {
+pub(crate) async fn sync_panel_min_width(window: WebviewWindow, min_width: f64) -> CmdResult<()> {
+    if let Ok(mut guard) = window.ctx().panel.lock() {
         guard.min_width = min_width;
     }
-    apply_panel_window_bounds_on_main(window, &ctx.panel, None, true).await
+    apply_panel_window_bounds_on_main(window, None, true).await
 }
 
 #[tauri::command]
-pub(crate) async fn set_panel_width(
-    window: tauri::WebviewWindow,
-    width: f64,
-    ctx: State<'_, AppContext>,
-) -> Result<(), String> {
-    apply_panel_window_bounds_on_main(window, &ctx.panel, Some(width), false).await
+pub(crate) async fn set_panel_width(window: WebviewWindow, width: f64) -> CmdResult<()> {
+    apply_panel_window_bounds_on_main(window, Some(width), false).await
 }
 
 #[tauri::command]
-pub(crate) async fn begin_panel_move(
-    window: tauri::WebviewWindow,
-    ctx: State<'_, AppContext>,
-) -> Result<(), String> {
-    let panel = ctx.panel.clone();
+pub(crate) async fn begin_panel_move(window: WebviewWindow) -> CmdResult<()> {
+    let panel = window.ctx().panel.clone();
     run_on_main_result(
         &window,
         "Panel move init dropped before completing on main thread",
         move |win| {
-            let pos = win.outer_position().map_err(|e| e.to_string())?;
+            let pos = win.outer_position()?;
             if let Ok(mut guard) = panel.lock() {
                 guard.drag_origin = Some(pos);
             }
@@ -397,16 +378,11 @@ pub(crate) async fn begin_panel_move(
 }
 
 #[tauri::command]
-pub(crate) async fn move_panel_by(
-    window: tauri::WebviewWindow,
-    dx: f64,
-    dy: f64,
-    ctx: State<'_, AppContext>,
-) -> Result<(), String> {
+pub(crate) async fn move_panel_by(window: WebviewWindow, dx: f64, dy: f64) -> CmdResult<()> {
     if !dx.is_finite() || !dy.is_finite() {
         return Ok(());
     }
-    let panel = ctx.panel.clone();
+    let panel = window.ctx().panel.clone();
     run_on_main_result(
         &window,
         "Panel move dropped before completing on main thread",
@@ -424,89 +400,16 @@ pub(crate) async fn move_panel_by(
                 origin.x.saturating_add((dx * scale).round() as i32),
                 origin.y.saturating_add((dy * scale).round() as i32),
             );
-            win.set_position(Position::Physical(target))
-                .map_err(|e| e.to_string())
+            win.set_position(Position::Physical(target))?;
+            Ok(())
         },
     )
     .await
 }
 
 #[tauri::command]
-pub(crate) async fn end_panel_move(ctx: State<'_, AppContext>) -> Result<(), String> {
+pub(crate) fn end_panel_move(ctx: State<'_, AppContext>) {
     if let Ok(mut guard) = ctx.panel.lock() {
         guard.drag_origin = None;
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_panel_bounds_and_clamping() {
-        for (req, exp) in [
-            (400.0, (520.0, 860.0)),
-            (600.2, (601.0, 860.0)),
-            (920.0, (920.0, 920.0)),
-            (f64::NAN, (520.0, 860.0)),
-        ] {
-            assert_eq!(compute_panel_width_bounds(req), exp);
-        }
-        for (req, min_w, exp) in [
-            (480.0, 520.0, 520.0),
-            (640.4, 520.0, 640.0),
-            (640.6, 520.0, 641.0),
-            (999.0, 520.0, 860.0),
-            (600.0, 620.0, 620.0),
-            (f64::NAN, 540.0, 540.0),
-        ] {
-            assert_eq!(clamp_panel_width(req, min_w), exp);
-        }
-        for (req, base, exp) in [
-            (32.0, 56.0, 56.0),
-            (108.2, 56.0, 109.0),
-            (500.0, 56.0, PANEL_EXPANDED_HEIGHT),
-            (f64::NAN, 56.0, 56.0),
-            (32.0, 62.0, 62.0),
-        ] {
-            assert_eq!(clamp_panel_height(req, base), exp);
-        }
-        for (base, exp) in [
-            (40.0, (56.0, PANEL_EXPANDED_HEIGHT)),
-            (61.2, (62.0, PANEL_EXPANDED_HEIGHT)),
-        ] {
-            assert_eq!(compute_panel_height_bounds(base), exp);
-        }
-    }
-
-    #[test]
-    fn test_mini_width_and_right_anchored_x() {
-        for (req, exp) in [
-            (90.0, PANEL_MINI_MIN_WIDTH),
-            (214.2, 215.0),
-            (500.0, PANEL_MINI_MAX_WIDTH),
-            (f64::NAN, PANEL_MINI_DEFAULT_WIDTH),
-        ] {
-            assert_eq!(clamp_mini_width(req), exp);
-        }
-        for (wx, tw, mx, mw, exp) in [
-            (200, 580, 0, 1920, 200),
-            (1650, 580, 0, 1920, 1340),
-            (-200, 580, -1920, 1920, -580),
-            (-2000, 580, -1920, 1920, -1920),
-        ] {
-            assert_eq!(clamp_expanded_x_to_monitor(wx, tw, mx, mw), exp);
-        }
-        for (cx, cw, tw, mon, exp) in [
-            (1000, 580, 220, Some((0, 1920)), 1360),
-            (1360, 220, 580, Some((0, 1920)), 1000),
-            (1360, 220, 250, Some((0, 1920)), 1330),
-            (40, 220, 580, Some((0, 1920)), 0),
-            (-700, 580, 220, Some((-1920, 1920)), -340),
-            (-1880, 220, 580, Some((-1920, 1920)), -1920),
-        ] {
-            assert_eq!(compute_right_anchored_x(cx, cw, tw, mon), exp);
-        }
     }
 }

@@ -414,6 +414,92 @@ function getActiveBusinessScene() {
     return sceneList.find((s) => Number(s.id) === sid) || null;
 }
 
+function parseHexColor(hex) {
+    if (typeof hex !== 'string') return null;
+    const raw = hex.trim();
+    if (!raw.startsWith('#')) return null;
+    const digits = raw.slice(1);
+    if (!/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(digits)) return null;
+    const full =
+        digits.length === 3
+            ? digits[0] + digits[0] + digits[1] + digits[1] + digits[2] + digits[2]
+            : digits;
+    return {
+        hex: `#${full.toLowerCase()}`,
+        r: parseInt(full.slice(0, 2), 16),
+        g: parseInt(full.slice(2, 4), 16),
+        b: parseInt(full.slice(4, 6), 16),
+    };
+}
+
+function computeRelativeLuminance(rgb) {
+    const toLinear = (c) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * toLinear(rgb.r) + 0.7152 * toLinear(rgb.g) + 0.0722 * toLinear(rgb.b);
+}
+
+function getSceneColorVars(hex) {
+    const rgb = parseHexColor(hex);
+    if (!rgb) return null;
+    const lum = computeRelativeLuminance(rgb);
+    // WCAG 2.1 contrast ratio against dark ink (#0f172a, L ≈ 0.008) vs white (#ffffff, L = 1.0)
+    const darkInkLum = 0.00802;
+    const contrastDark = (lum + 0.05) / (darkInkLum + 0.05);
+    const contrastLight = (1.0 + 0.05) / (lum + 0.05);
+    const isLight = contrastDark >= contrastLight;
+    if (isLight) {
+        return {
+            bg: rgb.hex,
+            fg: '#0f172a',
+            fgMuted: 'rgba(15, 23, 42, 0.72)',
+            border: 'rgba(15, 23, 42, 0.24)',
+            controlBg: 'rgba(15, 23, 42, 0.12)',
+            controlBgHover: 'rgba(15, 23, 42, 0.22)',
+            isLight: true,
+        };
+    }
+    return {
+        bg: rgb.hex,
+        fg: '#ffffff',
+        fgMuted: 'rgba(255, 255, 255, 0.8)',
+        border: 'rgba(255, 255, 255, 0.3)',
+        controlBg: 'rgba(255, 255, 255, 0.16)',
+        controlBgHover: 'rgba(255, 255, 255, 0.28)',
+        isLight: false,
+    };
+}
+
+function applySceneThemeVars(el, hex) {
+    if (!el) return false;
+    const vars = getSceneColorVars(hex);
+    if (!vars) {
+        clearSceneThemeVars(el);
+        return false;
+    }
+    el.style.setProperty('--scene-bg', vars.bg);
+    el.style.setProperty('--scene-fg', vars.fg);
+    el.style.setProperty('--scene-fg-muted', vars.fgMuted);
+    el.style.setProperty('--scene-border', vars.border);
+    el.style.setProperty('--scene-control-bg', vars.controlBg);
+    el.style.setProperty('--scene-control-bg-hover', vars.controlBgHover);
+    el.classList.add('scene-themed');
+    el.classList.toggle('scene-light', vars.isLight);
+    return true;
+}
+
+function clearSceneThemeVars(el) {
+    if (!el) return;
+    el.classList.remove('scene-themed', 'scene-light');
+    el.style.removeProperty('--scene-bg');
+    el.style.removeProperty('--scene-fg');
+    el.style.removeProperty('--scene-fg-muted');
+    el.style.removeProperty('--scene-border');
+    el.style.removeProperty('--scene-control-bg');
+    el.style.removeProperty('--scene-control-bg-hover');
+}
+
 function getScenePluginDto() {
     return pluginList.find((p) => p && (p.name === 'canvas' || p.name === 'scene')) || null;
 }
@@ -483,6 +569,11 @@ function updateTopbarTrigger() {
                 ? ` · ${t('hub.acl_pending_banner', { count: pendingAclCount })}`
                 : '';
         triggerBtn.title = `${t('plugin.trigger_title')} · ${activeName}${sceneSuffix}${pendingPart}`;
+        if (activeScene && activeScene.color) {
+            applySceneThemeVars(triggerBtn, activeScene.color);
+        } else {
+            clearSceneThemeVars(triggerBtn);
+        }
     }
 
     const hasScene = Boolean(activeScene);
@@ -581,6 +672,14 @@ function renderScenes(payload) {
     if (currentLabel) {
         currentLabel.textContent = activeName;
     }
+    const sceneToggleBtn = document.getElementById('scene-accordion-toggle');
+    if (sceneToggleBtn) {
+        if (activeScene && activeScene.color) {
+            applySceneThemeVars(sceneToggleBtn, activeScene.color);
+        } else {
+            clearSceneThemeVars(sceneToggleBtn);
+        }
+    }
     setSceneListExpanded(sceneListExpanded);
 
     const listEl = document.getElementById('scene-expand-list');
@@ -594,6 +693,9 @@ function renderScenes(payload) {
 
         const row = document.createElement('div');
         row.className = `hub-scene-row${isActive ? ' active' : ''}`;
+        if (s.color) {
+            applySceneThemeVars(row, s.color);
+        }
 
         const mainBtn = document.createElement('button');
         mainBtn.type = 'button';
@@ -828,6 +930,7 @@ function renderPlugins(plugins) {
         empty.textContent = t('plugin.empty');
         listEl.appendChild(empty);
     } else {
+        const activeSceneColor = getActiveBusinessScene()?.color || null;
         externalPlugins.forEach((p) => {
             const isDesktopOpen = Boolean(p.is_desktop_open);
             const isExpanded = expandedPluginName === p.name;
@@ -847,7 +950,10 @@ function renderPlugins(plugins) {
             const manageCount = summary ? Number(summary.manage_count || 0) : 0;
 
             const card = document.createElement('div');
-            card.className = `plugin-row-card${isDesktopOpen ? ' desktop-open' : ''}${isExpanded ? ' expanded' : ''}`;
+            card.className = `plugin-row-card${isDesktopOpen ? ' desktop-open' : ''}${isExpanded ? ' expanded' : ''}${isReferencedInScene ? ' is-scene-referenced' : ''}`;
+            if (isReferencedInScene && activeSceneColor) {
+                applySceneThemeVars(card, activeSceneColor);
+            }
 
             const topRow = document.createElement('div');
             topRow.className = 'plugin-row-top';
@@ -1966,6 +2072,7 @@ if (listen) {
     listen('scenes-updated', (event) => {
         if (event.payload) {
             renderScenes(event.payload);
+            renderPlugins(pluginList);
             if (qrDrawerOpen) {
                 fetchPluginQrUrls();
             }

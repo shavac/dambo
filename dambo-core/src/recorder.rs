@@ -739,46 +739,17 @@ impl RecorderInner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::TempDirGuard;
+    use crate::test_util::{TempDirGuard, sample_event, sample_room_info};
     use serde_json::json;
 
-    fn sample_event(
-        seq: u64,
-        kind: &str,
-        timestamp: u64,
-        room_id: u64,
-        room_uname: &str,
-    ) -> RawBiliEvent {
+    fn rec_ev(seq: u64, kind: &str, ts: u64) -> RawBiliEvent {
         RawBiliEvent {
-            seq,
-            timestamp,
-            room_id,
-            room_uname: room_uname.to_string(),
-            kind: kind.to_string(),
-            uid: 1001,
-            uname: "观众A".to_string(),
-            content: format!("content_{kind}"),
-            raw_cmd: kind.to_uppercase(),
-            ..Default::default()
-        }
-    }
-
-    fn sample_room_info(
-        room_id: u64,
-        uname: &str,
-        live_status: u8,
-        start_time: Option<u64>,
-    ) -> RoomInfoSnapshot {
-        RoomInfoSnapshot {
-            room_id,
-            short_id: 0,
-            uid: 888,
-            uname: uname.to_string(),
-            title: "测试直播间".to_string(),
-            area_name: "虚拟日常".to_string(),
-            parent_area_name: "虚拟主播".to_string(),
-            live_status,
-            start_time,
+            timestamp: ts,
+            room_id: 21465419,
+            face: None,
+            medal_name: None,
+            medal_level: None,
+            ..sample_event(seq, kind, &format!("content_{kind}"))
         }
     }
 
@@ -788,34 +759,33 @@ mod tests {
             Recorder::sanitize_filename_part("  主/播\\A:*?\"<>|\x07B  "),
             "主_播_A________B"
         );
-        let dt = Local.timestamp_millis_opt(1763280000000).single().unwrap();
-        assert_eq!(
-            Recorder::build_filename(
+        let dt = Local
+            .timestamp_millis_opt(1_763_280_000_000)
+            .single()
+            .unwrap();
+        for (tpl, name, exp) in [
+            (
                 "dambo_{room_name}_{room_id}.jsonl",
-                21452505,
                 "主播:A/B",
-                dt
+                "dambo_主播_A_B_21452505.jsonl",
             ),
-            "dambo_主播_A_B_21452505.jsonl"
-        );
-        assert_eq!(
-            Recorder::build_filename("dambo_{room_name}.jsonl", 21452505, "   ", dt),
-            "dambo_21452505.jsonl"
-        );
+            ("dambo_{room_name}.jsonl", "   ", "dambo_21452505.jsonl"),
+        ] {
+            assert_eq!(
+                Recorder::build_filename(tpl, 21452505, name, dt),
+                exp,
+                "tpl={tpl}"
+            );
+        }
     }
 
     #[test]
     fn test_live_session_anchor_reconnect_continuity_and_summary() {
         let dir = TempDirGuard::new("recorder_continuity");
-        let rec = Recorder::new(
-            true,
-            false,
-            dir.to_path_buf(),
-            "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".to_string(),
-        );
+        let tpl = "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".into();
+        let rec = Recorder::new(true, false, dir.to_path_buf(), tpl);
 
         let info = sample_room_info(21465419, "主播A", 1, Some(1_763_280_000));
-        // Joined mid-stream 5s after start_time; reconnect with same (room_id, start_time) continues file.
         assert!(
             rec.open_or_continue_session(&info, 1_763_280_005_000)
                 .unwrap()
@@ -827,201 +797,103 @@ mod tests {
         );
         assert_eq!(rec.current_path().unwrap(), path1);
 
-        // (seq, kind, ts_ms, price, face_tag, raw_cmd_override, keep_face)
-        type EventCase<'a> = (u64, &'a str, u64, u64, &'a str, Option<&'a str>, bool);
-        let events: &[EventCase<'_>] = &[
-            (
-                1,
-                "chat",
-                1_763_280_012_000,
-                0,
-                "chat",
-                Some("DANMU_MSG"),
-                false,
-            ),
-            (2, "like", 1_763_280_013_000, 0, "like", None, false),
-            (3, "gift", 1_763_280_014_000, 5000, "gift_paid", None, true),
-            (4, "gift", 1_763_280_014_500, 0, "gift_free", None, false),
-            (5, "superchat", 1_763_280_015_000, 30000, "sc", None, true),
-            (6, "guard", 1_763_280_016_000, 168000, "guard", None, true),
-            (7, "enter", 1_763_280_016_500, 0, "enter", None, false),
-            (8, "follow", 1_763_280_017_000, 0, "follow", None, false),
-            (
-                9,
-                "special_follow",
-                1_763_280_017_500,
-                0,
-                "special_follow",
-                None,
-                false,
-            ),
-            (
-                10,
-                "mutual_follow",
-                1_763_280_018_000,
-                0,
-                "mutual_follow",
-                None,
-                false,
-            ),
-            (11, "share", 1_763_280_018_500, 0, "share", None, false),
+        let events = [
+            (1u64, "chat", 0u64, false),
+            (2, "like", 0, false),
+            (3, "gift", 5000, true),
+            (4, "gift", 0, false),
+            (5, "superchat", 30000, true),
+            (6, "guard", 168000, true),
+            (7, "enter", 0, false),
+            (8, "follow", 0, false),
+            (9, "special_follow", 0, false),
+            (10, "mutual_follow", 0, false),
+            (11, "share", 0, false),
         ];
-        for &(seq, kind, ts, price, face_tag, raw_cmd, _) in events {
-            let mut ev = sample_event(seq, kind, ts, 21465419, "主播A");
+        for &(seq, kind, price, _) in &events {
+            let mut ev = rec_ev(seq, kind, 1_763_280_011_000 + seq * 1000);
             ev.price = price;
-            ev.face = Some(format!("https://i0.hdslb.com/bfs/face/{face_tag}.jpg"));
-            if let Some(cmd) = raw_cmd {
-                ev.raw_cmd = cmd.to_string();
+            ev.face = Some(format!("https://i0.hdslb.com/bfs/face/{kind}_{seq}.jpg"));
+            if kind == "chat" {
+                ev.raw_cmd = "DANMU_MSG".into();
             }
             rec.record_event(&ev).unwrap();
         }
-
-        // Preparing triggers immediate session_end flush
-        rec.record_event(&sample_event(
-            12,
-            "preparing",
-            1_763_280_020_000,
-            21465419,
-            "主播A",
-        ))
-        .unwrap();
+        rec.record_event(&rec_ev(12, "preparing", 1_763_280_025_000))
+            .unwrap();
         rec.finish_session().unwrap();
 
         let content = fs::read_to_string(&path1).unwrap();
         let lines: Vec<&str> = content.lines().collect();
         assert_eq!(lines.len(), 14);
+        let l0: RawBiliEvent = serde_json::from_str(lines[0]).unwrap();
+        assert!(l0.kind == "room_info" && l0.seq == 0 && l0.offset_ms == 5000);
+        assert_eq!(l0.start_time, Some(1_763_280_000));
+        let l1: RawBiliEvent = serde_json::from_str(lines[1]).unwrap();
+        assert!(l1.kind == "chat" && l1.seq == 1 && l1.offset_ms == 12000);
 
-        let line0: RawBiliEvent = serde_json::from_str(lines[0]).unwrap();
-        assert_eq!(
-            (
-                line0.kind.as_str(),
-                line0.seq,
-                line0.offset_ms,
-                line0.start_time
-            ),
-            ("room_info", 0, 5000, Some(1_763_280_000))
-        );
-        let line1: RawBiliEvent = serde_json::from_str(lines[1]).unwrap();
-        assert_eq!(
-            (line1.kind.as_str(), line1.seq, line1.offset_ms),
-            ("chat", 1, 12000)
-        );
-
-        // Verify face retention: ONLY paid gift, superchat, and guard preserve `face`
-        for (i, &(_, _, _, _, face_tag, _, keep_face)) in events.iter().enumerate() {
+        for (i, &(seq, kind, _, keep)) in events.iter().enumerate() {
             let line = lines[i + 1];
-            if keep_face {
-                assert!(line.contains(&format!(
-                    "\"face\":\"https://i0.hdslb.com/bfs/face/{face_tag}.jpg\""
-                )));
-            } else {
-                assert!(
-                    !line.contains("\"face\""),
-                    "unexpected face on line {}: {line}",
-                    i + 1
-                );
-            }
+            let needle = format!("\"face\":\"https://i0.hdslb.com/bfs/face/{kind}_{seq}.jpg\"");
+            assert_eq!(line.contains(&needle), keep, "line {}", i + 1);
+            assert!(keep || !line.contains("\"face\""), "line {}", i + 1);
         }
 
         let end_ev: RawBiliEvent = serde_json::from_str(lines[13]).unwrap();
-        assert_eq!((end_ev.kind.as_str(), end_ev.seq), ("session_end", 13));
         let s = end_ev.summary.unwrap();
-        assert_eq!(
-            (
-                s.chat_count,
-                s.like_count,
-                s.guard_count,
-                s.gift_total_coin,
-                s.superchat_total_coin,
-                s.enter_count,
-                s.follow_count,
-                s.share_count
-            ),
-            (1, 1, 1, 5000, 30000, 1, 3, 1)
-        );
-
-        assert!(rec.current_raw_path().is_none());
-        assert_eq!(fs::read_dir(&*dir).unwrap().count(), 1);
+        assert!(end_ev.kind == "session_end" && end_ev.seq == 13);
+        assert!(s.chat_count == 1 && s.like_count == 1 && s.guard_count == 1 && s.enter_count == 1);
+        assert!(s.follow_count == 3 && s.share_count == 1);
+        assert!(s.gift_total_coin == 5000 && s.superchat_total_coin == 30000);
+        assert!(rec.current_raw_path().is_none() && fs::read_dir(&*dir).unwrap().count() == 1);
     }
 
     #[test]
-    fn test_live_signal_rotation_and_independent_record_raw() {
-        let dir = TempDirGuard::new("recorder_raw_sidecar");
-        let rec = Recorder::new(
-            false,
-            true,
-            dir.to_path_buf(),
-            "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".to_string(),
-        );
-
-        let info = sample_room_info(21452505, "主播B", 0, None);
-        assert!(
-            rec.open_or_continue_session(&info, 1_763_280_000_000)
-                .unwrap()
-        );
-        assert!(rec.current_path().is_none());
-        let raw_path = rec.current_raw_path().unwrap();
-
-        rec.record_raw_json(&json!({"cmd": "ONLINE_RANK_COUNT", "data": {"count": 10}}))
+    fn test_raw_sidecar_batched_flush_and_disabled_modes() {
+        let dir1 = TempDirGuard::new("recorder_raw");
+        let tpl1 = "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".into();
+        let r1 = Recorder::new(false, true, dir1.to_path_buf(), tpl1);
+        let i1 = sample_room_info(21452505, "主播B", 0, None);
+        assert!(r1.open_or_continue_session(&i1, 1_763_280_000_000).unwrap());
+        assert!(r1.current_path().is_none());
+        let raw1 = r1.current_raw_path().unwrap();
+        r1.record_raw_json(&json!({"cmd":"ONLINE_RANK_COUNT","data":{"count":10}}))
             .unwrap();
-        rec.finish_session().unwrap();
+        r1.finish_session().unwrap();
         assert!(
-            fs::read_to_string(&raw_path)
+            fs::read_to_string(&raw1)
                 .unwrap()
                 .contains("ONLINE_RANK_COUNT")
         );
-    }
 
-    #[test]
-    fn test_batched_background_flush_and_sanitized_passthrough() {
-        let dir = TempDirGuard::new("recorder_batch_flush");
-        let rec = Recorder::new(
+        let dir2 = TempDirGuard::new("recorder_batch");
+        let r2 = Recorder::new(
             true,
             true,
-            dir.to_path_buf(),
-            "dambo_{room_name}.jsonl".to_string(),
+            dir2.to_path_buf(),
+            "dambo_{room_name}.jsonl".into(),
         );
-
-        let info = sample_room_info(778899, "批处理主播", 1, Some(1_763_280_000));
-        assert!(
-            rec.open_or_continue_session(&info, 1_763_280_001_000)
-                .unwrap()
-        );
-        let path = rec.current_path().unwrap();
-        let raw_path = rec.current_raw_path().unwrap();
-
-        let sanitized = sample_event(1, "chat", 1_763_280_002_000, 778899, "批处理主播")
-            .sanitized_for_standard_stream();
-        rec.record_sanitized_event(sanitized).unwrap();
-        rec.record_raw_value(json!({"cmd": "DANMU_MSG", "seq": 1}))
+        let i2 = sample_room_info(778899, "批处理主播", 1, Some(1_763_280_000));
+        assert!(r2.open_or_continue_session(&i2, 1_763_280_001_000).unwrap());
+        let (path2, raw2) = (r2.current_path().unwrap(), r2.current_raw_path().unwrap());
+        let ev2 = rec_ev(1, "chat", 1_763_280_002_000).sanitized_for_standard_stream();
+        r2.record_sanitized_event(ev2).unwrap();
+        r2.record_raw_value(json!({"cmd":"DANMU_MSG","seq":1}))
             .unwrap();
-
-        // Wait past the 250ms background batch interval so data flushes without calling finish_session()
         thread::sleep(Duration::from_millis(380));
-        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 2);
-        assert!(fs::read_to_string(&raw_path).unwrap().contains("DANMU_MSG"));
+        assert_eq!(fs::read_to_string(&path2).unwrap().lines().count(), 2);
+        assert!(fs::read_to_string(&raw2).unwrap().contains("DANMU_MSG"));
+        drop(r2);
+        let end = fs::read_to_string(&path2).unwrap();
+        assert!(end.lines().count() == 3 && end.lines().last().unwrap().contains("session_end"));
 
-        drop(rec);
-        let end_content = fs::read_to_string(&path).unwrap();
-        assert_eq!(end_content.lines().count(), 3);
-        assert!(end_content.lines().last().unwrap().contains("session_end"));
-    }
-
-    #[test]
-    fn test_disabled_recorder_creates_no_files() {
-        let dir = TempDirGuard::new("recorder_disabled");
-        let out = dir.join("out");
-        let rec = Recorder::new(
-            false,
-            false,
-            out.clone(),
-            "dambo_{room_name}.jsonl".to_string(),
-        );
-        let info = sample_room_info(123, "主播", 1, Some(1000));
-        assert!(!rec.open_or_continue_session(&info, 1000).unwrap());
-        rec.record_event(&sample_event(1, "live", 2000, 123, "主播"))
-            .unwrap();
-        rec.flush().unwrap();
+        let dir3 = TempDirGuard::new("recorder_disabled");
+        let out = dir3.join("out");
+        let r3 = Recorder::new(false, false, out.clone(), "dambo_{room_name}.jsonl".into());
+        let i3 = sample_room_info(123, "主播", 1, Some(1000));
+        assert!(!r3.open_or_continue_session(&i3, 1000).unwrap());
+        r3.record_event(&rec_ev(1, "live", 2000)).unwrap();
+        r3.flush().unwrap();
         assert!(!out.exists());
     }
 }

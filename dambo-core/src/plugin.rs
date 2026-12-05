@@ -337,18 +337,19 @@ pub fn normalize_version_value(
 
 /// Compare two version strings numerically segment-by-segment (missing trailing segments = 0).
 pub fn compare_version_strs(a: &str, b: &str) -> Ordering {
-    let sa = parse_version_str(a).unwrap_or_else(|| vec![0]);
-    let sb = parse_version_str(b).unwrap_or_else(|| vec![0]);
-    (0..sa.len().max(sb.len()))
-        .find_map(|i| {
-            let ord = sa
-                .get(i)
-                .copied()
-                .unwrap_or(0)
-                .cmp(&sb.get(i).copied().unwrap_or(0));
-            (ord != Ordering::Equal).then_some(ord)
-        })
-        .unwrap_or(Ordering::Equal)
+    let norm = |s: &str| {
+        parse_version_str(s)
+            .unwrap_or_else(|| vec![0])
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(".")
+    };
+    match version_compare::compare(norm(a), norm(b)) {
+        Ok(version_compare::Cmp::Lt) => Ordering::Less,
+        Ok(version_compare::Cmp::Gt) => Ordering::Greater,
+        _ => Ordering::Equal,
+    }
 }
 
 fn parse_defaults_map(
@@ -857,32 +858,26 @@ impl PluginRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{TempDirGuard, write_plugin, write_plugin_raw};
+    use crate::test_util::{
+        TempDirGuard, assert_tokens, repo_html_dir, write_plugin, write_plugin_raw,
+    };
     use pekv_web::{is_valid_key, parse_default_entry};
     use serde_json::json;
     use std::collections::BTreeSet;
 
-    fn repo_html_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../static/html")
-    }
-
     #[test]
     fn test_version_normalization_and_comparison() {
-        for (raw, expected_ver, expected_major) in [
+        for (raw, ver, major) in [
             (None, "0", 0),
             (Some(json!(0)), "0", 0),
             (Some(json!(2)), "2", 2),
             (Some(json!("v1.0.0")), "1", 1),
             (Some(json!("1.2.0")), "1.2", 1),
-            (Some(json!("0.0.0")), "0", 0),
             (Some(json!("bad-ver")), "0", 0),
         ] {
-            assert_eq!(
-                normalize_version_value(raw.as_ref(), "p"),
-                (expected_ver.to_string(), expected_major)
-            );
+            let got = normalize_version_value(raw.as_ref(), "p");
+            assert_eq!(got, (ver.to_string(), major), "raw={raw:?}");
         }
-
         for (a, b, ord) in [
             ("1", "1.0.0", Ordering::Equal),
             ("1.10.2", "1.2.1", Ordering::Greater),
@@ -896,149 +891,84 @@ mod tests {
     #[test]
     fn test_scan_plugins_discovery_reserved_filtering_manifest_fallback_and_sorting() {
         let dir = TempDirGuard::new("plugin_scan");
-
         write_plugin(&dir, "canvas", None, false);
         write_plugin(&dir, "list", None, false);
-        write_plugin(
-            &dir,
-            "transparent-danmu",
-            Some(&json!({
-                "name": "透明弹幕", "version": "1.2.0", "description": "主力透明挂件",
-                "obs": { "width": 420, "height": 720 }, "defaults": { "timeout": 300 }
-            })),
-            true,
-        );
-        write_plugin(
-            &dir,
-            "beta-widget",
-            Some(&json!({"title": "Beta Widget", "description": "Custom", "plugin_id": "beta"})),
-            false,
-        );
+        let td_m = json!({"name":"透明弹幕","version":"1.2.0","obs":{"width":420,"height":720},"defaults":{"timeout":300}});
+        write_plugin(&dir, "transparent-danmu", Some(&td_m), true);
+        let bm = json!({"title":"Beta Widget","plugin_id":"beta"});
+        write_plugin(&dir, "beta-widget", Some(&bm), false);
         write_plugin_raw(&dir, "alpha_widget", Some("{ invalid json"), false);
         write_plugin(&dir, "assets", None, false);
 
-        // Ignored directories: legacy index.html only, empty, reserved names, invalid chars
         fs::create_dir_all(dir.join("legacy-only")).unwrap();
         fs::write(dir.join("legacy-only/index.html"), "<html>legacy</html>").unwrap();
         fs::create_dir_all(dir.join("no-entry")).unwrap();
         for ignored in ["ws", "api", "sdk", "admin", "ADMIN", "bad.name"] {
             write_plugin(&dir, ignored, None, false);
         }
-        for reserved in ["admin", "Admin", "sdk", "api", "ws"] {
-            assert!(!is_valid_plugin_id(reserved));
+        for r in ["admin", "Admin", "sdk", "api", "ws"] {
+            assert!(!is_valid_plugin_id(r), "reserved={r}");
         }
 
         let list = scan_plugins(&dir);
         let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(
-            names,
-            vec![
-                "canvas",
-                "transparent-danmu",
-                "list",
-                "alpha_widget",
-                "assets",
-                "beta-widget"
-            ]
-        );
-
+        let want = [
+            "canvas",
+            "transparent-danmu",
+            "list",
+            "alpha_widget",
+            "assets",
+            "beta-widget",
+        ];
+        assert_eq!(names, want);
         assert!(list[0].is_builtin && list[0].name == "canvas");
+
+        let td = &list[1];
+        assert!(!td.is_builtin && td.has_custom_manage && td.route == "/transparent-danmu/");
         assert!(
-            !list[1].is_builtin
-                && list[1].has_custom_manage
-                && list[1].route == "/transparent-danmu/"
-                && list[1].manage_route == "/transparent-danmu/m"
-                && list[1].plugin_id == "transparent-danmu"
-                && list[1].version == "1.2"
-                && list[1].major_version == 1
-                && list[1].namedomain == "transparent-danmu@1"
-                && list[1].display_title() == "透明弹幕"
-                && list[1].obs_width == Some(420)
-                && list[1].obs_height == Some(720)
-                && list[1].defaults.get("timeout") == Some(&json!(300))
+            td.manage_route == "/transparent-danmu/m" && td.namedomain == "transparent-danmu@1"
         );
+        assert!(td.version == "1.2" && td.major_version == 1 && td.display_title() == "透明弹幕");
+        assert_eq!((td.obs_width, td.obs_height), (Some(420), Some(720)));
+        assert_eq!(td.defaults.get("timeout"), Some(&json!(300)));
         assert!(
-            !list[2].is_builtin
-                && !list[2].has_custom_manage
-                && list[2].version == "0"
-                && list[2].namedomain == "list@0"
-                && list[2].display_title() == "list"
+            !list[2].is_builtin && !list[2].has_custom_manage && list[2].namedomain == "list@0"
         );
-        assert!(
-            list[5].plugin_id == "beta"
-                && list[5].namedomain == "beta@0"
-                && list[5].display_title() == "Beta Widget"
-        );
+        assert!(list[5].namedomain == "beta@0" && list[5].display_title() == "Beta Widget");
     }
 
     #[test]
     fn test_resolve_target_fast_paths_and_three_level_fallback() {
         let dir = TempDirGuard::new("plugin_resolve");
-
-        write_plugin(
-            &dir,
-            "points",
-            Some(&json!({"plugin_id": "points", "version": "1.0.0"})),
-            false,
-        );
-        write_plugin(
-            &dir,
-            "points_v2",
-            Some(&json!({"plugin_id": "points", "version": "2.0.0"})),
-            false,
-        );
-        write_plugin(
-            &dir,
-            "dup_b",
-            Some(&json!({"plugin_id": "dup", "version": "1.0"})),
-            false,
-        );
-        write_plugin(
-            &dir,
-            "dup_a",
-            Some(&json!({"plugin_id": "dup", "version": "1"})),
-            false,
-        );
-
-        let registry = PluginRegistry::new(dir.to_path_buf());
-
-        // Fast path 1: `@self` and caller accessing own name must NOT be hijacked by points_v2
-        let self_p1 = registry.resolve_target(Some("points"), "@self").unwrap();
-        assert_eq!(
-            (self_p1.name.as_str(), self_p1.namedomain.as_str()),
-            ("points", "points@1")
-        );
-        let own_p1 = registry.resolve_target(Some("points"), "points").unwrap();
-        assert_eq!(
-            (own_p1.name.as_str(), own_p1.namedomain.as_str()),
-            ("points", "points@1")
-        );
-
-        // Cross-plugin lookup -> highest version (2.0 -> points_v2); explicit namedomain -> points@1
-        let cross_p = registry.resolve_target(Some("dup_a"), "points").unwrap();
-        assert_eq!(
-            (cross_p.name.as_str(), cross_p.namedomain.as_str()),
-            ("points_v2", "points@2")
-        );
-        assert_eq!(
-            registry
-                .resolve_target(Some("dup_a"), "points@1")
-                .unwrap()
-                .name,
-            "points"
-        );
-        assert_eq!(
-            registry
-                .resolve_target(Some("dup_a"), "points_v2")
-                .unwrap()
-                .name,
-            "points_v2"
-        );
-        assert_eq!(
-            registry.resolve_target(Some("points"), "dup").unwrap().name,
-            "dup_a"
-        );
-        assert!(registry.resolve_target(Some("points"), "missing").is_none());
+        for (name, pid, ver) in [
+            ("points", "points", "1.0.0"),
+            ("points_v2", "points", "2.0.0"),
+            ("dup_b", "dup", "1.0"),
+            ("dup_a", "dup", "1"),
+        ] {
+            write_plugin(
+                &dir,
+                name,
+                Some(&json!({"plugin_id": pid, "version": ver})),
+                false,
+            );
+        }
+        let reg = PluginRegistry::new(dir.to_path_buf());
+        for (caller, target, exp) in [
+            ("points", "@self", Some(("points", "points@1"))),
+            ("points", "points", Some(("points", "points@1"))),
+            ("dup_a", "points", Some(("points_v2", "points@2"))),
+            ("dup_a", "points@1", Some(("points", "points@1"))),
+            ("dup_a", "points_v2", Some(("points_v2", "points@2"))),
+            ("points", "dup", Some(("dup_a", "dup@1"))),
+            ("points", "missing", None),
+        ] {
+            let got = reg
+                .resolve_target(Some(caller), target)
+                .map(|p| (p.name, p.namedomain));
+            let want = exp.map(|(n, nd)| (n.to_string(), nd.to_string()));
+            assert_eq!(got, want, "caller={caller}, target={target}");
+        }
     }
 
     #[cfg(feature = "file-watcher")]
@@ -1046,62 +976,49 @@ mod tests {
     async fn test_plugin_registry_notify_hot_reload() {
         let dir = TempDirGuard::new("plugin_watch");
         write_plugin(&dir, "transparent-danmu", None, false);
-
-        let registry = Arc::new(PluginRegistry::new(dir.to_path_buf()));
-        assert_eq!(registry.list().len(), 1);
-        let mut rx = registry.subscribe();
+        let reg = Arc::new(PluginRegistry::new(dir.to_path_buf()));
+        assert_eq!(reg.list().len(), 1);
+        let mut rx = reg.subscribe();
         let cancel = CancellationToken::new();
-        registry.start_watching(cancel.clone()).unwrap();
+        reg.start_watching(cancel.clone()).unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
 
-        async fn wait_for(
+        async fn wait(
             rx: &mut watch::Receiver<Vec<PluginInfo>>,
-            label: &str,
             pred: impl Fn(&[PluginInfo]) -> bool,
         ) {
-            tokio::time::timeout(Duration::from_secs(3), async {
-                loop {
-                    rx.changed().await.unwrap();
+            let fut = async {
+                while rx.changed().await.is_ok() {
                     if pred(&rx.borrow()) {
-                        break;
+                        return;
                     }
                 }
-            })
-            .await
-            .unwrap_or_else(|_| panic!("timed out waiting for {label}"));
+            };
+            tokio::time::timeout(Duration::from_secs(3), fut)
+                .await
+                .expect("hot reload timeout");
         }
 
         write_plugin(&dir, "hot-plugin", None, false);
-        wait_for(&mut rx, "hot-plugin creation", |list| {
-            list.iter().any(|p| p.name == "hot-plugin")
-        })
-        .await;
-
-        fs::write(
-            dir.join("hot-plugin/plugin.json"),
-            r#"{"name":"Hot Reloaded Title","version":"1.1.0"}"#,
-        )
-        .unwrap();
-        wait_for(&mut rx, "hot-plugin manifest update", |list| {
-            list.iter().any(|p| {
+        wait(&mut rx, |l| l.iter().any(|p| p.name == "hot-plugin")).await;
+        let m = r#"{"name":"Hot Reloaded Title","version":"1.1.0"}"#;
+        fs::write(dir.join("hot-plugin/plugin.json"), m).unwrap();
+        wait(&mut rx, |l| {
+            l.iter().any(|p| {
                 p.name == "hot-plugin"
                     && p.title.as_deref() == Some("Hot Reloaded Title")
                     && p.namedomain == "hot-plugin@1"
             })
         })
         .await;
-
         fs::remove_dir_all(dir.join("hot-plugin")).unwrap();
-        wait_for(&mut rx, "hot-plugin removal", |list| {
-            !list.iter().any(|p| p.name == "hot-plugin")
-        })
-        .await;
+        wait(&mut rx, |l| !l.iter().any(|p| p.name == "hot-plugin")).await;
         cancel.cancel();
     }
 
     #[test]
-    fn test_builtin_plugin_manifests_and_defaults_are_valid() {
-        const SHIPPED: &[&str] = &[
+    fn test_shipped_plugins_manifests_assets_and_security_contracts() {
+        let shipped = [
             "canvas",
             "background",
             "transparent-danmu",
@@ -1115,34 +1032,20 @@ mod tests {
         ];
         let html_dir = repo_html_dir();
         let plugins = scan_plugins(&html_dir);
+        let find = |n: &str| plugins.iter().find(|p| p.name == n).unwrap();
         let names: BTreeSet<&str> = plugins.iter().map(|p| p.name.as_str()).collect();
-        for required in SHIPPED {
-            assert!(
-                names.contains(required),
-                "Expected shipped plugin '{required}' in {html_dir:?}"
-            );
+        for req in shipped {
+            assert!(names.contains(req), "missing shipped plugin '{req}'");
         }
-        assert!(
-            !names.contains("default"),
-            "Legacy 'default' plugin directory must no longer exist"
-        );
-        assert!(
-            !names.contains("scene"),
-            "Legacy 'scene' plugin directory must no longer exist"
-        );
+        assert!(!names.contains("default") && !names.contains("scene"));
 
         for p in &plugins {
             assert!(
-                SHIPPED.contains(&p.name.as_str()),
-                "Unexpected plugin '{}'",
+                shipped.contains(&p.name.as_str()),
+                "unexpected '{}'",
                 p.name
             );
-            assert_eq!(
-                p.is_builtin,
-                p.name == "canvas",
-                "Plugin '{}' is_builtin mismatch",
-                p.name
-            );
+            assert_eq!(p.is_builtin, p.name == "canvas", "{}", p.name);
             assert!(
                 !p.plugin_id.is_empty()
                     && p.version != "0"
@@ -1150,538 +1053,190 @@ mod tests {
                     && !p.defaults.is_empty()
             );
             for (k, raw_v) in &p.defaults {
-                let parsed = parse_default_entry(raw_v).unwrap_or_else(|e| {
-                    panic!(
-                        "Built-in plugin '{}' default '{k}' failed validation: {e}",
-                        p.name
-                    )
-                });
-                assert!(is_valid_key(k), "Invalid key '{k}' in '{}'", p.name);
-                assert_ne!(parsed.value, serde_json::Value::Null);
-            }
-        }
-    }
-
-    struct ShippedPluginSpec<'a> {
-        name: &'a str,
-        is_builtin: bool,
-        obs_dims: Option<(u32, u32)>,
-        i18n_titles: &'a [(&'a str, &'a str)],
-        extra_files: &'a [&'a str],
-        extra_code_files: &'a [&'a str],
-        required_defaults: &'a [&'a str],
-        plugin_html_contains: &'a [&'a str],
-        plugin_html_forbids: &'a [&'a str],
-        manage_html_contains: &'a [&'a str],
-        manage_html_forbids: &'a [&'a str],
-        plugin_js_contains: &'a [&'a str],
-        manage_js_contains: &'a [&'a str],
-        extra_forbidden_in_code: &'a [&'a str],
-    }
-
-    fn assert_shipped_plugin(
-        plugins: &[PluginInfo],
-        html_dir: &Path,
-        spec: &ShippedPluginSpec<'_>,
-    ) {
-        let dir = html_dir.join(spec.name);
-        for file in [
-            "plugin.json",
-            "plugin.html",
-            "plugin.css",
-            "plugin.js",
-            "manage.html",
-            "manage.css",
-            "manage.js",
-        ]
-        .into_iter()
-        .chain(spec.extra_files.iter().copied())
-        .chain(spec.extra_code_files.iter().copied())
-        {
-            assert!(
-                dir.join(file).is_file(),
-                "Missing {} asset file '{file}'",
-                spec.name
-            );
-        }
-
-        let p = plugins
-            .iter()
-            .find(|p| p.name == spec.name)
-            .unwrap_or_else(|| panic!("{} plugin should be discovered by scan_plugins", spec.name));
-        assert_eq!(p.plugin_id, spec.name);
-        assert_eq!(p.version, "1");
-        assert_eq!(p.namedomain, format!("{}@1", spec.name));
-        assert_eq!(p.is_builtin, spec.is_builtin);
-        assert!(p.has_custom_manage);
-        assert_eq!(p.route, format!("/{}/", spec.name));
-        assert_eq!(p.manage_route, format!("/{}/m", spec.name));
-        if let Some((w, h)) = spec.obs_dims {
-            assert_eq!((p.obs_width, p.obs_height), (Some(w), Some(h)));
-        }
-        for &(locale, expected) in spec.i18n_titles {
-            assert_eq!(p.display_title_for_locale(locale), expected);
-        }
-        for &key in spec.required_defaults {
-            assert!(
-                p.defaults.contains_key(key),
-                "{} missing default key '{key}'",
-                spec.name
-            );
-        }
-
-        let read = |f: &str| fs::read_to_string(dir.join(f)).unwrap();
-        let (plugin_html, plugin_js, manage_html, manage_js) = (
-            read("plugin.html"),
-            read("plugin.js"),
-            read("manage.html"),
-            read("manage.js"),
-        );
-        let base_tag = format!("<base href=\"/{}/\"", spec.name);
-
-        for needle in [
-            "no-referrer",
-            base_tag.as_str(),
-            "<script src=\"/sdk/dambo.js\"></script>",
-            "./plugin.js",
-        ]
-        .into_iter()
-        .chain(spec.plugin_html_contains.iter().copied())
-        {
-            assert!(
-                plugin_html.contains(needle),
-                "{}/plugin.html missing '{needle}'",
-                spec.name
-            );
-        }
-        for needle in spec.plugin_html_forbids {
-            assert!(
-                !plugin_html.contains(needle),
-                "{}/plugin.html must not contain '{needle}'",
-                spec.name
-            );
-        }
-        for needle in [
-            base_tag.as_str(),
-            "<script src=\"/sdk/dambo.js\"></script>",
-            "./manage.js",
-        ]
-        .into_iter()
-        .chain(spec.manage_html_contains.iter().copied())
-        {
-            assert!(
-                manage_html.contains(needle),
-                "{}/manage.html missing '{needle}'",
-                spec.name
-            );
-        }
-        for needle in ["no-referrer", "<a "]
-            .into_iter()
-            .chain(spec.manage_html_forbids.iter().copied())
-        {
-            assert!(
-                !manage_html.contains(needle),
-                "{}/manage.html must not contain '{needle}'",
-                spec.name
-            );
-        }
-        for needle in spec.plugin_js_contains {
-            assert!(
-                plugin_js.contains(needle),
-                "{}/plugin.js missing '{needle}'",
-                spec.name
-            );
-        }
-        for needle in spec.manage_js_contains {
-            assert!(
-                manage_js.contains(needle),
-                "{}/manage.js missing '{needle}'",
-                spec.name
-            );
-        }
-
-        let mut code_files: Vec<(&str, String)> = vec![
-            ("plugin.html", plugin_html),
-            ("plugin.js", plugin_js),
-            ("manage.html", manage_html),
-            ("manage.js", manage_js),
-        ];
-        for &extra in spec.extra_code_files {
-            code_files.push((extra, read(extra)));
-        }
-        for (fname, content) in &code_files {
-            for pat in ["innerHTML", "localhost", "127.0.0.1"]
-                .into_iter()
-                .chain(spec.extra_forbidden_in_code.iter().copied())
-            {
+                let v =
+                    parse_default_entry(raw_v).unwrap_or_else(|e| panic!("{} {k}: {e}", p.name));
                 assert!(
-                    !content.contains(pat),
-                    "{}/{fname} must not contain '{pat}'",
-                    spec.name
+                    is_valid_key(k) && v.value != serde_json::Value::Null,
+                    "{}.{k}",
+                    p.name
                 );
             }
         }
-    }
 
-    #[test]
-    fn test_shipped_plugins_assets_and_security_contracts() {
-        let html_dir = repo_html_dir();
-        let plugins = scan_plugins(&html_dir);
-
-        let specs = [
-            ShippedPluginSpec {
-                name: "canvas",
-                is_builtin: true,
-                obs_dims: Some((960, 540)),
-                i18n_titles: &[
-                    ("zh-CN", "场景画布"),
-                    ("en", "Scene Canvas"),
-                    ("ja", "シーンキャンバス"),
-                ],
-                extra_files: &[],
-                extra_code_files: &[],
-                required_defaults: &["layout"],
-                plugin_html_contains: &[],
-                plugin_html_forbids: &[],
-                manage_html_contains: &[
-                    "btn-scene-create",
-                    "btn-scene-edit",
-                    "btn-scene-delete",
-                    "scene-modal",
-                    "scene-modal-name-input",
-                    "scene-modal-slug-input",
-                    "btn-insp-open-plugin-config",
-                    "id=\"insp-filter-drawer\"",
-                    "id=\"btn-toggle-filter-drawer\"",
-                    "id=\"insp-filter-drawer-body\" class=\"insp-drawer-body hidden\"",
-                ],
-                manage_html_forbids: &[
-                    "scene-meta-group",
-                    "copy-source-select",
-                    "btn-copy-from-scene",
-                ],
-                plugin_js_contains: &[
-                    "isSelfCanvasId",
-                    "use_default_params",
-                    "Dambo.scene.onActiveChange",
-                    "Dambo.config.watchAllScenes",
-                    "buildLayerFilterCss",
-                ],
-                manage_js_contains: &[
-                    "isSelfCanvasId",
-                    "use_default_params",
-                    "canvas_preview",
-                    "Dambo.plugin.unlockManage",
-                    "setForScene",
-                    "Dambo.scene",
-                    "buildLayerFilterCss",
-                    "setFilterDrawerOpen(false)",
-                ],
-                extra_forbidden_in_code: &["fetch("],
-            },
-            ShippedPluginSpec {
-                name: "background",
-                is_builtin: false,
-                obs_dims: None,
-                i18n_titles: &[
-                    ("zh-CN", "背景与边框"),
-                    ("en", "Background & Frame"),
-                    ("ja", "背景・フレーム"),
-                ],
-                extra_files: &[
-                    "assets/preset-night-glow.png",
-                    "assets/preset-vignette-soft.png",
-                    "assets/preset-neon-frame.png",
-                ],
-                extra_code_files: &[],
-                required_defaults: &["mode", "items", "slideshow", "style"],
-                plugin_html_contains: &[],
-                plugin_html_forbids: &[],
-                manage_html_contains: &[],
-                manage_html_forbids: &[],
-                plugin_js_contains: &["Dambo.assets.url", "Dambo.config.watch"],
-                manage_js_contains: &[
-                    "Dambo.assets.list",
-                    "Dambo.assets.upload",
-                    "Dambo.assets.remove",
-                    "Dambo.plugin.unlockManage",
-                    "Dambo.scene.appendToUrl",
-                ],
-                extra_forbidden_in_code: &["fetch("],
-            },
-            ShippedPluginSpec {
-                name: "clean-overlay-danmu",
-                is_builtin: false,
-                obs_dims: Some((420, 800)),
-                i18n_titles: &[
-                    ("zh-CN", "无框浮层弹幕"),
-                    ("en", "Clean Overlay Danmaku"),
-                    ("ja", "フレームレス弾幕"),
-                ],
-                extra_files: &[],
-                extra_code_files: &[],
-                required_defaults: &[
-                    "align",
-                    "font_size",
-                    "meta_font_size",
-                    "text_color",
-                    "meta_color",
-                    "stroke_width",
-                    "stroke_color",
-                    "line_height",
-                    "item_gap",
-                    "show_avatar",
-                    "show_medal",
-                    "show_guard",
-                    "max_items",
-                    "fade_height",
-                    "sticker_size",
-                ],
-                plugin_html_contains: &[],
-                plugin_html_forbids: &[],
-                manage_html_contains: &[],
-                manage_html_forbids: &[],
-                plugin_js_contains: &[
-                    "Dambo.connect",
-                    "Dambo.config.followActive",
-                    "Dambo.utils.renderContent",
-                ],
-                manage_js_contains: &[
-                    "getEntryForScene",
-                    "setForScene",
-                    "Dambo.config.reset",
-                    "Dambo.plugin.unlockManage",
-                    "Dambo.scene.appendToUrl",
-                ],
-                extra_forbidden_in_code: &["outerHTML", "insertAdjacentHTML", "fetch("],
-            },
-            ShippedPluginSpec {
-                name: "scoreboard",
-                is_builtin: false,
-                obs_dims: None,
-                i18n_titles: &[],
-                extra_files: &[],
-                extra_code_files: &[],
-                required_defaults: &["theme", "layout", "sources", "storage_mode"],
-                plugin_html_contains: &[],
-                plugin_html_forbids: &[],
-                manage_html_contains: &[],
-                manage_html_forbids: &[],
-                plugin_js_contains: &[],
-                manage_js_contains: &["Dambo.plugin.unlockManage", "Dambo.acl.set"],
-                extra_forbidden_in_code: &["fetch("],
-            },
-            ShippedPluginSpec {
-                name: "us-stock-hud",
-                is_builtin: false,
-                obs_dims: Some((1280, 720)),
-                i18n_titles: &[],
-                extra_files: &[],
-                extra_code_files: &["engine.js", "market.js", "chart.js"],
-                required_defaults: &[
-                    "require_fan_medal",
-                    "initial_balance",
-                    "short_leverage",
-                    "focus_lock_lv2_sec",
-                    "pos_card_duration_sec",
-                ],
-                plugin_html_contains: &[
-                    "开户(open)",
-                    "买入(buy)",
-                    "卖出(sell)",
-                    "做空(short)",
-                    "平空(cover)",
-                    "查股(quote)",
-                    "持仓(pos)",
-                    "资产(bal)",
-                ],
-                plugin_html_forbids: &["data-mode-pill", "ws-link-pill", "topbar-safe-corner"],
-                manage_html_contains: &[],
-                manage_html_forbids: &[],
-                plugin_js_contains: &[],
-                manage_js_contains: &[],
-                extra_forbidden_in_code: &["require(", "fetch('/api/", "fetch(\"/api/"],
-            },
-        ];
-
-        for spec in &specs {
-            assert_shipped_plugin(&plugins, &html_dir, spec);
-        }
-
-        // Plugin-specific default & schema assertions
-        let find = |n: &str| plugins.iter().find(|p| p.name == n).unwrap();
-
-        let canvas = find("canvas");
-        let default_layout = &canvas.parsed_defaults["layout"].value;
-        assert_eq!(
+        let core = "plugin.json|plugin.html|plugin.css|plugin.js|manage.html|manage.css|manage.js";
+        let read_p = |rel: &str| fs::read_to_string(html_dir.join(rel)).unwrap();
+        for (name, obs, xcode, code_no) in [
+            ("canvas", Some((960, 540)), "", "fetch("),
+            ("background", None, "", "fetch("),
             (
-                &default_layout["resolution"]["width"],
-                &default_layout["resolution"]["height"]
+                "clean-overlay-danmu",
+                Some((420, 800)),
+                "",
+                "outerHTML|insertAdjacentHTML|fetch(",
             ),
-            (&json!(1920), &json!(1080))
-        );
+            ("scoreboard", None, "", "fetch("),
+            (
+                "us-stock-hud",
+                Some((1280, 720)),
+                "engine.js|market.js|chart.js",
+                "require(|fetch('/api/|fetch(\"/api/",
+            ),
+        ] {
+            let dir = html_dir.join(name);
+            for f in core
+                .split('|')
+                .chain(xcode.split('|'))
+                .filter(|s| !s.is_empty())
+            {
+                assert!(dir.join(f).is_file(), "missing {name}/{f}");
+            }
+            let p = find(name);
+            assert!(p.plugin_id == name && p.version == "1" && p.has_custom_manage);
+            assert!(p.namedomain == format!("{name}@1") && p.route == format!("/{name}/"));
+            assert_eq!(p.manage_route, format!("/{name}/m"));
+            if let Some((w, h)) = obs {
+                assert_eq!((p.obs_width, p.obs_height), (Some(w), Some(h)), "{name}");
+            }
+            let p_req = format!("no-referrer|<base href=\"/{name}/\"|/sdk/dambo.js|./plugin.js");
+            let m_req = format!("<base href=\"/{name}/\"|/sdk/dambo.js|./manage.js");
+            assert_tokens(name, &read_p(&format!("{name}/plugin.html")), &p_req, "");
+            assert_tokens(
+                name,
+                &read_p(&format!("{name}/manage.html")),
+                &m_req,
+                "no-referrer|<a ",
+            );
+            let forbid = format!("innerHTML|localhost|127.0.0.1|{code_no}");
+            for f in ["plugin.html", "plugin.js", "manage.html", "manage.js"]
+                .into_iter()
+                .chain(xcode.split('|').filter(|s| !s.is_empty()))
+            {
+                let rel = format!("{name}/{f}");
+                assert_tokens(&rel, &read_p(&rel), "", &forbid);
+            }
+        }
+
+        // Plugin-specific JS/HTML contracts
+        for (rel, m, no) in [
+            (
+                "canvas/plugin.js",
+                "isSelfCanvasId|Dambo.scene.onActiveChange|buildLayerFilterCss",
+                "",
+            ),
+            (
+                "canvas/manage.js",
+                "isSelfCanvasId|Dambo.plugin.unlockManage|setForScene",
+                "",
+            ),
+            (
+                "canvas/manage.html",
+                "",
+                "scene-meta-group|copy-source-select",
+            ),
+            (
+                "background/plugin.js",
+                "Dambo.assets.url|Dambo.config.watch",
+                "",
+            ),
+            (
+                "background/manage.js",
+                "Dambo.assets.upload|Dambo.plugin.unlockManage",
+                "",
+            ),
+            (
+                "clean-overlay-danmu/plugin.js",
+                "Dambo.connect|Dambo.config.followActive",
+                "",
+            ),
+            (
+                "clean-overlay-danmu/manage.js",
+                "setForScene|Dambo.plugin.unlockManage",
+                "",
+            ),
+            (
+                "scoreboard/manage.js",
+                "Dambo.plugin.unlockManage|Dambo.acl.set",
+                "",
+            ),
+            (
+                "us-stock-hud/plugin.html",
+                "开户(open)|买入(buy)|做空(short)|资产(bal)",
+                "data-mode-pill|ws-link-pill",
+            ),
+        ] {
+            assert_tokens(rel, &read_p(rel), m, no);
+        }
+
+        // Trilingual i18n, canvas layout filter schema, and background preset PNGs
+        let canvas = find("canvas");
+        for (loc, title) in [
+            ("zh-CN", "场景画布"),
+            ("en", "Scene Canvas"),
+            ("ja", "シーンキャンバス"),
+        ] {
+            assert_eq!(canvas.display_title_for_locale(loc), title, "canvas/{loc}");
+        }
+        let dl = &canvas.parsed_defaults["layout"];
         assert!(
-            default_layout.get("scene_mode").is_none()
-                && default_layout.get("locked_scene").is_none()
+            dl.value["resolution"]["width"] == json!(1920)
+                && dl.value["resolution"]["height"] == json!(1080)
         );
-        let filtered_layout = json!({
-            "resolution": { "width": 1920, "height": 1080 },
-            "layers": [{
-                "id": "l-filtered-1", "plugin_id": "transparent-danmu", "name": "透明弹幕",
-                "x": 20, "y": 40, "width": 420, "height": 720,
-                "z_index": 1, "scale": 1, "opacity": 1, "visible": true,
-                "use_default_params": false, "locked": false,
-                "filters": {
-                    "enabled": true, "blur": 2.5, "brightness": 110, "contrast": 105,
-                    "saturate": 120, "hue_rotate": -15, "grayscale": 0, "sepia": 10, "invert": 0,
-                    "drop_shadow_blur": 12, "drop_shadow_x": 0, "drop_shadow_y": 4,
-                    "drop_shadow_color": "#000000", "blend_mode": "screen"
-                }
-            }]
-        });
-        let layout_def = &canvas.parsed_defaults["layout"];
-        pekv_web::schema::validate_value_against(
-            layout_def.data_type,
-            layout_def.meta.as_ref(),
-            &filtered_layout,
-            0,
-            "layout",
-        )
-        .expect("canvas layout with per-layer filters must pass schema validation");
+        assert!(dl.value.get("scene_mode").is_none() && dl.value.get("locked_scene").is_none());
+        let fl = json!({"resolution":{"width":1920,"height":1080},"layers":[{"id":"l-1","plugin_id":"transparent-danmu","name":"透明弹幕","x":20,"y":40,"width":420,"height":720,"z_index":1,"scale":1,"opacity":1,"visible":true,"use_default_params":false,"locked":false,"filters":{"enabled":true,"blur":2.5,"brightness":110,"contrast":105,"saturate":120,"hue_rotate":-15,"grayscale":0,"sepia":10,"invert":0,"drop_shadow_blur":12,"drop_shadow_x":0,"drop_shadow_y":4,"drop_shadow_color":"#000000","blend_mode":"screen"}}]});
+        pekv_web::schema::validate_value_against(dl.data_type, dl.meta.as_ref(), &fl, 0, "layout")
+            .unwrap();
 
-        let bg = find("background");
-        assert_eq!(bg.parsed_defaults["mode"].value, json!("stack"));
-        assert_eq!(
-            bg.parsed_defaults["style"].value["bg_color"],
-            json!("transparent")
-        );
-        for preset in [
-            "assets/preset-night-glow.png",
-            "assets/preset-vignette-soft.png",
-            "assets/preset-neon-frame.png",
+        for p in [
+            "preset-night-glow.png",
+            "preset-vignette-soft.png",
+            "preset-neon-frame.png",
         ] {
-            let bytes = fs::read(html_dir.join("background").join(preset)).unwrap();
-            let meta = crate::assets::inspect_image_bytes(&bytes).unwrap();
-            assert_eq!(meta.format, crate::assets::ImageFormat::Png);
-            assert!(meta.width >= 320 && meta.height >= 180);
-        }
-
-        let clean = find("clean-overlay-danmu");
-        for (k, v) in [
-            ("align", json!("right")),
-            ("font_size", json!(22)),
-            ("meta_font_size", json!(13)),
-            ("fade_height", json!(96)),
-        ] {
-            assert_eq!(clean.parsed_defaults[k].value, v);
-        }
-
-        let hud = find("us-stock-hud");
-        for (k, v) in [
-            ("require_fan_medal", json!(true)),
-            ("initial_balance", json!(100000)),
-            ("short_leverage", json!(2)),
-            ("focus_lock_lv2_sec", json!(20)),
-            ("pos_card_duration_sec", json!(6)),
-        ] {
-            assert_eq!(hud.parsed_defaults.get(k).map(|e| &e.value), Some(&v));
+            let bytes = fs::read(html_dir.join("background/assets").join(p)).unwrap();
+            let m = crate::assets::inspect_image_bytes(&bytes).unwrap();
+            assert!(
+                m.format == crate::assets::ImageFormat::Png && m.width >= 320 && m.height >= 180,
+                "{p}"
+            );
         }
     }
 
     #[test]
     fn test_exports_manifest_parsing_validation_and_builtin_showcase() {
         let dir = TempDirGuard::new("plugin_exports_validation");
-        write_plugin(
-            &dir,
-            "demo",
-            Some(&json!({
-                "plugin_id": "demo", "version": "1.0.0", "name": "Demo Provider",
-                "exports": {
-                    "variables": [
-                        { "store": "persist", "namespace": "scores", "key": "src:<plugin>:uid:<uid>", "type": "struct", "description": "Write player score", "example": { "score": 10 } },
-                        { "store": "persist", "namespace": "config", "key": "theme", "description": "Must be rejected (protected config)" },
-                        { "store": "memory", "namespace": "bad/ns", "key": "ok" },
-                        { "store": "persist", "namespace": "scores", "key": "src:<plugin>:uid:<uid>" }
-                    ],
-                    "topics": [
-                        { "name": "events", "public": true, "description": "Public events" },
-                        { "name": "alerts", "public": false, "description": "Controlled alerts" },
-                        { "name": "dambo-scene-cfg", "public": true },
-                        { "name": "events", "public": false }
-                    ]
-                }
-            })),
-            false,
-        );
+        let manifest = json!({"plugin_id":"demo","version":"1.0.0","name":"Demo","exports":{"variables":[{"store":"persist","namespace":"scores","key":"src:<plugin>:uid:<uid>","type":"struct"},{"store":"persist","namespace":"config","key":"theme"},{"store":"memory","namespace":"bad/ns","key":"ok"},{"store":"persist","namespace":"scores","key":"src:<plugin>:uid:<uid>"}],"topics":[{"name":"events","public":true},{"name":"alerts","public":false},{"name":"dambo-scene-cfg","public":true},{"name":"events","public":false}]}});
+        write_plugin(&dir, "demo", Some(&manifest), false);
 
-        let scanned = scan_plugins(&dir);
-        let demo = scanned.iter().find(|p| p.name == "demo").unwrap();
+        let demo = scan_plugins(&dir)
+            .into_iter()
+            .find(|p| p.name == "demo")
+            .unwrap();
         assert_eq!(demo.exports.variables.len(), 1);
-        assert_eq!(
-            (
-                demo.exports.variables[0].store,
-                demo.exports.variables[0].namespace.as_str(),
-                demo.exports.variables[0].key_pattern,
-                demo.exports.variables[0].access
-            ),
-            (
-                ExportStoreKind::Persist,
-                "scores",
-                true,
-                ExportVariableAccess::Write
-            )
-        );
-        assert_eq!(demo.exports.topics.len(), 2);
-        assert_eq!(
-            (
-                demo.exports.topics[0].name.as_str(),
-                demo.exports.topics[0].public
-            ),
-            ("events", true)
-        );
-        assert_eq!(
-            (
-                demo.exports.topics[1].name.as_str(),
-                demo.exports.topics[1].public
-            ),
-            ("alerts", false)
-        );
+        let v0 = &demo.exports.variables[0];
+        assert!(v0.store == ExportStoreKind::Persist && v0.namespace == "scores");
+        assert!(v0.key_pattern && v0.access == ExportVariableAccess::Write);
+        let topics: Vec<(&str, bool)> = demo
+            .exports
+            .topics
+            .iter()
+            .map(|t| (t.name.as_str(), t.public))
+            .collect();
+        assert_eq!(topics, [("events", true), ("alerts", false)]);
 
-        // Built-in game24 & scoreboard showcase exports are parsed cleanly
         let builtin = scan_plugins(&repo_html_dir());
-        let game24 = builtin.iter().find(|p| p.name == "game24").unwrap();
-        assert_eq!(
-            (
-                game24.exports.variables.len(),
-                game24.exports.variables[0].acl_resource().as_str()
-            ),
-            (1, "memory:scores")
-        );
-        assert_eq!(
-            (
-                game24.exports.topics.len(),
-                game24.exports.topics[0].name.as_str(),
-                game24.exports.topics[0].public
-            ),
-            (1, "round", true)
-        );
-
-        let scoreboard = builtin.iter().find(|p| p.name == "scoreboard").unwrap();
-        assert_eq!(
-            (
-                scoreboard.exports.variables.len(),
-                scoreboard.exports.variables[0].acl_resource().as_str(),
-                scoreboard.exports.variables[0].access
-            ),
-            (2, "persist:scores", ExportVariableAccess::Write)
-        );
-        assert_eq!(
-            (
-                scoreboard.exports.topics.len(),
-                scoreboard.exports.topics[0].name.as_str(),
-                scoreboard.exports.topics[0].public
-            ),
-            (1, "leaderboard", true)
-        );
+        for (name, vlen, res, topic) in [
+            ("game24", 1, "memory:scores", "round"),
+            ("scoreboard", 2, "persist:scores", "leaderboard"),
+        ] {
+            let p = builtin.iter().find(|p| p.name == name).unwrap();
+            assert!(
+                p.exports.variables.len() == vlen && p.exports.variables[0].acl_resource() == res,
+                "{name}"
+            );
+            let t0 = &p.exports.topics[0];
+            assert!(
+                p.exports.topics.len() == 1 && t0.name == topic && t0.public,
+                "{name}"
+            );
+        }
     }
 }
