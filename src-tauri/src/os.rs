@@ -1,37 +1,11 @@
 use dambo_core::DamboRuntime;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-
-fn spawn_with_stdin(cmd: &str, args: &[&str], text: &str) -> bool {
-    let Ok(mut child) = Command::new(cmd)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return false;
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(text.as_bytes());
-    }
-    child.wait().is_ok_and(|s| s.success())
-}
+use std::process::Command;
 
 pub(crate) fn copy_to_clipboard(text: &str) {
-    #[cfg(target_os = "macos")]
-    let _ = spawn_with_stdin("pbcopy", &[], text);
-    #[cfg(target_os = "windows")]
-    let _ = spawn_with_stdin("cmd", &["/C", "clip"], text);
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = [
-        ("wl-copy", &[][..]),
-        ("xclip", &["-selection", "clipboard"]),
-        ("xsel", &["--clipboard", "--input"]),
-    ]
-    .into_iter()
-    .any(|(cmd, args)| spawn_with_stdin(cmd, args, text));
+    if let Ok(mut cb) = arboard::Clipboard::new() {
+        let _ = cb.set_text(text.to_owned());
+    }
 }
 
 pub(crate) fn normalize_os_path_str(path: &Path, is_windows: bool) -> String {
@@ -48,7 +22,7 @@ pub(crate) fn normalize_os_path_str(path: &Path, is_windows: bool) -> String {
         path.to_path_buf()
     };
 
-    let raw = std::fs::canonicalize(&resolved)
+    let raw = dunce::canonicalize(&resolved)
         .unwrap_or(resolved)
         .to_string_lossy()
         .into_owned();
@@ -67,14 +41,7 @@ pub(crate) fn normalize_os_path_str(path: &Path, is_windows: bool) -> String {
 }
 
 pub(crate) fn open_in_os(target: &str) {
-    #[cfg(target_os = "macos")]
-    let _ = Command::new("open").arg(target).spawn();
-    #[cfg(target_os = "windows")]
-    let _ = Command::new("cmd")
-        .args(["/C", "start", "", target])
-        .spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = Command::new("xdg-open").arg(target).spawn();
+    let _ = open::that_detached(target);
 }
 
 pub(crate) fn open_dir_in_os(dir: &Path) {
@@ -85,30 +52,15 @@ pub(crate) fn open_dir_in_os(dir: &Path) {
         dir
     };
     let target = normalize_os_path_str(base, cfg!(target_os = "windows"));
-
-    #[cfg(target_os = "windows")]
-    let _ = Command::new("explorer").arg(&target).spawn();
-    #[cfg(not(target_os = "windows"))]
-    open_in_os(&target);
+    let _ = open::that_detached(&target);
 }
 
 pub(crate) fn open_file_in_os(path: &Path) {
     let target = normalize_os_path_str(path, cfg!(target_os = "windows"));
-
-    #[cfg(target_os = "macos")]
-    {
-        let opened = Command::new("open")
-            .arg(&target)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if !opened {
-            let _ = Command::new("open").args(["-t", &target]).spawn();
-        }
+    if open::that_detached(&target).is_err() {
+        #[cfg(target_os = "macos")]
+        let _ = Command::new("open").args(["-t", &target]).spawn();
     }
-    #[cfg(not(target_os = "macos"))]
-    open_in_os(&target);
 }
 
 pub(crate) fn open_config_file_in_os(runtime: &DamboRuntime) {

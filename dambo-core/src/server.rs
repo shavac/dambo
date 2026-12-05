@@ -135,30 +135,24 @@ fn content_type_for_path(path: &Path) -> &'static str {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return "application/octet-stream";
     };
-    const MIME_TYPES: &[(&[&str], &str)] = &[
-        (&["html", "htm"], "text/html; charset=utf-8"),
-        (&["css"], "text/css; charset=utf-8"),
-        (&["js", "mjs"], "application/javascript; charset=utf-8"),
-        (&["json"], "application/json; charset=utf-8"),
-        (&["svg"], "image/svg+xml"),
-        (&["png", "apng"], "image/png"),
-        (&["jpg", "jpeg"], "image/jpeg"),
-        (&["gif"], "image/gif"),
-        (&["webp"], "image/webp"),
-        (&["ico"], "image/x-icon"),
-        (&["woff2"], "font/woff2"),
-        (&["woff"], "font/woff"),
-        (&["ttf"], "font/ttf"),
-        (&["mp3"], "audio/mpeg"),
-        (&["wav"], "audio/wav"),
-    ];
-    MIME_TYPES
-        .iter()
-        .find(|(exts, _)| {
-            exts.iter()
-                .any(|candidate| ext.eq_ignore_ascii_case(candidate))
-        })
-        .map_or("application/octet-stream", |&(_, mime)| mime)
+    if ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm") {
+        return "text/html; charset=utf-8";
+    }
+    if ext.eq_ignore_ascii_case("css") {
+        return "text/css; charset=utf-8";
+    }
+    if ext.eq_ignore_ascii_case("js") || ext.eq_ignore_ascii_case("mjs") {
+        return "application/javascript; charset=utf-8";
+    }
+    if ext.eq_ignore_ascii_case("json") {
+        return "application/json; charset=utf-8";
+    }
+    if ext.eq_ignore_ascii_case("apng") {
+        return "image/png";
+    }
+    mime_guess::from_ext(ext)
+        .first_raw()
+        .unwrap_or("application/octet-stream")
 }
 
 async fn serve_file_response(path: &Path) -> Response {
@@ -1562,7 +1556,8 @@ mod tests {
             ("app.Js", "application/javascript; charset=utf-8"),
             ("font.WOFF2", "font/woff2"),
             ("README", "application/octet-stream"),
-            ("archive.tar.gz", "application/octet-stream"),
+            ("archive.tar.gz", "application/gzip"),
+            ("archive.unknownext", "application/octet-stream"),
         ] {
             assert_eq!(content_type_for_path(Path::new(file)), mime);
         }

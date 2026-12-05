@@ -36,31 +36,11 @@ pub struct I18nPayload {
 
 /// Detect the operating system UI language (`zh*` -> `"zh-CN"`, `ja*` -> `"ja"`, fallback `"en"`).
 pub fn detect_system_locale() -> &'static str {
-    if let Some(norm) = ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"]
+    ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"]
         .into_iter()
         .find_map(|var| std::env::var(var).ok().and_then(|v| normalize_locale(&v)))
-    {
-        return norm;
-    }
-
-    #[cfg(target_os = "macos")]
-    if let Ok(output) = std::process::Command::new("defaults")
-        .args(["read", "-g", "AppleLanguages"])
-        .output()
-        && output.status.success()
-        && let Some(norm) = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .find_map(|line| {
-                normalize_locale(
-                    line.trim()
-                        .trim_matches(|c| matches!(c, '"' | ',' | '(' | ')')),
-                )
-            })
-    {
-        return norm;
-    }
-
-    LOCALE_EN
+        .or_else(|| sys_locale::get_locale().and_then(|v| normalize_locale(&v)))
+        .unwrap_or(LOCALE_EN)
 }
 
 /// Resolve active locale preferring persisted `stored` override, otherwise OS detection.

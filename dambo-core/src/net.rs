@@ -58,132 +58,19 @@ pub fn filter_and_sort_lan_ipv4s(ips: impl IntoIterator<Item = Ipv4Addr>) -> Vec
     filtered
 }
 
-/// Enumerate IPv4 addresses bound to UP, non-loopback network interfaces on the local host.
-#[cfg(unix)]
+/// Enumerate IPv4 addresses bound to non-loopback network interfaces on the local host.
 pub fn enumerate_up_ipv4_addrs() -> Vec<Ipv4Addr> {
-    struct IfAddrsGuard(*mut libc::ifaddrs);
-    impl Drop for IfAddrsGuard {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: `self.0` came from a successful `libc::getifaddrs` call and is freed once on drop.
-                unsafe {
-                    libc::freeifaddrs(self.0);
-                }
-            }
-        }
-    }
-
-    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-    // SAFETY: `head` is a valid out-pointer for `libc::getifaddrs`.
-    let rc = unsafe { libc::getifaddrs(&mut head) };
-    if rc != 0 || head.is_null() {
+    let Ok(ifaces) = if_addrs::get_if_addrs() else {
         return Vec::new();
-    }
-    let _guard = IfAddrsGuard(head);
-
-    let mut out = Vec::new();
-    let mut cursor = head;
-    while !cursor.is_null() {
-        // SAFETY: `cursor` walks the null-terminated linked list owned by `_guard` until `ifa_next` is null.
-        let ifa = unsafe { &*cursor };
-        let flags = ifa.ifa_flags;
-        let is_up = (flags & libc::IFF_UP as u32) != 0;
-        let is_loopback = (flags & libc::IFF_LOOPBACK as u32) != 0;
-        if is_up && !is_loopback && !ifa.ifa_addr.is_null() {
-            // SAFETY: `ifa.ifa_addr` is a non-null `sockaddr` pointer populated by `getifaddrs`.
-            let family = unsafe { i32::from((*ifa.ifa_addr).sa_family) };
-            if family == libc::AF_INET {
-                // SAFETY: `sa_family == AF_INET` identifies a `sockaddr_in`; `read_unaligned` avoids alignment assumptions.
-                let sin =
-                    unsafe { std::ptr::read_unaligned(ifa.ifa_addr as *const libc::sockaddr_in) };
-                out.push(Ipv4Addr::from(sin.sin_addr.s_addr.to_ne_bytes()));
-            }
-        }
-        cursor = ifa.ifa_next;
-    }
-    out
-}
-
-/// Enumerate IPv4 addresses bound to UP, non-loopback network interfaces on Windows.
-#[cfg(windows)]
-pub fn enumerate_up_ipv4_addrs() -> Vec<Ipv4Addr> {
-    use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
-    use windows_sys::Win32::NetworkManagement::IpHelper::{
-        GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-        GetAdaptersAddresses, IF_TYPE_SOFTWARE_LOOPBACK, IP_ADAPTER_ADDRESSES_LH,
     };
-    use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
-
-    const {
-        assert!(std::mem::align_of::<u64>() >= std::mem::align_of::<IP_ADAPTER_ADDRESSES_LH>());
-    }
-
-    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-    let mut buf_len: u32 = 16 * 1024;
-    let mut buf: Vec<u64> = Vec::new();
-
-    let mut status = ERROR_BUFFER_OVERFLOW;
-    for _ in 0..4 {
-        buf.resize((buf_len as usize).div_ceil(std::mem::size_of::<u64>()), 0);
-        let ptr = buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
-        // SAFETY: `ptr` points to a writable `Vec<u64>` buffer aligned to >= `align_of::<IP_ADAPTER_ADDRESSES_LH>()`
-        // with byte capacity >= `buf_len`; `GetAdaptersAddresses` writes at most `buf_len` bytes or updates `buf_len`.
-        status = unsafe {
-            GetAdaptersAddresses(AF_INET as u32, flags, std::ptr::null(), ptr, &mut buf_len)
-        };
-        if status == NO_ERROR {
-            break;
-        }
-        if status != ERROR_BUFFER_OVERFLOW || buf_len == 0 {
-            return Vec::new();
-        }
-    }
-    if status != NO_ERROR
-        || buf.is_empty()
-        || (buf_len as usize) < std::mem::size_of::<IP_ADAPTER_ADDRESSES_LH>()
-    {
-        return Vec::new();
-    }
-
-    let mut out = Vec::new();
-    let mut adapter_ptr = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
-    while !adapter_ptr.is_null() {
-        // SAFETY: `GetAdaptersAddresses` succeeded with `buf_len >= size_of::<IP_ADAPTER_ADDRESSES_LH>()`,
-        // `buf` is 8-byte aligned, and every `Next` pointer remains valid for the lifetime of `buf`.
-        let adapter = unsafe { &*adapter_ptr };
-        if adapter.OperStatus == IfOperStatusUp && adapter.IfType != IF_TYPE_SOFTWARE_LOOPBACK {
-            let mut unicast_ptr = adapter.FirstUnicastAddress;
-            while !unicast_ptr.is_null() {
-                // SAFETY: `unicast_ptr` is a non-null node in Windows' `FirstUnicastAddress` list inside `buf`.
-                let unicast = unsafe { &*unicast_ptr };
-                let sa = unicast.Address.lpSockaddr;
-                if !sa.is_null()
-                    && unicast.Address.iSockaddrLength >= std::mem::size_of::<SOCKADDR_IN>() as i32
-                {
-                    // SAFETY: `sa` is non-null and its length is at least `size_of::<SOCKADDR_IN>()`.
-                    let family = unsafe { (*sa).sa_family };
-                    if family == AF_INET {
-                        // SAFETY: `sa_family == AF_INET` and `iSockaddrLength >= size_of::<SOCKADDR_IN>()`;
-                        // `read_unaligned` avoids stricter alignment assumptions.
-                        let sin = unsafe { std::ptr::read_unaligned(sa as *const SOCKADDR_IN) };
-                        // SAFETY: `S_addr` is a plain `u32` inside Windows' initialized `in_addr` union.
-                        let s_addr = unsafe { sin.sin_addr.S_un.S_addr };
-                        out.push(Ipv4Addr::from(s_addr.to_ne_bytes()));
-                    }
-                }
-                unicast_ptr = unicast.Next;
-            }
-        }
-        adapter_ptr = adapter.Next;
-    }
-    out
-}
-
-/// Fallback interface enumerator for unsupported platforms.
-#[cfg(not(any(unix, windows)))]
-pub fn enumerate_up_ipv4_addrs() -> Vec<Ipv4Addr> {
-    Vec::new()
+    ifaces
+        .into_iter()
+        .filter(|iface| !iface.is_loopback())
+        .filter_map(|iface| match iface.addr.ip() {
+            IpAddr::V4(v4) => Some(v4),
+            IpAddr::V6(_) => None,
+        })
+        .collect()
 }
 
 /// Determine LAN-reachable hosts and `local_only` status for a configured `[server].host`.
@@ -225,17 +112,12 @@ pub fn normalize_lan_path(raw: Option<&str>) -> String {
 }
 
 fn percent_encode_fragment(raw: &str) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(raw.len());
-    for &byte in raw.as_bytes() {
-        let ch = byte as char;
-        if byte.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '_' | '~') {
-            out.push(ch);
-        } else {
-            let _ = write!(&mut out, "%{:02X}", byte);
-        }
-    }
-    out
+    const UNRESERVED: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    percent_encoding::utf8_percent_encode(raw, UNRESERVED).to_string()
 }
 
 fn build_target_url(

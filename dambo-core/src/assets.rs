@@ -590,26 +590,20 @@ fn parse_webp(bytes: &[u8]) -> Result<ImageMeta, PluginApiError> {
 }
 
 fn atomic_write(target: &Path, bytes: &[u8], label: &str) -> Result<(), PluginApiError> {
+    use std::io::Write;
     let parent = target
         .parent()
         .ok_or_else(|| PluginApiError::internal(format!("Invalid {label} target path")))?;
     fs::create_dir_all(parent).map_err(|e| {
         PluginApiError::internal(format!("Failed to create plugin asset directory: {e}"))
     })?;
-    let name = target
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("asset");
-    let tmp_path = parent.join(format!(
-        "{name}.{}.tmp",
-        ASSET_ID_SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::write(&tmp_path, bytes)
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|e| PluginApiError::internal(format!("Failed to create temp {label}: {e}")))?;
+    tmp.write_all(bytes)
         .map_err(|e| PluginApiError::internal(format!("Failed to write {label}: {e}")))?;
-    fs::rename(&tmp_path, target).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
-        PluginApiError::internal(format!("Failed to commit {label}: {e}"))
-    })
+    tmp.persist(target)
+        .map_err(|e| PluginApiError::internal(format!("Failed to commit {label}: {}", e.error)))?;
+    Ok(())
 }
 
 /// Persistent, per-plugin isolated asset store rooted outside `static/html/` (default `var/assets/`).

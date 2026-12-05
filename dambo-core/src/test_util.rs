@@ -2,28 +2,16 @@ use serde_json::Value;
 use std::fs;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-pub(crate) struct TempDirGuard {
-    path: PathBuf,
-}
+pub(crate) struct TempDirGuard(tempfile::TempDir);
 
 impl TempDirGuard {
     pub(crate) fn new(prefix: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "dambo_{prefix}_{}_{nanos}_{id}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&path).expect("create temp test dir");
-        Self { path }
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("dambo_{prefix}_"))
+            .tempdir()
+            .expect("create temp test dir");
+        Self(dir)
     }
 }
 
@@ -31,13 +19,7 @@ impl Deref for TempDirGuard {
     type Target = Path;
 
     fn deref(&self) -> &Self::Target {
-        &self.path
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        self.0.path()
     }
 }
 
