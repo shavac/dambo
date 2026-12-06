@@ -474,7 +474,10 @@ fn verify_isobmff_structure(bytes: &[u8]) -> Result<(), PluginApiError> {
             _ => return Err(invalid_video("Invalid MP4/MOV box size")),
         };
         let end = offset
-            .checked_add(usize::try_from(box_size).map_err(|_| invalid_video("MP4/MOV box size overflow"))?)
+            .checked_add(
+                usize::try_from(box_size)
+                    .map_err(|_| invalid_video("MP4/MOV box size overflow"))?,
+            )
             .ok_or_else(|| invalid_video("MP4/MOV box offset overflow"))?;
         if end > bytes.len() {
             return Err(invalid_video("Truncated MP4/MOV box payload"));
@@ -1290,7 +1293,10 @@ mod tests {
         assert_eq!(up.asset.format, "mp4");
         assert_eq!(up.asset.mime, "video/mp4");
         assert!(up.asset.url.ends_with(".mp4"));
-        let del = store.delete_upload("background", &up.asset.id).await.unwrap();
+        let del = store
+            .delete_upload("background", &up.asset.id)
+            .await
+            .unwrap();
         assert!(del.deleted);
     }
 

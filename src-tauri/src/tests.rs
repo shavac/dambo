@@ -283,7 +283,8 @@ fn test_overlay_labels_control_script_and_hotzones() {
         );
     }
 
-    let zh_script = overlay::build_overlay_control_script(i18n::LOCALE_ZH_CN, "透明弹幕", "杂谈");
+    let zh_script =
+        overlay::build_overlay_control_script(i18n::LOCALE_ZH_CN, "透明弹幕", "杂谈", "#38bdf8");
     for needle in [
         "window.self !== window.top",
         "dambo-overlay-host",
@@ -336,7 +337,8 @@ fn test_overlay_labels_control_script_and_hotzones() {
     .map(|id| zh_script.find(id).unwrap());
     assert!(pos.windows(2).all(|w| w[0] < w[1]));
 
-    let ja_script = overlay::build_overlay_control_script(i18n::LOCALE_JA, "透過弾幕", "雑談");
+    let ja_script =
+        overlay::build_overlay_control_script(i18n::LOCALE_JA, "透過弾幕", "雑談", "#38bdf8");
     for needle in [
         "ウィンドウをドラッグ",
         "プラグイン設定",

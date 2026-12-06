@@ -1052,9 +1052,7 @@ mod tests {
             );
             for loc in ["zh-CN", "en", "ja"] {
                 assert!(
-                    p.title_i18n
-                        .get(loc)
-                        .is_some_and(|s| !s.trim().is_empty()),
+                    p.title_i18n.get(loc).is_some_and(|s| !s.trim().is_empty()),
                     "missing title_i18n[{loc}] for '{}'",
                     p.name
                 );
@@ -1082,7 +1080,12 @@ mod tests {
                 "outerHTML|insertAdjacentHTML|fetch(",
             ),
             ("scoreboard", None, "", "fetch("),
-            ("session-stats", Some((520, 760)), "shared.js", "outerHTML|insertAdjacentHTML|fetch("),
+            (
+                "session-stats",
+                Some((520, 760)),
+                "shared.js",
+                "outerHTML|insertAdjacentHTML|fetch(",
+            ),
             (
                 "us-stock-hud",
                 Some((1280, 720)),
@@ -1231,17 +1234,16 @@ mod tests {
         assert_eq!(topics, [("events", true), ("alerts", false)]);
 
         let builtin = scan_plugins(&repo_html_dir());
-        for (name, vlen, res, topic) in [("scoreboard", 2, "persist:scores", "leaderboard")] {
-            let p = builtin.iter().find(|p| p.name == name).unwrap();
-            assert!(
-                p.exports.variables.len() == vlen && p.exports.variables[0].acl_resource() == res,
-                "{name}"
-            );
-            let t0 = &p.exports.topics[0];
-            assert!(
-                p.exports.topics.len() == 1 && t0.name == topic && t0.public,
-                "{name}"
-            );
-        }
+        let sb = builtin.iter().find(|p| p.name == "scoreboard").unwrap();
+        assert!(
+            sb.exports.variables.len() == 2
+                && sb.exports.variables[0].acl_resource() == "persist:scores",
+            "scoreboard"
+        );
+        let t0 = &sb.exports.topics[0];
+        assert!(
+            sb.exports.topics.len() == 1 && t0.name == "leaderboard" && t0.public,
+            "scoreboard"
+        );
     }
 }
