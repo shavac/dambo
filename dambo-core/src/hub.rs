@@ -102,6 +102,7 @@ impl StateHub {
             room_title: guard.room_state.room_title.clone(),
             is_live: guard.room_state.is_live,
             connected: guard.room_state.connected,
+            live_start_time: guard.room_state.live_start_time,
             items: guard.history.iter().cloned().collect(),
         }
     }
@@ -186,6 +187,7 @@ impl StateHub {
             room_title: room_title.clone(),
             is_live,
             connected,
+            live_start_time: None,
             items: Vec::new(),
         });
         {

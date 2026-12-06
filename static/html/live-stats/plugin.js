@@ -28,6 +28,7 @@ const dom = {
     liveDot: $('live-dot'),
     title: $('ui-title'),
     roomPill: $('room-pill'),
+    durationPill: $('live-duration-pill'),
     wsPill: $('ws-pill'),
     kpiRevenue: $('kpi-revenue'),
     kpiSc: $('kpi-sc'),
@@ -54,6 +55,7 @@ let giftViewMode = 'detail'; // 'detail' | 'rank'
 let interSortMode = 'danmu'; // 'danmu' | 'like'
 let lastRoomState = null;
 let prevIsLive = null;
+let liveStartMs = 0;
 let persistTimerId = null;
 const seenFingerprints = new Set();
 
@@ -90,6 +92,7 @@ function applyLocaleAndStyle() {
     const loc = resolveLocale(cfg.locale);
     document.documentElement.lang = loc;
     t = createTranslator(loc);
+    document.title = t('plugin_title');
     dom.title.textContent = t('plugin_title');
     $('lbl-kpi-revenue').textContent = t('kpi_revenue');
     $('lbl-kpi-sc').textContent = t('kpi_sc');
@@ -107,6 +110,26 @@ function applyLocaleAndStyle() {
     dom.board.style.setProperty('--ss-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.88)));
 }
 
+function formatLiveElapsed(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function updateLiveDurationPill() {
+    if (!dom.durationPill) return;
+    const isLive = Boolean(lastRoomState?.is_live);
+    if (!isLive || !liveStartMs) {
+        dom.durationPill.classList.add('hidden');
+        dom.durationPill.textContent = '';
+        return;
+    }
+    dom.durationPill.textContent = `${t('live_duration_prefix')} ${formatLiveElapsed(Date.now() - liveStartMs)}`;
+    dom.durationPill.classList.remove('hidden');
+}
+
 function renderKpisAndCounts() {
     const k = session.kpi;
     dom.kpiRevenue.textContent = formatMoney(k.revenue_seeds, cfg, t);
@@ -118,7 +141,10 @@ function renderKpisAndCounts() {
     dom.kpiDanmu.textContent = Number(k.danmu_count || 0).toLocaleString();
     dom.kpiSocial.textContent = `${k.follow_count} / ${k.enter_count}`;
 
-    $('cnt-tab-all').textContent = String(session.events.length);
+    const visibleFeedCount = cfg.show_danmu_in_feed
+        ? session.events.length
+        : session.events.filter((ev) => ev && ev.type !== 'danmu').length;
+    $('cnt-tab-all').textContent = String(visibleFeedCount);
     $('cnt-tab-sc').textContent = String(session.sc_list.length);
     $('cnt-tab-guard').textContent = String(session.guard_list.length);
     $('cnt-tab-gifts').textContent = String(session.gift_list.length);
@@ -260,6 +286,7 @@ function buildScCard(sc, nowMs, isActive) {
 function renderAllTab() {
     const q = allSearchQuery.trim().toLowerCase();
     const list = session.events.filter((ev) => {
+        if (allFilterType === 'all' && !cfg.show_danmu_in_feed && ev.type === 'danmu') return false;
         if (allFilterType !== 'all' && ev.type !== allFilterType) return false;
         if (!q) return true;
         return String(ev.uname || '').toLowerCase().includes(q) || String(ev.content || '').toLowerCase().includes(q);
@@ -527,17 +554,47 @@ async function boot() {
 
     Dambo.config.watch(() => loadConfig());
 
+    // Connect to Dambo danmaku feed (/ws), never /ws/events
     const client = Dambo.connect({ channel: 'feed', showLike: true, replaySnapshot: true });
-    client.on('state', (st) => {
-        const ok = st === 'connected';
+    const syncConnBadge = (st) => {
+        const ok = st === 'open' || st === 'connected';
         dom.wsPill.textContent = ok ? t('ws_connected') : t('ws_reconnecting');
         dom.wsPill.className = `status-pill ${ok ? 'ok' : 'warn'}`;
+    };
+    syncConnBadge(client.state);
+    client.on('open', () => syncConnBadge('open'));
+    client.on('state', (st) => syncConnBadge(st));
+
+    window.addEventListener('storage', (ev) => {
+        if (ev && ev.key === 'dambo_admin_locale') {
+            applyLocaleAndStyle();
+            syncConnBadge(client.state);
+            renderToolbar();
+            renderAll();
+        }
+    });
+    window.addEventListener('dambo-locale-changed', () => {
+        applyLocaleAndStyle();
+        syncConnBadge(client.state);
+        renderToolbar();
+        renderAll();
     });
 
     client.on('room_state', async (rs) => {
         lastRoomState = rs;
         const isLive = Boolean(rs?.is_live);
         dom.liveDot.classList.toggle('live', isLive);
+        if (isLive) {
+            const rawStart = Number(rs?.live_start_time || 0);
+            if (Number.isFinite(rawStart) && rawStart > 0) {
+                liveStartMs = rawStart > 1e12 ? rawStart : rawStart * 1000;
+            } else if (!liveStartMs) {
+                liveStartMs = Date.now();
+            }
+        } else {
+            liveStartMs = 0;
+        }
+        updateLiveDurationPill();
         if (rs?.room_id > 0) {
             dom.roomPill.textContent = rs.room_uname ? `${rs.room_uname} (${rs.room_id})` : `#${rs.room_id}`;
             dom.roomPill.classList.remove('hidden');
@@ -559,13 +616,20 @@ async function boot() {
         if (!rememberFingerprint(fp)) return;
         const changed = ingestEventIntoSession(session, item, cfg.max_items);
         if (!changed) return;
-        renderAll();
-        const isHighPriority = item.kind === 'super_chat' || item.kind === 'superchat' || item.kind === 'guard';
+        const kindLower = String(item.kind).trim().toLowerCase();
+        const isDanmu = kindLower === 'chat' || kindLower === 'danmu' || kindLower === 'danmaku';
+        if (isDanmu && !cfg.show_danmu_in_feed && activeTab === 'all' && allFilterType === 'all') {
+            renderKpisAndCounts();
+        } else {
+            renderAll();
+        }
+        const isHighPriority = kindLower === 'super_chat' || kindLower === 'superchat' || kindLower === 'guard';
         schedulePersist(isHighPriority);
     });
 
-    // Live 1s countdown refresh when viewing SC tab
+    // Live 1s ticker for live duration & SC countdown
     setInterval(() => {
+        updateLiveDurationPill();
         if (activeTab === 'sc' && session.sc_list.length > 0) {
             renderScTab();
         }

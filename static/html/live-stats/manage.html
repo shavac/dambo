@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <base href="/session-stats/" />
-  <title>本场数据看板 · 场次与样式管理</title>
+  <base href="/live-stats/" />
+  <title>直播数据 · 场次与样式管理</title>
   <link rel="stylesheet" href="./manage.css" />
 </head>
 <body>
@@ -13,7 +13,7 @@
     <section class="card">
       <div class="between">
         <div class="row">
-          <h1 class="intro-title" id="ui-manage-title">本场数据看板 · 场次与样式管理</h1>
+          <h1 class="intro-title" id="ui-manage-title">直播数据 · 场次与样式管理</h1>
         </div>
         <div class="row">
           <button type="button" class="small" id="btn-copy-url" data-action="copy-url">复制看板链接</button>
@@ -52,6 +52,7 @@
       </div>
       <div class="field-grid">
         <label class="check-row"><input type="checkbox" id="cfg-hide-amounts" /><span>隐藏具体金额数字（适配公开投屏谢榜）</span></label>
+        <label class="check-row"><input type="checkbox" id="cfg-show-danmu-feed" /><span>在全部流水中显示并滚动普通弹幕</span></label>
         <label class="check-row"><input type="checkbox" id="cfg-auto-new-live" /><span>开播信号自动开启新场次</span></label>
         <label>收益显示单位<br />
           <select id="cfg-currency-mode">

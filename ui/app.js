@@ -937,13 +937,34 @@ function renderPlugins(plugins) {
     } else {
         const hasBusinessScene = Number(activeSceneId) > 0;
         const activeSceneColor = hasBusinessScene ? (getActiveBusinessScene()?.color || null) : null;
+        const ssotActiveMap = new Map();
+        if (
+            hasBusinessScene &&
+            activePluginsState &&
+            Number(activePluginsState.active_scene) === Number(activeSceneId) &&
+            Array.isArray(activePluginsState.active_scene_plugins)
+        ) {
+            activePluginsState.active_scene_plugins.forEach((ap) => {
+                if (ap && ap.plugin_name) ssotActiveMap.set(ap.plugin_name, ap);
+            });
+        }
+        const useSsot =
+            hasBusinessScene &&
+            activePluginsState &&
+            Number(activePluginsState.active_scene) === Number(activeSceneId);
+
+        const isPluginReferenced = (p) => {
+            if (!hasBusinessScene || !p) return false;
+            return useSsot ? ssotActiveMap.has(p.name) : Boolean(p.is_active_in_scene);
+        };
 
         const appendPluginCard = (p) => {
             const isDesktopOpen = Boolean(p.is_desktop_open);
             const isExpanded = expandedPluginName === p.name;
-            const isCanvasReferenced = hasBusinessScene && Boolean(p.canvas_referenced);
-            const isDisplayActive = hasBusinessScene && Boolean(p.display_active_in_scene);
-            const isReferencedInScene = hasBusinessScene && Boolean(p.is_active_in_scene);
+            const ssotEntry = useSsot ? ssotActiveMap.get(p.name) : null;
+            const isCanvasReferenced = hasBusinessScene && (useSsot ? Boolean(ssotEntry?.referenced_by_canvas) : Boolean(p.canvas_referenced));
+            const isDisplayActive = hasBusinessScene && (useSsot ? Boolean(ssotEntry?.has_active_display) : Boolean(p.display_active_in_scene));
+            const isReferencedInScene = isPluginReferenced(p);
             const sceneOverrideCount =
                 hasBusinessScene ? Math.max(0, Number(p.scene_override_count || 0)) : 0;
             const hasSceneOverride = sceneOverrideCount > 0;
@@ -1165,8 +1186,8 @@ function renderPlugins(plugins) {
         };
 
         if (hasBusinessScene) {
-            const referencedPlugins = externalPlugins.filter((p) => Boolean(p.is_active_in_scene));
-            const otherPlugins = externalPlugins.filter((p) => !Boolean(p.is_active_in_scene));
+            const referencedPlugins = externalPlugins.filter(isPluginReferenced);
+            const otherPlugins = externalPlugins.filter((p) => !isPluginReferenced(p));
 
             if (referencedPlugins.length > 0) {
                 appendGroupHeader(
@@ -2139,6 +2160,7 @@ if (listen) {
         if (event.payload) {
             applyActivePluginsState(event.payload);
             renderScenes();
+            renderPlugins(pluginList);
         }
     });
 

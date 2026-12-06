@@ -59,6 +59,7 @@ pub(crate) struct OverlayMetaDto {
     pub(crate) plugin_title: String,
     pub(crate) scene_label: String,
     pub(crate) scene_color: String,
+    pub(crate) locale: String,
 }
 
 #[derive(Debug, Default)]
@@ -574,6 +575,7 @@ pub(crate) fn resolve_overlay_meta(
         plugin_title,
         scene_label,
         scene_color,
+        locale: locale.to_string(),
     }
 }
 

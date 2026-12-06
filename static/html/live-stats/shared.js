@@ -8,6 +8,7 @@ export const MAX_ARCHIVES = 30;
 
 export const FALLBACK_CONFIG = {
     hide_amounts: false,
+    show_danmu_in_feed: false,
     currency_mode: 'cny',
     default_tab: 'all',
     max_items: 500,
@@ -19,10 +20,11 @@ export const FALLBACK_CONFIG = {
 
 export const I18N = {
     'zh-CN': {
-        plugin_title: '本场数据看板',
-        manage_title: '本场数据看板 · 场次与样式管理',
+        plugin_title: '直播数据',
+        manage_title: '直播数据 · 场次与样式管理',
         live_on: '直播中',
         live_off: '未开播',
+        live_duration_prefix: '开播',
         ws_connected: '实时连接',
         ws_reconnecting: '重连中…',
         kpi_revenue: '本场收益',
@@ -91,10 +93,11 @@ export const I18N = {
         toast_copied: '已复制链接',
     },
     en: {
-        plugin_title: 'Session Stats',
-        manage_title: 'Session Stats · Manage & Archives',
+        plugin_title: 'Live Stats',
+        manage_title: 'Live Stats · Manage & Archives',
         live_on: 'LIVE',
         live_off: 'OFFLINE',
+        live_duration_prefix: 'Live',
         ws_connected: 'Connected',
         ws_reconnecting: 'Reconnecting…',
         kpi_revenue: 'Revenue',
@@ -163,10 +166,11 @@ export const I18N = {
         toast_copied: 'Copied URL',
     },
     ja: {
-        plugin_title: '配信データボード',
-        manage_title: '配信データボード · 管理＆アーカイブ',
+        plugin_title: 'ライブデータ',
+        manage_title: 'ライブデータ · 管理＆アーカイブ',
         live_on: '配信中',
         live_off: 'オフライン',
+        live_duration_prefix: '配信',
         ws_connected: '接続中',
         ws_reconnecting: '再接続中…',
         kpi_revenue: '合計収益',
@@ -237,14 +241,33 @@ export const I18N = {
 };
 
 export function resolveLocale(cfgLocale) {
-    const raw = String(cfgLocale || 'auto').trim().toLowerCase();
-    if (raw === 'zh-cn' || raw === 'zh') return 'zh-CN';
-    if (raw === 'en') return 'en';
-    if (raw === 'ja') return 'ja';
-    const nav = String((typeof navigator !== 'undefined' && navigator.language) || 'zh-CN').toLowerCase();
-    if (nav.startsWith('ja')) return 'ja';
-    if (nav.startsWith('en')) return 'en';
-    return 'zh-CN';
+    const norm = (val) => {
+        const s = String(val || '').trim().toLowerCase();
+        if (!s || s === 'auto') return '';
+        if (s.startsWith('ja')) return 'ja';
+        if (s.startsWith('en')) return 'en';
+        if (s.startsWith('zh')) return 'zh-CN';
+        return '';
+    };
+    try {
+        const qLoc = typeof window !== 'undefined' ? new URLSearchParams(window.location.search || '').get('locale') : '';
+        const fromQuery = norm(qLoc);
+        if (fromQuery) return fromQuery;
+    } catch (_) {}
+    const fromCfg = norm(cfgLocale);
+    if (fromCfg) return fromCfg;
+    try {
+        const hostLoc = typeof document !== 'undefined' ? document.documentElement?.dataset?.damboLocale : '';
+        const fromHost = norm(hostLoc);
+        if (fromHost) return fromHost;
+    } catch (_) {}
+    try {
+        const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('dambo_admin_locale') : '';
+        const fromStorage = norm(stored);
+        if (fromStorage) return fromStorage;
+    } catch (_) {}
+    const nav = norm(typeof navigator !== 'undefined' ? navigator.language : '');
+    return nav || 'zh-CN';
 }
 
 export function createTranslator(locale) {
@@ -429,7 +452,7 @@ export function ingestEventIntoSession(session, item, maxItems = 500) {
         return slot;
     };
 
-    if (kind === 'danmu') {
+    if (kind === 'chat' || kind === 'danmu' || kind === 'danmaku') {
         const content = String(item.content || '').trim();
         session.kpi.danmu_count += 1;
         const u = ensureInterUser();

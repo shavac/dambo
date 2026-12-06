@@ -260,7 +260,7 @@
           top: 0;
           left: 0;
           right: 0;
-          height: 2px;
+          height: 4px;
           pointer-events: none;
           z-index: 4;
           opacity: 0;
@@ -446,6 +446,15 @@
       const title = typeof meta?.plugin_title === 'string' ? meta.plugin_title.trim() : '';
       const scene = typeof meta?.scene_label === 'string' ? meta.scene_label.trim() : '';
       const parsedColor = parseHexRgb(meta?.scene_color);
+      if (typeof meta?.locale === 'string' && meta.locale.trim()) {
+        const loc = meta.locale.trim();
+        if (document.documentElement.dataset.damboLocale !== loc) {
+          document.documentElement.dataset.damboLocale = loc;
+          try {
+            window.dispatchEvent(new CustomEvent('dambo-locale-changed', { detail: { locale: loc } }));
+          } catch (_) {}
+        }
+      }
       titleEl.textContent = title;
       titleEl.classList.toggle('hidden', !title);
       sceneTagEl.textContent = scene;

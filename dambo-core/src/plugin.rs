@@ -1025,7 +1025,7 @@ mod tests {
             "clean-overlay-danmu",
             "danmu-sender",
             "scoreboard",
-            "session-stats",
+            "live-stats",
             "us-stock-hud",
         ];
         let html_dir = repo_html_dir();
@@ -1081,7 +1081,7 @@ mod tests {
             ),
             ("scoreboard", None, "", "fetch("),
             (
-                "session-stats",
+                "live-stats",
                 Some((520, 760)),
                 "shared.js",
                 "outerHTML|insertAdjacentHTML|fetch(",

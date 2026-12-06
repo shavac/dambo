@@ -55,6 +55,8 @@ pub struct SnapshotData {
     pub room_title: String,
     pub is_live: bool,
     pub connected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_start_time: Option<u64>,
     pub items: Vec<SnapshotItem>,
 }
 

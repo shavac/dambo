@@ -32,10 +32,14 @@ html, body {
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; flex-shrink: 0; }
 .live-dot.live { background: #22c55e; box-shadow: 0 0 8px rgba(34, 197, 94, 0.75); }
 .board-title { font-size: 14.5px; font-weight: 800; white-space: nowrap; }
-.room-pill, .status-pill {
+.room-pill, .status-pill, .duration-pill {
   font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
   background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12);
   color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px;
+}
+.duration-pill {
+  color: #86efac; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.14);
+  font-variant-numeric: tabular-nums;
 }
 .status-pill.ok { color: #86efac; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.14); }
 .status-pill.warn { color: #fde68a; border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.16); }

@@ -1,11 +1,11 @@
 {
-  "plugin_id": "session-stats",
+  "plugin_id": "live-stats",
   "version": "1.0.0",
-  "name": "本场数据看板",
+  "name": "直播数据",
   "title_i18n": {
-    "zh-CN": "本场数据看板",
-    "en": "Session Stats",
-    "ja": "配信データボード"
+    "zh-CN": "直播数据",
+    "en": "Live Stats",
+    "ja": "ライブデータ"
   },
   "description": "整场直播全量实时数据看板，跨场景连续统计弹幕、醒目留言(SC)、大航海、礼物、点赞、进房、关注与分享，支持多维 Tab 查阅与历史场次归档。",
   "obs": {
@@ -19,6 +19,14 @@
       "meta": {
         "label": "隐藏具体金额数字",
         "description": "开启后隐藏总收益、SC 与礼物的具体金额（适合公开投屏谢榜）"
+      }
+    },
+    "show_danmu_in_feed": {
+      "type": "bool",
+      "value": false,
+      "meta": {
+        "label": "在全部流水中显示普通弹幕",
+        "description": "默认关闭（不显示且不随普通弹幕滚动，仍正常计入总弹幕数与互动排行）；开启后在全部流水实时显示普通弹幕"
       }
     },
     "currency_mode": {

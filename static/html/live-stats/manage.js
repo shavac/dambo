@@ -32,6 +32,7 @@ const dom = {
     curSessionMeta: $('cur-session-meta'),
     kpiGrid: $('manage-kpi-grid'),
     hideAmounts: $('cfg-hide-amounts'),
+    showDanmuInFeed: $('cfg-show-danmu-feed'),
     autoNewLive: $('cfg-auto-new-live'),
     currencyMode: $('cfg-currency-mode'),
     defaultTab: $('cfg-default-tab'),
@@ -98,8 +99,21 @@ function renderSceneSelect() {
 }
 
 function renderConfigForm() {
-    t = createTranslator(resolveLocale(cfg.locale));
+    const loc = resolveLocale(cfg.locale);
+    document.documentElement.lang = loc;
+    t = createTranslator(loc);
+    document.title = t('manage_title');
+    $('ui-manage-title').textContent = t('manage_title');
+    $('lbl-scene').textContent = t('scene_label');
+    $('btn-copy-url').textContent = t('btn_copy_url');
+    $('btn-copy-nosafe').textContent = t('btn_copy_nosafe');
+    if (!newSessionArmed) dom.newSessionBtn.textContent = t('btn_new_session');
+    $('btn-save-cfg').textContent = t('btn_save');
+    $('btn-reset-cfg').textContent = t('btn_reset');
+    $('ui-archive-title').textContent = t('archive_title');
+
     dom.hideAmounts.checked = Boolean(cfg.hide_amounts);
+    dom.showDanmuInFeed.checked = Boolean(cfg.show_danmu_in_feed);
     dom.autoNewLive.checked = Boolean(cfg.auto_new_session_on_live);
     dom.currencyMode.value = cfg.currency_mode === 'battery' ? 'battery' : 'cny';
     dom.defaultTab.value = cfg.default_tab || 'all';
@@ -215,11 +229,11 @@ async function loadSessionData() {
 
 delegateActions(dom.root, {
     'copy-url': () => {
-        const url = `${window.location.origin}/session-stats/`;
+        const url = `${window.location.origin}/live-stats/`;
         copyToClipboard(url).then(() => showToast(t('toast_copied'), 'ok')).catch(() => showToast(url, 'warn'));
     },
     'copy-nosafe': () => {
-        const url = `${window.location.origin}/session-stats/?safe_top=0`;
+        const url = `${window.location.origin}/live-stats/?safe_top=0`;
         copyToClipboard(url).then(() => showToast(t('toast_copied'), 'ok')).catch(() => showToast(url, 'warn'));
     },
     'new-session': async () => {
@@ -244,6 +258,7 @@ delegateActions(dom.root, {
     'save-cfg': async () => {
         const patch = {
             hide_amounts: Boolean(dom.hideAmounts.checked),
+            show_danmu_in_feed: Boolean(dom.showDanmuInFeed.checked),
             auto_new_session_on_live: Boolean(dom.autoNewLive.checked),
             currency_mode: dom.currencyMode.value === 'battery' ? 'battery' : 'cny',
             default_tab: dom.defaultTab.value || 'all',

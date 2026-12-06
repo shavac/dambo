@@ -4,21 +4,22 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="referrer" content="no-referrer" />
-  <base href="/session-stats/" />
-  <title>本场数据看板</title>
+  <base href="/live-stats/" />
+  <title>直播数据</title>
   <link rel="stylesheet" href="./plugin.css" />
 </head>
 <body>
   <main id="app-shell" class="app-shell">
-    <section id="board" class="board style-glass" aria-label="本场数据看板">
+    <section id="board" class="board style-glass" aria-label="直播数据">
       <!-- Header -->
       <header class="board-header">
         <div class="header-left">
           <span class="live-dot" id="live-dot" aria-hidden="true"></span>
-          <h1 class="board-title" id="ui-title">本场数据看板</h1>
+          <h1 class="board-title" id="ui-title">直播数据</h1>
           <span class="room-pill hidden" id="room-pill"></span>
         </div>
         <div class="header-right">
+          <span class="duration-pill hidden" id="live-duration-pill"></span>
           <span class="status-pill" id="ws-pill">实时连接</span>
         </div>
       </header>
