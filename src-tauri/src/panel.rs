@@ -408,8 +408,9 @@ pub(crate) async fn move_panel_by(window: WebviewWindow, dx: f64, dy: f64) -> Cm
 }
 
 #[tauri::command]
-pub(crate) fn end_panel_move(ctx: State<'_, AppContext>) {
+pub(crate) async fn end_panel_move(ctx: State<'_, AppContext>) -> CmdResult<()> {
     if let Ok(mut guard) = ctx.panel.lock() {
         guard.drag_origin = None;
     }
+    Ok(())
 }

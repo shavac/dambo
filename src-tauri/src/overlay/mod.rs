@@ -350,18 +350,18 @@ impl OverlayRegistry {
 }
 
 #[tauri::command]
-fn get_overlay_state(window: WebviewWindow) -> CmdResult<OverlayPinStateDto> {
+async fn get_overlay_state(window: WebviewWindow) -> CmdResult<OverlayPinStateDto> {
     require_overlay_plugin(window.label())?;
     Ok(window.ctx().overlays.pin_state(window.label()))
 }
 
 #[tauri::command]
-fn set_always_on_top(window: WebviewWindow, enabled: bool) -> CmdResult<OverlayPinStateDto> {
+async fn set_always_on_top(window: WebviewWindow, enabled: bool) -> CmdResult<OverlayPinStateDto> {
     window.ctx().overlays.set_always_on_top(&window, enabled)
 }
 
 #[tauri::command]
-fn set_passthrough(window: WebviewWindow, enabled: bool) -> CmdResult<OverlayPinStateDto> {
+async fn set_passthrough(window: WebviewWindow, enabled: bool) -> CmdResult<OverlayPinStateDto> {
     window
         .ctx()
         .overlays
@@ -369,7 +369,7 @@ fn set_passthrough(window: WebviewWindow, enabled: bool) -> CmdResult<OverlayPin
 }
 
 #[tauri::command]
-fn open_manage(window: WebviewWindow) -> CmdResult<String> {
+async fn open_manage(window: WebviewWindow) -> CmdResult<String> {
     open_plugin_manage_page(
         &window.ctx().runtime,
         require_overlay_plugin(window.label())?,
@@ -377,7 +377,11 @@ fn open_manage(window: WebviewWindow) -> CmdResult<String> {
 }
 
 #[tauri::command]
-fn set_interacting(window: WebviewWindow, active: bool, touch: Option<bool>) -> CmdResult<()> {
+async fn set_interacting(
+    window: WebviewWindow,
+    active: bool,
+    touch: Option<bool>,
+) -> CmdResult<()> {
     require_overlay_plugin(window.label())?;
     window
         .ctx()
@@ -387,24 +391,24 @@ fn set_interacting(window: WebviewWindow, active: bool, touch: Option<bool>) -> 
 }
 
 #[tauri::command]
-fn get_overlay_meta(window: WebviewWindow) -> CmdResult<OverlayMetaDto> {
+async fn get_overlay_meta(window: WebviewWindow) -> CmdResult<OverlayMetaDto> {
     let plugin_name = require_overlay_plugin(window.label())?;
     let rt = &window.ctx().runtime;
     Ok(resolve_overlay_meta(rt, plugin_name, active_locale(rt)))
 }
 
 #[tauri::command]
-pub(crate) fn open_plugin_desktop(app: AppHandle, plugin_name: String) -> CmdResult<()> {
+pub(crate) async fn open_plugin_desktop(app: AppHandle, plugin_name: String) -> CmdResult<()> {
     open_plugin_desktop_window(&app, &app.ctx().runtime, &plugin_name)
 }
 
 #[tauri::command]
-pub(crate) fn close_plugin_desktop(app: AppHandle, plugin_name: String) -> CmdResult<()> {
+pub(crate) async fn close_plugin_desktop(app: AppHandle, plugin_name: String) -> CmdResult<()> {
     close_plugin_desktop_window(&app, &app.ctx().runtime, &plugin_name)
 }
 
 #[tauri::command]
-pub(crate) fn open_plugin_manage(
+pub(crate) async fn open_plugin_manage(
     plugin_name: String,
     ctx: State<'_, AppContext>,
 ) -> CmdResult<String> {
@@ -686,6 +690,7 @@ pub(crate) fn open_plugin_desktop_window(
             },
         )?;
         let _ = win.set_ignore_cursor_events(false);
+        focus_window(&win);
         if let Some(ctx) = app.try_ctx() {
             ctx.overlays.register_window(&label);
         }

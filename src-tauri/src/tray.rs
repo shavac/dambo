@@ -1,5 +1,5 @@
 use crate::app_util::{AppExt, CmdError, CmdResult, MAIN_TRAY, focus_window};
-use crate::bridge::{active_locale, apply_locale_change};
+use crate::bridge::{active_locale, apply_locale_change, quit_app};
 use crate::i18n;
 use crate::os::{copy_to_clipboard, open_config_file_in_os, open_dir_in_os};
 use crate::overlay::{
@@ -381,7 +381,7 @@ pub(crate) fn hide_main_window_to_tray(win: &WebviewWindow) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub(crate) fn minimize_window(window: WebviewWindow) -> CmdResult<()> {
+pub(crate) async fn minimize_window(window: WebviewWindow) -> CmdResult<()> {
     hide_main_window_to_tray(&window)
 }
 
@@ -426,16 +426,22 @@ pub(crate) fn handle_tray_menu_event(
             });
         }
         ("plugin", Some("open_desktop"), Some(name)) => {
-            warn_err(
-                open_plugin_desktop_window(app, runtime, name),
-                &format!("open_plugin_desktop('{name}')"),
-            );
+            let (app_c, rt_c, plugin_name) = (app.clone(), runtime.clone(), name.to_string());
+            tauri::async_runtime::spawn(async move {
+                warn_err(
+                    open_plugin_desktop_window(&app_c, &rt_c, &plugin_name),
+                    &format!("open_plugin_desktop('{plugin_name}')"),
+                );
+            });
         }
         ("plugin", Some("close_desktop"), Some(name)) => {
-            warn_err(
-                close_plugin_desktop_window(app, runtime, name),
-                &format!("close_plugin_desktop('{name}')"),
-            );
+            let (app_c, rt_c, plugin_name) = (app.clone(), runtime.clone(), name.to_string());
+            tauri::async_runtime::spawn(async move {
+                warn_err(
+                    close_plugin_desktop_window(&app_c, &rt_c, &plugin_name),
+                    &format!("close_plugin_desktop('{plugin_name}')"),
+                );
+            });
         }
         ("plugin", Some("copy_url"), Some(name)) => {
             copy_to_clipboard(&runtime.plugin_url_for_scene(name, runtime.active_scene()));
@@ -476,23 +482,21 @@ pub(crate) fn handle_tray_menu_event(
             );
         }
         ("relogin", None, None) => {
-            if runtime.auth.current_state().is_login {
-                let _ = runtime.auth.logout();
-            }
-            if let Ok(false) = qr::ensure_qr_window(app, active_locale(runtime)) {
-                let (app_c, rt_c, qr_c) = (app.clone(), runtime.clone(), qr_slot.clone());
-                tauri::async_runtime::spawn(async move {
+            let (app_c, rt_c, qr_c) = (app.clone(), runtime.clone(), qr_slot.clone());
+            tauri::async_runtime::spawn(async move {
+                if rt_c.auth.current_state().is_login {
+                    let _ = rt_c.auth.logout();
+                }
+                if let Ok(false) = qr::ensure_qr_window(&app_c, active_locale(&rt_c)) {
                     let _ = qr::start_qr_poll_flow(app_c, rt_c, qr_c).await;
-                });
-            }
+                }
+            });
         }
         ("open_config_file", None, None) => open_config_file_in_os(runtime),
         ("open_rec_dir", None, None) => open_dir_in_os(&runtime.rec_dir),
         ("open_log_dir", None, None) => open_dir_in_os(&runtime.log_dir),
         ("quit", None, None) => {
-            qr::cancel_qr_poll(qr_slot);
-            runtime.shutdown();
-            app.exit(0);
+            quit_app(app);
         }
         _ => {}
     }

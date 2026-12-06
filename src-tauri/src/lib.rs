@@ -17,6 +17,7 @@ use crate::qr::QrPollSlot;
 use dambo_core::DamboRuntime;
 use dambo_core::config::parse_log_level;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
@@ -80,6 +81,7 @@ pub fn run(config_path: &str) {
             qr_poll_cancel: qr_poll_cancel.clone(),
             panel: Arc::new(Mutex::new(PanelGeometry::default())),
             overlays,
+            quitting: Arc::new(AtomicBool::new(false)),
         })
         .on_window_event(move |window, event| {
             handle_window_event(window, event, &rt_win_event, &overlays_win_event);

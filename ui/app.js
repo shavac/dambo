@@ -1508,6 +1508,11 @@ async function setMiniMode(enabled) {
             syncMiniDurationTimer();
             miniEl.classList.add('hidden');
             podEl.classList.remove('hidden');
+        } else {
+            isMiniMode = true;
+            podEl.classList.add('hidden');
+            miniEl.classList.remove('hidden');
+            syncMiniDurationTimer();
         }
         showToast(t('toast.error_prefix', { error: String(e) }));
     } finally {

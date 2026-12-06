@@ -4,7 +4,7 @@ use crate::overlay::{
     overlay_plugin_name_from_label, sync_open_overlays_to_scene,
 };
 use crate::panel::PanelGeometry;
-use crate::qr::{QrPollSlot, ensure_qr_window};
+use crate::qr::{QrPollSlot, cancel_qr_poll, ensure_qr_window};
 use crate::{i18n, os, tray};
 use dambo_core::DamboRuntime;
 use dambo_core::active_plugins::GlobalActivePluginsSnapshot;
@@ -12,6 +12,7 @@ use dambo_core::model::RoomStateSnapshot;
 use dambo_core::scene::SceneSummaryDto;
 use dambo_core::state::normalize_locale;
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
@@ -21,6 +22,28 @@ pub(crate) struct AppContext {
     pub(crate) qr_poll_cancel: QrPollSlot,
     pub(crate) panel: Arc<Mutex<PanelGeometry>>,
     pub(crate) overlays: OverlayRegistry,
+    pub(crate) quitting: Arc<AtomicBool>,
+}
+
+/// Cleanly terminate the entire Dambo desktop app from either the tray menu or panel close button.
+pub(crate) fn quit_app(app: &AppHandle) {
+    if let Some(ctx) = app.try_ctx() {
+        if ctx.quitting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        cancel_qr_poll(&ctx.qr_poll_cancel);
+        ctx.runtime.shutdown();
+    }
+    let _ = app.remove_tray_by_id(MAIN_TRAY);
+    for (_, win) in app.webview_windows() {
+        let _ = win.destroy();
+    }
+    app.exit(0);
+    // Fallback watchdog in case the OS event loop fails to exit promptly after `app.exit(0)`.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(600));
+        std::process::exit(0);
+    });
 }
 
 #[derive(Clone, Serialize)]
@@ -102,6 +125,12 @@ pub(crate) fn handle_window_event(
     let label = window.label();
     match event {
         WindowEvent::CloseRequested { api, .. } if label == MAIN_WINDOW => {
+            if window
+                .try_ctx()
+                .is_some_and(|ctx| ctx.quitting.load(Ordering::SeqCst))
+            {
+                return;
+            }
             api.prevent_close();
             if let Some(main_win) = window.main_win() {
                 let _ = tray::hide_main_window_to_tray(&main_win);
