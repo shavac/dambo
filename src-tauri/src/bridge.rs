@@ -34,11 +34,21 @@ pub(crate) fn quit_app(app: &AppHandle) {
         cancel_qr_poll(&ctx.qr_poll_cancel);
         ctx.runtime.shutdown();
     }
-    let _ = app.remove_tray_by_id(MAIN_TRAY);
-    for (_, win) in app.webview_windows() {
-        let _ = win.destroy();
+    // AppKit requires NSStatusItem removal (`remove_tray_by_id` dropping `TrayIcon`) and window
+    // teardown to run on the main thread; `quit_app` may be invoked from an async Tokio command.
+    let app_main = app.clone();
+    if app
+        .run_on_main_thread(move || {
+            let _ = app_main.remove_tray_by_id(MAIN_TRAY);
+            for (_, win) in app_main.webview_windows() {
+                let _ = win.destroy();
+            }
+            app_main.exit(0);
+        })
+        .is_err()
+    {
+        app.exit(0);
     }
-    app.exit(0);
     // Fallback watchdog in case the OS event loop fails to exit promptly after `app.exit(0)`.
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(600));
@@ -232,12 +242,19 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
     tauri::async_runtime::spawn(async move {
         let emit_room = |state: &RoomStateSnapshot| {
             app_ev.emit_main("room_state_changed", state);
-            if let Some(tray) = app_ev.tray_by_id(MAIN_TRAY) {
-                let _ = tray.set_tooltip(Some(&tray::format_tray_tooltip(
-                    active_locale(&rt_ev),
-                    state,
-                )));
-            }
+            let tooltip = tray::format_tray_tooltip(active_locale(&rt_ev), state);
+            let app_main = app_ev.clone();
+            let _ = app_ev.run_on_main_thread(move || {
+                if app_main
+                    .try_ctx()
+                    .is_some_and(|ctx| ctx.quitting.load(Ordering::SeqCst))
+                {
+                    return;
+                }
+                if let Some(tray) = app_main.tray_by_id(MAIN_TRAY) {
+                    let _ = tray.set_tooltip(Some(&tooltip));
+                }
+            });
         };
         emit_room(&room_rx.borrow());
         app_ev.emit_main("auth_state_changed", &*auth_rx.borrow());

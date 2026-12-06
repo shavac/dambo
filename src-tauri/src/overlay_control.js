@@ -188,7 +188,7 @@
           background: transparent;
           pointer-events: none;
           touch-action: none;
-          cursor: grab;
+          cursor: move;
           opacity: 0;
           z-index: 3;
           transition: opacity 0.16s ease, background 0.14s ease;
@@ -207,7 +207,7 @@
         .dambo-root.visible .dambo-topbar.dragging,
         .dambo-root.visible .dambo-topbar:active {
           background: rgba(255, 255, 255, 0.14);
-          cursor: grabbing;
+          cursor: move;
         }
         .dambo-meta {
           display: inline-flex;
@@ -306,7 +306,7 @@
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          cursor: pointer;
+          cursor: default;
           touch-action: manipulation;
           transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
         }

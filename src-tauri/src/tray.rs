@@ -12,6 +12,7 @@ use dambo_core::model::RoomStateSnapshot;
 use dambo_core::plugin::PluginInfo;
 use dambo_core::state::RoomHistoryEntry;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tauri::menu::{
     CheckMenuItemBuilder, Menu, MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem,
     SubmenuBuilder,
@@ -260,16 +261,28 @@ pub(crate) fn init_tray(
 }
 
 pub(crate) fn refresh_tray_ui_excluding(app: &AppHandle, excluding_label: Option<&str>) {
-    let runtime = &app.ctx().runtime;
-    if let Some(tray) = app.tray_by_id(MAIN_TRAY) {
-        let _ = tray.set_tooltip(Some(&format_tray_tooltip(
-            active_locale(runtime),
-            &runtime.hub.room_state(),
-        )));
-        if let Ok(next_menu) = build_tray_menu_excluding(app, runtime, excluding_label) {
-            let _ = tray.set_menu(Some(next_menu));
+    let app_main = app.clone();
+    let excluding = excluding_label.map(str::to_string);
+    let _ = app.run_on_main_thread(move || {
+        let Some(ctx) = app_main.try_ctx() else {
+            return;
+        };
+        if ctx.quitting.load(Ordering::SeqCst) {
+            return;
         }
-    }
+        let runtime = &ctx.runtime;
+        if let Some(tray) = app_main.tray_by_id(MAIN_TRAY) {
+            let _ = tray.set_tooltip(Some(&format_tray_tooltip(
+                active_locale(runtime),
+                &runtime.hub.room_state(),
+            )));
+            if let Ok(next_menu) =
+                build_tray_menu_excluding(&app_main, runtime, excluding.as_deref())
+            {
+                let _ = tray.set_menu(Some(next_menu));
+            }
+        }
+    });
 }
 
 #[cfg(any(target_os = "macos", test))]
