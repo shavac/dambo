@@ -104,6 +104,12 @@
                     Object.keys(v).forEach((dk) => {
                         if (v[dk] !== undefined && v[dk] !== null) node.dataset[dk] = String(v[dk]);
                     });
+                } else if (k === 'attrs' && typeof v === 'object') {
+                    Object.keys(v).forEach((ak) => {
+                        const av = v[ak];
+                        if (av === undefined || av === null || av === false) return;
+                        node.setAttribute(ak, av === true ? '' : String(av));
+                    });
                 } else if (k === 'style' && typeof v === 'object') {
                     Object.assign(node.style, v);
                 } else if (k.startsWith('on') && typeof v === 'function') {

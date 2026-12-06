@@ -173,49 +173,49 @@ function renderPresetList() {
         type: 'button',
         className: 'tb-btn tb-btn-sm tb-btn-accent',
         text: t('btn_activate'),
-        attrs: { 'data-action': 'activate-preset', 'data-id': p.id },
+        'data-action': 'activate-preset',
+        'data-id': p.id,
       }));
     }
     actions.appendChild(el('button', {
       type: 'button',
       className: 'tb-btn tb-btn-sm',
       text: '↑',
-      attrs: {
-        'data-action': 'move-preset',
-        'data-id': p.id,
-        'data-dir': '-1',
-        title: t('btn_move_up'),
-        ...(idx === 0 ? { disabled: 'true' } : {}),
-      },
+      'data-action': 'move-preset',
+      'data-id': p.id,
+      'data-dir': '-1',
+      title: t('btn_move_up'),
+      disabled: idx === 0,
     }));
     actions.appendChild(el('button', {
       type: 'button',
       className: 'tb-btn tb-btn-sm',
       text: '↓',
-      attrs: {
-        'data-action': 'move-preset',
-        'data-id': p.id,
-        'data-dir': '1',
-        title: t('btn_move_down'),
-        ...(idx === state.presets.length - 1 ? { disabled: 'true' } : {}),
-      },
+      'data-action': 'move-preset',
+      'data-id': p.id,
+      'data-dir': '1',
+      title: t('btn_move_down'),
+      disabled: idx === state.presets.length - 1,
     }));
     actions.appendChild(el('button', {
       type: 'button',
       className: 'tb-btn tb-btn-sm',
       text: t('btn_duplicate'),
-      attrs: { 'data-action': 'dup-preset', 'data-id': p.id },
+      'data-action': 'dup-preset',
+      'data-id': p.id,
     }));
     actions.appendChild(el('button', {
       type: 'button',
       className: 'tb-btn tb-btn-sm tb-btn-danger',
       text: t('btn_delete'),
-      attrs: { 'data-action': 'del-preset', 'data-id': p.id },
+      'data-action': 'del-preset',
+      'data-id': p.id,
     }));
 
     const row = el('div', {
       className: isSelected ? 'preset-row is-selected' : 'preset-row',
-      attrs: { 'data-action': 'select-preset', 'data-id': p.id },
+      'data-action': 'select-preset',
+      'data-id': p.id,
     }, [info, actions]);
 
     listEl.appendChild(row);
@@ -287,7 +287,7 @@ function renderAssetGrid() {
   for (const a of imageAssets) {
     const safeUrl = Dambo.assets.url(a.url);
     const isSelected = Boolean(safeUrl && safeUrl === state.logo_url);
-    const img = el('img', { className: 'asset-thumb', attrs: { src: safeUrl, alt: a.name || '' } });
+    const img = el('img', { className: 'asset-thumb', src: safeUrl, alt: a.name || '' });
     const meta = el('div', { className: 'asset-meta' }, [
       el('span', { className: 'asset-name', text: isSelected ? t('badge_logo_selected') : (a.name || a.id) }),
     ]);
@@ -297,17 +297,16 @@ function renderAssetGrid() {
         type: 'button',
         className: 'asset-del-btn',
         text: '×',
-        attrs: {
-          'data-action': 'del-asset',
-          'data-id': a.id,
-          title: t('btn_delete'),
-        },
+        'data-action': 'del-asset',
+        'data-id': a.id,
+        title: t('btn_delete'),
       }));
     }
 
     const card = el('div', {
       className: isSelected ? 'asset-card is-selected' : 'asset-card',
-      attrs: { 'data-action': 'select-logo', 'data-url': safeUrl },
+      'data-action': 'select-logo',
+      'data-url': safeUrl,
     }, [img, meta]);
 
     grid.appendChild(card);
