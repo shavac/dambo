@@ -1,0 +1,250 @@
+{
+  "plugin_id": "qr-code",
+  "version": "1.0.0",
+  "name": "二维码挂件",
+  "title_i18n": {
+    "zh-CN": "二维码挂件",
+    "en": "QR Code Overlay",
+    "ja": "QRコードウィジェット"
+  },
+  "description": "面向直播画面展示与场景切换的离线高清二维码挂件，支持多预设管理、定时轮播、中心徽标（自动 ECC H）与按场景独立配置。",
+  "description_i18n": {
+    "zh-CN": "面向直播画面展示与场景切换的离线高清二维码挂件，支持多预设管理、定时轮播、中心徽标（自动 ECC H）与按场景独立配置。",
+    "en": "Offline high-DPI QR code overlay for livestreams with per-Scene presets, optional rotation, sandboxed Center Logo (auto ECC H), and customizable card styling.",
+    "ja": "配信画面向けの高精細オフラインQRコードウィジェット。シーン別プリセット切替、自動ローテーション、中央ロゴ（ECC H自動有効化）、カード装飾に対応。"
+  },
+  "obs": {
+    "width": 280,
+    "height": 340
+  },
+  "defaults": {
+    "presets": {
+      "type": "list",
+      "value": [
+        {
+          "id": "preset-fans",
+          "title": "粉丝交流群",
+          "subtitle": "扫码加入吹水群",
+          "content": "https://live.bilibili.com"
+        },
+        {
+          "id": "preset-songlist",
+          "title": "歌回点歌单",
+          "subtitle": "微信 / 浏览器扫码点歌",
+          "content": "https://space.bilibili.com"
+        },
+        {
+          "id": "preset-vod",
+          "title": "录播频道",
+          "subtitle": "错过直播看回放",
+          "content": "https://www.bilibili.com"
+        }
+      ],
+      "meta": {
+        "label": "二维码预设列表",
+        "description": "当前场景可用的常用二维码预设（支持一键切换与可选定时轮播）",
+        "max_items": 24,
+        "item": {
+          "type": "struct",
+          "meta": {
+            "fields": {
+              "id": {
+                "type": "string",
+                "meta": {
+                  "max_length": 64
+                }
+              },
+              "title": {
+                "type": "string",
+                "optional": true,
+                "meta": {
+                  "max_length": 80
+                }
+              },
+              "subtitle": {
+                "type": "string",
+                "optional": true,
+                "meta": {
+                  "max_length": 140
+                }
+              },
+              "content": {
+                "type": "string",
+                "meta": {
+                  "max_length": 1024
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "active_preset_id": {
+      "type": "string",
+      "value": "preset-fans",
+      "meta": {
+        "label": "当前激活预设 ID",
+        "description": "当前直播场景展示的二维码预设标识",
+        "max_length": 64
+      }
+    },
+    "auto_rotate": {
+      "type": "bool",
+      "value": false,
+      "meta": {
+        "label": "多二维码定时轮播",
+        "description": "开启后按固定间隔依次轮播当前场景的所有有效二维码预设（默认关闭）"
+      }
+    },
+    "rotate_interval_sec": {
+      "type": "number",
+      "value": 12,
+      "meta": {
+        "label": "轮播间隔 (秒)",
+        "description": "多二维码轮播切换的时间间隔（秒）",
+        "min": 3,
+        "max": 3600,
+        "format": "integer"
+      }
+    },
+    "logo_url": {
+      "type": "string",
+      "value": "",
+      "meta": {
+        "label": "中心徽标素材路径",
+        "description": "通过 Dambo.assets 上传的中心 Logo 相对路径，非空时自动启用高容错级别 ECC H",
+        "max_length": 256
+      }
+    },
+    "logo_scale": {
+      "type": "number",
+      "value": 0.22,
+      "meta": {
+        "label": "中心徽标尺寸比例",
+        "description": "中心 Logo 占二维码主体宽度的比例（0.12 - 0.30）",
+        "min": 0.12,
+        "max": 0.3
+      }
+    },
+    "logo_radius": {
+      "type": "number",
+      "value": 18,
+      "meta": {
+        "label": "中心徽标圆角 (%)",
+        "description": "中心 Logo 边框圆角百分比（0 为直角，50 为正圆）",
+        "min": 0,
+        "max": 50,
+        "format": "integer"
+      }
+    },
+    "fg_color": {
+      "type": "string",
+      "value": "#0f172a",
+      "meta": {
+        "label": "二维码前景色",
+        "description": "二维码码点颜色（建议使用深色高对比度）",
+        "max_length": 32
+      }
+    },
+    "bg_color": {
+      "type": "string",
+      "value": "#ffffff",
+      "meta": {
+        "label": "码区底色",
+        "description": "二维码静区与底色（默认纯白以确保秒扫识别）",
+        "max_length": 32
+      }
+    },
+    "module_style": {
+      "type": "enum",
+      "value": "rounded",
+      "meta": {
+        "label": "码点风格",
+        "description": "二维码码点与定位框的几何风格",
+        "options": [
+          { "value": "square", "label": "方正" },
+          { "value": "rounded", "label": "圆润" }
+        ]
+      }
+    },
+    "container_mode": {
+      "type": "enum",
+      "value": "card",
+      "meta": {
+        "label": "外围容器模式",
+        "description": "纯二维码极简模式或紧凑引导卡片模式",
+        "options": [
+          { "value": "minimal", "label": "纯二维码极简" },
+          { "value": "card", "label": "紧凑卡片" }
+        ]
+      }
+    },
+    "caption_position": {
+      "type": "enum",
+      "value": "bottom",
+      "meta": {
+        "label": "引导文案位置",
+        "description": "标题与副标题显示在二维码上方或下方",
+        "options": [
+          { "value": "top", "label": "顶部" },
+          { "value": "bottom", "label": "底部" }
+        ]
+      }
+    },
+    "card_bg_color": {
+      "type": "string",
+      "value": "#0f172a",
+      "meta": {
+        "label": "卡片背景色",
+        "description": "紧凑卡片模式的底色（配合透明度支持毛玻璃效果）",
+        "max_length": 32
+      }
+    },
+    "card_opacity": {
+      "type": "number",
+      "value": 0.78,
+      "meta": {
+        "label": "卡片不透明度",
+        "description": "紧凑卡片背景不透明度（0 为全透明，1 为实色）",
+        "min": 0,
+        "max": 1
+      }
+    },
+    "card_padding": {
+      "type": "number",
+      "value": 14,
+      "meta": {
+        "label": "卡片内边距 (px)",
+        "description": "紧凑卡片外围内边距像素值",
+        "min": 4,
+        "max": 36,
+        "format": "integer"
+      }
+    },
+    "card_radius": {
+      "type": "number",
+      "value": 18,
+      "meta": {
+        "label": "卡片圆角 (px)",
+        "description": "紧凑卡片边框圆角像素值",
+        "min": 0,
+        "max": 36,
+        "format": "integer"
+      }
+    },
+    "locale": {
+      "type": "enum",
+      "value": "auto",
+      "meta": {
+        "label": "界面语言",
+        "description": "自动跟随浏览器语言或强制指定语言",
+        "options": [
+          { "value": "auto", "label": "自动 (Auto)" },
+          { "value": "zh-CN", "label": "简体中文" },
+          { "value": "en", "label": "English" },
+          { "value": "ja", "label": "日本語" }
+        ]
+      }
+    }
+  }
+}

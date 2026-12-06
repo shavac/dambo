@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <base href="/qr-code/" />
+  <title>二维码挂件 · 预设与样式编排台</title>
+  <link rel="stylesheet" href="./manage.css" />
+</head>
+<body>
+  <div id="qr-manage-root" class="qr-shell">
+    <header class="topbar">
+      <div class="tb-left">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span id="ui-brand-title" class="brand-title" data-i18n="plugin_title">二维码挂件</span>
+        </div>
+        <div class="tb-group">
+          <label class="tb-label" for="scene-select" data-i18n="scene_label">目标场景</label>
+          <select id="scene-select" class="tb-select"></select>
+        </div>
+        <button type="button" id="btn-copy-scene-url" class="tb-btn tb-btn-accent" data-action="copy-scene-url" data-i18n="btn_copy_scene_url">复制本场景链接</button>
+        <button type="button" id="btn-copy-follow-url" class="tb-btn" data-action="copy-follow-url" data-i18n="btn_copy_follow_url">复制跟随链接</button>
+      </div>
+      <div class="tb-right">
+        <select id="locale-select" class="tb-select tb-select-sm" aria-label="Language">
+          <option value="auto">Auto</option>
+          <option value="zh-CN">中文</option>
+          <option value="en">EN</option>
+          <option value="ja">日本語</option>
+        </select>
+        <button type="button" id="btn-reset-scene" class="tb-btn" data-action="reset-scene" data-i18n="btn_reset">恢复默认</button>
+        <button type="button" id="btn-save-sync" class="tb-btn tb-btn-primary" data-action="save">
+          <span class="dirty-dot hidden" id="save-dirty-dot" aria-hidden="true"></span>
+          <span id="ui-save-btn-text" data-i18n="btn_save">保存并同步</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <div class="editor-col">
+        <!-- Section 1: Presets -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title" data-i18n="sec_presets">多二维码预设管理</h2>
+            <button type="button" class="tb-btn tb-btn-sm tb-btn-accent" id="btn-add-preset" data-action="add-preset" data-i18n="btn_add_preset">+ 新增预设</button>
+          </div>
+
+          <div id="preset-list" class="preset-list"></div>
+
+          <div id="preset-editor" class="preset-editor">
+            <div class="field-row-2">
+              <label class="field">
+                <span class="field-label" data-i18n="lbl_preset_title">标题文案</span>
+                <input type="text" id="inp-preset-title" class="text-input" maxlength="80" />
+              </label>
+              <label class="field">
+                <span class="field-label" data-i18n="lbl_preset_subtitle">副标题 / 引导语</span>
+                <input type="text" id="inp-preset-subtitle" class="text-input" maxlength="140" />
+              </label>
+            </div>
+            <label class="field">
+              <span class="field-label" data-i18n="lbl_preset_content">目标链接 (URL) 或纯文本内容</span>
+              <textarea id="inp-preset-content" class="text-area mono" rows="2" maxlength="1024"></textarea>
+            </label>
+          </div>
+
+          <div class="rotation-bar">
+            <label class="check-row">
+              <input type="checkbox" id="chk-auto-rotate" />
+              <span data-i18n="lbl_auto_rotate">开启多二维码定时轮播（默认关闭）</span>
+            </label>
+            <div class="rot-interval-wrap" id="rot-interval-wrap">
+              <label class="field-inline" for="inp-rotate-interval">
+                <span class="muted-sm" data-i18n="lbl_rotate_interval">轮播间隔 (秒)</span>
+                <input type="number" id="inp-rotate-interval" class="num-input mono" min="3" max="3600" step="1" value="12" />
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 2: Center Logo -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title" data-i18n="sec_logo">中心徽标 (Center Logo)</h2>
+            <button type="button" class="tb-btn tb-btn-sm" id="btn-clear-logo" data-action="clear-logo" data-i18n="btn_clear_logo">清除中心 Logo</button>
+          </div>
+
+          <div class="tip-banner" data-i18n="logo_ecc_tip">设置中心 Logo 后自动启用高容错级别 ECC Level H（30% 容错）以确保快速扫码</div>
+
+          <div id="logo-dropzone" class="dropzone" tabindex="0" role="button">
+            <input type="file" id="logo-file-input" class="sr-only" accept=".png,.jpg,.jpeg,.webp,.gif,.apng,image/png,image/jpeg,image/webp,image/gif,image/apng" />
+            <div class="dropzone-title" id="ui-drop-title" data-i18n="drop_title">点击或拖拽头像 / 图标上传到安全素材库</div>
+            <div class="dropzone-hint" data-i18n="drop_hint">支持 PNG / JPG / WebP / GIF / APNG（通过 Dambo.assets 沙箱托管）</div>
+          </div>
+
+          <div id="logo-asset-grid" class="asset-grid"></div>
+
+          <div class="slider-grid">
+            <label class="field">
+              <div class="field-between">
+                <span class="field-label" data-i18n="lbl_logo_scale">Logo 尺寸比例</span>
+                <span class="mono muted-sm" id="val-logo-scale">22%</span>
+              </div>
+              <input type="range" id="rng-logo-scale" min="0.12" max="0.30" step="0.01" value="0.22" />
+            </label>
+            <label class="field">
+              <div class="field-between">
+                <span class="field-label" data-i18n="lbl_logo_radius">Logo 圆角 (%)</span>
+                <span class="mono muted-sm" id="val-logo-radius">18%</span>
+              </div>
+              <input type="range" id="rng-logo-radius" min="0" max="50" step="1" value="18" />
+            </label>
+          </div>
+        </section>
+
+        <!-- Section 3: Visual Style & Container -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title" data-i18n="sec_style">视觉样式与展示容器</h2>
+            <button type="button" class="tb-btn tb-btn-sm" data-action="reset-colors" data-i18n="btn_reset_colors">高对比默认色</button>
+          </div>
+
+          <div class="style-grid">
+            <div class="field">
+              <span class="field-label" data-i18n="lbl_fg_color">码点前景色</span>
+              <div class="color-pair">
+                <input type="color" id="inp-fg-color" value="#0f172a" />
+                <input type="text" id="inp-fg-hex" class="text-input mono" maxlength="7" value="#0f172a" />
+              </div>
+            </div>
+            <div class="field">
+              <span class="field-label" data-i18n="lbl_bg_color">码区底色</span>
+              <div class="color-pair">
+                <input type="color" id="inp-bg-color" value="#ffffff" />
+                <input type="text" id="inp-bg-hex" class="text-input mono" maxlength="7" value="#ffffff" />
+              </div>
+            </div>
+            <div class="field">
+              <span class="field-label" data-i18n="lbl_module_style">码点风格</span>
+              <div class="segmented" role="group">
+                <button type="button" class="seg-btn" id="btn-style-square" data-action="module-style" data-val="square" data-i18n="style_square">方正</button>
+                <button type="button" class="seg-btn active" id="btn-style-rounded" data-action="module-style" data-val="rounded" data-i18n="style_rounded">圆润</button>
+              </div>
+            </div>
+            <div class="field">
+              <span class="field-label" data-i18n="lbl_container_mode">容器模式</span>
+              <div class="segmented" role="group">
+                <button type="button" class="seg-btn" id="btn-mode-minimal" data-action="container-mode" data-val="minimal" data-i18n="mode_minimal">纯二维码极简</button>
+                <button type="button" class="seg-btn active" id="btn-mode-card" data-action="container-mode" data-val="card" data-i18n="mode_card">紧凑卡片</button>
+              </div>
+            </div>
+            <div class="field">
+              <span class="field-label" data-i18n="lbl_caption_pos">引导文案位置</span>
+              <div class="segmented" role="group">
+                <button type="button" class="seg-btn" id="btn-pos-top" data-action="caption-pos" data-val="top" data-i18n="pos_top">顶部</button>
+                <button type="button" class="seg-btn active" id="btn-pos-bottom" data-action="caption-pos" data-val="bottom" data-i18n="pos_bottom">底部</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="card-style-group" class="card-style-group">
+            <div class="style-grid">
+              <div class="field">
+                <span class="field-label" data-i18n="lbl_card_bg">卡片底色</span>
+                <div class="color-pair">
+                  <input type="color" id="inp-card-bg" value="#0f172a" />
+                  <input type="text" id="inp-card-hex" class="text-input mono" maxlength="7" value="#0f172a" />
+                </div>
+              </div>
+              <label class="field">
+                <div class="field-between">
+                  <span class="field-label" data-i18n="lbl_card_opacity">卡片不透明度</span>
+                  <span class="mono muted-sm" id="val-card-opacity">78%</span>
+                </div>
+                <input type="range" id="rng-card-opacity" min="0" max="1" step="0.02" value="0.78" />
+              </label>
+              <label class="field">
+                <div class="field-between">
+                  <span class="field-label" data-i18n="lbl_card_padding">内边距 (px)</span>
+                  <span class="mono muted-sm" id="val-card-padding">14px</span>
+                </div>
+                <input type="range" id="rng-card-padding" min="4" max="36" step="1" value="14" />
+              </label>
+              <label class="field">
+                <div class="field-between">
+                  <span class="field-label" data-i18n="lbl_card_radius">卡片圆角 (px)</span>
+                  <span class="mono muted-sm" id="val-card-radius">18px</span>
+                </div>
+                <input type="range" id="rng-card-radius" min="0" max="36" step="1" value="18" />
+              </label>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column: Sticky Live Preview -->
+      <aside class="preview-col">
+        <section class="panel preview-panel">
+          <div class="panel-header">
+            <h2 class="panel-title" data-i18n="sec_preview">实时高清预览（纯本地离线生成）</h2>
+            <div class="segmented" role="group">
+              <button type="button" class="seg-btn active" id="btn-pbg-checker" data-action="pbg" data-val="checker" data-i18n="pbg_checker">棋盘格</button>
+              <button type="button" class="seg-btn" id="btn-pbg-dark" data-action="pbg" data-val="dark" data-i18n="pbg_dark">深色</button>
+              <button type="button" class="seg-btn" id="btn-pbg-light" data-action="pbg" data-val="light" data-i18n="pbg_light">浅色</button>
+            </div>
+          </div>
+
+          <div id="preview-stage" class="preview-stage pbg-checker">
+            <div id="preview-mount" class="preview-mount"></div>
+          </div>
+
+          <div class="preview-meta">
+            <span class="meta-pill mono" id="meta-version">v-</span>
+            <span class="meta-pill mono" id="meta-ecc">ECC M</span>
+            <span class="meta-pill mono" id="meta-bytes">0 B</span>
+            <span class="meta-pill meta-pill-accent hidden" id="meta-rot-badge" data-i18n="meta_rotating">轮播已开启</span>
+            <button type="button" class="tb-btn tb-btn-sm hidden" id="btn-preview-next" data-action="preview-next" data-i18n="btn_preview_next">预览下一个</button>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Strict Mode Auth Modal -->
+  <div class="modal-backdrop" id="auth-modal">
+    <form class="modal" id="auth-form">
+      <h2 class="panel-title" data-i18n="auth_title">管理员解锁</h2>
+      <p class="muted-sm" data-i18n="auth_desc">当前处于 Strict 安全模式，请输入管理令牌以继续操作。</p>
+      <input type="password" id="auth-token-input" class="text-input" autocomplete="current-password" required />
+      <div class="muted-sm text-danger hidden" id="auth-error-text"></div>
+      <div class="modal-actions">
+        <button type="button" class="tb-btn" id="btn-auth-cancel" data-i18n="auth_cancel">取消</button>
+        <button type="button" class="tb-btn tb-btn-primary" id="btn-auth-submit" data-i18n="auth_submit">解锁并重试</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./manage.js"></script>
+</body>
+</html>

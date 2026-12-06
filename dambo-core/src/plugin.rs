@@ -1026,6 +1026,7 @@ mod tests {
             "danmu-sender",
             "scoreboard",
             "live-stats",
+            "qr-code",
             "us-stock-hud",
         ];
         let html_dir = repo_html_dir();
@@ -1083,6 +1084,12 @@ mod tests {
             (
                 "live-stats",
                 Some((520, 760)),
+                "shared.js",
+                "outerHTML|insertAdjacentHTML|fetch(",
+            ),
+            (
+                "qr-code",
+                Some((280, 340)),
                 "shared.js",
                 "outerHTML|insertAdjacentHTML|fetch(",
             ),
