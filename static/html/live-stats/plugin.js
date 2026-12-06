@@ -556,26 +556,31 @@ async function boot() {
 
     // Connect to Dambo danmaku feed (/ws), never /ws/events
     const client = Dambo.connect({ channel: 'feed', showLike: true, replaySnapshot: true });
+    let lastConnState = typeof client.getState === 'function' ? client.getState() : 'connecting';
     const syncConnBadge = (st) => {
-        const ok = st === 'open' || st === 'connected';
+        if (typeof st === 'string' && st) lastConnState = st;
+        const cur = lastConnState || (typeof client.getState === 'function' ? client.getState() : '');
+        const ok = cur === 'open' || cur === 'connected';
         dom.wsPill.textContent = ok ? t('ws_connected') : t('ws_reconnecting');
         dom.wsPill.className = `status-pill ${ok ? 'ok' : 'warn'}`;
     };
-    syncConnBadge(client.state);
+    syncConnBadge(lastConnState);
     client.on('open', () => syncConnBadge('open'));
     client.on('state', (st) => syncConnBadge(st));
 
     window.addEventListener('storage', (ev) => {
         if (ev && ev.key === 'dambo_admin_locale') {
             applyLocaleAndStyle();
-            syncConnBadge(client.state);
+            syncConnBadge();
+            updateLiveDurationPill();
             renderToolbar();
             renderAll();
         }
     });
     window.addEventListener('dambo-locale-changed', () => {
         applyLocaleAndStyle();
-        syncConnBadge(client.state);
+        syncConnBadge();
+        updateLiveDurationPill();
         renderToolbar();
         renderAll();
     });

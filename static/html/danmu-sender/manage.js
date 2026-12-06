@@ -17,7 +17,7 @@ const PHRASE_PACKS = {
 
 const DEFAULTS = {
     default_mode: 'real',
-    quick_phrases: ['晚上好！', '666666', '欢迎新来的小伙伴~', '感谢投喂！', '休息一下马上回来'],
+    quick_phrases: [],
     sim_uname: '测试观众', sim_medal_name: '星光团', sim_medal_level: 20, sim_guard_level: '0',
     show_quick_phrases: true, clear_after_send: true, compact_opacity: 0.88,
 };

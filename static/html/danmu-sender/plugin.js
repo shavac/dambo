@@ -144,7 +144,7 @@
 
     const DEFAULTS = {
         default_mode: 'real',
-        quick_phrases: ['晚上好！', '666666', '欢迎新来的小伙伴~', '感谢投喂！', '休息一下马上回来'],
+        quick_phrases: [],
         sim_uname: '测试观众',
         sim_medal_name: '星光团',
         sim_medal_level: 20,
