@@ -1,11 +1,13 @@
 use anyhow::{Context, Result};
-use redb::{Database, TableDefinition, TableError};
+use pekv::{DEFAULT_HOST_META_TABLE, HostMetaStore, open_redb_secure};
+use redb::{Database, TableDefinition};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
 /// Unified host metadata table stored inside the runtime `redb` database (`var/dambo.redb`).
-pub const APP_META_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("app_meta");
+pub const APP_META_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new(DEFAULT_HOST_META_TABLE);
 
 /// Table storing JSON-serialized [`SceneRecord`](crate::scene::SceneRecord) entries keyed by numeric `scene_id`.
 pub const SCENES_TABLE: TableDefinition<u32, &[u8]> = TableDefinition::new("scenes");
@@ -43,26 +45,13 @@ fn ensure_parent_dir(db_path: &Path) -> Result<()> {
 }
 
 pub fn open_database(db_path: &Path) -> Result<Arc<Database>> {
-    ensure_parent_dir(db_path)?;
-
-    let db = Database::create(db_path).with_context(|| {
-        format!(
-            "Failed to open redb database at {:?} (ensure no other dambo process is using it)",
-            db_path
+    let db = open_redb_secure(db_path).map_err(|e| {
+        anyhow::anyhow!(
+            "Failed to open redb database at {:?} (ensure no other dambo process is using it): {}",
+            db_path,
+            e
         )
     })?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = fs::set_permissions(db_path, fs::Permissions::from_mode(0o600)) {
-            log::warn!(
-                "Failed to restrict permissions (0600) on {:?}: {}",
-                db_path,
-                e
-            );
-        }
-    }
 
     let write_txn = db.begin_write()?;
     {
@@ -72,7 +61,7 @@ pub fn open_database(db_path: &Path) -> Result<Arc<Database>> {
     }
     write_txn.commit()?;
 
-    Ok(Arc::new(db))
+    Ok(db)
 }
 
 /// Open the runtime `redb` database at `db_path`, transparently migrating a legacy plugin database
@@ -115,13 +104,7 @@ pub fn open_runtime_database(
 
 /// Read a raw byte slice for `key` from [`APP_META_TABLE`], returning `None` if absent.
 pub fn read_meta(db: &Database, key: &str) -> Result<Option<Vec<u8>>> {
-    let read_txn = db.begin_read()?;
-    let table = match read_txn.open_table(APP_META_TABLE) {
-        Ok(table) => table,
-        Err(TableError::TableDoesNotExist(_)) => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
+    HostMetaStore::get_in(db, DEFAULT_HOST_META_TABLE, key).map_err(Into::into)
 }
 
 /// Write a single `(key, value)` entry to [`APP_META_TABLE`].
@@ -129,35 +112,14 @@ pub fn write_meta(db: &Database, key: &str, value: &[u8]) -> Result<()> {
     write_meta_batch(db, &[(key, value)])
 }
 
-fn with_meta_write(
-    db: &Database,
-    op: impl FnOnce(&mut redb::Table<'_, &'static str, &'static [u8]>) -> Result<(), redb::StorageError>,
-) -> Result<()> {
-    let write_txn = db.begin_write()?;
-    {
-        let mut table = write_txn.open_table(APP_META_TABLE)?;
-        op(&mut table)?;
-    }
-    write_txn.commit()?;
-    Ok(())
-}
-
 /// Atomically write multiple `(key, value)` entries to [`APP_META_TABLE`] in a single commit.
 pub fn write_meta_batch(db: &Database, entries: &[(&str, &[u8])]) -> Result<()> {
-    with_meta_write(db, |table| {
-        for &(key, value) in entries {
-            table.insert(key, value)?;
-        }
-        Ok(())
-    })
+    HostMetaStore::put_batch_in(db, DEFAULT_HOST_META_TABLE, entries).map_err(Into::into)
 }
 
 /// Remove `key` from [`APP_META_TABLE`].
 pub fn delete_meta(db: &Database, key: &str) -> Result<()> {
-    with_meta_write(db, |table| {
-        table.remove(key)?;
-        Ok(())
-    })
+    HostMetaStore::delete_in(db, DEFAULT_HOST_META_TABLE, key).map_err(Into::into)
 }
 
 /// One-shot migration helper that loads a legacy plaintext JSON file via `load_fn`,
@@ -252,7 +214,8 @@ pub fn open_plugin_store_from_db(
 /// Open or create a `redb` database at `db_path` wrapped in a Dambo-configured [`pekv_web::WebStateStore`].
 ///
 /// Always enforces [`pekv::acl::SecurityMode::Strict`] for cross-plugin ACLs.
-pub fn open_plugin_store_at(
+#[cfg(test)]
+pub(crate) fn open_plugin_store_at(
     db_path: &Path,
 ) -> Result<Arc<pekv_web::WebStateStore>, pekv::PekvError> {
     wrap_engine(pekv::PekvEngine::open_redb(

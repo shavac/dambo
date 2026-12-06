@@ -1,5 +1,5 @@
 use crate::api::{self, AdminSessionStore};
-use crate::assets::{AssetStore, is_valid_uploaded_filename};
+use crate::assets::{AssetStore, is_valid_uploaded_filename, serve_path_with_range};
 use crate::config::Config;
 use crate::hub::StateHub;
 use crate::model::{ChannelAMessage, ChannelBMessage};
@@ -19,10 +19,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
-use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 
 /// Returns `true` when `host` is an all-interfaces wildcard bind address.
@@ -133,138 +131,29 @@ async fn no_cache_middleware(req: Request<Body>, next: Next) -> Response {
     res
 }
 
+const CONTENT_TYPE_OVERRIDES: &[(&str, &str)] = &[
+    ("html", "text/html; charset=utf-8"),
+    ("htm", "text/html; charset=utf-8"),
+    ("css", "text/css; charset=utf-8"),
+    ("js", "application/javascript; charset=utf-8"),
+    ("mjs", "application/javascript; charset=utf-8"),
+    ("json", "application/json; charset=utf-8"),
+    ("apng", "image/png"),
+];
+
 fn content_type_for_path(path: &Path) -> &'static str {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return "application/octet-stream";
     };
-    if ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm") {
-        return "text/html; charset=utf-8";
-    }
-    if ext.eq_ignore_ascii_case("css") {
-        return "text/css; charset=utf-8";
-    }
-    if ext.eq_ignore_ascii_case("js") || ext.eq_ignore_ascii_case("mjs") {
-        return "application/javascript; charset=utf-8";
-    }
-    if ext.eq_ignore_ascii_case("json") {
-        return "application/json; charset=utf-8";
-    }
-    if ext.eq_ignore_ascii_case("apng") {
-        return "image/png";
+    if let Some(mime) = CONTENT_TYPE_OVERRIDES
+        .iter()
+        .find_map(|&(k, v)| ext.eq_ignore_ascii_case(k).then_some(v))
+    {
+        return mime;
     }
     mime_guess::from_ext(ext)
         .first_raw()
         .unwrap_or("application/octet-stream")
-}
-
-/// Parse a single HTTP `Range: bytes=...` header against `file_len`.
-///
-/// Returns `None` for missing/multi-range/non-bytes headers (caller serves full 200),
-/// `Some(Ok((start, end_inclusive)))` for a satisfiable range, or `Some(Err(()))` for 416.
-fn parse_byte_range(raw: &str, file_len: u64) -> Option<Result<(u64, u64), ()>> {
-    let spec = raw.trim().strip_prefix("bytes=")?.trim();
-    if spec.is_empty() || spec.contains(',') {
-        return None;
-    }
-    let (start_str, end_str) = spec.split_once('-')?;
-    let (start_str, end_str) = (start_str.trim(), end_str.trim());
-    if file_len == 0 {
-        return Some(Err(()));
-    }
-    if start_str.is_empty() {
-        // Suffix byte range: bytes=-N
-        let suffix: u64 = end_str.parse().ok()?;
-        if suffix == 0 {
-            return Some(Err(()));
-        }
-        let start = file_len.saturating_sub(suffix);
-        return Some(Ok((start, file_len - 1)));
-    }
-    let start: u64 = start_str.parse().ok()?;
-    if start >= file_len {
-        return Some(Err(()));
-    }
-    let end = if end_str.is_empty() {
-        file_len - 1
-    } else {
-        let parsed: u64 = end_str.parse().ok()?;
-        if parsed < start {
-            return Some(Err(()));
-        }
-        parsed.min(file_len - 1)
-    };
-    Some(Ok((start, end)))
-}
-
-/// Stream a file from disk with HTTP `Range` (`206 Partial Content`) support.
-async fn serve_path_with_range(
-    path: &Path,
-    mime: &'static str,
-    req_headers: &HeaderMap,
-    extra_headers: &[(header::HeaderName, HeaderValue)],
-) -> Response {
-    let Ok(mut file) = tokio::fs::File::open(path).await else {
-        return (StatusCode::NOT_FOUND, "Asset not found").into_response();
-    };
-    let Ok(meta) = file.metadata().await else {
-        return (StatusCode::NOT_FOUND, "Asset not found").into_response();
-    };
-    let file_len = meta.len();
-
-    let range_result = req_headers
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|raw| parse_byte_range(raw, file_len));
-
-    match range_result {
-        Some(Err(())) => {
-            let mut res = (StatusCode::RANGE_NOT_SATISFIABLE, Body::empty()).into_response();
-            let hdrs = res.headers_mut();
-            hdrs.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-            if let Ok(cr) = HeaderValue::from_str(&format!("bytes */{file_len}")) {
-                hdrs.insert(header::CONTENT_RANGE, cr);
-            }
-            for (k, v) in extra_headers {
-                hdrs.insert(k.clone(), v.clone());
-            }
-            res
-        }
-        Some(Ok((start, end))) => {
-            if file.seek(SeekFrom::Start(start)).await.is_err() {
-                return (StatusCode::INTERNAL_SERVER_ERROR, "Seek failed").into_response();
-            }
-            let chunk_len = end - start + 1;
-            let stream = ReaderStream::new(file.take(chunk_len));
-            let mut res = (StatusCode::PARTIAL_CONTENT, Body::from_stream(stream)).into_response();
-            let hdrs = res.headers_mut();
-            hdrs.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-            hdrs.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-            if let Ok(cr) = HeaderValue::from_str(&format!("bytes {start}-{end}/{file_len}")) {
-                hdrs.insert(header::CONTENT_RANGE, cr);
-            }
-            if let Ok(cl) = HeaderValue::from_str(&chunk_len.to_string()) {
-                hdrs.insert(header::CONTENT_LENGTH, cl);
-            }
-            for (k, v) in extra_headers {
-                hdrs.insert(k.clone(), v.clone());
-            }
-            res
-        }
-        None => {
-            let stream = ReaderStream::new(file);
-            let mut res = (StatusCode::OK, Body::from_stream(stream)).into_response();
-            let hdrs = res.headers_mut();
-            hdrs.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-            hdrs.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-            if let Ok(cl) = HeaderValue::from_str(&file_len.to_string()) {
-                hdrs.insert(header::CONTENT_LENGTH, cl);
-            }
-            for (k, v) in extra_headers {
-                hdrs.insert(k.clone(), v.clone());
-            }
-            res
-        }
-    }
 }
 
 async fn serve_file_response(path: &Path) -> Response {

@@ -222,3 +222,111 @@ export function delegateActions(root, handlers, eventName = 'click') {
     root.addEventListener(eventName, listener);
     return () => root.removeEventListener(eventName, listener);
 }
+
+/** Prevent concurrent execution of an async action (anti double-click lock). */
+export function createActionLock() {
+    const active = new Set();
+    return async function withLock(key, fn) {
+        if (active.has(key)) return undefined;
+        active.add(key);
+        try {
+            return await fn();
+        } finally {
+            active.delete(key);
+        }
+    };
+}
+
+/** Execute an async operation, opening `authModal` on 401/UNAUTHORIZED and retrying once on unlock. */
+export async function runWithAuthRetry(fn, authModal) {
+    try {
+        return await fn();
+    } catch (err) {
+        if (authModal && (err?.status === 401 || err?.code === 'UNAUTHORIZED')) {
+            const unlocked = await authModal.open('');
+            if (unlocked) return await fn();
+            return null;
+        }
+        throw err;
+    }
+}
+
+/** Bind click, keyboard (Enter/Space), and drag-and-drop file upload on a dropzone + file input. */
+export function bindDropzone(dropzoneEl, fileInputEl, onFiles) {
+    if (!dropzoneEl || !fileInputEl || typeof onFiles !== 'function') return;
+    dropzoneEl.addEventListener('click', () => fileInputEl.click());
+    dropzoneEl.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            fileInputEl.click();
+        }
+    });
+    fileInputEl.addEventListener('change', () => {
+        if (fileInputEl.files?.length) {
+            onFiles(fileInputEl.files);
+            fileInputEl.value = '';
+        }
+    });
+    dropzoneEl.addEventListener('dragover', (ev) => {
+        ev.preventDefault();
+        dropzoneEl.classList.add('drag-over');
+    });
+    dropzoneEl.addEventListener('dragleave', () => dropzoneEl.classList.remove('drag-over'));
+    dropzoneEl.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        dropzoneEl.classList.remove('drag-over');
+        if (ev.dataTransfer?.files?.length) onFiles(ev.dataTransfer.files);
+    });
+}
+
+/** Bind a synchronized `<input type="color">` and `<input type="text">` hex pair. */
+export function bindColorPair(pickerEl, hexEl, normalize, onChange) {
+    if (!pickerEl || !hexEl) return;
+    pickerEl.addEventListener('input', (ev) => {
+        const val = normalize(ev.target.value);
+        hexEl.value = val;
+        onChange(val);
+    });
+    hexEl.addEventListener('change', (ev) => {
+        const val = normalize(ev.target.value);
+        hexEl.value = val;
+        pickerEl.value = val;
+        onChange(val);
+    });
+}
+
+/** Bind a `<input type="range">` to an optional readout element and numeric callback. */
+export function bindRange(rangeEl, valueEl, { parse = Number, format = String, onChange } = {}) {
+    if (!rangeEl) return;
+    rangeEl.addEventListener('input', (ev) => {
+        const val = parse(ev.target.value);
+        if (valueEl) valueEl.textContent = format(val);
+        if (typeof onChange === 'function') onChange(val);
+    });
+}
+
+/** Sync `[data-bind]` form elements from a plain state object. */
+export function syncFields(root, data) {
+    if (!root || !data) return;
+    root.querySelectorAll('[data-bind]').forEach((node) => {
+        const key = node.dataset.bind;
+        if (!key || !(key in data)) return;
+        const val = data[key];
+        if (node.type === 'checkbox') node.checked = Boolean(val);
+        else if (val !== undefined && val !== null) node.value = String(val);
+    });
+}
+
+/** Collect values from `[data-bind]` form elements into a plain object. */
+export function collectForm(root) {
+    const out = {};
+    if (!root) return out;
+    root.querySelectorAll('[data-bind]').forEach((node) => {
+        const key = node.dataset.bind;
+        if (!key) return;
+        if (node.type === 'checkbox') out[key] = Boolean(node.checked);
+        else if (node.type === 'number' || node.type === 'range') out[key] = Number(node.value);
+        else out[key] = node.value;
+    });
+    return out;
+}

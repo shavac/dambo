@@ -287,9 +287,9 @@ dependencies = [
 
 [[package]]
 name = "blive-proto"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e52c121e0f0c59b2f87c6c2a72fc938daa945b62c9f553ba0d94fe32c501eb5e"
+checksum = "6ced6c0c82888aaf0cf4f9354990924c380add41bc079cf23124e47687641303"
 dependencies = [
  "base64 0.22.1",
  "brotlic",
@@ -897,8 +897,6 @@ dependencies = [
  "futures-util",
  "http 1.6.0",
  "if-addrs",
- "imagesize",
- "infer",
  "log",
  "mime_guess",
  "notify",
@@ -3269,9 +3267,9 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pekv"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dca6ac1e7a22fee8f6e95ad28a7ac83f6f7cdb7806fe3081633d0295a02e156"
+checksum = "87e8afc58a202332b2e914796b65291f3abfb440a5bbf3652fef043296714a4e"
 dependencies = [
  "log",
  "parking_lot",
@@ -3285,19 +3283,22 @@ dependencies = [
 
 [[package]]
 name = "pekv-web"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b5ae62d9edc343f9119157390aed0ff7bf433e5eb83789a10aab4b42339be3f"
+checksum = "04f1d40bb56c7cf31681e91f2205fbb5cca47c807cfa2cdbe462fd0a3d2e47c2"
 dependencies = [
  "axum",
  "futures-util",
  "getrandom 0.2.17",
  "http 1.6.0",
+ "imagesize",
+ "infer",
  "log",
  "parking_lot",
  "pekv",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
 ]

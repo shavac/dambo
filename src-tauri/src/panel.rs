@@ -1,5 +1,6 @@
 use crate::app_util::{AppExt, CmdResult};
 use crate::bridge::AppContext;
+use std::sync::{Arc, Mutex};
 use tauri::{LogicalSize, PhysicalPosition, Position, Size, State, WebviewWindow};
 
 const PANEL_DEFAULT_WIDTH: f64 = 580.0;
@@ -195,16 +196,28 @@ where
     rx.await.map_err(|_| drop_err)?
 }
 
+async fn run_panel_on_main<T, F>(
+    window: &WebviewWindow,
+    drop_err: &'static str,
+    f: F,
+) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&WebviewWindow, &Arc<Mutex<PanelGeometry>>) -> CmdResult<T> + Send + 'static,
+{
+    let panel = window.ctx().panel.clone();
+    run_on_main_result(window, drop_err, move |win| f(win, &panel)).await
+}
+
 async fn apply_panel_window_bounds_on_main(
     window: WebviewWindow,
     explicit_width: Option<f64>,
     keep_right_anchor: bool,
 ) -> CmdResult<()> {
-    let panel = window.ctx().panel.clone();
-    run_on_main_result(
+    run_panel_on_main(
         &window,
         "Panel resize task dropped before completing on main thread",
-        move |win| {
+        move |win, panel| {
             let (mini_mode, min_w, base_h, target_h) = panel.lock().map_or(
                 (
                     false,
@@ -249,11 +262,10 @@ pub(crate) async fn set_panel_mini_mode(
     enabled: bool,
     width: Option<f64>,
 ) -> CmdResult<bool> {
-    let panel = window.ctx().panel.clone();
-    run_on_main_result(
+    run_panel_on_main(
         &window,
         "Panel mini-mode task dropped before completing on main thread",
-        move |win| {
+        move |win, panel| {
             let anchor = WindowAnchorSnapshot::capture(win);
             if enabled {
                 let (target_mini_w, mini_h) = {
@@ -306,11 +318,10 @@ pub(crate) async fn set_panel_mini_mode(
 
 #[tauri::command]
 pub(crate) async fn set_panel_mini_width(window: WebviewWindow, width: f64) -> CmdResult<()> {
-    let panel = window.ctx().panel.clone();
-    run_on_main_result(
+    run_panel_on_main(
         &window,
         "Panel mini-width task dropped before completing on main thread",
-        move |win| {
+        move |win, panel| {
             let (target_w, mini_h) = {
                 let mut guard = panel.lock().map_err(|_| "PanelGeometry lock poisoned")?;
                 if !guard.mini_mode {
@@ -362,11 +373,10 @@ pub(crate) async fn set_panel_width(window: WebviewWindow, width: f64) -> CmdRes
 
 #[tauri::command]
 pub(crate) async fn begin_panel_move(window: WebviewWindow) -> CmdResult<()> {
-    let panel = window.ctx().panel.clone();
-    run_on_main_result(
+    run_panel_on_main(
         &window,
         "Panel move init dropped before completing on main thread",
-        move |win| {
+        move |win, panel| {
             let pos = win.outer_position()?;
             if let Ok(mut guard) = panel.lock() {
                 guard.drag_origin = Some(pos);
@@ -382,11 +392,10 @@ pub(crate) async fn move_panel_by(window: WebviewWindow, dx: f64, dy: f64) -> Cm
     if !dx.is_finite() || !dy.is_finite() {
         return Ok(());
     }
-    let panel = window.ctx().panel.clone();
-    run_on_main_result(
+    run_panel_on_main(
         &window,
         "Panel move dropped before completing on main thread",
-        move |win| {
+        move |win, panel| {
             let origin = panel.lock().ok().and_then(|g| g.drag_origin).or_else(|| {
                 let pos = win.outer_position().ok()?;
                 if let Ok(mut guard) = panel.lock() {

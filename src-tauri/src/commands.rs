@@ -123,7 +123,7 @@ pub(crate) async fn get_i18n(ctx: State<'_, AppContext>) -> CmdResult<i18n::I18n
 
 #[tauri::command]
 pub(crate) async fn set_locale(app: AppHandle, locale: String) -> CmdResult<i18n::I18nPayload> {
-    apply_locale_change(&app, &app.ctx().runtime, &locale)
+    apply_locale_change(&app, &locale)
 }
 
 #[tauri::command]

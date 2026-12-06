@@ -8,7 +8,7 @@ use crate::state::StateStore;
 use chrono::Utc;
 use pekv_web::{TenantIdentity, TenantResolver, TypedEntry, WebEventHub};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -26,14 +26,10 @@ pub struct RequesterDisplay {
 }
 
 fn publish_ts_admin_event(hub: &WebEventHub, event: &'static str) {
-    let data = serde_json::json!({ "ts": Utc::now().timestamp_millis() }).to_string();
-    hub.publish_admin_event(event, &data);
-}
-
-fn publish_admin_json<T: Serialize>(hub: &WebEventHub, event: &'static str, payload: &T) {
-    if let Ok(data) = serde_json::to_string(payload) {
-        hub.publish_admin_event(event, &data);
-    }
+    hub.publish_admin_json(
+        event,
+        &serde_json::json!({ "ts": Utc::now().timestamp_millis() }),
+    );
 }
 
 /// Broadcast a `plugins.changed` frame to active admin subscribers on [`WebEventHub`].
@@ -60,30 +56,26 @@ pub fn publish_active_scene_changed(
         "active_scene_slug": active_scene_slug,
         "ts": Utc::now().timestamp_millis(),
     });
-    hub.publish_admin_event("scene.active_changed", &payload.to_string());
+    hub.publish_admin_json("scene.active_changed", &payload);
 
-    let mut seen_domains = HashSet::new();
-    for info in plugins.list() {
-        if seen_domains.insert(info.namedomain.clone()) {
-            let _ = hub.publish_topic_message(
-                &info.namedomain,
-                crate::scene::ACTIVE_SCENE_WATCH_TOPIC,
-                &payload,
-            );
-        }
-    }
+    let list = plugins.list();
+    let _ = hub.broadcast_topic_message(
+        list.iter().map(|info| info.namedomain.as_str()),
+        crate::scene::ACTIVE_SCENE_WATCH_TOPIC,
+        &payload,
+    );
 }
 
 /// Broadcast an `instances.changed` frame carrying the latest [`ActiveInstancesSnapshot`]
 /// to active admin SSE subscribers on [`WebEventHub`].
 pub fn publish_instances_changed(hub: &WebEventHub, snapshot: &ActiveInstancesSnapshot) {
-    publish_admin_json(hub, "instances.changed", snapshot);
+    hub.publish_admin_json("instances.changed", snapshot);
 }
 
 /// Broadcast an `active_plugins.changed` frame carrying the authoritative
 /// [`GlobalActivePluginsSnapshot`] to active admin SSE subscribers on [`WebEventHub`].
 pub fn publish_active_plugins_changed(hub: &WebEventHub, snapshot: &GlobalActivePluginsSnapshot) {
-    publish_admin_json(hub, "active_plugins.changed", snapshot);
+    hub.publish_admin_json("active_plugins.changed", snapshot);
 }
 
 /// Coalesce burst state transitions over 60ms; returns `false` if cancelled.

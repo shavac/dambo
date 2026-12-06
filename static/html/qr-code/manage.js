@@ -7,6 +7,11 @@ import {
   createI18n,
   createAuthModalController,
   delegateActions,
+  createActionLock,
+  runWithAuthRetry,
+  bindDropzone,
+  bindColorPair,
+  bindRange,
 } from '/sdk/shared/manage-kit.js';
 
 import {
@@ -29,9 +34,8 @@ let state = normalizeConfig(FALLBACK_CONFIG);
 let selectedPresetId = state.active_preset_id;
 let assets = [];
 let dirty = false;
-let saving = false;
-let uploading = false;
 let previewBg = 'checker';
+const withLock = createActionLock();
 
 const i18n = createI18n({
   dict: I18N,
@@ -51,19 +55,6 @@ const authModal = createAuthModalController({
     await Dambo.plugin.unlockManage(token);
   },
 });
-
-async function runWithAuthRetry(fn) {
-  try {
-    return await fn();
-  } catch (err) {
-    if (err?.status === 401 || err?.code === 'UNAUTHORIZED') {
-      const unlocked = await authModal.open('');
-      if (unlocked) return await fn();
-      return null;
-    }
-    throw err;
-  }
-}
 
 function setDirty(next) {
   dirty = Boolean(next);
@@ -365,33 +356,32 @@ async function refreshAssets() {
 }
 
 async function uploadLogoFile(file) {
-  if (!file || uploading) return;
-  uploading = true;
-  $('ui-drop-title').textContent = t('drop_uploading');
-  try {
-    const res = await runWithAuthRetry(() => Dambo.assets.upload(file, { name: file.name }));
-    if (!res) return;
-    const uploadedUrl = Dambo.assets.url(res?.asset?.url || res?.url || '');
-    await refreshAssets();
-    if (uploadedUrl) {
-      state.logo_url = uploadedUrl;
-      markMutated();
+  if (!file) return;
+  await withLock('upload', async () => {
+    $('ui-drop-title').textContent = t('drop_uploading');
+    try {
+      const res = await runWithAuthRetry(() => Dambo.assets.upload(file, { name: file.name }), authModal);
+      if (!res) return;
+      const uploadedUrl = Dambo.assets.url(res?.asset?.url || res?.url || '');
+      await refreshAssets();
+      if (uploadedUrl) {
+        state.logo_url = uploadedUrl;
+        markMutated();
+      }
+      showToast(t('toast_uploaded'), 'ok');
+    } catch (err) {
+      showToast(t('toast_upload_failed', { error: err?.message || String(err) }), 'danger');
+    } finally {
+      $('ui-drop-title').textContent = t('drop_title');
     }
-    showToast(t('toast_uploaded'), 'ok');
-  } catch (err) {
-    showToast(t('toast_upload_failed', { error: err?.message || String(err) }), 'danger');
-  } finally {
-    uploading = false;
-    $('ui-drop-title').textContent = t('drop_title');
-  }
+  });
 }
 
 async function deleteAsset(assetId) {
   const asset = assets.find((a) => a.id === assetId);
-  if (!asset) return;
-  if (!window.confirm(t('confirm_delete_asset', { name: asset.name || asset.id }))) return;
+  if (!asset || !window.confirm(t('confirm_delete_asset', { name: asset.name || asset.id }))) return;
   try {
-    const ok = await runWithAuthRetry(() => Dambo.assets.remove(asset.id).then(() => true));
+    const ok = await runWithAuthRetry(() => Dambo.assets.remove(asset.id).then(() => true), authModal);
     if (!ok) return;
     if (state.logo_url && state.logo_url === Dambo.assets.url(asset.url)) {
       state.logo_url = '';
@@ -429,31 +419,27 @@ async function loadSceneConfig(sceneId) {
 }
 
 async function saveConfig() {
-  if (saving) return;
-  saving = true;
-  $('ui-save-btn-text').textContent = t('btn_saving');
-  $('btn-save-sync').disabled = true;
-  try {
-    const payload = normalizeConfig(state);
-    const ok = await runWithAuthRetry(async () => {
-      if (editingSceneId > 0) {
-        await Dambo.config.setForScene(editingSceneId, payload);
-      } else {
-        await Dambo.config.set(payload);
-      }
-      return true;
-    });
-    if (!ok) return;
-    state = payload;
-    setDirty(false);
-    showToast(t('toast_saved', { scene: currentSceneName() }), 'ok');
-  } catch (err) {
-    showToast(t('toast_save_failed', { error: err?.message || String(err) }), 'danger');
-  } finally {
-    saving = false;
-    $('ui-save-btn-text').textContent = t('btn_save');
-    $('btn-save-sync').disabled = false;
-  }
+  await withLock('save', async () => {
+    $('ui-save-btn-text').textContent = t('btn_saving');
+    $('btn-save-sync').disabled = true;
+    try {
+      const payload = normalizeConfig(state);
+      const ok = await runWithAuthRetry(async () => {
+        if (editingSceneId > 0) await Dambo.config.setForScene(editingSceneId, payload);
+        else await Dambo.config.set(payload);
+        return true;
+      }, authModal);
+      if (!ok) return;
+      state = payload;
+      setDirty(false);
+      showToast(t('toast_saved', { scene: currentSceneName() }), 'ok');
+    } catch (err) {
+      showToast(t('toast_save_failed', { error: err?.message || String(err) }), 'danger');
+    } finally {
+      $('ui-save-btn-text').textContent = t('btn_save');
+      $('btn-save-sync').disabled = false;
+    }
+  });
 }
 
 async function resetCurrentScene() {
@@ -461,13 +447,10 @@ async function resetCurrentScene() {
   try {
     const payload = normalizeConfig(FALLBACK_CONFIG);
     const ok = await runWithAuthRetry(async () => {
-      if (editingSceneId > 0) {
-        await Dambo.config.setForScene(editingSceneId, payload);
-      } else {
-        await Dambo.config.reset();
-      }
+      if (editingSceneId > 0) await Dambo.config.setForScene(editingSceneId, payload);
+      else await Dambo.config.reset();
       return true;
-    });
+    }, authModal);
     if (!ok) return;
     state = payload;
     selectedPresetId = state.active_preset_id;
@@ -674,86 +657,37 @@ function bindEvents() {
     }
   });
 
-  $('rng-logo-scale').addEventListener('input', (ev) => {
-    state.logo_scale = Math.round(Number(ev.target.value) * 100) / 100;
-    $('val-logo-scale').textContent = `${Math.round(state.logo_scale * 100)}%`;
-    setDirty(true);
-    renderPreview();
+  const onStyleChange = (field) => (val) => { state[field] = val; setDirty(true); renderPreview(); };
+  bindRange($('rng-logo-scale'), $('val-logo-scale'), {
+    parse: (v) => Math.round(Number(v) * 100) / 100,
+    format: (v) => `${Math.round(v * 100)}%`,
+    onChange: onStyleChange('logo_scale'),
+  });
+  bindRange($('rng-logo-radius'), $('val-logo-radius'), {
+    parse: (v) => Math.round(Number(v)),
+    format: (v) => `${v}%`,
+    onChange: onStyleChange('logo_radius'),
+  });
+  bindColorPair($('inp-fg-color'), $('inp-fg-hex'), (v) => normalizeHex(v, '#0f172a'), onStyleChange('fg_color'));
+  bindColorPair($('inp-bg-color'), $('inp-bg-hex'), (v) => normalizeHex(v, '#ffffff'), onStyleChange('bg_color'));
+  bindColorPair($('inp-card-bg'), $('inp-card-hex'), (v) => normalizeHex(v, '#0f172a'), onStyleChange('card_bg_color'));
+  bindRange($('rng-card-opacity'), $('val-card-opacity'), {
+    parse: (v) => Math.round(Number(v) * 100) / 100,
+    format: (v) => `${Math.round(v * 100)}%`,
+    onChange: onStyleChange('card_opacity'),
+  });
+  bindRange($('rng-card-padding'), $('val-card-padding'), {
+    parse: (v) => Math.round(Number(v)),
+    format: (v) => `${v}px`,
+    onChange: onStyleChange('card_padding'),
+  });
+  bindRange($('rng-card-radius'), $('val-card-radius'), {
+    parse: (v) => Math.round(Number(v)),
+    format: (v) => `${v}px`,
+    onChange: onStyleChange('card_radius'),
   });
 
-  $('rng-logo-radius').addEventListener('input', (ev) => {
-    state.logo_radius = Math.round(Number(ev.target.value));
-    $('val-logo-radius').textContent = `${state.logo_radius}%`;
-    setDirty(true);
-    renderPreview();
-  });
-
-  const bindColorPair = (pickerId, hexId, field, fallback) => {
-    $(pickerId).addEventListener('input', (ev) => {
-      state[field] = normalizeHex(ev.target.value, fallback);
-      $(hexId).value = state[field];
-      setDirty(true);
-      renderPreview();
-    });
-    $(hexId).addEventListener('change', (ev) => {
-      state[field] = normalizeHex(ev.target.value, fallback);
-      $(hexId).value = state[field];
-      $(pickerId).value = state[field];
-      setDirty(true);
-      renderPreview();
-    });
-  };
-  bindColorPair('inp-fg-color', 'inp-fg-hex', 'fg_color', '#0f172a');
-  bindColorPair('inp-bg-color', 'inp-bg-hex', 'bg_color', '#ffffff');
-  bindColorPair('inp-card-bg', 'inp-card-hex', 'card_bg_color', '#0f172a');
-
-  $('rng-card-opacity').addEventListener('input', (ev) => {
-    state.card_opacity = Math.round(Number(ev.target.value) * 100) / 100;
-    $('val-card-opacity').textContent = `${Math.round(state.card_opacity * 100)}%`;
-    setDirty(true);
-    renderPreview();
-  });
-
-  $('rng-card-padding').addEventListener('input', (ev) => {
-    state.card_padding = Math.round(Number(ev.target.value));
-    $('val-card-padding').textContent = `${state.card_padding}px`;
-    setDirty(true);
-    renderPreview();
-  });
-
-  $('rng-card-radius').addEventListener('input', (ev) => {
-    state.card_radius = Math.round(Number(ev.target.value));
-    $('val-card-radius').textContent = `${state.card_radius}px`;
-    setDirty(true);
-    renderPreview();
-  });
-
-  // Dropzone for Center Logo upload
-  const dropzone = $('logo-dropzone');
-  const fileInput = $('logo-file-input');
-  dropzone.addEventListener('click', () => fileInput.click());
-  dropzone.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' || ev.key === ' ') {
-      ev.preventDefault();
-      fileInput.click();
-    }
-  });
-  fileInput.addEventListener('change', () => {
-    if (fileInput.files?.length) {
-      uploadLogoFile(fileInput.files[0]);
-      fileInput.value = '';
-    }
-  });
-  dropzone.addEventListener('dragover', (ev) => {
-    ev.preventDefault();
-    dropzone.classList.add('drag-over');
-  });
-  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
-  dropzone.addEventListener('drop', (ev) => {
-    ev.preventDefault();
-    dropzone.classList.remove('drag-over');
-    if (ev.dataTransfer?.files?.length) uploadLogoFile(ev.dataTransfer.files[0]);
-  });
+  bindDropzone($('logo-dropzone'), $('logo-file-input'), (files) => uploadLogoFile(files[0]));
 
   window.addEventListener('dambo-locale-changed', () => {
     if (state.locale === 'auto') applyI18n();

@@ -14,6 +14,50 @@ const SKILL_EDIT_EN: &str = include_str!("../../skills/DAMBO_EDIT_PLUGIN/SKILL.m
 const SKILL_EDIT_ZH: &str = include_str!("../../skills/DAMBO_EDIT_PLUGIN/SKILL.zh-CN.md");
 const SKILL_EDIT_JA: &str = include_str!("../../skills/DAMBO_EDIT_PLUGIN/SKILL.ja.md");
 
+const SKILL_LANG_ALIASES: &[(&[&str], &str)] = &[
+    (&["zh", "zh-cn", "zh_cn", "zh-hans"], "zh-CN"),
+    (&["ja", "ja-jp", "ja_jp"], "ja"),
+];
+
+const SKILL_WIZARDS: &[(&[&str], &str, &str, &str)] = &[
+    (
+        &["new", "create", "dambo_new_plugin"],
+        "DAMBO_NEW_PLUGIN",
+        "zh-CN",
+        SKILL_NEW_ZH,
+    ),
+    (
+        &["new", "create", "dambo_new_plugin"],
+        "DAMBO_NEW_PLUGIN",
+        "ja",
+        SKILL_NEW_JA,
+    ),
+    (
+        &["new", "create", "dambo_new_plugin"],
+        "DAMBO_NEW_PLUGIN",
+        "en",
+        SKILL_NEW_EN,
+    ),
+    (
+        &["edit", "upgrade", "dambo_edit_plugin"],
+        "DAMBO_EDIT_PLUGIN",
+        "zh-CN",
+        SKILL_EDIT_ZH,
+    ),
+    (
+        &["edit", "upgrade", "dambo_edit_plugin"],
+        "DAMBO_EDIT_PLUGIN",
+        "ja",
+        SKILL_EDIT_JA,
+    ),
+    (
+        &["edit", "upgrade", "dambo_edit_plugin"],
+        "DAMBO_EDIT_PLUGIN",
+        "en",
+        SKILL_EDIT_EN,
+    ),
+];
+
 /// Return `(skill_name, resolved_lang, lightweight_markdown)` for the embedded trilingual
 /// plugin creation/editing wizard (`kind` = `"new"` | `"edit"`).
 ///
@@ -24,28 +68,24 @@ pub fn get_embedded_skill_wizard(
     kind: &str,
     lang: Option<&str>,
 ) -> Option<(&'static str, &'static str, &'static str)> {
-    let resolved_lang = match lang
-        .map(str::trim)
-        .unwrap_or("en")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "zh" | "zh-cn" | "zh_cn" | "zh-hans" => "zh-CN",
-        "ja" | "ja-jp" | "ja_jp" => "ja",
-        _ => "en",
-    };
+    let raw_lang = lang.map(str::trim).unwrap_or("en");
+    let resolved_lang = SKILL_LANG_ALIASES
+        .iter()
+        .find_map(|&(aliases, canonical)| {
+            aliases
+                .iter()
+                .any(|a| raw_lang.eq_ignore_ascii_case(a))
+                .then_some(canonical)
+        })
+        .unwrap_or("en");
 
-    let (skill_name, md) = match (kind.trim().to_ascii_lowercase().as_str(), resolved_lang) {
-        ("new" | "create" | "dambo_new_plugin", "zh-CN") => ("DAMBO_NEW_PLUGIN", SKILL_NEW_ZH),
-        ("new" | "create" | "dambo_new_plugin", "ja") => ("DAMBO_NEW_PLUGIN", SKILL_NEW_JA),
-        ("new" | "create" | "dambo_new_plugin", _) => ("DAMBO_NEW_PLUGIN", SKILL_NEW_EN),
-        ("edit" | "upgrade" | "dambo_edit_plugin", "zh-CN") => ("DAMBO_EDIT_PLUGIN", SKILL_EDIT_ZH),
-        ("edit" | "upgrade" | "dambo_edit_plugin", "ja") => ("DAMBO_EDIT_PLUGIN", SKILL_EDIT_JA),
-        ("edit" | "upgrade" | "dambo_edit_plugin", _) => ("DAMBO_EDIT_PLUGIN", SKILL_EDIT_EN),
-        _ => return None,
-    };
-
-    Some((skill_name, resolved_lang, md))
+    let trimmed_kind = kind.trim();
+    SKILL_WIZARDS
+        .iter()
+        .find(|&&(kinds, _, loc, _)| {
+            loc == resolved_lang && kinds.iter().any(|k| trimmed_kind.eq_ignore_ascii_case(k))
+        })
+        .map(|&(_, name, loc, md)| (name, loc, md))
 }
 
 /// Unified view of a plugin's subscribable Topic combining static `plugin.json` `exports.topics`
@@ -189,7 +229,8 @@ fn push_json_block(md: &mut String, label: &str, val: &Value) {
 /// Render an AI-friendly Markdown integration contract for `info` and its live `runtime_topics`
 /// in the standard 3-part format: **Markdown brief + JSON Schema + SDK call examples**.
 #[must_use]
-pub fn render_plugin_ai_contract(info: &PluginInfo, runtime_topics: &[TopicMeta]) -> String {
+#[cfg(test)]
+pub(crate) fn render_plugin_ai_contract(info: &PluginInfo, runtime_topics: &[TopicMeta]) -> String {
     let topics = merge_exported_topics(&info.exports.topics, runtime_topics);
     render_plugin_ai_contract_with_topics(info, &topics)
 }

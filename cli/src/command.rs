@@ -1,6 +1,6 @@
 /// Parsed representation of a submitted line from the CLI bottom input bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ParsedInput {
+pub(crate) enum ParsedInput {
     Empty,
     SendDanmaku(String),
     Command(CliCommand),
@@ -9,7 +9,7 @@ pub enum ParsedInput {
 
 /// Interactive slash commands supported by `dambo-cli`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CliCommand {
+pub(crate) enum CliCommand {
     Help,
     Room(String),
     Leave,
@@ -31,7 +31,7 @@ pub enum CliCommand {
 
 /// Subcommands for `/filter`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FilterCommand {
+pub(crate) enum FilterCommand {
     Status,
     All,
     ChatOnly,
@@ -53,8 +53,23 @@ fn parse_toggle(raw: &str) -> Option<bool> {
     }
 }
 
+type SimpleCommandEntry = (&'static [&'static str], fn() -> CliCommand);
+
+const SIMPLE_COMMANDS: &[SimpleCommandEntry] = &[
+    (&["/help", "/h", "/?"], || CliCommand::Help),
+    (&["/leave", "/disconnect"], || CliCommand::Leave),
+    (&["/info", "/roominfo", "/status"], || CliCommand::Info),
+    (&["/me", "/whoami", "/user"], || CliCommand::Me),
+    (&["/rooms", "/ls", "/list"], || CliCommand::Rooms),
+    (&["/plugins"], || CliCommand::Plugins),
+    (&["/login"], || CliCommand::Login),
+    (&["/logout"], || CliCommand::Logout),
+    (&["/clear", "/cls"], || CliCommand::Clear),
+    (&["/quit", "/exit", "/q"], || CliCommand::Quit),
+];
+
 /// Parse user input into a danmaku message, slash command, or usage error.
-pub fn parse_input(raw: &str) -> ParsedInput {
+pub(crate) fn parse_input(raw: &str) -> ParsedInput {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return ParsedInput::Empty;
@@ -71,8 +86,16 @@ pub fn parse_input(raw: &str) -> ParsedInput {
         .split_once(char::is_whitespace)
         .map_or((trimmed, ""), |(c, r)| (c, r.trim()));
 
+    if let Some(ctor) = SIMPLE_COMMANDS.iter().find_map(|&(aliases, ctor)| {
+        aliases
+            .iter()
+            .any(|a| cmd_raw.eq_ignore_ascii_case(a))
+            .then_some(ctor)
+    }) {
+        return ParsedInput::Command(ctor());
+    }
+
     match cmd_raw.to_ascii_lowercase().as_str() {
-        "/help" | "/h" | "/?" => ParsedInput::Command(CliCommand::Help),
         "/say" if rest.is_empty() => ParsedInput::InvalidCommand("用法: /say <弹幕内容>".into()),
         "/say" => ParsedInput::SendDanmaku(rest.to_string()),
         "/room" | "/join" | "/connect" | "/r" if rest.is_empty() => {
@@ -81,12 +104,7 @@ pub fn parse_input(raw: &str) -> ParsedInput {
         "/room" | "/join" | "/connect" | "/r" => {
             ParsedInput::Command(CliCommand::Room(rest.to_string()))
         }
-        "/leave" | "/disconnect" => ParsedInput::Command(CliCommand::Leave),
-        "/info" | "/roominfo" | "/status" => ParsedInput::Command(CliCommand::Info),
-        "/me" | "/whoami" | "/user" => ParsedInput::Command(CliCommand::Me),
-        "/rooms" | "/ls" | "/list" => ParsedInput::Command(CliCommand::Rooms),
         "/history" => parse_history_args(rest),
-        "/plugins" => ParsedInput::Command(CliCommand::Plugins),
         "/lan" => ParsedInput::Command(CliCommand::Lan {
             selector: (!rest.is_empty()).then(|| rest.to_string()),
         }),
@@ -96,10 +114,6 @@ pub fn parse_input(raw: &str) -> ParsedInput {
             |v| ParsedInput::Command(CliCommand::RawSet(v)),
         ),
         "/filter" => parse_filter_args(rest),
-        "/login" => ParsedInput::Command(CliCommand::Login),
-        "/logout" => ParsedInput::Command(CliCommand::Logout),
-        "/clear" | "/cls" => ParsedInput::Command(CliCommand::Clear),
-        "/quit" | "/exit" | "/q" => ParsedInput::Command(CliCommand::Quit),
         _ => ParsedInput::InvalidCommand(format!(
             "未知命令 '{cmd_raw}'，输入 /help 查看可用命令，或使用 // 发送以 / 开头的弹幕"
         )),
@@ -148,7 +162,7 @@ fn parse_filter_args(rest: &str) -> ParsedInput {
 }
 
 /// Complete a leading slash command prefix using Tab.
-pub fn complete_command(input: &str) -> Option<String> {
+pub(crate) fn complete_command(input: &str) -> Option<String> {
     let trimmed = input.trim_start();
     if !trimmed.starts_with('/') || trimmed.contains(char::is_whitespace) {
         return None;
@@ -175,7 +189,7 @@ pub fn complete_command(input: &str) -> Option<String> {
 }
 
 /// Concise Chinese help lines rendered when running `/help`.
-pub fn help_lines() -> &'static [&'static str] {
+pub(crate) fn help_lines() -> &'static [&'static str] {
     &[
         "── 弹幕与交互命令帮助 ────────────────────────────",
         "  直接输入文字回车      发送弹幕（最多 40 字）",

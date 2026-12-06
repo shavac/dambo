@@ -39,6 +39,38 @@ body.is-embedded .embed-hide { display: none !important; }
 .field-label { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
 .hint, .muted { font-size: 11px; color: var(--muted); }
 .hidden { display: none !important; }
+.sr-only {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+}
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.muted-sm { font-size: 12px; color: var(--muted); }
+.text-danger { color: var(--danger); }
+.tb-btn-sm { padding: 4px 9px; font-size: 11.5px; }
+.tb-select-sm { padding: 5px 8px; font-size: 12px; min-width: auto; }
+.tb-label { font-size: 12px; color: var(--muted); }
+.brand { display: flex; align-items: center; gap: 8px; margin-right: 6px; }
+.brand-dot {
+    width: 9px; height: 9px; border-radius: 999px;
+    background: linear-gradient(135deg, #38bdf8, #818cf8);
+    box-shadow: 0 0 10px rgba(56, 189, 248, 0.6);
+}
+.brand-title { font-size: 15px; font-weight: 700; letter-spacing: 0.01em; }
+.dropzone {
+    padding: 14px; border-radius: 10px;
+    border: 1.5px dashed rgba(148, 163, 184, 0.38);
+    background: rgba(30, 41, 59, 0.45); text-align: center; cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+.dropzone:hover, .dropzone.drag-over { border-color: var(--accent); background: rgba(56, 189, 248, 0.1); }
+.dropzone-title { font-weight: 600; font-size: 13px; }
+.dropzone-hint { margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+.color-pair { display: flex; align-items: center; gap: 8px; }
+.color-pair input[type="color"] {
+    width: 36px; height: 32px; padding: 2px; border: 1px solid var(--border);
+    border-radius: 8px; background: var(--panel-alt); cursor: pointer;
+}
+.color-pair input[type="text"] { flex: 1; min-width: 0; }
 
 /* Segmented & Value Pills */
 .segmented {
@@ -84,9 +116,10 @@ body.is-embedded .embed-hide { display: none !important; }
     display: none; align-items: center; justify-content: center; padding: 16px;
 }
 .modal-backdrop.open, .modal-backdrop.show { display: flex; }
-.modal-card {
+.modal-card, .modal {
     width: 100%; max-width: 420px; background: var(--panel); border: 1px solid var(--border);
     border-radius: 12px; padding: 18px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    display: flex; flex-direction: column; gap: 10px;
 }
 .modal-title { margin: 0 0 8px; font-size: 15px; font-weight: 700; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }

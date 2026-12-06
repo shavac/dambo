@@ -723,7 +723,7 @@ pub(crate) fn open_plugin_desktop_window(
     runtime
         .instances
         .register_desktop(&plugin.name, &plugin.plugin_id, active_scene);
-    sync_scene_ui_state_excluding(app, runtime, None);
+    sync_scene_ui_state_excluding(app, None);
     Ok(())
 }
 
@@ -742,7 +742,7 @@ pub(crate) fn close_plugin_desktop_window(
     {
         win.destroy()?;
     }
-    sync_scene_ui_state_excluding(app, runtime, Some(&label));
+    sync_scene_ui_state_excluding(app, Some(&label));
     Ok(())
 }
 

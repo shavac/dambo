@@ -259,11 +259,8 @@ pub(crate) fn init_tray(
     Ok(())
 }
 
-pub(crate) fn refresh_tray_ui_excluding(
-    app: &AppHandle,
-    runtime: &DamboRuntime,
-    excluding_label: Option<&str>,
-) {
+pub(crate) fn refresh_tray_ui_excluding(app: &AppHandle, excluding_label: Option<&str>) {
+    let runtime = &app.ctx().runtime;
     if let Some(tray) = app.tray_by_id(MAIN_TRAY) {
         let _ = tray.set_tooltip(Some(&format_tray_tooltip(
             active_locale(runtime),
@@ -466,7 +463,7 @@ pub(crate) fn handle_tray_menu_event(
         }
         ("i18n", Some("set_locale"), Some(code)) => {
             warn_err(
-                apply_locale_change(app, runtime, code),
+                apply_locale_change(app, code),
                 &format!("set_locale('{code}')"),
             );
         }

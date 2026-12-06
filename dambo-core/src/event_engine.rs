@@ -100,18 +100,38 @@ pub fn normalize_short_chat_key(content: &str) -> String {
     out
 }
 
+const STATIC_INGRESS_TIERS: &[(&str, u8)] = &[
+    ("superchat", 4),
+    ("super_chat", 4),
+    ("guard", 4),
+    ("live", 4),
+    ("preparing", 4),
+    ("room_change", 4),
+    ("room_silent", 4),
+    ("superchat_delete", 4),
+    ("room_block", 4),
+    ("warning", 4),
+    ("cut_off", 4),
+    ("reconnected", 4),
+    ("combo_end", 4),
+    ("room_info", 4),
+    ("gift", 3),
+    ("guard_enter", 3),
+    ("follow", 2),
+    ("share", 2),
+    ("special_follow", 2),
+    ("mutual_follow", 2),
+    ("like", 0),
+];
+
 fn ingress_tier(ev: &RawBiliEvent, min_passthrough_chars: usize) -> u8 {
     match ev.kind.as_str() {
-        "superchat" | "super_chat" | "guard" | "live" | "preparing" | "room_change"
-        | "room_silent" | "superchat_delete" | "room_block" | "warning" | "cut_off"
-        | "reconnected" | "combo_end" | "room_info" => 4,
-        "gift" | "guard_enter" => 3,
-        "follow" | "share" | "special_follow" | "mutual_follow" => 2,
-        "chat" if is_passthrough_chat(ev, min_passthrough_chars) => 2,
-        "chat" => 1,
-        "enter" if ev.medal_level.unwrap_or(0) > 0 => 1,
-        "enter" | "like" => 0,
-        _ => 1,
+        "chat" => u8::from(is_passthrough_chat(ev, min_passthrough_chars)) + 1,
+        "enter" => u8::from(ev.medal_level.unwrap_or(0) > 0),
+        other => STATIC_INGRESS_TIERS
+            .iter()
+            .find_map(|&(k, tier)| (k == other).then_some(tier))
+            .unwrap_or(1),
     }
 }
 

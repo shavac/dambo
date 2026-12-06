@@ -223,17 +223,23 @@ impl_default!(LogConfig {
     path: default_log_path(),
 });
 
+const LOG_LEVEL_MAP: &[(&str, log::LevelFilter)] = &[
+    ("off", log::LevelFilter::Off),
+    ("error", log::LevelFilter::Error),
+    ("warn", log::LevelFilter::Warn),
+    ("warning", log::LevelFilter::Warn),
+    ("info", log::LevelFilter::Info),
+    ("debug", log::LevelFilter::Debug),
+    ("trace", log::LevelFilter::Trace),
+];
+
 /// Parses a `[log].level` string into a `log::LevelFilter`, falling back to `Info` on invalid values.
 pub fn parse_log_level(raw: &str) -> log::LevelFilter {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "off" => log::LevelFilter::Off,
-        "error" => log::LevelFilter::Error,
-        "warn" | "warning" => log::LevelFilter::Warn,
-        "info" => log::LevelFilter::Info,
-        "debug" => log::LevelFilter::Debug,
-        "trace" => log::LevelFilter::Trace,
-        _ => log::LevelFilter::Info,
-    }
+    let trimmed = raw.trim();
+    LOG_LEVEL_MAP
+        .iter()
+        .find_map(|&(name, level)| trimmed.eq_ignore_ascii_case(name).then_some(level))
+        .unwrap_or(log::LevelFilter::Info)
 }
 
 impl LogConfig {

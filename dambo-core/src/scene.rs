@@ -52,19 +52,27 @@ pub const SCENE_COLOR_PALETTE: &[&str] = &[
     "#14b8a6", // Teal
 ];
 
+const PRESET_SCENE_COLORS: &[(&str, &str)] = &[
+    ("chat", SCENE_COLOR_PALETTE[0]),
+    ("game", SCENE_COLOR_PALETTE[1]),
+    ("singing", SCENE_COLOR_PALETTE[2]),
+    ("sing", SCENE_COLOR_PALETTE[2]),
+    ("watch", SCENE_COLOR_PALETTE[3]),
+];
+
 /// Resolve the default signature hex color for a Scene based on its `preset_key` or numeric `id`.
 #[must_use]
 pub fn default_scene_color(id: u32, preset_key: Option<&str>) -> String {
-    let hex = match preset_key {
-        Some("chat") => SCENE_COLOR_PALETTE[0],
-        Some("game") => SCENE_COLOR_PALETTE[1],
-        Some("singing" | "sing") => SCENE_COLOR_PALETTE[2],
-        Some("watch") => SCENE_COLOR_PALETTE[3],
-        _ => {
+    let hex = preset_key
+        .and_then(|key| {
+            PRESET_SCENE_COLORS
+                .iter()
+                .find_map(|&(k, c)| (k == key).then_some(c))
+        })
+        .unwrap_or_else(|| {
             let idx = (id.saturating_sub(1) as usize) % SCENE_COLOR_PALETTE.len();
             SCENE_COLOR_PALETTE[idx]
-        }
-    };
+        });
     hex.to_string()
 }
 
@@ -106,6 +114,32 @@ pub fn validate_scene_color(raw: Option<&str>) -> Result<Option<String>, PluginA
             "Invalid scene color '{trimmed}' (expected #RGB or #RRGGBB hex)"
         ))),
     }
+}
+
+fn remove_scene_config_entries(
+    txn: &WriteTransaction,
+    scene_id: u32,
+    only_domain: Option<&str>,
+) -> Result<(BTreeSet<String>, usize), PluginApiError> {
+    let mut cfg_tbl = txn.open_table(SCENE_CONFIGS_TABLE).map_err(db_err)?;
+    let mut affected_domains = BTreeSet::new();
+    let keys_to_remove: Vec<(String, String)> = cfg_tbl
+        .iter()
+        .map_err(db_err)?
+        .filter_map(|item| {
+            let (k, _) = item.ok()?;
+            let (sid, domain, key) = k.value();
+            (sid == scene_id && only_domain.is_none_or(|d| d == domain))
+                .then(|| (domain.to_string(), key.to_string()))
+        })
+        .collect();
+    for (domain, key) in &keys_to_remove {
+        affected_domains.insert(domain.clone());
+        cfg_tbl
+            .remove((scene_id, domain.as_str(), key.as_str()))
+            .map_err(db_err)?;
+    }
+    Ok((affected_domains, keys_to_remove.len()))
 }
 
 fn allocate_scene_color(existing: &[SceneRecord], next_id: u32) -> String {
@@ -1009,24 +1043,7 @@ impl SceneStore {
                 .map_err(db_err)?
                 .remove(scene_id)
                 .map_err(db_err)?;
-
-            let mut cfg_tbl = txn.open_table(SCENE_CONFIGS_TABLE).map_err(db_err)?;
-            let mut affected_domains = BTreeSet::new();
-            let mut keys_to_remove = Vec::new();
-            for item in cfg_tbl.iter().map_err(db_err)? {
-                let (k, _) = item.map_err(db_err)?;
-                let (sid, domain, key) = k.value();
-                if sid == scene_id {
-                    affected_domains.insert(domain.to_string());
-                    keys_to_remove.push((sid, domain.to_string(), key.to_string()));
-                }
-            }
-            for (sid, domain, key) in &keys_to_remove {
-                cfg_tbl
-                    .remove((*sid, domain.as_str(), key.as_str()))
-                    .map_err(db_err)?;
-            }
-            Ok((affected_domains, keys_to_remove.len()))
+            remove_scene_config_entries(txn, scene_id, None)
         })?;
 
         next_list.remove(pos);
@@ -1194,23 +1211,8 @@ impl SceneStore {
             return Err(scene_not_found_error(scene_id));
         }
 
-        let removed_count = self.with_write_txn(|txn| {
-            let mut table = txn.open_table(SCENE_CONFIGS_TABLE).map_err(db_err)?;
-            let mut keys_to_remove = Vec::new();
-            for item in table.iter().map_err(db_err)? {
-                let (k, _) = item.map_err(db_err)?;
-                let (sid, domain, key) = k.value();
-                if sid == scene_id && domain == namedomain {
-                    keys_to_remove.push(key.to_string());
-                }
-            }
-            for key in &keys_to_remove {
-                table
-                    .remove((scene_id, namedomain, key.as_str()))
-                    .map_err(db_err)?;
-            }
-            Ok(keys_to_remove.len())
-        })?;
+        let (_, removed_count) = self
+            .with_write_txn(|txn| remove_scene_config_entries(txn, scene_id, Some(namedomain)))?;
 
         if removed_count > 0 {
             self.notify_config_changed();

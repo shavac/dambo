@@ -7,6 +7,7 @@ import {
     createI18n,
     createAuthModalController,
     delegateActions,
+    bindDropzone,
 } from '/sdk/shared/manage-kit.js';
 
 const { el, clamp, roundTo, normalizeHexColor, hexToRgba } = Dambo.utils;
@@ -909,23 +910,7 @@ function bindEvents() {
         loadSceneConfig(nextId);
     });
 
-    // Dropzone & File picker
-    const dropzone = $('upload-dropzone');
-    const fileInput = $('asset-file-input');
-    dropzone.addEventListener('click', () => fileInput.click());
-    dropzone.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fileInput.click(); }
-    });
-    fileInput.addEventListener('change', () => {
-        if (fileInput.files?.length) { uploadFiles(fileInput.files); fileInput.value = ''; }
-    });
-    dropzone.addEventListener('dragover', (ev) => { ev.preventDefault(); dropzone.classList.add('drag-over'); });
-    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
-    dropzone.addEventListener('drop', (ev) => {
-        ev.preventDefault();
-        dropzone.classList.remove('drag-over');
-        if (ev.dataTransfer?.files?.length) uploadFiles(ev.dataTransfer.files);
-    });
+    bindDropzone($('upload-dropzone'), $('asset-file-input'), uploadFiles);
 
     // Delegated drag-reorder on layer list
     const listEl = $('layer-list');

@@ -73,40 +73,33 @@ pub(crate) fn build_scenes_state(runtime: &DamboRuntime) -> ScenesStateDto {
     }
 }
 
-pub(crate) fn sync_plugin_ui_state(
-    app: &AppHandle,
-    runtime: &DamboRuntime,
-    excluding_label: Option<&str>,
-) {
+pub(crate) fn sync_plugin_ui_state(app: &AppHandle, excluding_label: Option<&str>) {
+    let runtime = &app.ctx().runtime;
     tray::sync_macos_dock_policy_with_main_visible(app, excluding_label, None);
     let list = runtime.list_plugins();
     app.emit_main(
         "plugins-updated",
         &build_plugin_dtos(app, runtime, &list, excluding_label),
     );
-    tray::refresh_tray_ui_excluding(app, runtime, excluding_label);
+    tray::refresh_tray_ui_excluding(app, excluding_label);
 }
 
-pub(crate) fn sync_scene_ui_state_excluding(
-    app: &AppHandle,
-    runtime: &DamboRuntime,
-    excluding_label: Option<&str>,
-) {
-    let payload = build_scenes_state(runtime);
+pub(crate) fn sync_scene_ui_state_excluding(app: &AppHandle, excluding_label: Option<&str>) {
+    let payload = build_scenes_state(&app.ctx().runtime);
     app.emit_main("scenes-updated", &payload);
     app.emit_main("active-plugins-updated", &payload.active_plugins);
-    sync_plugin_ui_state(app, runtime, excluding_label);
+    sync_plugin_ui_state(app, excluding_label);
 }
 
 pub(crate) fn apply_locale_change(
     app: &AppHandle,
-    runtime: &DamboRuntime,
     locale_raw: &str,
 ) -> CmdResult<i18n::I18nPayload> {
+    let runtime = &app.ctx().runtime;
     let norm = normalize_locale(locale_raw)
         .ok_or_else(|| format!("Unsupported locale: '{locale_raw}'"))?;
     runtime.set_locale(Some(norm.to_string()))?;
-    tray::refresh_tray_ui_excluding(app, runtime, None);
+    tray::refresh_tray_ui_excluding(app, None);
     if let Some(qr_win) = app.qr_win() {
         let _ = qr_win.set_title(i18n::t(norm, "qr.window_title"));
     }
@@ -156,9 +149,9 @@ pub(crate) fn handle_window_event(
             if let Some(plugin_name) = overlay_plugin_name_from_label(&destroyed_label) {
                 runtime.instances.unregister_desktop(plugin_name);
             }
-            let (app_c, rt_c) = (window.app_handle().clone(), runtime.clone());
+            let app_c = window.app_handle().clone();
             tauri::async_runtime::spawn(async move {
-                sync_scene_ui_state_excluding(&app_c, &rt_c, Some(&destroyed_label));
+                sync_scene_ui_state_excluding(&app_c, Some(&destroyed_label));
             });
         }
         _ => {}
@@ -288,7 +281,7 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
                         sync_open_overlays_to_scene(&app_sync, &rt_sync, next_scene);
                         true
                     } else {
-                        tray::refresh_tray_ui_excluding(&app_sync, &rt_sync, None);
+                        tray::refresh_tray_ui_excluding(&app_sync, None);
                         false
                     }
                 }
@@ -303,7 +296,7 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
                 }
             };
             if should_sync_scene {
-                sync_scene_ui_state_excluding(&app_sync, &rt_sync, None);
+                sync_scene_ui_state_excluding(&app_sync, None);
             }
         }
     });

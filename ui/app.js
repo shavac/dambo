@@ -1,6 +1,50 @@
 const invoke = window.__TAURI__?.core?.invoke || window.__TAURI__?.invoke;
 const listen = window.__TAURI__?.event?.listen;
 
+const _invokeLocks = new Set();
+async function safeInvoke(cmd, args, { lockKey = null, toastOk = '', errLabel = cmd } = {}) {
+    if (!invoke) return undefined;
+    if (lockKey && _invokeLocks.has(lockKey)) return undefined;
+    if (lockKey) _invokeLocks.add(lockKey);
+    try {
+        const res = args !== undefined ? await invoke(cmd, args) : await invoke(cmd);
+        if (toastOk) showToast(toastOk);
+        return res;
+    } catch (err) {
+        console.error(`${errLabel} failed:`, err);
+        showToast(t('toast.error_prefix', { error: String(err) }));
+        return undefined;
+    } finally {
+        if (lockKey) _invokeLocks.delete(lockKey);
+    }
+}
+
+function el(tag, props = null, children = []) {
+    const node = document.createElement(tag);
+    if (props) {
+        for (const [k, v] of Object.entries(props)) {
+            if (v === undefined || v === null || v === false) continue;
+            if (k === 'className') node.className = v;
+            else if (k === 'text') node.textContent = String(v);
+            else if (k === 'attrs') {
+                for (const [ak, av] of Object.entries(v)) {
+                    if (av !== undefined && av !== null) node.setAttribute(ak, String(av));
+                }
+            } else if (k.startsWith('on') && typeof v === 'function') {
+                node[k] = v;
+            } else {
+                node[k] = v;
+            }
+        }
+    }
+    for (const child of Array.isArray(children) ? children : [children]) {
+        if (child !== undefined && child !== null && child !== false) {
+            node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+        }
+    }
+    return node;
+}
+
 let currentRoomState = {
     room_id: 0,
     room_uname: "",
@@ -695,118 +739,65 @@ function renderScenes(payload) {
         const isActive = Number(s.id) === Number(activeSceneId);
         const rowName = formatSceneDisplayName(s);
         const cnt = getSceneActivePluginCount(s.id);
+        const gearTitle = t('hub.scene_detail_title');
 
-        const row = document.createElement('div');
-        row.className = `hub-scene-row${isActive ? ' active' : ''}`;
-        if (s.color) {
-            applySceneThemeVars(row, s.color);
-        }
-
-        const mainBtn = document.createElement('button');
-        mainBtn.type = 'button';
-        mainBtn.className = 'hub-scene-row-main';
-        mainBtn.setAttribute('aria-pressed', String(isActive));
-        if (s.description) {
-            mainBtn.title = s.description;
-        }
-
-        const left = document.createElement('span');
-        left.className = 'hub-scene-row-left';
-
-        const dot = document.createElement('span');
-        dot.className = 'hub-scene-row-dot';
-        left.appendChild(dot);
-
-        const nameEl = document.createElement('span');
-        nameEl.className = 'hub-scene-row-name';
-        nameEl.textContent = rowName;
-        left.appendChild(nameEl);
-
-        mainBtn.appendChild(left);
-
-        if (cnt > 0) {
-            const countEl = document.createElement('span');
-            countEl.className = 'hub-scene-row-count';
-            countEl.textContent = t('scene.plugins_count', { count: cnt });
-            mainBtn.appendChild(countEl);
-        }
-
-        mainBtn.onclick = async (e) => {
-            e.stopPropagation();
-            if (isActive) {
-                setSceneListExpanded(false);
-                return;
-            }
-            if (!invoke) return;
-            try {
-                const updated = await invoke('set_active_scene', { sceneId: Number(s.id) });
+        const mainBtn = el('button', {
+            type: 'button',
+            className: 'hub-scene-row-main',
+            title: s.description || undefined,
+            attrs: { 'aria-pressed': String(isActive) },
+            onclick: async (e) => {
+                e.stopPropagation();
+                if (isActive) { setSceneListExpanded(false); return; }
+                const updated = await safeInvoke('set_active_scene', { sceneId: Number(s.id) }, { lockKey: 'scene-switch' });
+                if (updated === undefined) return;
                 setSceneListExpanded(false);
                 expandedPluginName = null;
-                if (updated) {
-                    renderScenes(updated);
-                }
-                const freshPlugins = await invoke('get_plugins');
-                if (Array.isArray(freshPlugins)) {
-                    renderPlugins(freshPlugins);
-                }
-                if (qrDrawerOpen) {
-                    fetchPluginQrUrls();
-                }
+                if (updated) renderScenes(updated);
+                const freshPlugins = await safeInvoke('get_plugins');
+                if (Array.isArray(freshPlugins)) renderPlugins(freshPlugins);
+                if (qrDrawerOpen) fetchPluginQrUrls();
                 showToast(t('toast.switched_scene', { name: rowName }));
-            } catch (err) {
-                console.error('set_active_scene failed:', err);
-                showToast(t('toast.error_prefix', { error: String(err) }));
-            }
-        };
+            },
+        }, [
+            el('span', { className: 'hub-scene-row-left' }, [
+                el('span', { className: 'hub-scene-row-dot' }),
+                el('span', { className: 'hub-scene-row-name', text: rowName }),
+            ]),
+            cnt > 0 && el('span', { className: 'hub-scene-row-count', text: t('scene.plugins_count', { count: cnt }) }),
+        ]);
 
-        const gearBtn = document.createElement('button');
-        gearBtn.type = 'button';
-        gearBtn.className = 'hub-scene-row-gear';
-        const gearTitle = t('hub.scene_detail_title');
-        gearBtn.title = gearTitle;
-        gearBtn.setAttribute('aria-label', `${gearTitle} · ${rowName}`);
-        gearBtn.appendChild(createGearSvgIcon(11));
-        gearBtn.onclick = async (e) => {
-            e.stopPropagation();
-            if (!invoke) return;
-            setPluginMenuOpen(false);
-            try {
-                await invoke('open_scene_detail', { sceneId: Number(s.id) });
-                showToast(t('toast.opened_scene_detail', { name: rowName }));
-            } catch (err) {
-                console.error('open_scene_detail failed:', err);
-                showToast(t('toast.error_prefix', { error: String(err) }));
-            }
-        };
+        const gearBtn = el('button', {
+            type: 'button',
+            className: 'hub-scene-row-gear',
+            title: gearTitle,
+            attrs: { 'aria-label': `${gearTitle} · ${rowName}` },
+            onclick: async (e) => {
+                e.stopPropagation();
+                setPluginMenuOpen(false);
+                await safeInvoke('open_scene_detail', { sceneId: Number(s.id) }, {
+                    toastOk: t('toast.opened_scene_detail', { name: rowName }),
+                });
+            },
+        }, [createGearSvgIcon(11)]);
 
-        row.appendChild(mainBtn);
-        row.appendChild(gearBtn);
+        const row = el('div', { className: `hub-scene-row${isActive ? ' active' : ''}` }, [mainBtn, gearBtn]);
+        if (s.color) applySceneThemeVars(row, s.color);
         listEl.appendChild(row);
     });
 
-    // Bottom action row: "+ New / Manage Scenes" -> /canvas/m
-    const footerRow = document.createElement('div');
-    footerRow.className = 'hub-scene-popover-footer';
-
-    const manageAllBtn = document.createElement('button');
-    manageAllBtn.type = 'button';
-    manageAllBtn.className = 'hub-scene-footer-btn';
-    manageAllBtn.textContent = t('hub.manage_all_scenes');
-    manageAllBtn.onclick = async (e) => {
-        e.stopPropagation();
-        if (!invoke) return;
-        setPluginMenuOpen(false);
-        try {
-            await invoke('open_scenes_manage');
-            showToast(t('toast.opened_scenes'));
-        } catch (err) {
-            console.error('open_scenes_manage failed:', err);
-            showToast(t('toast.error_prefix', { error: String(err) }));
-        }
-    };
-
-    footerRow.appendChild(manageAllBtn);
-    listEl.appendChild(footerRow);
+    listEl.appendChild(el('div', { className: 'hub-scene-popover-footer' }, [
+        el('button', {
+            type: 'button',
+            className: 'hub-scene-footer-btn',
+            text: t('hub.manage_all_scenes'),
+            onclick: async (e) => {
+                e.stopPropagation();
+                setPluginMenuOpen(false);
+                await safeInvoke('open_scenes_manage', undefined, { toastOk: t('toast.opened_scenes') });
+            },
+        }),
+    ]));
 
     scheduleSyncPanelMinWidth();
 }
@@ -828,21 +819,7 @@ function createQrSvgIcon(size = 11) {
 }
 
 function createMoreDotsSvgIcon(size = 12) {
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('width', String(size));
-    svg.setAttribute('height', String(size));
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'currentColor');
-    svg.setAttribute('aria-hidden', 'true');
-    [5, 12, 19].forEach((cx) => {
-        const c = document.createElementNS(ns, 'circle');
-        c.setAttribute('cx', String(cx));
-        c.setAttribute('cy', '12');
-        c.setAttribute('r', '2');
-        svg.appendChild(c);
-    });
-    return svg;
+    return createSvgIcon(size, [5, 12, 19].map((cx) => ['circle', { cx: String(cx), cy: '12', r: '1.8', fill: 'currentColor' }]));
 }
 
 function createCheckSvgIcon(size = 12) {

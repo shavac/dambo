@@ -3,14 +3,21 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-pub const LOCALE_ZH_CN: &str = "zh-CN";
-pub const LOCALE_JA: &str = "ja";
-pub const LOCALE_EN: &str = "en";
+pub(crate) const LOCALE_ZH_CN: &str = "zh-CN";
+pub(crate) const LOCALE_JA: &str = "ja";
+pub(crate) const LOCALE_EN: &str = "en";
 
-pub const SUPPORTED_LOCALES: &[(&str, &str)] = &[
+pub(crate) const SUPPORTED_LOCALES: &[(&str, &str)] = &[
     (LOCALE_ZH_CN, "简体中文"),
     (LOCALE_JA, "日本語"),
     (LOCALE_EN, "English"),
+];
+
+const SCENE_PRESET_I18N_KEYS: &[(&str, &str)] = &[
+    ("chat", "scene.preset_chat"),
+    ("game", "scene.preset_game"),
+    ("singing", "scene.preset_singing"),
+    ("watch", "scene.preset_watch"),
 ];
 
 pub(crate) fn dicts() -> &'static [HashMap<String, String>; 3] {
@@ -29,13 +36,13 @@ pub(crate) fn dicts() -> &'static [HashMap<String, String>; 3] {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct I18nPayload {
-    pub locale: &'static str,
-    pub messages: &'static HashMap<String, String>,
+pub(crate) struct I18nPayload {
+    pub(crate) locale: &'static str,
+    pub(crate) messages: &'static HashMap<String, String>,
 }
 
 /// Detect the operating system UI language (`zh*` -> `"zh-CN"`, `ja*` -> `"ja"`, fallback `"en"`).
-pub fn detect_system_locale() -> &'static str {
+pub(crate) fn detect_system_locale() -> &'static str {
     ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"]
         .into_iter()
         .find_map(|var| std::env::var(var).ok().and_then(|v| normalize_locale(&v)))
@@ -44,13 +51,13 @@ pub fn detect_system_locale() -> &'static str {
 }
 
 /// Resolve active locale preferring persisted `stored` override, otherwise OS detection.
-pub fn resolve_locale(stored: Option<&str>) -> &'static str {
+pub(crate) fn resolve_locale(stored: Option<&str>) -> &'static str {
     stored
         .and_then(normalize_locale)
         .unwrap_or_else(detect_system_locale)
 }
 
-pub fn messages(locale: &str) -> &'static HashMap<String, String> {
+pub(crate) fn messages(locale: &str) -> &'static HashMap<String, String> {
     let [zh, ja, en] = dicts();
     match normalize_locale(locale).unwrap_or(LOCALE_EN) {
         LOCALE_ZH_CN => zh,
@@ -59,7 +66,7 @@ pub fn messages(locale: &str) -> &'static HashMap<String, String> {
     }
 }
 
-pub fn t<'a>(locale: &str, key: &'a str) -> &'a str {
+pub(crate) fn t<'a>(locale: &str, key: &'a str) -> &'a str {
     messages(locale)
         .get(key)
         .or_else(|| dicts()[2].get(key))
@@ -71,16 +78,16 @@ pub(crate) fn scene_display_name<'a>(
     preset_key: Option<&str>,
     fallback: &'a str,
 ) -> &'a str {
-    match preset_key {
-        Some("chat") => t(locale, "scene.preset_chat"),
-        Some("game") => t(locale, "scene.preset_game"),
-        Some("singing") => t(locale, "scene.preset_singing"),
-        Some("watch") => t(locale, "scene.preset_watch"),
-        _ => fallback,
-    }
+    preset_key
+        .and_then(|key| {
+            SCENE_PRESET_I18N_KEYS
+                .iter()
+                .find_map(|&(k, i18n_key)| (k == key).then(|| t(locale, i18n_key)))
+        })
+        .unwrap_or(fallback)
 }
 
-pub fn t_fmt(locale: &str, key: &str, args: &[(&str, &str)]) -> String {
+pub(crate) fn t_fmt(locale: &str, key: &str, args: &[(&str, &str)]) -> String {
     let template = t(locale, key);
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
@@ -109,7 +116,7 @@ pub fn t_fmt(locale: &str, key: &str, args: &[(&str, &str)]) -> String {
     out
 }
 
-pub fn build_payload(locale: &str) -> I18nPayload {
+pub(crate) fn build_payload(locale: &str) -> I18nPayload {
     let norm = normalize_locale(locale).unwrap_or(LOCALE_EN);
     I18nPayload {
         locale: norm,
