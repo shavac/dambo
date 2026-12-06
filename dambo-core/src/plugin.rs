@@ -1024,10 +1024,8 @@ mod tests {
             "transparent-danmu",
             "clean-overlay-danmu",
             "danmu-sender",
-            "list",
-            "sc-ticker",
-            "game24",
             "scoreboard",
+            "session-stats",
             "us-stock-hud",
         ];
         let html_dir = repo_html_dir();
@@ -1052,6 +1050,15 @@ mod tests {
                     && p.title.is_some()
                     && !p.defaults.is_empty()
             );
+            for loc in ["zh-CN", "en", "ja"] {
+                assert!(
+                    p.title_i18n
+                        .get(loc)
+                        .is_some_and(|s| !s.trim().is_empty()),
+                    "missing title_i18n[{loc}] for '{}'",
+                    p.name
+                );
+            }
             for (k, raw_v) in &p.defaults {
                 let v =
                     parse_default_entry(raw_v).unwrap_or_else(|e| panic!("{} {k}: {e}", p.name));
@@ -1075,6 +1082,7 @@ mod tests {
                 "outerHTML|insertAdjacentHTML|fetch(",
             ),
             ("scoreboard", None, "", "fetch("),
+            ("session-stats", Some((520, 760)), "shared.js", "outerHTML|insertAdjacentHTML|fetch("),
             (
                 "us-stock-hud",
                 Some((1280, 720)),
@@ -1223,10 +1231,7 @@ mod tests {
         assert_eq!(topics, [("events", true), ("alerts", false)]);
 
         let builtin = scan_plugins(&repo_html_dir());
-        for (name, vlen, res, topic) in [
-            ("game24", 1, "memory:scores", "round"),
-            ("scoreboard", 2, "persist:scores", "leaderboard"),
-        ] {
+        for (name, vlen, res, topic) in [("scoreboard", 2, "persist:scores", "leaderboard")] {
             let p = builtin.iter().find(|p| p.name == name).unwrap();
             assert!(
                 p.exports.variables.len() == vlen && p.exports.variables[0].acl_resource() == res,

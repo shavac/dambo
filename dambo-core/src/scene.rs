@@ -41,15 +41,15 @@ const RESERVED_SCENE_SLUGS: &[&str] = &["new", "general", "default", "null", "no
 /// Curated 10-color high-distinction palette for Scene Color Signatures.
 pub const SCENE_COLOR_PALETTE: &[&str] = &[
     "#38bdf8", // Sky Blue (chat)
-    "#a855f7", // Vibrant Purple (game)
-    "#f43f5e", // Rose Pink (singing)
-    "#f59e0b", // Warm Amber (watch)
-    "#10b981", // Emerald
+    "#a855f7", // Electric Purple (game)
+    "#fb7185", // Sakura Pink (sing / singing)
+    "#f59e0b", // Amber Orange (watch)
+    "#10b981", // Mint Green
     "#6366f1", // Indigo
+    "#ef4444", // Coral Red
+    "#facc15", // Bright Yellow
     "#ec4899", // Fuchsia Pink
     "#14b8a6", // Teal
-    "#f97316", // Vivid Orange
-    "#eab308", // Bright Yellow
 ];
 
 /// Resolve the default signature hex color for a Scene based on its `preset_key` or numeric `id`.
@@ -58,7 +58,7 @@ pub fn default_scene_color(id: u32, preset_key: Option<&str>) -> String {
     let hex = match preset_key {
         Some("chat") => SCENE_COLOR_PALETTE[0],
         Some("game") => SCENE_COLOR_PALETTE[1],
-        Some("singing") => SCENE_COLOR_PALETTE[2],
+        Some("singing" | "sing") => SCENE_COLOR_PALETTE[2],
         Some("watch") => SCENE_COLOR_PALETTE[3],
         _ => {
             let idx = (id.saturating_sub(1) as usize) % SCENE_COLOR_PALETTE.len();

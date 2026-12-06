@@ -110,7 +110,16 @@ fn build_scene_active_summary(
 
     if let Some(display_map) = display_by_plugin {
         for (plugin_name, counts) in display_map {
-            let total = counts.total();
+            // Desktop floating windows are transient user windows and strictly decoupled
+            // from Scene references / active scene plugin counts.
+            let non_desktop = ClientTypeCounts {
+                desktop: 0,
+                livehime: counts.livehime,
+                obs: counts.obs,
+                lan: counts.lan,
+                browser: counts.browser,
+            };
+            let total = non_desktop.total();
             if total == 0 {
                 continue;
             }
@@ -122,7 +131,7 @@ fn build_scene_active_summary(
                 .or_insert_with(|| SceneActivePluginDto::from_plugin(&info));
             slot.has_active_display = true;
             slot.display_instance_count = total;
-            slot.display_by_type = counts.clone();
+            slot.display_by_type = non_desktop;
         }
     }
 
@@ -325,6 +334,8 @@ mod tests {
             ClientType::Obs,
         );
         instances.register_desktop("canvas", "canvas", 1);
+        // Transient Desktop floating window for external plugin `game24` -> MUST NOT count as Active in Scene
+        instances.register_desktop("game24", "game24", 1);
         let _g4 = instances.connect_web(
             Some("m-g24"),
             "game24",

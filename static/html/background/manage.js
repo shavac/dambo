@@ -16,8 +16,8 @@ const I18N = {
     'zh-CN': {
         page_title: '背景与边框 · 素材与画面编排台', brand_title: '背景与边框', scene_label: '目标场景',
         btn_copy_url: '复制本场景链接', btn_reset: '恢复默认', btn_save: '保存并同步', btn_saving: '保存中…',
-        assets_title: '素材库', drop_title: '点击或拖拽图片到此上传', drop_uploading: '正在上传 ({{done}}/{{total}})…',
-        drop_hint: '支持 PNG / JPG / WebP / GIF / APNG', filter_all: '全部', filter_upload: '已上传',
+        assets_title: '素材库', drop_title: '点击或拖拽图片或视频到此上传', drop_uploading: '正在上传 ({{done}}/{{total}})…',
+        drop_hint: '支持 PNG / JPG / WebP / GIF / APNG / MP4 / WebM / MOV', filter_all: '全部', filter_upload: '已上传',
         filter_preset: '预设', filter_idle: '闲置',
         quota_unlimited: '已用 {{used}} · {{count}} 个上传素材（不限容量）', quota_limited: '已用 {{used}} / {{max}} · {{count}} 个素材',
         badge_preset: '内置预设', badge_used_here: '当前使用', badge_used_other: '其他场景使用', badge_idle: '闲置',
@@ -50,8 +50,8 @@ const I18N = {
     en: {
         page_title: 'Background & Frame · Asset & Layout Composer', brand_title: 'Background & Frame', scene_label: 'Scene',
         btn_copy_url: 'Copy Scene URL', btn_reset: 'Reset', btn_save: 'Save & Sync', btn_saving: 'Saving…',
-        assets_title: 'Asset Library', drop_title: 'Click or drag images here to upload', drop_uploading: 'Uploading ({{done}}/{{total}})…',
-        drop_hint: 'PNG / JPG / WebP / GIF / APNG', filter_all: 'All', filter_upload: 'Uploaded',
+        assets_title: 'Asset Library', drop_title: 'Click or drag images/videos here to upload', drop_uploading: 'Uploading ({{done}}/{{total}})…',
+        drop_hint: 'PNG / JPG / WebP / GIF / APNG / MP4 / WebM / MOV', filter_all: 'All', filter_upload: 'Uploaded',
         filter_preset: 'Presets', filter_idle: 'Unused',
         quota_unlimited: 'Used {{used}} · {{count}} uploaded (Unlimited)', quota_limited: 'Used {{used}} / {{max}} · {{count}} assets',
         badge_preset: 'Preset', badge_used_here: 'In Use', badge_used_other: 'Other Scene', badge_idle: 'Unused',
@@ -84,8 +84,8 @@ const I18N = {
     ja: {
         page_title: '背景・フレーム · 素材＆レイアウト編集', brand_title: '背景・フレーム', scene_label: 'シーン',
         btn_copy_url: 'このシーンのURLをコピー', btn_reset: '初期化', btn_save: '保存して同期', btn_saving: '保存中…',
-        assets_title: '素材ライブラリ', drop_title: 'クリックまたは画像をドラッグしてアップロード', drop_uploading: 'アップロード中 ({{done}}/{{total}})…',
-        drop_hint: 'PNG / JPG / WebP / GIF / APNG 対応', filter_all: 'すべて', filter_upload: 'アップロード',
+        assets_title: '素材ライブラリ', drop_title: 'クリックまたは画像・動画をドラッグしてアップロード', drop_uploading: 'アップロード中 ({{done}}/{{total}})…',
+        drop_hint: 'PNG / JPG / WebP / GIF / APNG / MP4 / WebM / MOV 対応', filter_all: 'すべて', filter_upload: 'アップロード',
         filter_preset: 'プリセット', filter_idle: '未使用',
         quota_unlimited: '使用量 {{used}} · {{count}} 件（容量無制限）', quota_limited: '使用量 {{used}} / {{max}} · {{count}} 件',
         badge_preset: 'プリセット', badge_used_here: '使用中', badge_used_other: '他シーン使用', badge_idle: '未使用',
@@ -181,6 +181,71 @@ function syncLocaleUI() {
     renderGlobalStyleControls();
     renderLayerList();
     renderInspector();
+}
+
+function isVideoAsset(assetOrUrl) {
+    if (!assetOrUrl) return false;
+    if (typeof assetOrUrl === 'object') {
+        if (typeof assetOrUrl.mime === 'string' && /^video\//i.test(assetOrUrl.mime)) return true;
+        return typeof assetOrUrl.url === 'string' && /\.(mp4|webm|mov)(?:[?#]|$)/i.test(assetOrUrl.url);
+    }
+    return typeof assetOrUrl === 'string' && /\.(mp4|webm|mov)(?:[?#]|$)/i.test(assetOrUrl);
+}
+
+function createThumbMediaEl(url, className, altText, isVideo) {
+    if (isVideo) {
+        const videoEl = el('video', {
+            className,
+            src: url,
+            muted: true,
+            playsInline: true,
+            preload: 'metadata',
+        });
+        videoEl.muted = true;
+        videoEl.defaultMuted = true;
+        videoEl.playsInline = true;
+        videoEl.disablePictureInPicture = true;
+        videoEl.setAttribute('muted', '');
+        videoEl.setAttribute('playsinline', '');
+        return videoEl;
+    }
+    return el('img', { className, src: url, alt: altText || '', loading: 'lazy' });
+}
+
+function createPreviewMediaEl(url, isVideo) {
+    if (isVideo) {
+        const videoEl = el('video', {
+            className: 'preview-img preview-video',
+            src: url,
+            autoplay: true,
+            loop: true,
+            muted: true,
+            playsInline: true,
+            preload: 'auto',
+        });
+        videoEl.muted = true;
+        videoEl.defaultMuted = true;
+        videoEl.playsInline = true;
+        videoEl.disablePictureInPicture = true;
+        videoEl.setAttribute('muted', '');
+        videoEl.setAttribute('playsinline', '');
+        videoEl.setAttribute('autoplay', '');
+        videoEl.setAttribute('loop', '');
+        return videoEl;
+    }
+    return el('img', { className: 'preview-img', alt: '', src: url });
+}
+
+function disposePreviewNode(node) {
+    if (!node) return;
+    if (node.isVideo && node.mediaEl) {
+        try {
+            node.mediaEl.pause();
+            node.mediaEl.removeAttribute('src');
+            node.mediaEl.load();
+        } catch (_) {}
+    }
+    node.wrapEl?.parentNode?.removeChild(node.wrapEl);
 }
 
 function formatBytes(bytes) {
@@ -354,10 +419,15 @@ function renderAssetLibrary() {
             : usedHere ? ['mini-pill-used', 'badge_used_here']
             : otherIds.length > 0 ? ['mini-pill-other', 'badge_used_other']
             : ['mini-pill-idle', 'badge_idle'];
+        const isVid = isVideoAsset(asset);
+        const subText =
+            asset.width > 0 && asset.height > 0
+                ? `${asset.width}×${asset.height} · ${formatBytes(asset.size)}`
+                : `${isVid ? 'VIDEO' : String(asset.format || '').toUpperCase()} · ${formatBytes(asset.size)}`;
         grid.appendChild(
             el('div', 'asset-card',
                 el('div', 'asset-thumb-wrap',
-                    el('img', { className: 'asset-thumb', src: asset.url, alt: asset.name, loading: 'lazy' }),
+                    createThumbMediaEl(asset.url, 'asset-thumb', asset.name, isVid),
                     el('div', 'asset-badges',
                         el('span', { className: 'mini-pill mono', text: String(asset.format || '').toUpperCase() }),
                         el('span', { className: `mini-pill ${pillCls}`, text: t(pillKey) })
@@ -365,7 +435,7 @@ function renderAssetLibrary() {
                 ),
                 el('div', 'asset-meta',
                     el('div', { className: 'asset-name', text: asset.name, title: asset.name }),
-                    el('div', { className: 'asset-sub mono', text: `${asset.width}×${asset.height} · ${formatBytes(asset.size)}` }),
+                    el('div', { className: 'asset-sub mono', text: subText }),
                     el('div', 'asset-actions',
                         el('button', { type: 'button', className: 'asset-btn', text: t('btn_add_to_stage'), dataset: { action: 'asset-add', assetId: asset.id } }),
                         !asset.readonly && el('button', { type: 'button', className: 'asset-btn asset-btn-del', text: t('btn_delete_asset'), dataset: { action: 'asset-del', assetId: asset.id } })
@@ -410,13 +480,21 @@ function clearPreviewSlideTimer() {
 }
 
 function applyPreviewLayerStyle(node, item, idx, isSlideshow, isActiveSlide, transitionMs) {
-    node.imgEl.style.objectFit = item.fit;
+    node.mediaEl.style.objectFit = item.fit;
     const hasTx = Math.abs(item.offset_x) > 0.001 || Math.abs(item.offset_y) > 0.001 || Math.abs(item.scale - 1) > 0.001;
-    node.imgEl.style.transform = hasTx ? `translate(${item.offset_x}%, ${item.offset_y}%) scale(${item.scale})` : '';
-    node.imgEl.style.filter = item.blur > 0.01 ? `blur(${item.blur}px)` : '';
+    node.mediaEl.style.transform = hasTx ? `translate(${item.offset_x}%, ${item.offset_y}%) scale(${item.scale})` : '';
+    node.mediaEl.style.filter = item.blur > 0.01 ? `blur(${item.blur}px)` : '';
     node.wrapEl.style.transition = isSlideshow && transitionMs > 0 ? `opacity ${transitionMs}ms ease` : 'none';
     node.wrapEl.style.zIndex = isSlideshow ? (isActiveSlide ? '2' : '1') : String(idx + 1);
     node.wrapEl.style.opacity = isSlideshow ? (isActiveSlide ? String(item.opacity) : '0') : String(item.opacity);
+    if (node.isVideo) {
+        const shouldPlay = !isSlideshow || isActiveSlide;
+        if (shouldPlay) {
+            if (node.mediaEl.paused) node.mediaEl.play().catch(() => {});
+        } else if (!node.mediaEl.paused) {
+            node.mediaEl.pause();
+        }
+    }
 }
 
 function renderPreviewStage() {
@@ -445,23 +523,26 @@ function renderPreviewStage() {
     const nextIds = new Set();
     enabledItems.forEach((item, i) => {
         nextIds.add(item.id);
+        const wantVideo = isVideoAsset(item.asset_url);
         let node = previewNodes.get(item.id);
-        if (!node) {
-            const imgEl = el('img', { className: 'preview-img', alt: '', src: item.asset_url });
-            const wrapEl = el('div', 'preview-layer', imgEl);
+        if (!node || node.isVideo !== wantVideo) {
+            if (node) disposePreviewNode(node);
+            const mediaEl = createPreviewMediaEl(item.asset_url, wantVideo);
+            const wrapEl = el('div', 'preview-layer', mediaEl);
             stageEl.appendChild(wrapEl);
-            node = { wrapEl, imgEl, src: item.asset_url };
+            node = { wrapEl, mediaEl, src: item.asset_url, isVideo: wantVideo };
             previewNodes.set(item.id, node);
         } else if (node.src !== item.asset_url) {
             node.src = item.asset_url;
-            node.imgEl.src = item.asset_url;
+            node.mediaEl.src = item.asset_url;
+            if (node.isVideo) node.mediaEl.load();
         }
         applyPreviewLayerStyle(node, item, i, isSlideshow, isSlideshow && item.id === previewSlideId, slideshow.transition_ms);
     });
 
     previewNodes.forEach((node, id) => {
         if (!nextIds.has(id)) {
-            node.wrapEl?.parentNode?.removeChild(node.wrapEl);
+            disposePreviewNode(node);
             previewNodes.delete(id);
         }
     });
@@ -494,7 +575,7 @@ function renderLayerList() {
         const cls = ['layer-row', item.id === selectedItemId && 'selected', !item.enabled && 'disabled'].filter(Boolean).join(' ');
         listEl.appendChild(
             el('div', { className: cls, draggable: 'true', dataset: { action: 'layer-select', itemId: item.id } },
-                el('img', { className: 'layer-thumb', src: item.asset_url, alt: '' }),
+                createThumbMediaEl(item.asset_url, 'layer-thumb', '', isVideoAsset(item.asset_url)),
                 el('div', 'layer-info',
                     el('div', { className: 'layer-name', text: item.name || `#${idx + 1}` }),
                     el('div', { className: 'layer-sub mono', text: `#${idx + 1} · ${t('fit_' + item.fit)} · ${Math.round(item.opacity * 100)}%` })

@@ -82,26 +82,96 @@
         </div>
         <div class="row">
           <button type="button" class="small" id="sim-push-btn" data-action="sim-push">模拟测试加分 (+10)</button>
-          <button type="button" class="small" id="toggle-io-btn" data-action="toggle-io">导入 / 导出 JSON</button>
+          <button type="button" class="small" id="new-session-btn" data-action="new-session" title="开启新一轮直播场次，保留历史总榜">归档本场</button>
+          <button type="button" class="danger small" id="clear-filtered-btn" data-action="clear-filtered">清空当前筛选</button>
           <button type="button" class="danger small" id="reset-all-scores-btn" data-action="reset-all-scores">清空全部积分</button>
         </div>
       </div>
 
-      <!-- 导入导出折叠区 -->
-      <div class="item-box hidden mb-12" id="io-panel">
-        <div class="item-top">
-          <strong>JSON 导入 / 导出</strong>
-          <div class="row">
-            <button type="button" class="small" id="export-json-btn" data-action="export-json">生成当前榜单 JSON</button>
-            <button type="button" class="small" id="copy-json-btn" data-action="copy-json">复制 JSON</button>
-            <button type="button" class="primary small" id="import-merge-btn" data-action="import-merge">合并导入</button>
-            <button type="button" class="danger small" id="import-replace-btn" data-action="import-replace">清空后覆盖导入</button>
-          </div>
+      <!-- 多维度筛选栏：分类 / 直播场景（含主题色） / 时间周期 -->
+      <div class="item-box mb-12" id="dim-filter-box">
+        <div class="filter-row">
+          <span class="filter-label">分类筛选</span>
+          <div class="chip-bar" id="filter-category-bar"></div>
         </div>
-        <textarea id="io-json-textarea" placeholder='支持数组格式：[{"uid": 1001, "uname": "测试玩家", "score": 50, "tag": "活动"}]'></textarea>
+        <div class="filter-row">
+          <span class="filter-label">直播场景</span>
+          <div class="chip-bar" id="filter-scene-bar"></div>
+        </div>
+        <div class="filter-row">
+          <span class="filter-label">时间周期</span>
+          <div class="chip-bar" id="filter-period-bar"></div>
+        </div>
       </div>
 
-      <!-- 新增 / 手动调整表单 -->
+      <!-- 维度显示/隐藏控制、分类别名管理 & 本场景默认展示维度 -->
+      <details class="item-box mb-12" id="dim-config-panel">
+        <summary class="dim-summary">
+          <strong>维度显示控制、分类别名与本场景默认维度</strong>
+          <span class="muted">勾选隐藏的维度不会在展示页出现或参与轮播</span>
+        </summary>
+        <div class="dim-panel-body">
+          <div class="dim-sub-block">
+            <div class="item-top">
+              <strong>维度可见性开关</strong>
+              <button type="button" class="primary small" id="save-dim-settings-btn" data-action="save-dim-settings">保存维度与分类设置</button>
+            </div>
+            <div class="row mt-4">
+              <label class="row"><input type="checkbox" id="dim-show-total-cb" /><span>显示综合总分榜</span></label>
+              <span class="muted">|</span>
+              <span class="muted">允许展示的时间周期：</span>
+              <div class="row" id="dim-periods-checks"></div>
+            </div>
+          </div>
+
+          <div class="dim-sub-block">
+            <div class="item-top">
+              <strong>本场景默认展示维度与自动轮播</strong>
+              <span class="muted">保存到当前选中 Scene（无参展示页动态跟随）</span>
+            </div>
+            <div class="field-grid">
+              <label>默认展示分类<br /><select id="dim-default-cat"></select></label>
+              <label>默认时间周期<br />
+                <select id="dim-default-period">
+                  <option value="all">历史总榜 (all)</option>
+                  <option value="session">本场直播 (session)</option>
+                  <option value="day">今日榜 (day)</option>
+                  <option value="week">本周榜 (week)</option>
+                  <option value="month">本月榜 (month)</option>
+                </select>
+              </label>
+              <label>场景统计范围<br />
+                <select id="dim-default-scene-scope">
+                  <option value="all">全场景合并统计</option>
+                  <option value="current">仅统计当前直播场景</option>
+                </select>
+              </label>
+              <label>轮播间隔 (秒)<br /><input type="number" id="dim-rotate-sec" min="3" max="120" step="1" value="10" /></label>
+            </div>
+            <div class="row mt-4">
+              <label class="row"><input type="checkbox" id="dim-auto-rotate-cb" /><span>开启多维度自动轮播</span></label>
+              <label class="row"><input type="checkbox" id="dim-use-scene-color-cb" /><span>标题角标联动场景主题色</span></label>
+              <label class="row"><input type="checkbox" id="dim-show-badge-cb" /><span>显示标题分类/周期角标</span></label>
+            </div>
+          </div>
+
+          <div class="dim-sub-block">
+            <div class="item-top">
+              <strong>分类显示开关与别名/徽章色管理</strong>
+              <span class="muted">支持自定义友好名称与颜色</span>
+            </div>
+            <div class="kv-list" id="categories-editor-list"></div>
+            <div class="row mt-4">
+              <input type="text" id="new-cat-id" class="w-160" maxlength="48" placeholder="分类 ID (如 singing)" />
+              <input type="text" id="new-cat-name" class="w-160" maxlength="32" placeholder="友好显示名 (如 点歌)" />
+              <input type="color" id="new-cat-color" value="#38bdf8" title="徽章颜色" />
+              <button type="button" class="small" id="add-cat-btn" data-action="add-category">+ 添加分类</button>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- 新增 / 手动调整表单（支持指定分类） -->
       <form class="item-box mb-14" id="manual-score-form">
         <div class="item-top">
           <strong>新增 / 手动加减或设定玩家分数</strong>
@@ -110,10 +180,11 @@
         <div class="field-grid">
           <label>玩家 UID (选填)<br /><input type="number" id="m-uid" min="0" step="1" placeholder="例如 42 或留空" /></label>
           <label>玩家昵称 *<br /><input type="text" id="m-uname" maxlength="64" placeholder="输入昵称" required /></label>
+          <label>计入分类 *<br /><select id="m-category"></select></label>
           <label>调整方式<br />
             <select id="m-op">
               <option value="add">累加分数 (delta)</option>
-              <option value="set">直接设为目标总分 (set)</option>
+              <option value="set">直接设为分类目标分 (set)</option>
             </select>
           </label>
           <label>分值 *<br /><input type="number" id="m-val" step="any" value="10" required /></label>
@@ -184,6 +255,7 @@
           <label>Topic 名或 KV 命名空间 *<br /><input type="text" id="new-src-target" placeholder="例如 scoreboard / round / scores" required /></label>
           <label>权重倍率 (weight)<br /><input type="number" id="new-src-weight" step="any" value="1" /></label>
           <label>展示标签 (选填)<br /><input type="text" id="new-src-label" maxlength="32" placeholder="如 24点 / 抽奖" /></label>
+          <label>归属分类 (category)<br /><input type="text" id="new-src-category" maxlength="48" placeholder="如 game-24 / quiz" /></label>
           <label>分数字段名 (score_field)<br /><input type="text" id="new-src-score-field" value="score" placeholder="score" /></label>
           <label>昵称字段名 (name_field)<br /><input type="text" id="new-src-name-field" value="uname" placeholder="uname" /></label>
         </div>

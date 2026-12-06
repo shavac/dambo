@@ -2,6 +2,11 @@
   "plugin_id": "us-stock-hud",
   "version": "1.0.0",
   "name": "美股实时弹幕实盘 HUD",
+  "title_i18n": {
+    "zh-CN": "美股实时弹幕实盘 HUD",
+    "en": "US Stock Live HUD",
+    "ja": "米国株ライブ HUD"
+  },
   "description": "16:9 金融终端风实时美股弹幕模拟交易游戏：粉丝牌硬性准入、大航海焦点抢占、Finnhub REST+WS 实时行情、多空双向开平仓与爆仓强平、2×4 自选矩阵与全服成本均价线、超级查股卡及全参数可配控制面板。",
   "obs": {
     "width": 1280,

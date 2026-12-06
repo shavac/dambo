@@ -15,6 +15,7 @@
         <div class="header-main">
           <div class="title-row">
             <h1 id="board-title" class="board-title">实时积分榜</h1>
+            <span id="dim-pill" class="dim-pill hidden">总分榜 · 总榜</span>
             <span id="page-pill" class="page-pill hidden">1/1</span>
           </div>
           <p id="board-subtitle" class="board-subtitle">多插件联动排名</p>
@@ -31,8 +32,10 @@
       <div id="empty-state" class="empty-state hidden">
         <div class="empty-icon" aria-hidden="true">🏆</div>
         <div id="empty-text" class="empty-text">等待积分推送…</div>
-        <div class="empty-sub">支持跨插件 Topic 广播、KV 存储监听与手动调分</div>
+        <div class="empty-sub">支持跨插件 Topic 广播、KV 存储监听与多分类调分</div>
       </div>
+
+      <div id="rotation-dots" class="rotation-dots hidden" aria-label="多维度轮播进度"></div>
 
       <footer id="board-footer" class="board-footer">
         <span id="footer-stats" class="footer-stats">共 0 位上榜</span>

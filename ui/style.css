@@ -364,24 +364,26 @@ body {
     border-color: var(--accent-blue);
 }
 .plugin-trigger-btn.scene-themed {
-    background: var(--scene-bg);
-    border-color: var(--scene-border);
-    color: var(--scene-fg);
+    background: rgba(18, 22, 32, 0.84);
+    border: 1.5px solid var(--scene-bg);
+    color: #f8fafc;
     font-weight: 600;
+    box-shadow: 0 0 0 1px rgba(var(--scene-rgb), 0.16), 0 0 12px rgba(var(--scene-rgb), 0.28);
 }
 .plugin-trigger-btn.scene-themed:hover,
 .plugin-trigger-btn.scene-themed.active,
 .plugin-trigger-btn.scene-themed[aria-expanded="true"] {
-    background: var(--scene-bg);
-    border-color: var(--scene-fg);
-    color: var(--scene-fg);
-    filter: brightness(1.07);
+    background: rgba(24, 30, 44, 0.92);
+    border-color: var(--scene-bg);
+    color: #ffffff;
+    box-shadow: 0 0 0 1px rgba(var(--scene-rgb), 0.28), 0 0 16px rgba(var(--scene-rgb), 0.42);
 }
 .plugin-trigger-btn.scene-themed .hub-trigger-count {
-    opacity: 0.92;
+    color: var(--scene-bg);
+    font-weight: 700;
 }
 .plugin-trigger-btn.scene-themed .hub-trigger-count.is-zero {
-    color: var(--scene-fg-muted);
+    color: rgba(226, 232, 240, 0.6);
     opacity: 1;
 }
 
@@ -545,21 +547,26 @@ body {
     border-color: rgba(56, 189, 248, 0.48);
 }
 .hub-scene-select-btn.scene-themed {
-    background: var(--scene-bg);
-    border-color: var(--scene-border);
-    color: var(--scene-fg);
+    background: rgba(18, 22, 32, 0.82);
+    border: 1.5px solid var(--scene-bg);
+    color: #f8fafc;
     font-weight: 600;
+    box-shadow: 0 0 10px rgba(var(--scene-rgb), 0.22);
 }
 .hub-scene-select-btn.scene-themed:hover,
 .hub-scene-select-btn.scene-themed[aria-expanded="true"] {
+    background: rgba(24, 30, 44, 0.92);
+    border-color: var(--scene-bg);
+    color: #ffffff;
+    box-shadow: 0 0 14px rgba(var(--scene-rgb), 0.36);
+}
+.hub-scene-select-btn.scene-themed .hub-scene-dot {
     background: var(--scene-bg);
-    border-color: var(--scene-fg);
-    color: var(--scene-fg);
-    filter: brightness(1.06);
+    box-shadow: 0 0 6px rgba(var(--scene-rgb), 0.65);
 }
 .hub-scene-select-btn.scene-themed .hub-scene-caret,
 .hub-scene-select-btn.scene-themed[aria-expanded="true"] .hub-scene-caret {
-    color: var(--scene-fg);
+    color: rgba(248, 250, 252, 0.85);
 }
 
 .hub-scene-select-left {
@@ -666,42 +673,42 @@ body {
     border-color: rgba(56, 189, 248, 0.5);
 }
 .hub-scene-row.scene-themed {
-    background: var(--scene-bg);
-    border-color: var(--scene-border);
-    color: var(--scene-fg);
+    background: rgba(15, 20, 30, 0.72);
+    border: 1px solid rgba(var(--scene-rgb), 0.48);
+    color: #f1f5f9;
 }
 .hub-scene-row.scene-themed:hover {
-    background: var(--scene-bg);
-    border-color: var(--scene-fg);
-    filter: brightness(1.07);
+    background: rgba(22, 28, 42, 0.88);
+    border: 1.5px solid var(--scene-bg);
+    box-shadow: 0 0 10px rgba(var(--scene-rgb), 0.24);
 }
 .hub-scene-row.scene-themed.active {
-    background: var(--scene-bg);
-    border-color: var(--scene-fg);
-    box-shadow: inset 0 0 0 1px var(--scene-fg);
+    background: rgba(22, 28, 42, 0.92);
+    border: 1.5px solid var(--scene-bg);
+    box-shadow: 0 0 12px rgba(var(--scene-rgb), 0.32);
 }
 .hub-scene-row.scene-themed .hub-scene-row-main,
 .hub-scene-row.scene-themed.active .hub-scene-row-main {
-    color: var(--scene-fg);
+    color: #f8fafc;
     font-weight: 600;
 }
-.hub-scene-row.scene-themed.active .hub-scene-row-dot {
-    background: var(--scene-fg);
-    box-shadow: 0 0 0 2px var(--scene-control-bg);
+.hub-scene-row.scene-themed .hub-scene-row-dot {
+    background: var(--scene-bg);
+    box-shadow: 0 0 6px rgba(var(--scene-rgb), 0.6);
 }
 .hub-scene-row.scene-themed .hub-scene-row-count {
-    color: var(--scene-fg-muted);
+    color: rgba(203, 213, 225, 0.8);
     font-weight: 500;
 }
 .hub-scene-row.scene-themed .hub-scene-row-gear {
-    color: var(--scene-fg);
-    background: var(--scene-control-bg);
+    color: rgba(226, 232, 240, 0.82);
+    background: rgba(255, 255, 255, 0.06);
     border-color: transparent;
 }
 .hub-scene-row.scene-themed .hub-scene-row-gear:hover {
-    background: var(--scene-control-bg-hover);
-    border-color: var(--scene-border);
-    color: var(--scene-fg);
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(var(--scene-rgb), 0.65);
+    color: #ffffff;
 }
 
 .hub-scene-row-main {
@@ -858,71 +865,59 @@ body {
     border-color: rgba(56, 189, 248, 0.42);
     background: rgba(255, 255, 255, 0.065);
 }
-.plugin-row-card.is-scene-referenced.scene-themed {
-    border-color: var(--scene-border);
+.plugin-group-header {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 4px 2px;
+    margin-top: 2px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: rgba(148, 163, 184, 0.85);
+    letter-spacing: 0.02em;
+    user-select: none;
+}
+.plugin-group-header:first-child {
+    margin-top: 0;
+    padding-top: 1px;
+}
+.plugin-group-header.is-referenced-group.scene-themed {
+    color: var(--scene-bg);
+}
+.plugin-group-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
     background: var(--scene-bg);
-    color: var(--scene-fg);
+    box-shadow: 0 0 6px rgba(var(--scene-rgb), 0.7);
+    flex-shrink: 0;
+}
+
+.plugin-row-card.is-scene-referenced.scene-themed {
+    border: 1px solid var(--scene-bg);
+    background: rgba(18, 24, 36, 0.78);
+    color: #f8fafc;
+    box-shadow: 0 0 8px rgba(var(--scene-rgb), 0.2);
 }
 .plugin-row-card.is-scene-referenced.scene-themed:hover {
-    border-color: var(--scene-fg);
-    background: var(--scene-bg);
+    border-color: var(--scene-bg);
+    background: rgba(24, 32, 48, 0.9);
+    box-shadow: 0 0 12px rgba(var(--scene-rgb), 0.32);
 }
 .plugin-row-card.is-scene-referenced.scene-themed .plugin-row-top {
-    background: var(--scene-bg);
-    color: var(--scene-fg);
+    background: transparent;
+    color: #f8fafc;
 }
 .plugin-row-card.is-scene-referenced.scene-themed .plugin-scene-check-slot {
-    color: var(--scene-fg);
+    color: var(--scene-bg);
 }
 .plugin-row-card.is-scene-referenced.scene-themed .plugin-row-title {
-    color: var(--scene-fg);
+    color: #f8fafc;
     font-weight: 600;
-}
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-count-slot {
-    color: var(--scene-fg);
-}
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-count-slot.is-zero {
-    color: var(--scene-fg-muted);
-    opacity: 0.72;
-}
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-desktop-chip,
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-copy-btn,
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-more-btn {
-    background: var(--scene-control-bg);
-    border-color: var(--scene-border);
-    color: var(--scene-fg);
-}
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-desktop-chip:hover:not(:disabled),
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-copy-btn:hover:not(:disabled),
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-more-btn:hover {
-    background: var(--scene-control-bg-hover);
-    border-color: var(--scene-fg);
-    color: var(--scene-fg);
-}
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-desktop-chip.active {
-    background: #15803d;
-    border-color: rgba(255, 255, 255, 0.55);
-    color: #ffffff;
-    font-weight: 600;
-}
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-desktop-chip.active:hover:not(:disabled) {
-    background: #b91c1c;
-    border-color: rgba(255, 255, 255, 0.65);
-    color: #ffffff;
-}
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-copy-btn.copied {
-    background: #15803d;
-    border-color: rgba(255, 255, 255, 0.55);
-    color: #ffffff;
-}
-.plugin-row-card.is-scene-referenced.scene-themed .plugin-more-btn[aria-expanded="true"] {
-    background: var(--scene-control-bg-hover);
-    border-color: var(--scene-fg);
-    color: var(--scene-fg);
 }
 .plugin-row-card.is-scene-referenced.scene-themed .plugin-subactions {
     background: rgba(14, 16, 22, 0.92);
-    border-top-color: var(--scene-border);
+    border-top-color: rgba(var(--scene-rgb), 0.35);
 }
 
 .plugin-row-top {

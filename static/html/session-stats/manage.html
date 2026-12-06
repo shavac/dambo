@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <base href="/session-stats/" />
+  <title>本场数据看板 · 场次与样式管理</title>
+  <link rel="stylesheet" href="./manage.css" />
+</head>
+<body>
+  <main id="dambo-manage-root">
+    <!-- Top Header Card -->
+    <section class="card">
+      <div class="between">
+        <div class="row">
+          <h1 class="intro-title" id="ui-manage-title">本场数据看板 · 场次与样式管理</h1>
+        </div>
+        <div class="row">
+          <button type="button" class="small" id="btn-copy-url" data-action="copy-url">复制看板链接</button>
+          <button type="button" class="small" id="btn-copy-nosafe" data-action="copy-nosafe">复制纯净链接 (?safe_top=0)</button>
+        </div>
+      </div>
+
+      <div class="obs-bar">
+        <div class="row">
+          <span class="muted" id="lbl-scene">外观配置场景</span>
+          <select id="scene-select" aria-label="选择外观配置场景"></select>
+        </div>
+        <div class="row">
+          <button type="button" class="danger small" id="btn-new-session" data-action="new-session">开始新场次 (归档当前)</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Current Session Overview -->
+    <section class="card">
+      <div class="between mb-10">
+        <h2 class="card-title">当前场次概览（全场景连续累计）</h2>
+        <span class="muted mono" id="cur-session-meta">-</span>
+      </div>
+      <div class="kpi-grid" id="manage-kpi-grid"></div>
+    </section>
+
+    <!-- Privacy, Display & Session Settings -->
+    <section class="card">
+      <div class="between mb-10">
+        <h2 class="card-title">隐私、展示与统计口径设置</h2>
+        <div class="row">
+          <button type="button" class="primary small" id="btn-save-cfg" data-action="save-cfg">保存配置</button>
+          <button type="button" class="danger small" id="btn-reset-cfg" data-action="reset-cfg">恢复默认</button>
+        </div>
+      </div>
+      <div class="field-grid">
+        <label class="check-row"><input type="checkbox" id="cfg-hide-amounts" /><span>隐藏具体金额数字（适配公开投屏谢榜）</span></label>
+        <label class="check-row"><input type="checkbox" id="cfg-auto-new-live" /><span>开播信号自动开启新场次</span></label>
+        <label>收益显示单位<br />
+          <select id="cfg-currency-mode">
+            <option value="cny">人民币 (¥)</option>
+            <option value="battery">电池 (电池)</option>
+          </select>
+        </label>
+        <label>默认激活页签<br />
+          <select id="cfg-default-tab">
+            <option value="all">全部流水</option>
+            <option value="sc">醒目留言 (SC)</option>
+            <option value="guard">大航海</option>
+            <option value="gifts">礼物榜</option>
+            <option value="interaction">弹幕与点赞互动</option>
+          </select>
+        </label>
+        <label>单场列表最大保留条数<br />
+          <input type="number" id="cfg-max-items" min="50" max="3000" step="50" value="500" />
+        </label>
+        <label>背景风格<br />
+          <select id="cfg-bg-style">
+            <option value="glass">深色毛玻璃</option>
+            <option value="transparent">透明融合</option>
+          </select>
+        </label>
+        <label>背景不透明度 (<span id="val-bg-opacity">88%</span>)<br />
+          <input type="range" id="cfg-bg-opacity" min="0" max="1" step="0.05" value="0.88" />
+        </label>
+        <label>界面语言<br />
+          <select id="cfg-locale">
+            <option value="auto">跟随浏览器 (Auto)</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="en">English</option>
+            <option value="ja">日本語</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <!-- Archived Sessions -->
+    <section class="card">
+      <div class="between mb-10">
+        <h2 class="card-title" id="ui-archive-title">历史场次归档</h2>
+        <span class="muted" id="archive-count-badge">0</span>
+      </div>
+      <div class="archive-list" id="archive-list"></div>
+      <div class="archive-detail hidden" id="archive-detail"></div>
+    </section>
+  </main>
+
+  <!-- Strict Mode Auth Modal -->
+  <div class="modal-backdrop" id="auth-modal">
+    <form class="modal" id="auth-form">
+      <h2 class="card-title">需要远程管理口令</h2>
+      <div class="muted">当前主机开启了严格安全模式，请输入管理员口令以解锁操作。</div>
+      <input type="password" id="auth-token-input" placeholder="输入 admin_token" autocomplete="current-password" required />
+      <div class="muted hidden text-danger" id="auth-error-text"></div>
+      <div class="row row-end">
+        <button type="button" class="small" id="btn-auth-cancel">取消</button>
+        <button type="submit" class="primary small" id="btn-auth-submit">验证并解锁</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./manage.js"></script>
+</body>
+</html>

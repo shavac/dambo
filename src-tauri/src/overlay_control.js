@@ -13,6 +13,7 @@
   const CLOSE_TITLE = __DAMBO_CLOSE_TITLE__;
   const INITIAL_PLUGIN_TITLE = __DAMBO_PLUGIN_TITLE__;
   const INITIAL_SCENE_LABEL = __DAMBO_SCENE_LABEL__;
+  const INITIAL_SCENE_COLOR = __DAMBO_SCENE_COLOR__;
 
   function invokeRaw(cmd, args) {
     return window.__TAURI_INTERNALS__?.invoke?.(cmd, args);
@@ -228,15 +229,57 @@
         }
         .dambo-scene-tag {
           flex-shrink: 0;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
           font-size: 10px;
           font-weight: 600;
           line-height: 1;
-          padding: 3px 6px;
+          padding: 3px 7px;
           border-radius: 9999px;
-          background: rgba(15, 23, 42, 0.62);
+          background: rgba(15, 23, 42, 0.76);
           border: 1px solid rgba(255, 255, 255, 0.18);
-          color: rgba(226, 232, 240, 0.92);
+          color: rgba(248, 250, 252, 0.94);
           white-space: nowrap;
+        }
+        .dambo-scene-tag.has-color {
+          border: 1.5px solid var(--dambo-scene-color);
+          box-shadow: 0 0 8px rgba(var(--dambo-scene-rgb), 0.36);
+        }
+        .dambo-scene-tag.has-color::before {
+          content: "";
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          background: var(--dambo-scene-color);
+          box-shadow: 0 0 6px rgba(var(--dambo-scene-rgb), 0.75);
+          flex-shrink: 0;
+        }
+        .dambo-scene-signal {
+          position: fixed;
+          top: 0;
+          left: 0;
+          right: 0;
+          height: 2px;
+          pointer-events: none;
+          z-index: 4;
+          opacity: 0;
+          background: var(--dambo-scene-color, transparent);
+        }
+        .dambo-scene-signal.pulse {
+          animation: dambo-overlay-scene-pulse 0.8s ease-out forwards;
+        }
+        @keyframes dambo-overlay-scene-pulse {
+          0% { opacity: 0.95; box-shadow: 0 0 12px 2px rgba(var(--dambo-scene-rgb), 0.85); }
+          55% { opacity: 0.85; box-shadow: 0 0 16px 3px rgba(var(--dambo-scene-rgb), 0.6); }
+          100% { opacity: 0; box-shadow: 0 0 0 0 rgba(var(--dambo-scene-rgb), 0); }
+        }
+        .dambo-topbar.scene-pulse {
+          animation: dambo-topbar-glow 0.8s ease-out;
+        }
+        @keyframes dambo-topbar-glow {
+          0% { box-shadow: inset 0 2px 0 var(--dambo-scene-color), 0 0 14px rgba(var(--dambo-scene-rgb), 0.55); }
+          100% { box-shadow: inset 0 0 0 transparent, 0 0 0 transparent; }
         }
         .dambo-scene-tag.hidden,
         .dambo-title.hidden {
@@ -315,6 +358,7 @@
         }
       </style>
       <div id="dambo-root" class="dambo-root">
+        <div id="dambo-scene-signal" class="dambo-scene-signal"></div>
         <div class="dambo-frame"></div>
         <div class="dambo-resize dambo-resize-n" data-resize="North"></div>
         <div class="dambo-resize dambo-resize-s" data-resize="South"></div>
@@ -359,6 +403,7 @@
     `;
 
     const rootEl = shadow.getElementById('dambo-root');
+    const signalEl = shadow.getElementById('dambo-scene-signal');
     const topBarEl = shadow.getElementById('dambo-topbar');
     const titleEl = shadow.getElementById('dambo-plugin-title');
     const sceneTagEl = shadow.getElementById('dambo-scene-tag');
@@ -374,27 +419,65 @@
     closeBtn.title = CLOSE_TITLE;
     closeBtn.setAttribute('aria-label', CLOSE_TITLE);
 
-    const renderMeta = (meta) => {
+    let lastRenderedSceneSig = '';
+    const parseHexRgb = (hex) => {
+      if (typeof hex !== 'string') return null;
+      const s = hex.trim();
+      if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(s)) return null;
+      const full = s.length === 4 ? s[1] + s[1] + s[2] + s[2] + s[3] + s[3] : s.slice(1);
+      return {
+        hex: '#' + full.toLowerCase(),
+        rgb: parseInt(full.slice(0, 2), 16) + ', ' + parseInt(full.slice(2, 4), 16) + ', ' + parseInt(full.slice(4, 6), 16),
+      };
+    };
+
+    const triggerScenePulse = () => {
+      if (signalEl) {
+        signalEl.classList.remove('pulse');
+        void signalEl.offsetWidth;
+        signalEl.classList.add('pulse');
+      }
+      topBarEl.classList.remove('scene-pulse');
+      void topBarEl.offsetWidth;
+      topBarEl.classList.add('scene-pulse');
+    };
+
+    const renderMeta = (meta, allowPulse) => {
       const title = typeof meta?.plugin_title === 'string' ? meta.plugin_title.trim() : '';
       const scene = typeof meta?.scene_label === 'string' ? meta.scene_label.trim() : '';
+      const parsedColor = parseHexRgb(meta?.scene_color);
       titleEl.textContent = title;
       titleEl.classList.toggle('hidden', !title);
       sceneTagEl.textContent = scene;
       sceneTagEl.classList.toggle('hidden', !scene);
+      if (parsedColor) {
+        rootEl.style.setProperty('--dambo-scene-color', parsedColor.hex);
+        rootEl.style.setProperty('--dambo-scene-rgb', parsedColor.rgb);
+        sceneTagEl.classList.add('has-color');
+      } else {
+        rootEl.style.removeProperty('--dambo-scene-color');
+        rootEl.style.removeProperty('--dambo-scene-rgb');
+        sceneTagEl.classList.remove('has-color');
+      }
+      const nextSig = scene + '|' + (parsedColor ? parsedColor.hex : '');
+      if (allowPulse && parsedColor && lastRenderedSceneSig && nextSig !== lastRenderedSceneSig) {
+        triggerScenePulse();
+      }
+      lastRenderedSceneSig = nextSig;
     };
-    renderMeta({ plugin_title: INITIAL_PLUGIN_TITLE, scene_label: INITIAL_SCENE_LABEL });
+    renderMeta({ plugin_title: INITIAL_PLUGIN_TITLE, scene_label: INITIAL_SCENE_LABEL, scene_color: INITIAL_SCENE_COLOR }, false);
 
     Promise.resolve(invokeOverlayCmd('get_overlay_meta'))
       .then((meta) => {
         if (meta && typeof meta === 'object') {
-          renderMeta(meta);
+          renderMeta(meta, false);
         }
       })
       .catch(() => {});
 
     host.addEventListener('dambo-overlay-meta', (ev) => {
       if (ev?.detail && typeof ev.detail === 'object') {
-        renderMeta(ev.detail);
+        renderMeta(ev.detail, true);
       }
     });
 

@@ -58,6 +58,7 @@ pub(crate) struct OverlayPinStateDto {
 pub(crate) struct OverlayMetaDto {
     pub(crate) plugin_title: String,
     pub(crate) scene_label: String,
+    pub(crate) scene_color: String,
 }
 
 #[derive(Debug, Default)]
@@ -534,18 +535,28 @@ pub(crate) fn build_plugin_dtos(
         .collect()
 }
 
-fn resolve_scene_display_label(runtime: &DamboRuntime, scene_id: u32, locale: &str) -> String {
+fn resolve_scene_display_meta(
+    runtime: &DamboRuntime,
+    scene_id: u32,
+    locale: &str,
+) -> (String, String) {
     if scene_id == dambo_core::scene::DEFAULT_SCENE_ID {
-        return String::new();
+        return (String::new(), String::new());
     }
     runtime
         .scene_store
         .list()
         .into_iter()
         .find(|s| s.id == scene_id)
-        .map_or_else(String::new, |s| {
-            i18n::scene_display_name(locale, s.preset_key.as_deref(), &s.name).to_string()
-        })
+        .map_or_else(
+            || (String::new(), String::new()),
+            |s| {
+                let label =
+                    i18n::scene_display_name(locale, s.preset_key.as_deref(), &s.name).to_string();
+                let color = s.resolved_color();
+                (label, color)
+            },
+        )
 }
 
 pub(crate) fn resolve_overlay_meta(
@@ -557,9 +568,12 @@ pub(crate) fn resolve_overlay_meta(
         || plugin_name.to_string(),
         |p| p.display_title_for_locale(locale).to_string(),
     );
+    let (scene_label, scene_color) =
+        resolve_scene_display_meta(runtime, runtime.active_scene(), locale);
     OverlayMetaDto {
         plugin_title,
-        scene_label: resolve_scene_display_label(runtime, runtime.active_scene(), locale),
+        scene_label,
+        scene_color,
     }
 }
 
@@ -586,6 +600,7 @@ pub(crate) fn build_overlay_control_script(
     locale: &str,
     plugin_title: &str,
     scene_label: &str,
+    scene_color: &str,
 ) -> String {
     const TITLE_KEYS: &[(&str, &str, &str)] = &[
         (
@@ -626,9 +641,11 @@ pub(crate) fn build_overlay_control_script(
     ];
     let title_json = serde_json::to_string(plugin_title).unwrap_or_else(|_| "\"\"".to_string());
     let scene_json = serde_json::to_string(scene_label).unwrap_or_else(|_| "\"\"".to_string());
+    let color_json = serde_json::to_string(scene_color).unwrap_or_else(|_| "\"\"".to_string());
     let base = include_str!("../overlay_control.js")
         .replace("__DAMBO_PLUGIN_TITLE__", &title_json)
-        .replace("__DAMBO_SCENE_LABEL__", &scene_json);
+        .replace("__DAMBO_SCENE_LABEL__", &scene_json)
+        .replace("__DAMBO_SCENE_COLOR__", &color_json);
     TITLE_KEYS
         .iter()
         .fold(base, |acc, &(placeholder, key, fallback)| {
@@ -669,7 +686,12 @@ pub(crate) fn open_plugin_desktop_window(
         let height = f64::from(plugin.obs_height.unwrap_or(720)).max(OVERLAY_MIN_HEIGHT);
         let locale = active_locale(runtime);
         let meta = resolve_overlay_meta(runtime, &plugin.name, locale);
-        let script = build_overlay_control_script(locale, &meta.plugin_title, &meta.scene_label);
+        let script = build_overlay_control_script(
+            locale,
+            &meta.plugin_title,
+            &meta.scene_label,
+            &meta.scene_color,
+        );
         let win = build_webview_window(
             app,
             WindowSpec {

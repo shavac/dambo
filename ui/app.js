@@ -449,9 +449,11 @@ function getSceneColorVars(hex) {
     const contrastDark = (lum + 0.05) / (darkInkLum + 0.05);
     const contrastLight = (1.0 + 0.05) / (lum + 0.05);
     const isLight = contrastDark >= contrastLight;
+    const rgbStr = `${rgb.r}, ${rgb.g}, ${rgb.b}`;
     if (isLight) {
         return {
             bg: rgb.hex,
+            rgb: rgbStr,
             fg: '#0f172a',
             fgMuted: 'rgba(15, 23, 42, 0.72)',
             border: 'rgba(15, 23, 42, 0.24)',
@@ -462,6 +464,7 @@ function getSceneColorVars(hex) {
     }
     return {
         bg: rgb.hex,
+        rgb: rgbStr,
         fg: '#ffffff',
         fgMuted: 'rgba(255, 255, 255, 0.8)',
         border: 'rgba(255, 255, 255, 0.3)',
@@ -479,6 +482,7 @@ function applySceneThemeVars(el, hex) {
         return false;
     }
     el.style.setProperty('--scene-bg', vars.bg);
+    el.style.setProperty('--scene-rgb', vars.rgb);
     el.style.setProperty('--scene-fg', vars.fg);
     el.style.setProperty('--scene-fg-muted', vars.fgMuted);
     el.style.setProperty('--scene-border', vars.border);
@@ -493,6 +497,7 @@ function clearSceneThemeVars(el) {
     if (!el) return;
     el.classList.remove('scene-themed', 'scene-light');
     el.style.removeProperty('--scene-bg');
+    el.style.removeProperty('--scene-rgb');
     el.style.removeProperty('--scene-fg');
     el.style.removeProperty('--scene-fg-muted');
     el.style.removeProperty('--scene-border');
@@ -930,13 +935,18 @@ function renderPlugins(plugins) {
         empty.textContent = t('plugin.empty');
         listEl.appendChild(empty);
     } else {
-        const activeSceneColor = getActiveBusinessScene()?.color || null;
-        externalPlugins.forEach((p) => {
+        const hasBusinessScene = Number(activeSceneId) > 0;
+        const activeSceneColor = hasBusinessScene ? (getActiveBusinessScene()?.color || null) : null;
+
+        const appendPluginCard = (p) => {
             const isDesktopOpen = Boolean(p.is_desktop_open);
             const isExpanded = expandedPluginName === p.name;
-            const isCanvasReferenced = Number(activeSceneId) > 0 && Boolean(p.canvas_referenced);
-            const isDisplayActive = Number(activeSceneId) > 0 && Boolean(p.display_active_in_scene);
-            const isReferencedInScene = Number(activeSceneId) > 0 && Boolean(p.is_active_in_scene);
+            const isCanvasReferenced = hasBusinessScene && Boolean(p.canvas_referenced);
+            const isDisplayActive = hasBusinessScene && Boolean(p.display_active_in_scene);
+            const isReferencedInScene = hasBusinessScene && Boolean(p.is_active_in_scene);
+            const sceneOverrideCount =
+                hasBusinessScene ? Math.max(0, Number(p.scene_override_count || 0)) : 0;
+            const hasSceneOverride = sceneOverrideCount > 0;
             const refTooltip = isCanvasReferenced && isDisplayActive
                 ? t('hub.plugin_canvas_and_display_title')
                 : isCanvasReferenced
@@ -944,6 +954,9 @@ function renderPlugins(plugins) {
                     : isDisplayActive
                         ? t('hub.plugin_display_active_title')
                         : '';
+            const overrideTooltip = hasSceneOverride
+                ? t('hub.plugin_scene_override_title', { count: sceneOverrideCount })
+                : '';
             const displayName = formatPluginDisplayName(p);
             const summary = p.open_instances || null;
             const displayWebCount = summary ? Number(summary.display_web_count || 0) : 0;
@@ -976,6 +989,7 @@ function renderPlugins(plugins) {
             const titleTooltipParts = [
                 p.description || '',
                 refTooltip,
+                overrideTooltip,
                 p.url || '',
             ].filter(Boolean);
             if (titleTooltipParts.length > 0) {
@@ -1133,7 +1147,44 @@ function renderPlugins(plugins) {
             card.appendChild(subBar);
 
             listEl.appendChild(card);
-        });
+        };
+
+        const appendGroupHeader = (labelText, isReferencedGroup) => {
+            const header = document.createElement('div');
+            header.className = `plugin-group-header${isReferencedGroup ? ' is-referenced-group' : ''}`;
+            if (isReferencedGroup && activeSceneColor) {
+                applySceneThemeVars(header, activeSceneColor);
+                const dot = document.createElement('span');
+                dot.className = 'plugin-group-dot';
+                header.appendChild(dot);
+            }
+            const label = document.createElement('span');
+            label.textContent = labelText;
+            header.appendChild(label);
+            listEl.appendChild(header);
+        };
+
+        if (hasBusinessScene) {
+            const referencedPlugins = externalPlugins.filter((p) => Boolean(p.is_active_in_scene));
+            const otherPlugins = externalPlugins.filter((p) => !Boolean(p.is_active_in_scene));
+
+            if (referencedPlugins.length > 0) {
+                appendGroupHeader(
+                    t('hub.group_scene_referenced', { count: referencedPlugins.length }),
+                    true
+                );
+                referencedPlugins.forEach(appendPluginCard);
+            }
+            if (otherPlugins.length > 0) {
+                appendGroupHeader(
+                    t('hub.group_other_plugins', { count: otherPlugins.length }),
+                    false
+                );
+                otherPlugins.forEach(appendPluginCard);
+            }
+        } else {
+            externalPlugins.forEach(appendPluginCard);
+        }
     }
 
     if (

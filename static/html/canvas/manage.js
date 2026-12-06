@@ -961,7 +961,7 @@ function validateSceneSlugInput(rawSlug, excludeId) {
     return { ok: true, slug };
 }
 
-const SCENE_COLOR_PALETTE = ['#38bdf8', '#a855f7', '#f43f5e', '#f59e0b', '#10b981', '#6366f1', '#ec4899', '#14b8a6', '#f97316', '#eab308'];
+const SCENE_COLOR_PALETTE = ['#38bdf8', '#a855f7', '#fb7185', '#f59e0b', '#10b981', '#6366f1', '#ef4444', '#facc15', '#ec4899', '#14b8a6'];
 function pickNextUnusedSceneColor() {
     const used = new Set(businessScenes.map((s) => String(s?.color || '').trim().toLowerCase()).filter(Boolean));
     const unused = SCENE_COLOR_PALETTE.find((hex) => !used.has(hex));

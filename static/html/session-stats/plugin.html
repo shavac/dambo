@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <base href="/session-stats/" />
+  <title>本场数据看板</title>
+  <link rel="stylesheet" href="./plugin.css" />
+</head>
+<body>
+  <main id="app-shell" class="app-shell">
+    <section id="board" class="board style-glass" aria-label="本场数据看板">
+      <!-- Header -->
+      <header class="board-header">
+        <div class="header-left">
+          <span class="live-dot" id="live-dot" aria-hidden="true"></span>
+          <h1 class="board-title" id="ui-title">本场数据看板</h1>
+          <span class="room-pill hidden" id="room-pill"></span>
+        </div>
+        <div class="header-right">
+          <span class="status-pill" id="ws-pill">实时连接</span>
+        </div>
+      </header>
+
+      <!-- Summary KPI Bar -->
+      <div class="kpi-bar" id="kpi-bar">
+        <div class="kpi-card kpi-rev">
+          <span class="kpi-label" id="lbl-kpi-revenue">本场收益</span>
+          <strong class="kpi-val" id="kpi-revenue">¥0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label" id="lbl-kpi-sc">SC 留言</span>
+          <strong class="kpi-val" id="kpi-sc">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label" id="lbl-kpi-guard">大航海</span>
+          <strong class="kpi-val" id="kpi-guard">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label" id="lbl-kpi-like">总点赞</span>
+          <strong class="kpi-val" id="kpi-like">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label" id="lbl-kpi-danmu">弹幕数</span>
+          <strong class="kpi-val" id="kpi-danmu">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label" id="lbl-kpi-social">关注 / 进房</span>
+          <strong class="kpi-val" id="kpi-social">0 / 0</strong>
+        </div>
+      </div>
+
+      <!-- Multi-Tab Bar -->
+      <nav class="tab-bar" id="tab-bar" role="tablist" aria-label="数据分类页签">
+        <button type="button" class="tab-btn active" role="tab" data-tab="all" aria-selected="true">
+          <span id="lbl-tab-all">全部流水</span>
+          <span class="tab-count" id="cnt-tab-all">0</span>
+        </button>
+        <button type="button" class="tab-btn" role="tab" data-tab="sc" aria-selected="false">
+          <span id="lbl-tab-sc">醒目留言</span>
+          <span class="tab-count" id="cnt-tab-sc">0</span>
+        </button>
+        <button type="button" class="tab-btn" role="tab" data-tab="guard" aria-selected="false">
+          <span id="lbl-tab-guard">大航海</span>
+          <span class="tab-count" id="cnt-tab-guard">0</span>
+        </button>
+        <button type="button" class="tab-btn" role="tab" data-tab="gifts" aria-selected="false">
+          <span id="lbl-tab-gifts">礼物榜</span>
+          <span class="tab-count" id="cnt-tab-gifts">0</span>
+        </button>
+        <button type="button" class="tab-btn" role="tab" data-tab="interaction" aria-selected="false">
+          <span id="lbl-tab-interaction">弹幕与点赞</span>
+          <span class="tab-count" id="cnt-tab-interaction">0</span>
+        </button>
+      </nav>
+
+      <!-- Tab Sub-Toolbar -->
+      <div class="sub-toolbar" id="sub-toolbar"></div>
+
+      <!-- Main Scrollable Content -->
+      <div class="tab-viewport" id="tab-viewport"></div>
+    </section>
+  </main>
+
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./plugin.js"></script>
+</body>
+</html>

@@ -77,15 +77,67 @@
         }
     }
 
+    function isVideoUrl(url) {
+        return typeof url === 'string' && /\.(mp4|webm|mov)(?:[?#]|$)/i.test(url);
+    }
+
+    function createMediaElement(url, isVideo) {
+        if (isVideo) {
+            const videoEl = el('video', {
+                className: 'bg-video',
+                src: url,
+                autoplay: true,
+                loop: true,
+                muted: true,
+                playsInline: true,
+                preload: 'auto',
+            });
+            videoEl.muted = true;
+            videoEl.defaultMuted = true;
+            videoEl.playsInline = true;
+            videoEl.disablePictureInPicture = true;
+            videoEl.setAttribute('muted', '');
+            videoEl.setAttribute('playsinline', '');
+            videoEl.setAttribute('autoplay', '');
+            videoEl.setAttribute('loop', '');
+            return videoEl;
+        }
+        return el('img', { className: 'bg-img', alt: '', decoding: 'async', src: url });
+    }
+
+    function disposeNode(node) {
+        if (!node) return;
+        if (node.isVideo && node.mediaEl) {
+            try {
+                node.mediaEl.pause();
+                node.mediaEl.removeAttribute('src');
+                node.mediaEl.load();
+            } catch (_) {}
+        }
+        node.wrapEl?.parentNode?.removeChild(node.wrapEl);
+    }
+
+    function syncVideoPlayback(node, shouldPlay) {
+        if (!node || !node.isVideo || !node.mediaEl) return;
+        if (shouldPlay) {
+            if (node.mediaEl.paused) {
+                node.mediaEl.play().catch(() => {});
+            }
+        } else if (!node.mediaEl.paused) {
+            node.mediaEl.pause();
+        }
+    }
+
     function applyItemStyles(node, item, idx, isSlideshow, isActiveSlide, transitionMs) {
-        const { wrapEl, imgEl } = node;
-        imgEl.style.objectFit = item.fit;
+        const { wrapEl, mediaEl } = node;
+        mediaEl.style.objectFit = item.fit;
         const hasTx = Math.abs(item.offset_x) > 0.001 || Math.abs(item.offset_y) > 0.001 || Math.abs(item.scale - 1) > 0.001;
-        imgEl.style.transform = hasTx ? `translate(${item.offset_x}%, ${item.offset_y}%) scale(${item.scale})` : '';
-        imgEl.style.filter = item.blur > 0.01 ? `blur(${item.blur}px)` : '';
+        mediaEl.style.transform = hasTx ? `translate(${item.offset_x}%, ${item.offset_y}%) scale(${item.scale})` : '';
+        mediaEl.style.filter = item.blur > 0.01 ? `blur(${item.blur}px)` : '';
         wrapEl.style.transition = isSlideshow && transitionMs > 0 ? `opacity ${transitionMs}ms ease` : 'none';
         wrapEl.style.zIndex = isSlideshow ? (isActiveSlide ? '2' : '1') : String(idx + 1);
         wrapEl.style.opacity = isSlideshow ? (isActiveSlide ? String(item.opacity) : '0') : String(item.opacity);
+        syncVideoPlayback(node, !isSlideshow || isActiveSlide);
     }
 
     function renderState() {
@@ -111,23 +163,30 @@
         const nextIds = new Set();
         enabledItems.forEach((item, i) => {
             nextIds.add(item.id);
+            const wantVideo = isVideoUrl(item.asset_url);
             let node = mountedNodes.get(item.id);
-            if (!node) {
-                const imgEl = el('img', { className: 'bg-img', alt: '', decoding: 'async', src: item.asset_url });
-                const wrapEl = el('div', { className: 'bg-layer', dataset: { itemId: item.id } }, imgEl);
+            if (!node || node.isVideo !== wantVideo) {
+                if (node) {
+                    disposeNode(node);
+                }
+                const mediaEl = createMediaElement(item.asset_url, wantVideo);
+                const wrapEl = el('div', { className: 'bg-layer', dataset: { itemId: item.id } }, mediaEl);
                 stageEl.appendChild(wrapEl);
-                node = { wrapEl, imgEl, src: item.asset_url };
+                node = { wrapEl, mediaEl, src: item.asset_url, isVideo: wantVideo };
                 mountedNodes.set(item.id, node);
             } else if (node.src !== item.asset_url) {
                 node.src = item.asset_url;
-                node.imgEl.src = item.asset_url;
+                node.mediaEl.src = item.asset_url;
+                if (node.isVideo) {
+                    node.mediaEl.load();
+                }
             }
             applyItemStyles(node, item, i, isSlideshow, isSlideshow && item.id === activeSlideId, transitionMs);
         });
 
         mountedNodes.forEach((node, id) => {
             if (!nextIds.has(id)) {
-                node.wrapEl?.parentNode?.removeChild(node.wrapEl);
+                disposeNode(node);
                 mountedNodes.delete(id);
             }
         });

@@ -19,8 +19,10 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
+use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 
 /// Returns `true` when `host` is an all-interfaces wildcard bind address.
@@ -153,6 +155,116 @@ fn content_type_for_path(path: &Path) -> &'static str {
     mime_guess::from_ext(ext)
         .first_raw()
         .unwrap_or("application/octet-stream")
+}
+
+/// Parse a single HTTP `Range: bytes=...` header against `file_len`.
+///
+/// Returns `None` for missing/multi-range/non-bytes headers (caller serves full 200),
+/// `Some(Ok((start, end_inclusive)))` for a satisfiable range, or `Some(Err(()))` for 416.
+fn parse_byte_range(raw: &str, file_len: u64) -> Option<Result<(u64, u64), ()>> {
+    let spec = raw.trim().strip_prefix("bytes=")?.trim();
+    if spec.is_empty() || spec.contains(',') {
+        return None;
+    }
+    let (start_str, end_str) = spec.split_once('-')?;
+    let (start_str, end_str) = (start_str.trim(), end_str.trim());
+    if file_len == 0 {
+        return Some(Err(()));
+    }
+    if start_str.is_empty() {
+        // Suffix byte range: bytes=-N
+        let suffix: u64 = end_str.parse().ok()?;
+        if suffix == 0 {
+            return Some(Err(()));
+        }
+        let start = file_len.saturating_sub(suffix);
+        return Some(Ok((start, file_len - 1)));
+    }
+    let start: u64 = start_str.parse().ok()?;
+    if start >= file_len {
+        return Some(Err(()));
+    }
+    let end = if end_str.is_empty() {
+        file_len - 1
+    } else {
+        let parsed: u64 = end_str.parse().ok()?;
+        if parsed < start {
+            return Some(Err(()));
+        }
+        parsed.min(file_len - 1)
+    };
+    Some(Ok((start, end)))
+}
+
+/// Stream a file from disk with HTTP `Range` (`206 Partial Content`) support.
+async fn serve_path_with_range(
+    path: &Path,
+    mime: &'static str,
+    req_headers: &HeaderMap,
+    extra_headers: &[(header::HeaderName, HeaderValue)],
+) -> Response {
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return (StatusCode::NOT_FOUND, "Asset not found").into_response();
+    };
+    let Ok(meta) = file.metadata().await else {
+        return (StatusCode::NOT_FOUND, "Asset not found").into_response();
+    };
+    let file_len = meta.len();
+
+    let range_result = req_headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| parse_byte_range(raw, file_len));
+
+    match range_result {
+        Some(Err(())) => {
+            let mut res = (StatusCode::RANGE_NOT_SATISFIABLE, Body::empty()).into_response();
+            let hdrs = res.headers_mut();
+            hdrs.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+            if let Ok(cr) = HeaderValue::from_str(&format!("bytes */{file_len}")) {
+                hdrs.insert(header::CONTENT_RANGE, cr);
+            }
+            for (k, v) in extra_headers {
+                hdrs.insert(k.clone(), v.clone());
+            }
+            res
+        }
+        Some(Ok((start, end))) => {
+            if file.seek(SeekFrom::Start(start)).await.is_err() {
+                return (StatusCode::INTERNAL_SERVER_ERROR, "Seek failed").into_response();
+            }
+            let chunk_len = end - start + 1;
+            let stream = ReaderStream::new(file.take(chunk_len));
+            let mut res = (StatusCode::PARTIAL_CONTENT, Body::from_stream(stream)).into_response();
+            let hdrs = res.headers_mut();
+            hdrs.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+            hdrs.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+            if let Ok(cr) = HeaderValue::from_str(&format!("bytes {start}-{end}/{file_len}")) {
+                hdrs.insert(header::CONTENT_RANGE, cr);
+            }
+            if let Ok(cl) = HeaderValue::from_str(&chunk_len.to_string()) {
+                hdrs.insert(header::CONTENT_LENGTH, cl);
+            }
+            for (k, v) in extra_headers {
+                hdrs.insert(k.clone(), v.clone());
+            }
+            res
+        }
+        None => {
+            let stream = ReaderStream::new(file);
+            let mut res = (StatusCode::OK, Body::from_stream(stream)).into_response();
+            let hdrs = res.headers_mut();
+            hdrs.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+            hdrs.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+            if let Ok(cl) = HeaderValue::from_str(&file_len.to_string()) {
+                hdrs.insert(header::CONTENT_LENGTH, cl);
+            }
+            for (k, v) in extra_headers {
+                hdrs.insert(k.clone(), v.clone());
+            }
+            res
+        }
+    }
 }
 
 async fn serve_file_response(path: &Path) -> Response {
@@ -442,28 +554,22 @@ async fn serve_plugin_user_asset(
     else {
         return (StatusCode::NOT_FOUND, "Asset not found").into_response();
     };
-    match tokio::fs::read(&target_path).await {
-        Ok(bytes) => (
-            [
-                (header::CONTENT_TYPE, HeaderValue::from_static(mime)),
-                (
-                    header::X_CONTENT_TYPE_OPTIONS,
-                    HeaderValue::from_static("nosniff"),
-                ),
-                (
-                    header::CONTENT_SECURITY_POLICY,
-                    HeaderValue::from_static("default-src 'none'; sandbox"),
-                ),
-            ],
-            bytes,
-        )
-            .into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, "Asset not found").into_response(),
-    }
+    let extra_headers = [
+        (
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'; sandbox"),
+        ),
+    ];
+    serve_path_with_range(&target_path, mime, &headers, &extra_headers).await
 }
 
 async fn serve_plugin_asset(
     AxumPath((plugin, subpath)): AxumPath<(String, String)>,
+    headers: HeaderMap,
     uri: Uri,
     State(state): State<Arc<AppState>>,
 ) -> Response {
@@ -479,7 +585,10 @@ async fn serve_plugin_asset(
     }
     let plugin_dir = state.html_dir.join(&plugin);
     match safe_join_subpath(&plugin_dir, &subpath).await {
-        Some(target) => serve_file_response(&target).await,
+        Some(target) => {
+            let mime = content_type_for_path(&target);
+            serve_path_with_range(&target, mime, &headers, &[]).await
+        }
         None => (StatusCode::NOT_FOUND, "Asset not found").into_response(),
     }
 }
@@ -1239,5 +1348,68 @@ mod tests {
         ] {
             assert_eq!(is_manage_html_subpath(sub), exp, "sub={sub}");
         }
+    }
+
+    #[tokio::test]
+    async fn test_serve_path_with_range_supports_full_partial_and_unsatisfiable() {
+        let dir = TempDirGuard::new("server_range_test");
+        let file = dir.join("sample.mp4");
+        let payload = b"0123456789abcdefghij";
+        std::fs::write(&file, payload).unwrap();
+
+        // 1. Full 200 response advertises Accept-Ranges
+        let res_full = serve_path_with_range(&file, "video/mp4", &HeaderMap::new(), &[]).await;
+        assert_eq!(res_full.status(), StatusCode::OK);
+        assert_eq!(
+            res_full.headers().get(header::ACCEPT_RANGES).unwrap(),
+            "bytes"
+        );
+        assert_eq!(
+            res_full.headers().get(header::CONTENT_LENGTH).unwrap(),
+            "20"
+        );
+        let body_full = axum::body::to_bytes(res_full.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(&body_full[..], payload);
+
+        // 2. Partial 206 response returns requested slice
+        let mut range_hdrs = HeaderMap::new();
+        range_hdrs.insert(header::RANGE, HeaderValue::from_static("bytes=4-9"));
+        let res_part = serve_path_with_range(&file, "video/mp4", &range_hdrs, &[]).await;
+        assert_eq!(res_part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            res_part.headers().get(header::CONTENT_RANGE).unwrap(),
+            "bytes 4-9/20"
+        );
+        assert_eq!(res_part.headers().get(header::CONTENT_LENGTH).unwrap(), "6");
+        let body_part = axum::body::to_bytes(res_part.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(&body_part[..], b"456789");
+
+        // 3. Suffix range bytes=-4
+        let mut suffix_hdrs = HeaderMap::new();
+        suffix_hdrs.insert(header::RANGE, HeaderValue::from_static("bytes=-4"));
+        let res_suf = serve_path_with_range(&file, "video/mp4", &suffix_hdrs, &[]).await;
+        assert_eq!(res_suf.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            res_suf.headers().get(header::CONTENT_RANGE).unwrap(),
+            "bytes 16-19/20"
+        );
+        let body_suf = axum::body::to_bytes(res_suf.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(&body_suf[..], b"ghij");
+
+        // 4. Out-of-bounds range returns 416
+        let mut bad_hdrs = HeaderMap::new();
+        bad_hdrs.insert(header::RANGE, HeaderValue::from_static("bytes=100-200"));
+        let res_bad = serve_path_with_range(&file, "video/mp4", &bad_hdrs, &[]).await;
+        assert_eq!(res_bad.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(
+            res_bad.headers().get(header::CONTENT_RANGE).unwrap(),
+            "bytes */20"
+        );
     }
 }

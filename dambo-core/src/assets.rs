@@ -77,6 +77,90 @@ impl ImageFormat {
     }
 }
 
+/// Supported image, animation, and browser-native video formats verified strictly by magic bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssetFormat {
+    Png,
+    Apng,
+    Jpeg,
+    Webp,
+    Gif,
+    Mp4,
+    Webm,
+    Mov,
+}
+
+impl AssetFormat {
+    /// Canonical lowercase format identifier returned in API metadata.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Apng => "apng",
+            Self::Jpeg => "jpg",
+            Self::Webp => "webp",
+            Self::Gif => "gif",
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
+            Self::Mov => "mov",
+        }
+    }
+
+    /// Canonical filename extension used on disk.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Png | Self::Apng => "png",
+            Self::Jpeg => "jpg",
+            Self::Webp => "webp",
+            Self::Gif => "gif",
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
+            Self::Mov => "mov",
+        }
+    }
+
+    /// Safe `Content-Type` header derived solely from the verified binary format.
+    #[must_use]
+    pub const fn mime_type(self) -> &'static str {
+        match self {
+            Self::Png | Self::Apng => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Webp => "image/webp",
+            Self::Gif => "image/gif",
+            Self::Mp4 => "video/mp4",
+            Self::Webm => "video/webm",
+            Self::Mov => "video/quicktime",
+        }
+    }
+
+    #[must_use]
+    pub const fn is_video(self) -> bool {
+        matches!(self, Self::Mp4 | Self::Webm | Self::Mov)
+    }
+}
+
+impl From<ImageFormat> for AssetFormat {
+    fn from(fmt: ImageFormat) -> Self {
+        match fmt {
+            ImageFormat::Png => Self::Png,
+            ImageFormat::Apng => Self::Apng,
+            ImageFormat::Jpeg => Self::Jpeg,
+            ImageFormat::Webp => Self::Webp,
+            ImageFormat::Gif => Self::Gif,
+        }
+    }
+}
+
+/// Verified image or video metadata parsed directly from raw file bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AssetMeta {
+    pub format: AssetFormat,
+    pub width: u32,
+    pub height: u32,
+    pub animated: bool,
+}
+
 /// Verified image metadata parsed directly from raw file bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageMeta {
@@ -174,13 +258,14 @@ pub fn is_valid_uploaded_asset_id(id: &str) -> bool {
 
 /// Validate a server-generated uploaded filename (`u_<digits>_<hex>.<ext>`).
 ///
-/// Strictly rejects path separators, `..`, dotfiles, `_index.json`, and non-image extensions.
+/// Strictly rejects path separators, `..`, dotfiles, `_index.json`, and unsupported extensions.
 #[must_use]
 pub fn is_valid_uploaded_filename(filename: &str) -> bool {
     let Some((stem, ext)) = filename.rsplit_once('.') else {
         return false;
     };
-    is_valid_uploaded_asset_id(stem) && matches!(ext, "png" | "jpg" | "webp" | "gif")
+    is_valid_uploaded_asset_id(stem)
+        && matches!(ext, "png" | "jpg" | "webp" | "gif" | "mp4" | "webm" | "mov")
 }
 
 /// Derive safe `Content-Type` from a strictly validated uploaded filename extension.
@@ -195,6 +280,9 @@ pub fn mime_for_uploaded_filename(filename: &str) -> Option<&'static str> {
         "jpg" => Some("image/jpeg"),
         "webp" => Some("image/webp"),
         "gif" => Some("image/gif"),
+        "mp4" => Some("video/mp4"),
+        "webm" => Some("video/webm"),
+        "mov" => Some("video/quicktime"),
         _ => None,
     }
 }
@@ -286,6 +374,126 @@ pub fn inspect_image_bytes(bytes: &[u8]) -> Result<ImageMeta, PluginApiError> {
         height,
         animated,
     })
+}
+
+/// Inspect raw binary bytes to verify that they constitute a structurally valid
+/// image (PNG, APNG, JPEG, WebP, GIF) or browser-native video (MP4, WebM, MOV).
+pub fn inspect_asset_bytes(bytes: &[u8]) -> Result<AssetMeta, PluginApiError> {
+    if bytes.is_empty() {
+        return Err(PluginApiError::invalid_argument(
+            "Uploaded asset payload cannot be empty",
+        ));
+    }
+
+    match infer::get(bytes).map(|t| t.mime_type()) {
+        Some("image/png" | "image/jpeg" | "image/gif" | "image/webp") => {
+            let img = inspect_image_bytes(bytes)?;
+            Ok(AssetMeta {
+                format: img.format.into(),
+                width: img.width,
+                height: img.height,
+                animated: img.animated,
+            })
+        }
+        Some("video/mp4") => {
+            verify_isobmff_structure(bytes)?;
+            Ok(AssetMeta {
+                format: AssetFormat::Mp4,
+                width: 0,
+                height: 0,
+                animated: true,
+            })
+        }
+        Some("video/quicktime") => {
+            verify_isobmff_structure(bytes)?;
+            Ok(AssetMeta {
+                format: AssetFormat::Mov,
+                width: 0,
+                height: 0,
+                animated: true,
+            })
+        }
+        Some("video/webm" | "video/x-matroska") => {
+            if is_webm_ebml(bytes) {
+                Ok(AssetMeta {
+                    format: AssetFormat::Webm,
+                    width: 0,
+                    height: 0,
+                    animated: true,
+                })
+            } else {
+                Err(PluginApiError::new(
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "UNSUPPORTED_MEDIA_TYPE",
+                    "Only valid PNG, APNG, JPG, WebP, GIF, MP4, WebM, and MOV files are allowed",
+                ))
+            }
+        }
+        _ if is_webm_ebml(bytes) => Ok(AssetMeta {
+            format: AssetFormat::Webm,
+            width: 0,
+            height: 0,
+            animated: true,
+        }),
+        _ => Err(PluginApiError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "UNSUPPORTED_MEDIA_TYPE",
+            "Only valid PNG, APNG, JPG, WebP, GIF, MP4, WebM, and MOV files are allowed",
+        )),
+    }
+}
+
+fn invalid_video(msg: impl Into<String>) -> PluginApiError {
+    PluginApiError::new(StatusCode::BAD_REQUEST, "INVALID_VIDEO", msg)
+}
+
+fn verify_isobmff_structure(bytes: &[u8]) -> Result<(), PluginApiError> {
+    if bytes.len() < 12 {
+        return Err(invalid_video("Truncated MP4/MOV container header"));
+    }
+    let mut offset = 0usize;
+    let mut box_count = 0usize;
+    while offset < bytes.len() {
+        if offset + 8 > bytes.len() {
+            return Err(invalid_video("Truncated MP4/MOV box header"));
+        }
+        let raw_size = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as u64;
+        let box_size = match raw_size {
+            0 => (bytes.len() - offset) as u64,
+            1 => {
+                if offset + 16 > bytes.len() {
+                    return Err(invalid_video("Truncated MP4/MOV extended box size"));
+                }
+                let ext = u64::from_be_bytes(bytes[offset + 8..offset + 16].try_into().unwrap());
+                if ext < 16 {
+                    return Err(invalid_video("Invalid MP4/MOV extended box size"));
+                }
+                ext
+            }
+            s if s >= 8 => s,
+            _ => return Err(invalid_video("Invalid MP4/MOV box size")),
+        };
+        let end = offset
+            .checked_add(usize::try_from(box_size).map_err(|_| invalid_video("MP4/MOV box size overflow"))?)
+            .ok_or_else(|| invalid_video("MP4/MOV box offset overflow"))?;
+        if end > bytes.len() {
+            return Err(invalid_video("Truncated MP4/MOV box payload"));
+        }
+        box_count += 1;
+        offset = end;
+    }
+    if box_count == 0 {
+        return Err(invalid_video("Empty MP4/MOV container"));
+    }
+    Ok(())
+}
+
+fn is_webm_ebml(bytes: &[u8]) -> bool {
+    if bytes.len() < 16 || bytes[0..4] != [0x1A, 0x45, 0xDF, 0xA3] {
+        return false;
+    }
+    let probe_len = bytes.len().min(128);
+    bytes[..probe_len].windows(4).any(|w| w == b"webm")
 }
 
 fn validate_dimensions(width: u32, height: u32) -> Result<(), PluginApiError> {
@@ -543,19 +751,19 @@ impl AssetStore {
                     return Some(rec);
                 }
                 let bytes = fs::read(entry.path()).ok()?;
-                let img = inspect_image_bytes(&bytes).ok()?;
+                let asset = inspect_asset_bytes(&bytes).ok()?;
                 let stem = fname.rsplit_once('.').map_or(fname.as_str(), |(s, _)| s);
                 dirty = true;
                 Some(StoredAssetRecord {
                     id: stem.to_string(),
                     filename: fname.clone(),
                     name: fname,
-                    format: img.format.as_str().to_string(),
-                    mime: img.format.mime_type().to_string(),
+                    format: asset.format.as_str().to_string(),
+                    mime: asset.format.mime_type().to_string(),
                     size: bytes.len() as u64,
-                    width: img.width,
-                    height: img.height,
-                    animated: img.animated,
+                    width: asset.width,
+                    height: asset.height,
+                    animated: asset.animated,
                     created_at: now_unix_ms(),
                 })
             })
@@ -665,7 +873,7 @@ impl AssetStore {
             ));
         }
 
-        let img_meta = inspect_image_bytes(bytes)?;
+        let asset_meta = inspect_asset_bytes(bytes)?;
         let lock = self.plugin_lock(plugin_id);
         let _guard = lock.lock().await;
 
@@ -701,7 +909,7 @@ impl AssetStore {
         let ts = now_unix_ms();
         let seq = ASSET_ID_SEQ.fetch_add(1, Ordering::Relaxed);
         let id = format!("u_{ts}_{seq:08x}");
-        let filename = format!("{id}.{}", img_meta.format.extension());
+        let filename = format!("{id}.{}", asset_meta.format.extension());
         let display_name = sanitize_display_name(raw_display_name, &filename);
 
         atomic_write(&plugin_dir.join(&filename), bytes, "uploaded asset file")?;
@@ -710,12 +918,12 @@ impl AssetStore {
             id,
             filename,
             name: display_name,
-            format: img_meta.format.as_str().to_string(),
-            mime: img_meta.format.mime_type().to_string(),
+            format: asset_meta.format.as_str().to_string(),
+            mime: asset_meta.format.mime_type().to_string(),
             size: bytes.len() as u64,
-            width: img_meta.width,
-            height: img_meta.height,
-            animated: img_meta.animated,
+            width: asset_meta.width,
+            height: asset_meta.height,
+            animated: asset_meta.animated,
             created_at: ts,
         };
         let dto = Self::record_to_dto(&record);
@@ -823,19 +1031,19 @@ pub fn scan_bundled_preset_assets(html_dir: &Path, plugin_name: &str) -> Vec<Ass
                 return None;
             }
             let bytes = fs::read(entry.path()).ok()?;
-            let img = inspect_image_bytes(&bytes).ok()?;
+            let asset = inspect_asset_bytes(&bytes).ok()?;
             Some(AssetItemDto {
                 id: format!("preset:{fname}"),
                 url: format!("./assets/{fname}"),
                 name: fname,
                 source: "preset".to_string(),
                 readonly: true,
-                format: img.format.as_str().to_string(),
-                mime: img.format.mime_type().to_string(),
+                format: asset.format.as_str().to_string(),
+                mime: asset.format.mime_type().to_string(),
                 size: bytes.len() as u64,
-                width: img.width,
-                height: img.height,
-                animated: img.animated,
+                width: asset.width,
+                height: asset.height,
+                animated: asset.animated,
                 created_at: 0,
             })
         })
@@ -987,6 +1195,11 @@ mod tests {
         for (name, valid) in [
             ("u_1733201234567_00000001.png", true),
             ("u_1733201234567_deadbeef.webp", true),
+            ("u_1733201234567_00000002.mp4", true),
+            ("u_1733201234567_00000003.webm", true),
+            ("u_1733201234567_00000004.mov", true),
+            ("u_1733201234567_00000005.avi", false),
+            ("u_1733201234567_00000006.mkv", false),
             ("_index.json", false),
             ("../other/u_1_0001.png", false),
             ("u_1_0001.svg", false),
@@ -995,6 +1208,90 @@ mod tests {
         ] {
             assert_eq!(is_valid_uploaded_filename(name), valid, "filename={name}");
         }
+        assert_eq!(
+            mime_for_uploaded_filename("u_1733201234567_00000002.mp4"),
+            Some("video/mp4")
+        );
+        assert_eq!(
+            mime_for_uploaded_filename("u_1733201234567_00000003.webm"),
+            Some("video/webm")
+        );
+        assert_eq!(
+            mime_for_uploaded_filename("u_1733201234567_00000004.mov"),
+            Some("video/quicktime")
+        );
+    }
+
+    fn minimal_mp4() -> Vec<u8> {
+        let mut out = Vec::new();
+        // ftyp box: size=20, type="ftyp", major="isom", minor=0, compat="isom"
+        out.extend_from_slice(&20u32.to_be_bytes());
+        out.extend_from_slice(b"ftypisom\x00\x00\x00\x00isom");
+        // free box: size=8
+        out.extend_from_slice(&8u32.to_be_bytes());
+        out.extend_from_slice(b"free");
+        out
+    }
+
+    fn minimal_mov() -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&20u32.to_be_bytes());
+        out.extend_from_slice(b"ftypqt  \x00\x00\x00\x00qt  ");
+        out
+    }
+
+    fn minimal_webm() -> Vec<u8> {
+        // EBML header with DocType "webm"
+        vec![
+            0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84, b'w', b'e',
+            b'b', b'm', 0x42, 0x87, 0x81, 0x02,
+        ]
+    }
+
+    #[tokio::test]
+    async fn test_video_asset_inspection_and_store_roundtrip() {
+        let mp4 = minimal_mp4();
+        let meta = inspect_asset_bytes(&mp4).unwrap();
+        assert_eq!(meta.format, AssetFormat::Mp4);
+        assert!(meta.format.is_video());
+        assert!(meta.animated);
+        assert_eq!((meta.width, meta.height), (0, 0));
+
+        let mov = minimal_mov();
+        assert_eq!(inspect_asset_bytes(&mov).unwrap().format, AssetFormat::Mov);
+
+        let webm = minimal_webm();
+        assert_eq!(
+            inspect_asset_bytes(&webm).unwrap().format,
+            AssetFormat::Webm
+        );
+
+        // Truncated MP4 rejected with 400
+        let mut truncated_mp4 = mp4.clone();
+        truncated_mp4.truncate(16);
+        assert_eq!(inspect_asset_bytes(&truncated_mp4).unwrap_err().status, 400);
+
+        // AVI and MKV rejected with 415
+        let avi = b"RIFF\x24\x00\x00\x00AVI LIST\x10\x00\x00\x00hdrlavih".to_vec();
+        assert_eq!(inspect_asset_bytes(&avi).unwrap_err().status, 415);
+        let mkv = vec![
+            0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x88, b'm', b'a',
+            b't', b'r', b'o', b's', b'k', b'a',
+        ];
+        assert_eq!(inspect_asset_bytes(&mkv).unwrap_err().status, 415);
+
+        // Store upload + list + delete roundtrip
+        let base = TempDirGuard::new("video_asset_store_test");
+        let store = AssetStore::new(base.join("var/assets"), AssetQuotaConfig::default());
+        let up = store
+            .save_upload("background", &mp4, Some("loop.mp4"))
+            .await
+            .unwrap();
+        assert_eq!(up.asset.format, "mp4");
+        assert_eq!(up.asset.mime, "video/mp4");
+        assert!(up.asset.url.ends_with(".mp4"));
+        let del = store.delete_upload("background", &up.asset.id).await.unwrap();
+        assert!(del.deleted);
     }
 
     #[tokio::test]

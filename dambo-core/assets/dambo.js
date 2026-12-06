@@ -1971,7 +1971,7 @@
         if (typeof raw !== 'string') return '';
         const trimmed = raw.trim();
         if (!trimmed || trimmed.indexOf('..') !== -1 || trimmed.indexOf('\\') !== -1) return '';
-        if (/^\.\/_assets\/u_[0-9]{1,20}_[0-9a-f]{4,16}\.(png|jpg|webp|gif)$/.test(trimmed)) return trimmed;
+        if (/^\.\/_assets\/u_[0-9]{1,20}_[0-9a-f]{4,16}\.(png|jpg|webp|gif|mp4|webm|mov)$/.test(trimmed)) return trimmed;
         if (/^\.\/assets\/[^/\\?#\s]+$/.test(trimmed)) return trimmed;
         return '';
     }
@@ -2014,7 +2014,7 @@
                 (isBlob && typeof fileOrBlob.name === 'string' && fileOrBlob.name.trim()) ||
                 '';
             const contentType =
-                isBlob && typeof fileOrBlob.type === 'string' && /^image\//i.test(fileOrBlob.type)
+                isBlob && typeof fileOrBlob.type === 'string' && /^(image|video)\//i.test(fileOrBlob.type)
                     ? fileOrBlob.type
                     : 'application/octet-stream';
             const reqHeaders = { 'X-Dambo-Plugin': check.ctx.pluginName, 'Content-Type': contentType };
@@ -2073,6 +2073,121 @@
             return apiFetch('GET', '/api/v1/system/lan-urls' + qs, undefined, { skipPluginHeader: true });
         },
     };
+
+    // Auto-mount 2px Scene Edge Ring top signal bar + #scene-select Edge Ring on all manage pages (`/<plugin>/m` & `/canvas/m`)
+    (function initManageSceneEdgeRing() {
+        if (typeof window === 'undefined' || typeof document === 'undefined') return;
+        const ctx = parsePluginContext();
+        if (ctx.mode !== 'manage') return;
+
+        let lastColorHex = '';
+        let lastSceneKey = '';
+
+        function parseColorRgb(hex) {
+            if (typeof hex !== 'string') return null;
+            const norm = normalizeHexColor(hex, '');
+            if (!norm || norm === '#000000' && hex.trim().toLowerCase() !== '#000000' && hex.trim().toLowerCase() !== '#000') return null;
+            const r = parseInt(norm.slice(1, 3), 16);
+            const g = parseInt(norm.slice(3, 5), 16);
+            const b = parseInt(norm.slice(5, 7), 16);
+            return { hex: norm, rgb: r + ', ' + g + ', ' + b };
+        }
+
+        function ensureElements() {
+            if (!document.getElementById('dambo-manage-scene-edge-style')) {
+                const st = document.createElement('style');
+                st.id = 'dambo-manage-scene-edge-style';
+                st.textContent =
+                    '#dambo-manage-scene-edge-bar{position:fixed;top:0;left:0;right:0;height:2px;z-index:99999;pointer-events:none;background:var(--dambo-scene-color,transparent);transition:background-color 0.25s ease;}' +
+                    '#dambo-manage-scene-edge-bar.pulse{animation:dambo-manage-edge-pulse 0.8s ease-out;}' +
+                    '@keyframes dambo-manage-edge-pulse{0%{box-shadow:0 0 14px 2px rgba(var(--dambo-scene-rgb),0.9);height:3px;}60%{box-shadow:0 0 18px 3px rgba(var(--dambo-scene-rgb),0.55);height:2px;}100%{box-shadow:none;height:2px;}}' +
+                    'html.dambo-has-scene-edge #scene-select{border:1.5px solid var(--dambo-scene-color) !important;box-shadow:0 0 8px rgba(var(--dambo-scene-rgb),0.26) !important;transition:border-color 0.2s ease,box-shadow 0.2s ease;}';
+                (document.head || document.documentElement).appendChild(st);
+            }
+            let bar = document.getElementById('dambo-manage-scene-edge-bar');
+            if (!bar && document.body) {
+                bar = document.createElement('div');
+                bar.id = 'dambo-manage-scene-edge-bar';
+                bar.setAttribute('aria-hidden', 'true');
+                document.body.appendChild(bar);
+            }
+            return bar;
+        }
+
+        function applyColor(hex, sceneKey, allowPulse) {
+            const bar = ensureElements();
+            const parsed = parseColorRgb(hex);
+            const rootEl = document.documentElement;
+            if (parsed) {
+                rootEl.style.setProperty('--dambo-scene-color', parsed.hex);
+                rootEl.style.setProperty('--dambo-scene-rgb', parsed.rgb);
+                rootEl.classList.add('dambo-has-scene-edge');
+                const changed = (lastColorHex && lastColorHex !== parsed.hex) || (lastSceneKey && lastSceneKey !== sceneKey);
+                if (allowPulse && changed && bar) {
+                    bar.classList.remove('pulse');
+                    void bar.offsetWidth;
+                    bar.classList.add('pulse');
+                }
+                lastColorHex = parsed.hex;
+                lastSceneKey = sceneKey;
+            } else {
+                rootEl.classList.remove('dambo-has-scene-edge');
+                rootEl.style.removeProperty('--dambo-scene-color');
+                rootEl.style.removeProperty('--dambo-scene-rgb');
+                lastColorHex = '';
+                lastSceneKey = '';
+            }
+        }
+
+        function matchScene(list, ref) {
+            const raw = String(ref || '').trim().toLowerCase();
+            if (!raw || raw === '0') return null;
+            return list.find((s) => {
+                if (!s || Number(s.id) <= 0) return false;
+                return String(s.id) === raw ||
+                    (typeof s.slug === 'string' && s.slug.trim().toLowerCase() === raw) ||
+                    (typeof s.url_key === 'string' && s.url_key.trim().toLowerCase() === raw);
+            }) || null;
+        }
+
+        function syncSceneEdge(allowPulse) {
+            sceneApi.list().then((payload) => {
+                const list = Array.isArray(payload && payload.scenes) ? payload.scenes : [];
+                const sel = document.getElementById('scene-select');
+                const selVal = sel && sel.value ? String(sel.value).trim() : '';
+                const urlRef = getQueryParam('scene', '') || '';
+                const activeId = Number((payload && payload.active_scene) || 0);
+                const matched =
+                    matchScene(list, selVal) ||
+                    matchScene(list, urlRef) ||
+                    (activeId > 0 ? list.find((s) => s && Number(s.id) === activeId) : null);
+                if (matched && matched.color) {
+                    applyColor(matched.color, String(matched.slug || matched.id), allowPulse);
+                } else {
+                    applyColor('', '', false);
+                }
+            }).catch(() => {});
+        }
+
+        const start = () => {
+            ensureElements();
+            syncSceneEdge(false);
+            document.addEventListener('change', (ev) => {
+                if (ev && ev.target && ev.target.id === 'scene-select') {
+                    setTimeout(() => syncSceneEdge(true), 30);
+                }
+            });
+            try {
+                configApi.watch(() => syncSceneEdge(true));
+            } catch (_) {}
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', start, { once: true });
+        } else {
+            start();
+        }
+    })();
 
     return {
         VERSION: '2.0.0',

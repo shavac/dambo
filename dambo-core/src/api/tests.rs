@@ -157,12 +157,15 @@ impl TestServer {
         Self::preset(host, SecurityMode::Strict, tok, &list).await
     }
     async fn start_default() -> Self {
-        let g24 = include_str!("../../../static/html/game24/plugin.json");
+        let g24 = r#"{"plugin_id":"game24","version":"1.0.0","name":"扑克24点","defaults":{"timeout":{"type":"number","value":300,"meta":{"min":10,"max":3600}},"settle_time":{"type":"number","value":3.5,"meta":{"min":1,"max":30}}}}"#;
         let sb = r#"{"plugin_id":"scoreboard","version":"1.0.0","name":"计分板"}"#;
         let list = [("game24", Some(g24)), ("scoreboard", Some(sb))];
         let srv = Self::preset("127.0.0.1", SecurityMode::Strict, None, &list).await;
-        let html = include_str!("../../../static/html/game24/plugin.html");
-        fs::write(srv.state.html_dir.join("game24/plugin.html"), html).unwrap();
+        fs::write(
+            srv.state.html_dir.join("game24/plugin.html"),
+            "<!doctype html><html><body>game24</body></html>",
+        )
+        .unwrap();
         srv
     }
     fn url(&self, p: &str) -> String {
