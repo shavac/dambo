@@ -2059,6 +2059,9 @@
         status() {
             return apiFetch('GET', '/api/v1/system/status', undefined, { skipPluginHeader: true });
         },
+        currentSession() {
+            return apiFetch('GET', '/api/v1/system/session/current', undefined, { skipPluginHeader: true });
+        },
         sendDanmaku(msg) {
             return apiFetch('POST', '/api/v1/system/danmaku', { msg: String(msg || '') }, { skipPluginHeader: true });
         },

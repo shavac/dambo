@@ -1501,12 +1501,74 @@ pub(super) async fn auth_manage(
     handle_auth_manage(peer_ip, &headers, &web, &body)
 }
 
+async fn get_system_current_session(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let rs = state.hub.room_state();
+    let (summary, events) = if let Some(recorder) = state.recorder.as_ref() {
+        let rec = Arc::clone(recorder);
+        tokio::task::spawn_blocking(move || rec.read_current_session_events(2000))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    }
+    .unwrap_or_else(|| {
+        let snap = state.hub.snapshot();
+        let mut summary = crate::model::SessionSummary::default();
+        let items: Vec<crate::model::RawBiliEvent> = snap
+            .items
+            .into_iter()
+            .map(|it| {
+                crate::recorder::accumulate_session_summary(&mut summary, &it.kind, it.price);
+                crate::model::RawBiliEvent {
+                    seq: it.seq,
+                    timestamp: it.timestamp,
+                    room_id: rs.room_id,
+                    room_uname: rs.room_uname.clone(),
+                    kind: it.kind,
+                    msg_type: it.msg_type,
+                    uid: it.uid,
+                    uname: it.uname,
+                    face: it.face,
+                    medal_name: it.medal_name,
+                    medal_level: it.medal_level,
+                    content: it.content,
+                    emoticon: it.emoticon,
+                    emots: it.emots,
+                    price: it.price,
+                    num: it.num,
+                    guard_level: it.guard_level,
+                    ids: it.ids,
+                    batch_combo_id: it.batch_combo_id,
+                    combo_stay_time: it.combo_stay_time,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        (summary, items)
+    });
+
+    Ok(Json(json!({
+        "room_id": rs.room_id,
+        "room_uname": rs.room_uname,
+        "room_title": rs.room_title,
+        "is_live": rs.is_live,
+        "connected": rs.connected,
+        "live_start_time": rs.live_start_time,
+        "summary": summary,
+        "events": events,
+    })))
+}
+
 /// Build the Layer 1 `/api/v1/*` Axum router (mounted via `.nest_service("/api/v1", api_router(state))`).
 pub fn api_router(state: Arc<AppState>) -> Router {
     let web_cfg = Arc::new(dambo_web_config(&state.config.server));
     let router_state = DamboRouterState::new(state, Arc::clone(&web_cfg));
     Router::new()
         .route("/system/status", get(get_system_status))
+        .route("/system/session/current", get(get_system_current_session))
         .route("/system/skills/{kind}", get(get_system_skill_wizard))
         .route("/system/danmaku", post(post_system_danmaku))
         .route("/system/simulate", post(post_system_simulate))

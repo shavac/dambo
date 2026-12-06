@@ -2,8 +2,9 @@ use crate::model::{RawBiliEvent, RoomInfoSnapshot, SessionSummary, now_unix_ms};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, TimeZone};
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
@@ -176,6 +177,55 @@ impl Recorder {
     #[cfg(test)]
     pub fn current_raw_path(&self) -> Option<PathBuf> {
         self.paths.read().ok().and_then(|p| p.raw_path.clone())
+    }
+
+    /// Flush buffered writes and read back the current live session's cumulative [`SessionSummary`]
+    /// plus all paid events (`superchat`, `guard`, `gift`) and up to `max_non_paid` most-recent
+    /// non-paid events (`chat`, `like`, `enter`, `follow`, `share`, etc.) in chronological order.
+    pub fn read_current_session_events(
+        &self,
+        max_non_paid: usize,
+    ) -> Option<(SessionSummary, Vec<RawBiliEvent>)> {
+        let _ = self.flush();
+        let path = self.current_path()?;
+        let file = File::open(path).ok()?;
+        let reader = BufReader::new(file);
+
+        let mut summary = SessionSummary::default();
+        let mut paid_events: Vec<RawBiliEvent> = Vec::new();
+        let mut non_paid_tail: VecDeque<RawBiliEvent> =
+            VecDeque::with_capacity(max_non_paid.min(2048));
+
+        for line in reader.lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(ev) = serde_json::from_str::<RawBiliEvent>(trimmed) else {
+                continue;
+            };
+            if matches!(ev.kind.as_str(), "room_info" | "session_end") {
+                continue;
+            }
+            accumulate_session_summary(&mut summary, ev.kind.as_str(), ev.price);
+            if matches!(
+                ev.kind.as_str(),
+                "superchat" | "super_chat" | "guard" | "gift"
+            ) {
+                paid_events.push(ev);
+            } else if max_non_paid > 0 {
+                if non_paid_tail.len() >= max_non_paid {
+                    non_paid_tail.pop_front();
+                }
+                non_paid_tail.push_back(ev);
+            }
+        }
+
+        let mut events = Vec::with_capacity(paid_events.len() + non_paid_tail.len());
+        events.extend(paid_events);
+        events.extend(non_paid_tail);
+        events.sort_by_key(|ev| (ev.timestamp, ev.seq));
+        Some((summary, events))
     }
 
     fn send_with_ack<T>(
@@ -600,27 +650,10 @@ impl RecorderInner {
 
         self.last_seq = self.last_seq.max(event.seq);
         let mut is_critical = rotated;
-        match event.kind.as_str() {
-            "chat" => self.stats.chat_count = self.stats.chat_count.saturating_add(1),
-            "like" => self.stats.like_count = self.stats.like_count.saturating_add(1),
-            "guard" => self.stats.guard_count = self.stats.guard_count.saturating_add(1),
-            "enter" => self.stats.enter_count = self.stats.enter_count.saturating_add(1),
-            "follow" | "special_follow" | "mutual_follow" => {
-                self.stats.follow_count = self.stats.follow_count.saturating_add(1);
-            }
-            "share" => self.stats.share_count = self.stats.share_count.saturating_add(1),
-            "gift" => {
-                self.stats.gift_total_coin = self.stats.gift_total_coin.saturating_add(event.price);
-            }
-            "superchat" | "super_chat" => {
-                self.stats.superchat_total_coin =
-                    self.stats.superchat_total_coin.saturating_add(event.price);
-            }
-            "preparing" => {
-                self.write_session_end(ts)?;
-                is_critical = true;
-            }
-            _ => {}
+        accumulate_session_summary(&mut self.stats, event.kind.as_str(), event.price);
+        if event.kind.as_str() == "preparing" {
+            self.write_session_end(ts)?;
+            is_critical = true;
         }
 
         Ok(is_critical)
@@ -733,6 +766,24 @@ impl RecorderInner {
             })
             .find(|p| !p.exists())
             .unwrap_or(candidate)
+    }
+}
+
+pub(crate) fn accumulate_session_summary(stats: &mut SessionSummary, kind: &str, price: u64) {
+    match kind {
+        "chat" => stats.chat_count = stats.chat_count.saturating_add(1),
+        "like" => stats.like_count = stats.like_count.saturating_add(1),
+        "guard" => stats.guard_count = stats.guard_count.saturating_add(1),
+        "enter" => stats.enter_count = stats.enter_count.saturating_add(1),
+        "follow" | "special_follow" | "mutual_follow" => {
+            stats.follow_count = stats.follow_count.saturating_add(1);
+        }
+        "share" => stats.share_count = stats.share_count.saturating_add(1),
+        "gift" => stats.gift_total_coin = stats.gift_total_coin.saturating_add(price),
+        "superchat" | "super_chat" => {
+            stats.superchat_total_coin = stats.superchat_total_coin.saturating_add(price);
+        }
+        _ => {}
     }
 }
 

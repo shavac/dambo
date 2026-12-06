@@ -343,6 +343,7 @@ export function createEmptySession(roomState = null) {
         room_id: Number(roomState?.room_id || 0),
         room_uname: String(roomState?.room_uname || ''),
         room_title: String(roomState?.room_title || ''),
+        live_start_time: Number(roomState?.live_start_time || 0),
         kpi: {
             revenue_seeds: 0,
             sc_count: 0,
@@ -413,6 +414,23 @@ function extractTokens(text) {
         for (const p of parts.slice(0, 4)) tokens.push(p);
     }
     return tokens;
+}
+
+export function applyServerSessionSummary(session, summary) {
+    if (!session?.kpi || !summary || typeof summary !== 'object') return;
+    const k = session.kpi;
+    k.danmu_count = Math.max(Number(k.danmu_count || 0), Number(summary.chat_count || 0));
+    k.like_count = Math.max(Number(k.like_count || 0), Number(summary.like_count || 0));
+    k.guard_count = Math.max(Number(k.guard_count || 0), Number(summary.guard_count || 0));
+    k.enter_count = Math.max(Number(k.enter_count || 0), Number(summary.enter_count || 0));
+    k.follow_count = Math.max(Number(k.follow_count || 0), Number(summary.follow_count || 0));
+    k.share_count = Math.max(Number(k.share_count || 0), Number(summary.share_count || 0));
+    k.gift_seeds = Math.max(Number(k.gift_seeds || 0), Number(summary.gift_total_coin || 0));
+    k.sc_seeds = Math.max(Number(k.sc_seeds || 0), Number(summary.superchat_total_coin || 0));
+    k.revenue_seeds = Math.max(
+        Number(k.revenue_seeds || 0),
+        Number(k.sc_seeds || 0) + Number(k.gift_seeds || 0) + Number(k.guard_seeds || 0)
+    );
 }
 
 export function makeEventFingerprint(item) {

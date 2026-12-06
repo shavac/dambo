@@ -2,6 +2,7 @@ import {
     FALLBACK_CONFIG,
     KEY_CURRENT,
     STORAGE_NS,
+    applyServerSessionSummary,
     archiveAndStartNewSession,
     createEmptySession,
     createTranslator,
@@ -531,11 +532,63 @@ async function loadConfig() {
     setActiveTab(activeTab);
 }
 
+function isSameLiveSession(saved, serverMeta) {
+    const srvRoom = Number(serverMeta?.room_id || 0);
+    if (!saved || srvRoom <= 0) return true;
+    const savedRoom = Number(saved.room_id || 0);
+    if (savedRoom > 0 && savedRoom !== srvRoom) return false;
+    const srvStart = Number(serverMeta?.live_start_time || 0);
+    const savedStart = Number(saved.live_start_time || 0);
+    if (srvStart > 0 && savedStart > 0 && srvStart !== savedStart) return false;
+    return true;
+}
+
+async function hydrateFromServerSession(existingSession) {
+    if (!Dambo?.system || typeof Dambo.system.currentSession !== 'function') return existingSession;
+    const srv = await Dambo.system.currentSession().catch(() => null);
+    if (!srv || typeof srv !== 'object' || Number(srv.room_id || 0) <= 0) return existingSession;
+
+    const same = isSameLiveSession(existingSession, srv);
+    let next = same
+        ? createEmptySession(srv)
+        : await archiveAndStartNewSession(existingSession, srv).catch(() => createEmptySession(srv));
+
+    if (same && existingSession) {
+        next.id = existingSession.id;
+        next.started_at = existingSession.started_at || next.started_at;
+        next.thanked_sc_ids = [...(existingSession.thanked_sc_ids || [])];
+    }
+
+    seenFingerprints.clear();
+    const srvEvents = Array.isArray(srv.events) ? srv.events : [];
+    for (const ev of srvEvents) {
+        if (!ev || !ev.kind) continue;
+        const fp = makeEventFingerprint(ev);
+        if (!rememberFingerprint(fp)) continue;
+        ingestEventIntoSession(next, ev, cfg.max_items);
+    }
+    applyServerSessionSummary(next, srv.summary);
+
+    // If server had no recorded events yet (e.g. recorder disabled & empty hub), keep saved session when same live
+    if (same && existingSession && srvEvents.length === 0 && (existingSession.events?.length || 0) > 0) {
+        for (const ev of existingSession.events) {
+            if (ev) rememberFingerprint(makeEventFingerprint(ev));
+        }
+        applyServerSessionSummary(existingSession, srv.summary);
+        if (srv.live_start_time) existingSession.live_start_time = Number(srv.live_start_time);
+        return existingSession;
+    }
+
+    return next;
+}
+
 async function boot() {
     await loadConfig();
     const saved = await Dambo.storage.get(STORAGE_NS, KEY_CURRENT).catch(() => null);
-    session = saved ? normalizeSession(saved) : createEmptySession();
+    const baseSession = saved ? normalizeSession(saved) : createEmptySession();
+    session = await hydrateFromServerSession(baseSession);
     renderAll();
+    schedulePersist(false);
 
     // Sync session changes triggered from /session-stats/m (e.g. "Start New Session")
     Dambo.storage.watch(STORAGE_NS, (ev) => {
@@ -600,17 +653,25 @@ async function boot() {
             liveStartMs = 0;
         }
         updateLiveDurationPill();
+        const srvRoomChanged = rs?.room_id > 0 && session.room_id > 0 && Number(rs.room_id) !== Number(session.room_id);
+        const srvLiveChanged = Boolean(rs?.live_start_time) && session.live_start_time > 0
+            && Number(rs.live_start_time) !== Number(session.live_start_time);
         if (rs?.room_id > 0) {
             dom.roomPill.textContent = rs.room_uname ? `${rs.room_uname} (${rs.room_id})` : `#${rs.room_id}`;
             dom.roomPill.classList.remove('hidden');
-            session.room_id = Number(rs.room_id);
-            if (rs.room_uname) session.room_uname = rs.room_uname;
-            if (rs.room_title) session.room_title = rs.room_title;
+            if (!srvRoomChanged) {
+                session.room_id = Number(rs.room_id);
+                if (rs.room_uname) session.room_uname = rs.room_uname;
+                if (rs.room_title) session.room_title = rs.room_title;
+                if (rs.live_start_time && !srvLiveChanged) session.live_start_time = Number(rs.live_start_time);
+            }
         }
-        if (cfg.auto_new_session_on_live && prevIsLive === false && isLive) {
+        if (cfg.auto_new_session_on_live && ((prevIsLive === false && isLive) || srvRoomChanged || srvLiveChanged)) {
             seenFingerprints.clear();
             session = await archiveAndStartNewSession(session, rs).catch(() => createEmptySession(rs));
+            session = await hydrateFromServerSession(session);
             renderAll();
+            schedulePersist(true);
         }
         prevIsLive = isLive;
     });
