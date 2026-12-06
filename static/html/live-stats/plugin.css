@@ -15,14 +15,12 @@ html, body {
   padding: 12px; border-radius: 14px;
   background: rgba(15, 23, 42, var(--ss-opacity));
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 14px 34px rgba(2, 6, 23, 0.45);
   backdrop-filter: blur(14px);
   overflow: hidden;
 }
 .board.style-transparent {
   background: rgba(15, 23, 42, calc(var(--ss-opacity) * 0.45));
   border-color: rgba(255, 255, 255, 0.1);
-  box-shadow: none;
   backdrop-filter: blur(6px);
 }
 
