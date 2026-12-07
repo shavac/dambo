@@ -1505,7 +1505,8 @@ async fn get_system_current_session(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let rs = state.hub.room_state();
-    let (summary, events) = if let Some(recorder) = state.recorder.as_ref() {
+    let snap = state.hub.snapshot();
+    let (mut summary, mut events) = if let Some(recorder) = state.recorder.as_ref() {
         let rec = Arc::clone(recorder);
         tokio::task::spawn_blocking(move || rec.read_current_session_events(2000))
             .await
@@ -1515,17 +1516,21 @@ async fn get_system_current_session(
         None
     }
     .unwrap_or_else(|| {
-        let snap = state.hub.snapshot();
         let mut summary = crate::model::SessionSummary::default();
         let items: Vec<crate::model::RawBiliEvent> = snap
             .items
-            .into_iter()
+            .iter()
+            .cloned()
             .map(|it| {
                 crate::recorder::accumulate_session_summary(&mut summary, &it.kind, it.price);
                 crate::model::RawBiliEvent {
                     seq: it.seq,
                     timestamp: it.timestamp,
-                    room_id: rs.room_id,
+                    room_id: if it.room_id > 0 {
+                        it.room_id
+                    } else {
+                        rs.room_id
+                    },
                     room_uname: rs.room_uname.clone(),
                     kind: it.kind,
                     msg_type: it.msg_type,
@@ -1534,6 +1539,8 @@ async fn get_system_current_session(
                     face: it.face,
                     medal_name: it.medal_name,
                     medal_level: it.medal_level,
+                    medal_room_id: it.medal_room_id,
+                    is_admin: it.is_admin,
                     content: it.content,
                     emoticon: it.emoticon,
                     emots: it.emots,
@@ -1550,6 +1557,50 @@ async fn get_system_current_session(
         (summary, items)
     });
 
+    // Merge any active SuperChats seeded into StateHub on initial connect if not already in recorder
+    for it in snap.items {
+        if !matches!(it.kind.as_str(), "superchat" | "super_chat") {
+            continue;
+        }
+        let already = events.iter().any(|ev| {
+            matches!(ev.kind.as_str(), "superchat" | "super_chat")
+                && ev.uid == it.uid
+                && ev.price == it.price
+                && ev.content == it.content
+                && ev.timestamp.abs_diff(it.timestamp) <= 5_000
+        });
+        if !already {
+            crate::recorder::accumulate_session_summary(&mut summary, &it.kind, it.price);
+            events.push(crate::model::RawBiliEvent {
+                seq: it.seq,
+                timestamp: it.timestamp,
+                room_id: if it.room_id > 0 {
+                    it.room_id
+                } else {
+                    rs.room_id
+                },
+                room_uname: rs.room_uname.clone(),
+                kind: it.kind,
+                uid: it.uid,
+                uname: it.uname,
+                face: it.face,
+                medal_name: it.medal_name,
+                medal_level: it.medal_level,
+                medal_room_id: it.medal_room_id,
+                is_admin: it.is_admin,
+                content: it.content,
+                price: it.price,
+                guard_level: it.guard_level,
+                ..Default::default()
+            });
+        }
+    }
+    events.sort_by_key(|ev| (ev.timestamp, ev.seq));
+
+    if let Some(room_likes) = rs.room_like_count {
+        summary.like_count = summary.like_count.max(room_likes);
+    }
+
     Ok(Json(json!({
         "room_id": rs.room_id,
         "room_uname": rs.room_uname,
@@ -1557,6 +1608,7 @@ async fn get_system_current_session(
         "is_live": rs.is_live,
         "connected": rs.connected,
         "live_start_time": rs.live_start_time,
+        "room_like_count": rs.room_like_count,
         "summary": summary,
         "events": events,
     })))

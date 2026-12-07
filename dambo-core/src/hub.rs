@@ -26,14 +26,19 @@ fn resolve_live_start(is_live: bool, info_start: Option<u64>, prev: Option<u64>)
 
 impl SnapshotItem {
     pub(crate) fn from_raw(event: &RawBiliEvent, show_medal: bool) -> Self {
-        let (medal_name, medal_level) = if show_medal {
-            (event.medal_name.clone(), event.medal_level)
+        let (medal_name, medal_level, medal_room_id) = if show_medal {
+            (
+                event.medal_name.clone(),
+                event.medal_level,
+                event.medal_room_id,
+            )
         } else {
-            (None, None)
+            (None, None, None)
         };
         Self {
             id: 0,
             seq: event.seq,
+            room_id: event.room_id,
             kind: event.kind.clone(),
             msg_type: event.msg_type,
             uid: event.uid,
@@ -41,6 +46,8 @@ impl SnapshotItem {
             face: event.face.clone(),
             medal_name,
             medal_level,
+            medal_room_id,
+            is_admin: event.is_admin,
             content: event.content.clone(),
             emoticon: event.emoticon.clone(),
             emots: event.emots.clone(),
@@ -103,6 +110,7 @@ impl StateHub {
             is_live: guard.room_state.is_live,
             connected: guard.room_state.connected,
             live_start_time: guard.room_state.live_start_time,
+            room_like_count: guard.room_state.room_like_count,
             items: guard.history.iter().cloned().collect(),
         }
     }
@@ -149,6 +157,11 @@ impl StateHub {
                 is_live,
                 connected,
                 live_start_time,
+                room_like_count: if guard.room_state.room_id == info.room_id {
+                    guard.room_state.room_like_count
+                } else {
+                    None
+                },
             };
             if next != guard.room_state {
                 guard.room_state = next.clone();
@@ -179,6 +192,7 @@ impl StateHub {
             is_live,
             connected,
             live_start_time: None,
+            room_like_count: None,
         };
         let has_ws_receivers = self.ws_tx.receiver_count() > 0;
         let snapshot = has_ws_receivers.then(|| SnapshotData {
@@ -188,6 +202,7 @@ impl StateHub {
             is_live,
             connected,
             live_start_time: None,
+            room_like_count: None,
             items: Vec::new(),
         });
         {
@@ -257,9 +272,35 @@ impl StateHub {
         }
     }
 
+    /// Monotonically update the room's cumulative like count and broadcast `RoomState` if increased.
+    pub fn update_room_like_count(&self, count: u64) {
+        if count == 0 {
+            return;
+        }
+        let changed_state = {
+            let mut guard = self.write();
+            let prev = guard.room_state.room_like_count.unwrap_or(0);
+            if count > prev {
+                guard.room_state.room_like_count = Some(count);
+                Some(guard.room_state.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(state) = changed_state {
+            self.broadcast_room_state(state);
+        }
+    }
+
     /// Broadcast an event in real time to `/ws` subscribers while keeping the `Snapshot`
     /// ring buffer focused on core visual events (`chat`, `gift`, `superchat`, `guard`).
     pub fn push_event(&self, event: &RawBiliEvent) {
+        if event.kind == "like_update" {
+            if let Some(count) = event.room_like_count {
+                self.update_room_like_count(count);
+            }
+            return;
+        }
         if matches!(
             event.kind.as_str(),
             "combo_end" | "room_info" | "session_end"

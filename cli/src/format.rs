@@ -888,6 +888,7 @@ pub(crate) mod tests {
         SnapshotItem {
             id: 1,
             seq: 1,
+            room_id: 0,
             kind: kind.into(),
             msg_type: None,
             uid: 10,
@@ -895,6 +896,8 @@ pub(crate) mod tests {
             face: None,
             medal_name: Some("星光".into()),
             medal_level: Some(12),
+            medal_room_id: None,
+            is_admin: None,
             content: content.into(),
             emoticon: None,
             emots: None,

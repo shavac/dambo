@@ -1,15 +1,17 @@
 import {
     FALLBACK_CONFIG,
-    KEY_ARCHIVE_INDEX,
-    KEY_CURRENT,
     STORAGE_NS,
     archiveAndStartNewSession,
     createEmptySession,
     createTranslator,
     formatDateTime,
     formatMoney,
+    loadRoomArchiveIndex,
+    loadRoomSession,
     normalizeSession,
     resolveLocale,
+    roomArchiveIndexKey,
+    roomArchiveKey,
 } from './shared.js';
 import {
     copyToClipboard,
@@ -37,6 +39,7 @@ const dom = {
     currencyMode: $('cfg-currency-mode'),
     defaultTab: $('cfg-default-tab'),
     maxItems: $('cfg-max-items'),
+    vipMedalMinLevel: $('cfg-vip-medal-min-level'),
     bgStyle: $('cfg-bg-style'),
     bgOpacity: $('cfg-bg-opacity'),
     valBgOpacity: $('val-bg-opacity'),
@@ -48,6 +51,8 @@ const dom = {
 
 let scenes = [];
 let editingSceneId = 0;
+let activeRoomId = 0;
+let activeRoomState = null;
 let cfg = { ...FALLBACK_CONFIG };
 let t = createTranslator(resolveLocale(cfg.locale));
 let curSession = createEmptySession();
@@ -118,6 +123,9 @@ function renderConfigForm() {
     dom.currencyMode.value = cfg.currency_mode === 'battery' ? 'battery' : 'cny';
     dom.defaultTab.value = cfg.default_tab || 'all';
     dom.maxItems.value = String(clamp(cfg.max_items, 50, 3000, 500));
+    if (dom.vipMedalMinLevel) {
+        dom.vipMedalMinLevel.value = String(clamp(cfg.vip_medal_min_level, 1, 60, 10));
+    }
     dom.bgStyle.value = cfg.bg_style === 'transparent' ? 'transparent' : 'glass';
     const op = clamp(cfg.bg_opacity, 0, 1, 0.88);
     dom.bgOpacity.value = String(op);
@@ -127,7 +135,10 @@ function renderConfigForm() {
 
 function renderCurrentKpi() {
     const k = curSession.kpi;
-    dom.curSessionMeta.textContent = `${t('session_started')}: ${formatDateTime(curSession.started_at)}`;
+    const roomLabel = activeRoomId > 0
+        ? (activeRoomState?.room_uname ? `${activeRoomState.room_uname} (${activeRoomId})` : `#${activeRoomId}`)
+        : t('room_none');
+    dom.curSessionMeta.textContent = `${roomLabel} · ${t('session_started')}: ${formatDateTime(curSession.started_at)}`;
     const cards = [
         [t('kpi_revenue'), formatMoney(k.revenue_seeds, cfg, t)],
         [t('kpi_sc'), `${k.sc_count} (${formatMoney(k.sc_seeds, cfg, t)})`],
@@ -165,7 +176,8 @@ function renderArchives() {
 }
 
 async function inspectArchive(id) {
-    const raw = await Dambo.storage.get(STORAGE_NS, `archive_${id}`).catch(() => null);
+    const raw = await Dambo.storage.get(STORAGE_NS, roomArchiveKey(activeRoomId, id)).catch(() => null)
+        || await Dambo.storage.get(STORAGE_NS, `archive_${id}`).catch(() => null);
     if (!raw) {
         showToast('未找到该归档详情', 'danger');
         return;
@@ -192,9 +204,9 @@ async function inspectArchive(id) {
 
 async function deleteArchive(id) {
     await withAuthRetry(async () => {
-        await Dambo.storage.delete(STORAGE_NS, `archive_${id}`).catch(() => {});
+        await Dambo.storage.delete(STORAGE_NS, roomArchiveKey(activeRoomId, id)).catch(() => {});
         const nextIdx = archiveIndex.filter((x) => x && x.id !== id);
-        await Dambo.storage.set(STORAGE_NS, KEY_ARCHIVE_INDEX, nextIdx);
+        await Dambo.storage.set(STORAGE_NS, roomArchiveIndexKey(activeRoomId), nextIdx);
         archiveIndex = nextIdx;
         dom.archiveDetail.classList.add('hidden');
         renderArchives();
@@ -218,11 +230,12 @@ async function loadSceneConfig(sceneId) {
 
 async function loadSessionData() {
     const [cur, idx] = await Promise.all([
-        Dambo.storage.get(STORAGE_NS, KEY_CURRENT).catch(() => null),
-        Dambo.storage.get(STORAGE_NS, KEY_ARCHIVE_INDEX).catch(() => []),
+        loadRoomSession(activeRoomId, activeRoomState),
+        loadRoomArchiveIndex(activeRoomId),
     ]);
-    curSession = cur ? normalizeSession(cur) : createEmptySession();
+    curSession = cur;
     archiveIndex = Array.isArray(idx) ? idx : [];
+    dom.archiveDetail.classList.add('hidden');
     renderCurrentKpi();
     renderArchives();
 }
@@ -250,7 +263,7 @@ delegateActions(dom.root, {
         newSessionArmed = false;
         dom.newSessionBtn.textContent = t('btn_new_session');
         await withAuthRetry(async () => {
-            curSession = await archiveAndStartNewSession(curSession);
+            curSession = await archiveAndStartNewSession(curSession, activeRoomState || (activeRoomId > 0 ? { room_id: activeRoomId } : null));
             await loadSessionData();
             showToast(t('toast_new_session'), 'ok');
         });
@@ -263,6 +276,7 @@ delegateActions(dom.root, {
             currency_mode: dom.currencyMode.value === 'battery' ? 'battery' : 'cny',
             default_tab: dom.defaultTab.value || 'all',
             max_items: Math.round(clamp(dom.maxItems.value, 50, 3000, 500)),
+            vip_medal_min_level: Math.round(clamp(dom.vipMedalMinLevel?.value, 1, 60, 10)),
             bg_style: dom.bgStyle.value === 'transparent' ? 'transparent' : 'glass',
             bg_opacity: clamp(dom.bgOpacity.value, 0, 1, 0.88),
             locale: dom.locale.value || 'auto',
@@ -310,8 +324,29 @@ async function boot() {
         scenes = [];
         editingSceneId = 0;
     }
+    const srv = Dambo?.system?.currentSession
+        ? await Dambo.system.currentSession().catch(() => null)
+        : null;
+    if (srv && Number(srv.room_id || 0) > 0) {
+        activeRoomId = Number(srv.room_id);
+        activeRoomState = srv;
+    }
     await Promise.all([loadSceneConfig(editingSceneId), loadSessionData()]);
     Dambo.storage.watch(STORAGE_NS, () => loadSessionData());
+
+    // Live-sync active room switch in /live-stats/m
+    const client = Dambo.connect({ channel: 'feed', replaySnapshot: false });
+    client.on('room_state', (rs) => {
+        const nextRoomId = Number(rs?.room_id || 0);
+        if (nextRoomId !== activeRoomId) {
+            activeRoomId = nextRoomId;
+            activeRoomState = rs;
+            loadSessionData();
+        } else if (rs) {
+            activeRoomState = rs;
+            renderCurrentKpi();
+        }
+    });
 }
 
 boot();

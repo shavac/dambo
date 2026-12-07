@@ -1,6 +1,5 @@
 import {
     FALLBACK_CONFIG,
-    KEY_CURRENT,
     STORAGE_NS,
     applyServerSessionSummary,
     archiveAndStartNewSession,
@@ -12,9 +11,12 @@ import {
     getScRemainingMs,
     getScTier,
     ingestEventIntoSession,
+    loadRoomSession,
+    loadRoomVeterans,
     makeEventFingerprint,
     normalizeSession,
     resolveLocale,
+    roomCurrentKey,
 } from './shared.js';
 
 const U = Dambo.utils;
@@ -54,6 +56,10 @@ let allSearchQuery = '';
 let scSortMode = 'time'; // 'time' | 'amount'
 let giftViewMode = 'detail'; // 'detail' | 'rank'
 let interSortMode = 'danmu'; // 'danmu' | 'like'
+let interVipOnly = false;
+let activeRoomId = 0;
+let veteranUids = new Set();
+let roomSwitchSeq = 0;
 let lastRoomState = null;
 let prevIsLive = null;
 let liveStartMs = 0;
@@ -74,19 +80,61 @@ function rememberFingerprint(fp) {
     return true;
 }
 
-function schedulePersist(immediate = false) {
+function schedulePersist(immediate = false, targetRoomId = activeRoomId, targetSession = session) {
     if (persistTimerId !== null) {
         clearTimeout(persistTimerId);
         persistTimerId = null;
     }
+    const key = roomCurrentKey(targetRoomId || targetSession?.room_id || 0);
     if (immediate) {
-        Dambo.storage.set(STORAGE_NS, KEY_CURRENT, session).catch(() => {});
+        Dambo.storage.set(STORAGE_NS, key, targetSession).catch(() => {});
         return;
     }
     persistTimerId = setTimeout(() => {
         persistTimerId = null;
-        Dambo.storage.set(STORAGE_NS, KEY_CURRENT, session).catch(() => {});
+        Dambo.storage.set(STORAGE_NS, roomCurrentKey(activeRoomId || session?.room_id || 0), session).catch(() => {});
     }, 1000);
+}
+
+function getIngestCtx() {
+    return {
+        roomId: activeRoomId || Number(session?.room_id || 0),
+        vipMedalMinLevel: Number(cfg.vip_medal_min_level ?? 10),
+        veteranUids,
+    };
+}
+
+function buildIdentityBadges(ev, { showFirst = false, showVip = true } = {}) {
+    const nodes = [];
+    const gl = Number(ev?.guard_level || 0);
+    if (gl >= 1 && gl <= 3) {
+        nodes.push(el('span', `id-badge guard-b-${gl}`, t(`badge_guard_${gl}`)));
+    }
+    if (ev?.is_admin) {
+        nodes.push(el('span', 'id-badge admin-b', t('badge_admin')));
+    }
+    if (ev?.medal_name) {
+        const cls = ev.is_room_medal ? 'id-badge medal-b is-room' : 'id-badge medal-b is-ext';
+        nodes.push(el('span', cls,
+            el('span', 'medal-name', ev.medal_name),
+            ev.medal_level > 0 ? el('span', 'medal-lv', String(ev.medal_level)) : null
+        ));
+    }
+    if (showFirst && ev?.is_first_danmu) {
+        nodes.push(el('span', 'id-badge first-b', t('badge_first_danmu')));
+    }
+    if (showVip && ev?.is_returning_vip) {
+        nodes.push(el('span', 'id-badge vip-b', t('badge_returning_vip')));
+    }
+    return nodes;
+}
+
+function identityRowClass(ev, base = 'feed-row') {
+    const gl = Number(ev?.guard_level || 0);
+    const parts = [base];
+    if (gl >= 1 && gl <= 3) parts.push(`guard-row-${gl}`);
+    if (ev?.is_returning_vip) parts.push('is-vip-row');
+    return parts.join(' ');
 }
 
 function applyLocaleAndStyle() {
@@ -169,6 +217,7 @@ function renderToolbar() {
     if (activeTab === 'all') {
         const types = [
             ['all', t('filter_all')],
+            ['vip', t('filter_vip')],
             ['danmu', t('filter_danmu')],
             ['sc', t('filter_sc')],
             ['guard', t('filter_guard')],
@@ -240,7 +289,12 @@ function renderToolbar() {
                     type: 'button',
                     className: `chip-btn${interSortMode === 'like' ? ' active' : ''}`,
                     onClick: () => { interSortMode = 'like'; renderToolbar(); renderActiveTabBody(); },
-                }, t('inter_sort_like'))
+                }, t('inter_sort_like')),
+                el('button', {
+                    type: 'button',
+                    className: `chip-btn chip-vip${interVipOnly ? ' active' : ''}`,
+                    onClick: () => { interVipOnly = !interVipOnly; renderToolbar(); renderActiveTabBody(); },
+                }, t('inter_vip_only'))
             )
         );
     }
@@ -287,8 +341,13 @@ function buildScCard(sc, nowMs, isActive) {
 function renderAllTab() {
     const q = allSearchQuery.trim().toLowerCase();
     const list = session.events.filter((ev) => {
-        if (allFilterType === 'all' && !cfg.show_danmu_in_feed && ev.type === 'danmu') return false;
-        if (allFilterType !== 'all' && ev.type !== allFilterType) return false;
+        if (allFilterType === 'vip') {
+            if (!ev.is_returning_vip) return false;
+        } else if (allFilterType === 'all') {
+            if (!cfg.show_danmu_in_feed && ev.type === 'danmu' && !ev.is_returning_vip) return false;
+        } else if (ev.type !== allFilterType) {
+            return false;
+        }
         if (!q) return true;
         return String(ev.uname || '').toLowerCase().includes(q) || String(ev.content || '').toLowerCase().includes(q);
     });
@@ -303,13 +362,16 @@ function renderAllTab() {
     const frag = document.createDocumentFragment();
     for (const ev of list.slice(0, 200)) {
         const pricePart = ev.price > 0 ? ` · ${formatMoney(ev.price, cfg, t)}` : '';
-        frag.appendChild(el('div', 'feed-row',
+        const gl = Number(ev.guard_level || 0);
+        const userCls = gl >= 1 && gl <= 3 ? `feed-user guard-u-${gl}` : 'feed-user';
+        frag.appendChild(el('div', identityRowClass(ev),
             U.createAvatar(ev.face, 'feed-avatar'),
             el('div', 'feed-body',
                 el('div', 'feed-top',
-                    el('div', 'header-left',
+                    el('div', 'header-left identity-line',
                         el('span', `type-tag t-${ev.type}`, typeLabels[ev.type] || ev.type),
-                        el('span', 'feed-user', ev.uname)
+                        ...buildIdentityBadges(ev, { showFirst: ev.type === 'danmu', showVip: true }),
+                        el('span', userCls, ev.uname)
                     ),
                     el('span', 'feed-time', formatClockTime(ev.ts))
                 ),
@@ -448,7 +510,8 @@ function renderInteractionTab() {
     }
 
     // Top active viewers
-    const sortedUsers = users
+    const filteredUsers = interVipOnly ? users.filter((u) => u.is_returning_vip) : users;
+    const sortedUsers = filteredUsers
         .slice()
         .sort((a, b) => interSortMode === 'like'
             ? ((b.likes - a.likes) || (b.danmu - a.danmu))
@@ -460,24 +523,39 @@ function renderInteractionTab() {
         frag.appendChild(el('div', 'empty-box', t('inter_empty')));
     } else {
         sortedUsers.forEach((u, idx) => {
+            const gl = Number(u.guard_level || 0);
+            const userCls = gl >= 1 && gl <= 3 ? `feed-user guard-u-${gl}` : 'feed-user';
             frag.appendChild(el('div', 'rank-row',
                 el('span', `rank-num${idx < 3 ? ` top-${idx + 1}` : ''}`, `#${idx + 1}`),
                 U.createAvatar(u.face, 'feed-avatar'),
-                el('div', 'feed-body', el('span', 'feed-user', u.uname)),
+                el('div', 'feed-body',
+                    el('div', 'header-left identity-line',
+                        ...buildIdentityBadges(u, { showFirst: false, showVip: true }),
+                        el('span', userCls, u.uname)
+                    )
+                ),
                 el('span', 'rank-score', `💬 ${u.danmu} · 👍 ${u.likes}`)
             ));
         });
     }
 
     // Recent interactions
-    if (session.recent_interactions.length > 0) {
+    const recentList = interVipOnly
+        ? session.recent_interactions.filter((r) => r.is_returning_vip)
+        : session.recent_interactions;
+    if (recentList.length > 0) {
         frag.appendChild(el('div', 'section-label', el('span', null, t('inter_recent'))));
-        for (const r of session.recent_interactions.slice(0, 30)) {
-            frag.appendChild(el('div', 'feed-row',
+        for (const r of recentList.slice(0, 30)) {
+            const gl = Number(r.guard_level || 0);
+            const userCls = gl >= 1 && gl <= 3 ? `feed-user guard-u-${gl}` : 'feed-user';
+            frag.appendChild(el('div', identityRowClass(r),
                 U.createAvatar(r.face, 'feed-avatar'),
                 el('div', 'feed-body',
                     el('div', 'feed-top',
-                        el('span', 'feed-user', r.uname),
+                        el('div', 'header-left identity-line',
+                            ...buildIdentityBadges(r, { showFirst: r.sub === 'danmu', showVip: true }),
+                            el('span', userCls, r.uname)
+                        ),
                         el('span', 'feed-time', formatClockTime(r.ts))
                     ),
                     el('div', 'feed-text', r.text)
@@ -543,11 +621,14 @@ function isSameLiveSession(saved, serverMeta) {
     return true;
 }
 
-async function hydrateFromServerSession(existingSession) {
+async function hydrateFromServerSession(existingSession, expectedRoomId = 0) {
     if (!Dambo?.system || typeof Dambo.system.currentSession !== 'function') return existingSession;
     const srv = await Dambo.system.currentSession().catch(() => null);
-    if (!srv || typeof srv !== 'object' || Number(srv.room_id || 0) <= 0) return existingSession;
+    const srvRoom = Number(srv?.room_id || 0);
+    if (!srv || typeof srv !== 'object' || srvRoom <= 0) return existingSession;
+    if (expectedRoomId > 0 && srvRoom !== Number(expectedRoomId)) return existingSession;
 
+    activeRoomId = srvRoom;
     const same = isSameLiveSession(existingSession, srv);
     let next = same
         ? createEmptySession(srv)
@@ -560,14 +641,21 @@ async function hydrateFromServerSession(existingSession) {
     }
 
     seenFingerprints.clear();
+    const ingestCtx = getIngestCtx();
     const srvEvents = Array.isArray(srv.events) ? srv.events : [];
     for (const ev of srvEvents) {
         if (!ev || !ev.kind) continue;
+        const evRoom = Number(ev.room_id || 0);
+        if (evRoom > 0 && evRoom !== srvRoom) continue;
         const fp = makeEventFingerprint(ev);
         if (!rememberFingerprint(fp)) continue;
-        ingestEventIntoSession(next, ev, cfg.max_items);
+        ingestEventIntoSession(next, ev, cfg.max_items, ingestCtx);
     }
     applyServerSessionSummary(next, srv.summary);
+    const srvRoomLikes = Number(srv.room_like_count || 0);
+    if (srvRoomLikes > 0) {
+        next.kpi.like_count = Math.max(Number(next.kpi.like_count || 0), srvRoomLikes);
+    }
 
     // If server had no recorded events yet (e.g. recorder disabled & empty hub), keep saved session when same live
     if (same && existingSession && srvEvents.length === 0 && (existingSession.events?.length || 0) > 0) {
@@ -575,6 +663,9 @@ async function hydrateFromServerSession(existingSession) {
             if (ev) rememberFingerprint(makeEventFingerprint(ev));
         }
         applyServerSessionSummary(existingSession, srv.summary);
+        if (srvRoomLikes > 0) {
+            existingSession.kpi.like_count = Math.max(Number(existingSession.kpi.like_count || 0), srvRoomLikes);
+        }
         if (srv.live_start_time) existingSession.live_start_time = Number(srv.live_start_time);
         return existingSession;
     }
@@ -582,21 +673,51 @@ async function hydrateFromServerSession(existingSession) {
     return next;
 }
 
-async function boot() {
-    await loadConfig();
-    const saved = await Dambo.storage.get(STORAGE_NS, KEY_CURRENT).catch(() => null);
-    const baseSession = saved ? normalizeSession(saved) : createEmptySession();
-    session = await hydrateFromServerSession(baseSession);
+async function switchToRoomBucket(nextRoomId, rs = null) {
+    const seq = ++roomSwitchSeq;
+    const prevRoomId = activeRoomId;
+    const prevSession = session;
+    if (prevRoomId > 0 && prevRoomId !== nextRoomId) {
+        schedulePersist(true, prevRoomId, prevSession);
+    }
+
+    activeRoomId = Number(nextRoomId || 0);
+    seenFingerprints.clear();
+    const [loadedSess, loadedVets] = await Promise.all([
+        loadRoomSession(activeRoomId, rs),
+        loadRoomVeterans(activeRoomId),
+    ]);
+    if (seq !== roomSwitchSeq) return;
+    veteranUids = loadedVets;
+    session = await hydrateFromServerSession(loadedSess, activeRoomId);
+    if (seq !== roomSwitchSeq) return;
+    if (rs?.room_like_count > 0) {
+        session.kpi.like_count = Math.max(Number(session.kpi.like_count || 0), Number(rs.room_like_count));
+    }
     renderAll();
     schedulePersist(false);
+}
 
-    // Sync session changes triggered from /session-stats/m (e.g. "Start New Session")
+async function boot() {
+    await loadConfig();
+    const initialSrv = Dambo?.system?.currentSession
+        ? await Dambo.system.currentSession().catch(() => null)
+        : null;
+    const initRoomId = Number(initialSrv?.room_id || 0);
+    await switchToRoomBucket(initRoomId, initialSrv);
+
+    // Sync session changes triggered from /live-stats/m for the CURRENT room only
     Dambo.storage.watch(STORAGE_NS, (ev) => {
-        if (ev?.values && Object.prototype.hasOwnProperty.call(ev.values, KEY_CURRENT)) {
-            const incoming = normalizeSession(ev.values[KEY_CURRENT]);
+        const curKey = roomCurrentKey(activeRoomId);
+        if (ev?.values && Object.prototype.hasOwnProperty.call(ev.values, curKey)) {
+            const incoming = normalizeSession(ev.values[curKey]);
+            if (activeRoomId > 0 && Number(incoming.room_id || 0) > 0 && Number(incoming.room_id) !== activeRoomId) {
+                return;
+            }
             if (incoming.id !== session.id) {
                 seenFingerprints.clear();
                 session = incoming;
+                loadRoomVeterans(activeRoomId).then((v) => { veteranUids = v; }).catch(() => {});
                 renderAll();
             } else if (incoming.thanked_sc_ids.length !== session.thanked_sc_ids.length) {
                 session.thanked_sc_ids = incoming.thanked_sc_ids;
@@ -653,23 +774,43 @@ async function boot() {
             liveStartMs = 0;
         }
         updateLiveDurationPill();
-        const srvRoomChanged = rs?.room_id > 0 && session.room_id > 0 && Number(rs.room_id) !== Number(session.room_id);
-        const srvLiveChanged = Boolean(rs?.live_start_time) && session.live_start_time > 0
+        const nextRoomId = Number(rs?.room_id || 0);
+        const srvRoomChanged = nextRoomId > 0 && nextRoomId !== activeRoomId;
+        const srvLiveChanged = !srvRoomChanged
+            && Boolean(rs?.live_start_time)
+            && session.live_start_time > 0
             && Number(rs.live_start_time) !== Number(session.live_start_time);
-        if (rs?.room_id > 0) {
-            dom.roomPill.textContent = rs.room_uname ? `${rs.room_uname} (${rs.room_id})` : `#${rs.room_id}`;
+
+        if (nextRoomId > 0) {
+            dom.roomPill.textContent = rs.room_uname ? `${rs.room_uname} (${nextRoomId})` : `#${nextRoomId}`;
             dom.roomPill.classList.remove('hidden');
-            if (!srvRoomChanged) {
-                session.room_id = Number(rs.room_id);
-                if (rs.room_uname) session.room_uname = rs.room_uname;
-                if (rs.room_title) session.room_title = rs.room_title;
-                if (rs.live_start_time && !srvLiveChanged) session.live_start_time = Number(rs.live_start_time);
-            }
+        } else {
+            dom.roomPill.classList.add('hidden');
         }
-        if (cfg.auto_new_session_on_live && ((prevIsLive === false && isLive) || srvRoomChanged || srvLiveChanged)) {
+
+        // Strict per-room isolation: ALWAYS switch storage bucket when room_id changes
+        if (srvRoomChanged) {
+            prevIsLive = isLive;
+            await switchToRoomBucket(nextRoomId, rs);
+            return;
+        }
+
+        if (nextRoomId > 0) {
+            session.room_id = nextRoomId;
+            if (rs.room_uname) session.room_uname = rs.room_uname;
+            if (rs.room_title) session.room_title = rs.room_title;
+            if (rs.live_start_time && !srvLiveChanged) session.live_start_time = Number(rs.live_start_time);
+        }
+        if (Number(rs?.room_like_count || 0) > Number(session.kpi.like_count || 0)) {
+            session.kpi.like_count = Number(rs.room_like_count);
+            renderKpisAndCounts();
+            schedulePersist(false);
+        }
+        if (cfg.auto_new_session_on_live && ((prevIsLive === false && isLive) || srvLiveChanged)) {
             seenFingerprints.clear();
             session = await archiveAndStartNewSession(session, rs).catch(() => createEmptySession(rs));
-            session = await hydrateFromServerSession(session);
+            veteranUids = await loadRoomVeterans(activeRoomId);
+            session = await hydrateFromServerSession(session, activeRoomId);
             renderAll();
             schedulePersist(true);
         }
@@ -678,13 +819,16 @@ async function boot() {
 
     client.on('event', (item) => {
         if (!item || !item.kind) return;
+        const evRoom = Number(item.room_id || 0);
+        if (evRoom > 0 && activeRoomId > 0 && evRoom !== activeRoomId) return;
         const fp = makeEventFingerprint(item);
         if (!rememberFingerprint(fp)) return;
-        const changed = ingestEventIntoSession(session, item, cfg.max_items);
+        const changed = ingestEventIntoSession(session, item, cfg.max_items, getIngestCtx());
         if (!changed) return;
         const kindLower = String(item.kind).trim().toLowerCase();
         const isDanmu = kindLower === 'chat' || kindLower === 'danmu' || kindLower === 'danmaku';
-        if (isDanmu && !cfg.show_danmu_in_feed && activeTab === 'all' && allFilterType === 'all') {
+        const latestEv = session.events[0];
+        if (isDanmu && !cfg.show_danmu_in_feed && !latestEv?.is_returning_vip && activeTab === 'all' && allFilterType === 'all') {
             renderKpisAndCounts();
         } else {
             renderAll();

@@ -261,13 +261,21 @@ async fn run_collector_loop(
                     ctx.avatar_cache_size,
                 ));
 
-                // Best-effort seed currently active SuperChats into Hub (Channel A history)
-                let active_scs = tokio::select! {
+                // Best-effort seed currently active SuperChats & cumulative room likes into Hub
+                let (active_scs, total_likes) = tokio::select! {
                     _ = task_cancel.cancelled() => break,
-                    scs = api.fetch_active_super_chats(meta.room_id, &meta.uname, opt_cookie) => scs,
+                    pair = async {
+                        tokio::join!(
+                            api.fetch_active_super_chats(meta.room_id, &meta.uname, opt_cookie),
+                            api.fetch_room_like_total(meta.room_id, opt_cookie),
+                        )
+                    } => pair,
                 };
                 for sc_ev in active_scs {
                     ctx.hub.push_event(&sc_ev);
+                }
+                if let Some(likes) = total_likes {
+                    ctx.hub.update_room_like_count(likes);
                 }
             }
             Some(state) => {

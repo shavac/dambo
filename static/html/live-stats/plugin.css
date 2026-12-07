@@ -140,6 +140,40 @@ html, body {
 .type-tag.t-like { background: rgba(236, 72, 153, 0.22); color: #f9a8d4; }
 .type-tag.t-social { background: rgba(20, 184, 166, 0.22); color: #5eead4; }
 
+/* Identity Badges: Guard / Admin / Fan Medal (Room vs External) / First-time / Returning VIP */
+.identity-line { flex-wrap: wrap; gap: 4px; }
+.id-badge {
+  display: inline-flex; align-items: center; gap: 2px;
+  font-size: 9.5px; font-weight: 700; line-height: 1.25;
+  padding: 1px 5px; border-radius: 4px; flex-shrink: 0; white-space: nowrap;
+}
+.id-badge.guard-b-1 { background: linear-gradient(135deg, #f59e0b, #ef4444); color: #fff; }
+.id-badge.guard-b-2 { background: linear-gradient(135deg, #a855f7, #ec4899); color: #fff; }
+.id-badge.guard-b-3 { background: linear-gradient(135deg, #0ea5e9, #3b82f6); color: #fff; }
+.id-badge.admin-b { background: rgba(16, 185, 129, 0.26); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.5); }
+.id-badge.medal-b { padding: 0; overflow: hidden; border: 1px solid transparent; }
+.id-badge.medal-b .medal-name { padding: 1px 4px; }
+.id-badge.medal-b .medal-lv { padding: 1px 4px; font-variant-numeric: tabular-nums; }
+.id-badge.medal-b.is-room { border-color: rgba(251, 113, 133, 0.65); }
+.id-badge.medal-b.is-room .medal-name { background: rgba(244, 63, 94, 0.34); color: #ffe4e6; }
+.id-badge.medal-b.is-room .medal-lv { background: rgba(251, 113, 133, 0.85); color: #0f172a; }
+.id-badge.medal-b.is-ext { border-color: rgba(148, 163, 184, 0.38); }
+.id-badge.medal-b.is-ext .medal-name { background: rgba(100, 116, 139, 0.25); color: #cbd5e1; }
+.id-badge.medal-b.is-ext .medal-lv { background: rgba(148, 163, 184, 0.3); color: #e2e8f0; }
+.id-badge.first-b { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4); }
+.id-badge.vip-b {
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.28), rgba(249, 115, 22, 0.32));
+  color: #fef08a; border: 1px solid rgba(250, 204, 21, 0.65);
+}
+.feed-user.guard-u-1 { color: #fde047; }
+.feed-user.guard-u-2 { color: #f0abfc; }
+.feed-user.guard-u-3 { color: #7dd3fc; }
+.feed-row.guard-row-1 { border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.1); }
+.feed-row.guard-row-2 { border-color: rgba(168, 85, 247, 0.42); background: rgba(168, 85, 247, 0.1); }
+.feed-row.guard-row-3 { border-color: rgba(56, 189, 248, 0.36); background: rgba(56, 189, 248, 0.08); }
+.feed-row.is-vip-row { box-shadow: inset 2px 0 0 #facc15; }
+.chip-btn.chip-vip.active { background: rgba(250, 204, 21, 0.2); border-color: rgba(250, 204, 21, 0.6); color: #fef08a; }
+
 /* SC Cards: Active (Vivid Bilibili Tier Color) vs Expired (Hue-preserved Desaturated Dark Gray) */
 .sc-card {
   display: flex; flex-direction: column; gap: 6px; padding: 9px 11px;

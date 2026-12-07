@@ -96,6 +96,18 @@
         "description": "检测到直播间由未开播切换为开播时，自动归档上一场并开启新场次"
       }
     },
+    "vip_medal_min_level": {
+      "type": "number",
+      "value": 10,
+      "meta": {
+        "min": 1,
+        "max": 60,
+        "step": 1,
+        "format": "integer",
+        "label": "老粉回归本房灯牌等级阈值",
+        "description": "佩戴本直播间粉丝灯牌达到该等级的观众，本场首次进房或首句弹幕时触发老粉回归提示"
+      }
+    },
     "locale": {
       "type": "enum",
       "value": "auto",

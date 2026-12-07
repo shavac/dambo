@@ -5,6 +5,27 @@ export const STORAGE_NS = 'sessions';
 export const KEY_CURRENT = 'current';
 export const KEY_ARCHIVE_INDEX = 'archive_index';
 export const MAX_ARCHIVES = 30;
+const MAX_VETERANS = 5000;
+
+export function roomCurrentKey(roomId) {
+    const id = Math.floor(Number(roomId || 0));
+    return id > 0 ? `room_${id}_current` : KEY_CURRENT;
+}
+
+export function roomArchiveIndexKey(roomId) {
+    const id = Math.floor(Number(roomId || 0));
+    return id > 0 ? `room_${id}_archive_index` : KEY_ARCHIVE_INDEX;
+}
+
+export function roomArchiveKey(roomId, archiveId) {
+    const id = Math.floor(Number(roomId || 0));
+    return id > 0 ? `room_${id}_archive_${archiveId}` : `archive_${archiveId}`;
+}
+
+export function roomVeteransKey(roomId) {
+    const id = Math.floor(Number(roomId || 0));
+    return id > 0 ? `room_${id}_veterans` : 'veterans';
+}
 
 export const FALLBACK_CONFIG = {
     hide_amounts: false,
@@ -15,6 +36,7 @@ export const FALLBACK_CONFIG = {
     bg_style: 'glass',
     bg_opacity: 0.88,
     auto_new_session_on_live: false,
+    vip_medal_min_level: 10,
     locale: 'auto',
 };
 
@@ -47,6 +69,15 @@ export const I18N = {
         filter_gift: '礼物',
         filter_like: '点赞',
         filter_social: '关注/进房',
+        filter_vip: '老粉回归',
+        badge_guard_1: '总督',
+        badge_guard_2: '提督',
+        badge_guard_3: '舰长',
+        badge_admin: '房管',
+        badge_first_danmu: '首言',
+        badge_returning_vip: '老粉回归',
+        inter_vip_only: '仅看老粉回归',
+        room_none: '未连接直播间',
         search_placeholder: '搜索昵称或关键词…',
         sc_active_section: '活跃置顶',
         sc_expired_section: '已过活动期',
@@ -120,6 +151,15 @@ export const I18N = {
         filter_gift: 'Gift',
         filter_like: 'Like',
         filter_social: 'Social',
+        filter_vip: 'Returning VIP',
+        badge_guard_1: 'Governor',
+        badge_guard_2: 'Admiral',
+        badge_guard_3: 'Captain',
+        badge_admin: 'Mod',
+        badge_first_danmu: 'First',
+        badge_returning_vip: 'VIP Back',
+        inter_vip_only: 'Returning VIP Only',
+        room_none: 'No Room Connected',
         search_placeholder: 'Search user or keyword…',
         sc_active_section: 'Active Pinned',
         sc_expired_section: 'Expired',
@@ -193,6 +233,15 @@ export const I18N = {
         filter_gift: 'ギフト',
         filter_like: 'いいね',
         filter_social: '交流',
+        filter_vip: '常連復帰',
+        badge_guard_1: '総督',
+        badge_guard_2: '提督',
+        badge_guard_3: '艦長',
+        badge_admin: '管理',
+        badge_first_danmu: '初コメ',
+        badge_returning_vip: '常連復帰',
+        inter_vip_only: '常連復帰のみ',
+        room_none: 'ルーム未接続',
         search_placeholder: 'ユーザー名・キーワード検索…',
         sc_active_section: 'アクティブ固定',
         sc_expired_section: '期間終了',
@@ -367,6 +416,8 @@ export function createEmptySession(roomState = null) {
         interaction_by_user: {},
         word_counts: {},
         recent_interactions: [],
+        first_danmu_uids: {},
+        greeted_vip_uids: {},
     };
 }
 
@@ -386,6 +437,8 @@ export function normalizeSession(raw) {
         interaction_by_user: raw.interaction_by_user && typeof raw.interaction_by_user === 'object' ? raw.interaction_by_user : {},
         word_counts: raw.word_counts && typeof raw.word_counts === 'object' ? raw.word_counts : {},
         recent_interactions: Array.isArray(raw.recent_interactions) ? raw.recent_interactions : [],
+        first_danmu_uids: raw.first_danmu_uids && typeof raw.first_danmu_uids === 'object' ? raw.first_danmu_uids : {},
+        greeted_vip_uids: raw.greeted_vip_uids && typeof raw.greeted_vip_uids === 'object' ? raw.greeted_vip_uids : {},
     };
 }
 
@@ -443,7 +496,28 @@ export function makeEventFingerprint(item) {
     return `${kind}|${uid}|${ts}|${price}|${count}|${content}`;
 }
 
-export function ingestEventIntoSession(session, item, maxItems = 500) {
+export function extractIdentityMeta(item, roomId = 0) {
+    const gl = Math.floor(Number(item?.guard_level || 0));
+    const guard_level = gl >= 1 && gl <= 3 ? gl : 0;
+    const medal_name = String(item?.medal_name || '').trim();
+    const medal_level = medal_name ? Math.max(0, Math.floor(Number(item?.medal_level || 0))) : 0;
+    const medal_room_id = Math.max(0, Math.floor(Number(item?.medal_room_id || 0)));
+    const curRoom = Math.max(0, Math.floor(Number(roomId || item?.room_id || 0)));
+    const is_room_medal = Boolean(medal_name && medal_room_id > 0 && curRoom > 0 && medal_room_id === curRoom);
+    const is_admin = Boolean(item?.is_admin);
+    return { guard_level, medal_name, medal_level, medal_room_id, is_room_medal, is_admin };
+}
+
+export function evaluateReturningVip(identity, uid, vipMedalMinLevel = 10, veteranUids = null) {
+    const reasons = [];
+    if (identity.guard_level >= 1 && identity.guard_level <= 3) reasons.push('guard');
+    const minLvl = Math.max(1, Math.min(60, Math.floor(Number(vipMedalMinLevel || 10))));
+    if (identity.is_room_medal && identity.medal_level >= minLvl) reasons.push('medal');
+    if (uid > 0 && veteranUids && veteranUids.has(uid)) reasons.push('history');
+    return reasons;
+}
+
+export function ingestEventIntoSession(session, item, maxItems = 500, ctx = {}) {
     if (!session || !item || !item.kind) return false;
     const kind = String(item.kind).trim().toLowerCase();
     const ts = Number(item.timestamp || Date.now());
@@ -453,6 +527,20 @@ export function ingestEventIntoSession(session, item, maxItems = 500) {
     const uKey = userKeyOf(item);
     const cap = Math.max(50, Math.min(3000, Math.round(Number(maxItems || 500))));
     const evId = `e_${ts}_${Math.random().toString(36).slice(2, 7)}`;
+    const roomId = Number(ctx.roomId || session.room_id || item.room_id || 0);
+    const vipMedalMinLevel = Number(ctx.vipMedalMinLevel ?? 10);
+    const veteranUids = ctx.veteranUids || null;
+    const identity = extractIdentityMeta(item, roomId);
+    const identityFields = {
+        ...(identity.guard_level ? { guard_level: identity.guard_level } : {}),
+        ...(identity.medal_name ? {
+            medal_name: identity.medal_name,
+            medal_level: identity.medal_level,
+            medal_room_id: identity.medal_room_id,
+            is_room_medal: identity.is_room_medal,
+        } : {}),
+        ...(identity.is_admin ? { is_admin: true } : {}),
+    };
 
     const pushFeed = (rec) => {
         session.events.unshift(rec);
@@ -466,8 +554,23 @@ export function ingestEventIntoSession(session, item, maxItems = 500) {
         const slot = session.interaction_by_user[uKey];
         if (uname) slot.uname = uname;
         if (face) slot.face = face;
+        if (identity.guard_level) slot.guard_level = identity.guard_level;
+        if (identity.medal_name) {
+            slot.medal_name = identity.medal_name;
+            slot.medal_level = identity.medal_level;
+            slot.is_room_medal = identity.is_room_medal;
+        }
+        if (identity.is_admin) slot.is_admin = true;
         slot.last_ts = Math.max(slot.last_ts || 0, ts);
         return slot;
+    };
+
+    const tryMarkReturningVip = () => {
+        if (uid <= 0 || session.greeted_vip_uids[uid]) return null;
+        const reasons = evaluateReturningVip(identity, uid, vipMedalMinLevel, veteranUids);
+        if (reasons.length === 0) return null;
+        session.greeted_vip_uids[uid] = 1;
+        return reasons;
     };
 
     if (kind === 'chat' || kind === 'danmu' || kind === 'danmaku') {
@@ -475,6 +578,31 @@ export function ingestEventIntoSession(session, item, maxItems = 500) {
         session.kpi.danmu_count += 1;
         const u = ensureInterUser();
         u.danmu += 1;
+        let is_first_danmu = false;
+        if (uid > 0 && !session.first_danmu_uids[uid]) {
+            session.first_danmu_uids[uid] = 1;
+            is_first_danmu = true;
+        }
+        const vipReasons = is_first_danmu ? tryMarkReturningVip() : null;
+        const is_returning_vip = Boolean(vipReasons);
+        if (is_returning_vip) {
+            u.is_returning_vip = true;
+            u.vip_reasons = vipReasons;
+            session.recent_interactions.unshift({
+                id: `${evId}_vip`,
+                sub: 'danmu',
+                uid,
+                uname,
+                face,
+                ...identityFields,
+                is_first_danmu: true,
+                is_returning_vip: true,
+                vip_reasons: vipReasons,
+                text: content,
+                ts,
+            });
+            if (session.recent_interactions.length > 150) session.recent_interactions.length = 150;
+        }
         for (const tok of extractTokens(content)) {
             session.word_counts[tok] = (session.word_counts[tok] || 0) + 1;
         }
@@ -486,7 +614,18 @@ export function ingestEventIntoSession(session, item, maxItems = 500) {
             for (const k of wk.slice(0, 150)) next[k] = session.word_counts[k];
             session.word_counts = next;
         }
-        pushFeed({ id: evId, type: 'danmu', uid, uname, face, content, ts });
+        pushFeed({
+            id: evId,
+            type: 'danmu',
+            uid,
+            uname,
+            face,
+            content,
+            ts,
+            ...identityFields,
+            ...(is_first_danmu ? { is_first_danmu: true } : {}),
+            ...(is_returning_vip ? { is_returning_vip: true, vip_reasons: vipReasons } : {}),
+        });
         return true;
     }
 
@@ -498,10 +637,10 @@ export function ingestEventIntoSession(session, item, maxItems = 500) {
         session.kpi.sc_count += 1;
         session.kpi.sc_seeds += price;
         session.kpi.revenue_seeds += price;
-        const scRec = { id: evId, uid, uname, face, content, price, duration_ms: durationMs, ts };
+        const scRec = { id: evId, uid, uname, face, content, price, duration_ms: durationMs, ts, ...identityFields };
         session.sc_list.unshift(scRec);
         if (session.sc_list.length > 500) session.sc_list.length = 500;
-        pushFeed({ id: evId, type: 'sc', uid, uname, face, content, price, ts });
+        pushFeed({ id: evId, type: 'sc', uid, uname, face, content, price, ts, ...identityFields });
         return true;
     }
 
@@ -537,7 +676,7 @@ export function ingestEventIntoSession(session, item, maxItems = 500) {
         session.kpi.gift_count += count;
         session.kpi.gift_seeds += price;
         session.kpi.revenue_seeds += price;
-        const rec = { id: evId, uid, uname, face, gift_name: giftName, count, price, ts };
+        const rec = { id: evId, uid, uname, face, gift_name: giftName, count, price, ts, ...identityFields };
         session.gift_list.unshift(rec);
         if (session.gift_list.length > cap) session.gift_list.length = cap;
 
@@ -552,7 +691,7 @@ export function ingestEventIntoSession(session, item, maxItems = 500) {
         gu.gifts[giftName] = (gu.gifts[giftName] || 0) + count;
         gu.last_ts = Math.max(gu.last_ts || 0, ts);
 
-        pushFeed({ id: evId, type: 'gift', uid, uname, face, content: `${giftName} ×${count}`, price, ts });
+        pushFeed({ id: evId, type: 'gift', uid, uname, face, content: `${giftName} ×${count}`, price, ts, ...identityFields });
         return true;
     }
 
@@ -562,9 +701,9 @@ export function ingestEventIntoSession(session, item, maxItems = 500) {
         const u = ensureInterUser();
         u.likes += count;
         const text = String(item.content || `点赞 ×${count}`).trim();
-        session.recent_interactions.unshift({ id: evId, sub: 'like', uid, uname, face, text, count, ts });
+        session.recent_interactions.unshift({ id: evId, sub: 'like', uid, uname, face, ...identityFields, text, count, ts });
         if (session.recent_interactions.length > 150) session.recent_interactions.length = 150;
-        pushFeed({ id: evId, type: 'like', uid, uname, face, content: text, count, ts });
+        pushFeed({ id: evId, type: 'like', uid, uname, face, content: text, count, ts, ...identityFields });
         return true;
     }
 
@@ -574,19 +713,112 @@ export function ingestEventIntoSession(session, item, maxItems = 500) {
         if (sub === 'follow' || sub === 'special_follow' || sub === 'mutual_follow') session.kpi.follow_count += 1;
         else if (sub === 'share') session.kpi.share_count += 1;
         else session.kpi.enter_count += 1;
-        session.recent_interactions.unshift({ id: evId, sub, uid, uname, face, text: info.summaryText, ts });
+        const isEnter = sub === 'enter' || sub === 'guard_enter';
+        const vipReasons = isEnter ? tryMarkReturningVip() : null;
+        const is_returning_vip = Boolean(vipReasons);
+        if (is_returning_vip) {
+            const u = ensureInterUser();
+            u.is_returning_vip = true;
+            u.vip_reasons = vipReasons;
+        }
+        const vipFields = is_returning_vip ? { is_returning_vip: true, vip_reasons: vipReasons } : {};
+        session.recent_interactions.unshift({ id: evId, sub, uid, uname, face, ...identityFields, ...vipFields, text: info.summaryText, ts });
         if (session.recent_interactions.length > 150) session.recent_interactions.length = 150;
-        pushFeed({ id: evId, type: 'social', sub, uid, uname, face, content: info.summaryText, ts });
+        pushFeed({ id: evId, type: 'social', sub, uid, uname, face, ...identityFields, ...vipFields, content: info.summaryText, ts });
         return true;
     }
 
     return false;
 }
 
+export async function loadRoomSession(roomId, roomState = null) {
+    const id = Math.floor(Number(roomId || 0));
+    const key = roomCurrentKey(id);
+    const saved = await Dambo.storage.get(STORAGE_NS, key).catch(() => null);
+    if (saved && typeof saved === 'object') {
+        const norm = normalizeSession(saved);
+        if (id <= 0 || Number(norm.room_id || 0) === 0 || Number(norm.room_id) === id) {
+            if (id > 0) norm.room_id = id;
+            return norm;
+        }
+    }
+    // One-time safe migration from legacy global key ONLY when room_id matches strictly
+    if (id > 0) {
+        const legacy = await Dambo.storage.get(STORAGE_NS, KEY_CURRENT).catch(() => null);
+        if (legacy && Number(legacy.room_id) === id) {
+            const norm = normalizeSession(legacy);
+            await Dambo.storage.set(STORAGE_NS, key, norm).catch(() => {});
+            return norm;
+        }
+    }
+    return createEmptySession(roomState || (id > 0 ? { room_id: id } : null));
+}
+
+export async function loadRoomVeterans(roomId) {
+    const id = Math.floor(Number(roomId || 0));
+    if (id <= 0) return new Set();
+    const raw = await Dambo.storage.get(STORAGE_NS, roomVeteransKey(id)).catch(() => null);
+    const out = new Set();
+    if (Array.isArray(raw)) {
+        for (const u of raw) {
+            const n = Number(u || 0);
+            if (n > 0) out.add(n);
+        }
+    } else if (raw && typeof raw === 'object') {
+        for (const k of Object.keys(raw)) {
+            const n = Number(k);
+            if (n > 0) out.add(n);
+        }
+    }
+    return out;
+}
+
+export async function loadRoomArchiveIndex(roomId) {
+    const id = Math.floor(Number(roomId || 0));
+    const idx = await Dambo.storage.get(STORAGE_NS, roomArchiveIndexKey(id)).catch(() => null);
+    if (Array.isArray(idx)) return idx;
+    if (id > 0) {
+        const legacy = await Dambo.storage.get(STORAGE_NS, KEY_ARCHIVE_INDEX).catch(() => null);
+        if (Array.isArray(legacy)) {
+            return legacy.filter((x) => x && Number(x.room_id) === id);
+        }
+    }
+    return [];
+}
+
+async function mergeSessionUidsIntoVeterans(roomId, sess) {
+    const id = Math.floor(Number(roomId || 0));
+    if (id <= 0 || !sess) return;
+    const key = roomVeteransKey(id);
+    const existingRaw = await Dambo.storage.get(STORAGE_NS, key).catch(() => null);
+    const map = existingRaw && typeof existingRaw === 'object' && !Array.isArray(existingRaw) ? { ...existingRaw } : {};
+    const now = Date.now();
+    const addUid = (uid, ts) => {
+        const n = Math.floor(Number(uid || 0));
+        if (n > 0) map[String(n)] = Math.max(Number(map[String(n)] || 0), Number(ts || now));
+    };
+    for (const u of Object.values(sess.interaction_by_user || {})) addUid(u?.uid, u?.last_ts);
+    for (const u of Object.values(sess.gift_by_user || {})) addUid(u?.uid, u?.last_ts);
+    for (const sc of sess.sc_list || []) addUid(sc?.uid, sc?.ts);
+    for (const g of sess.guard_list || []) addUid(g?.uid, g?.ts);
+
+    const entries = Object.entries(map);
+    if (entries.length > MAX_VETERANS) {
+        entries.sort((a, b) => Number(b[1]) - Number(a[1]));
+        const trimmed = {};
+        for (const [k, v] of entries.slice(0, MAX_VETERANS)) trimmed[k] = v;
+        await Dambo.storage.set(STORAGE_NS, key, trimmed).catch(() => {});
+    } else {
+        await Dambo.storage.set(STORAGE_NS, key, map).catch(() => {});
+    }
+}
+
 export async function archiveAndStartNewSession(currentSession, roomState = null) {
     const now = Date.now();
     const toArchive = normalizeSession(currentSession);
     toArchive.ended_at = now;
+    const roomId = Math.floor(Number(toArchive.room_id || roomState?.room_id || 0));
+    if (roomId > 0) toArchive.room_id = roomId;
 
     const hasData =
         toArchive.kpi.danmu_count > 0 ||
@@ -598,10 +830,11 @@ export async function archiveAndStartNewSession(currentSession, roomState = null
         toArchive.kpi.enter_count > 0;
 
     if (hasData) {
-        const archiveKey = `archive_${toArchive.id}`;
+        const archiveKey = roomArchiveKey(roomId, toArchive.id);
+        const indexKey = roomArchiveIndexKey(roomId);
         await Dambo.storage.set(STORAGE_NS, archiveKey, toArchive);
-        const rawIdx = await Dambo.storage.get(STORAGE_NS, KEY_ARCHIVE_INDEX).catch(() => []);
-        const idx = Array.isArray(rawIdx) ? rawIdx.filter((x) => x && x.id !== toArchive.id) : [];
+        const rawIdx = await loadRoomArchiveIndex(roomId);
+        const idx = rawIdx.filter((x) => x && x.id !== toArchive.id);
         idx.unshift({
             id: toArchive.id,
             started_at: toArchive.started_at,
@@ -613,16 +846,19 @@ export async function archiveAndStartNewSession(currentSession, roomState = null
         });
         while (idx.length > MAX_ARCHIVES) {
             const removed = idx.pop();
-            if (removed?.id) await Dambo.storage.delete(STORAGE_NS, `archive_${removed.id}`).catch(() => {});
+            if (removed?.id) await Dambo.storage.delete(STORAGE_NS, roomArchiveKey(roomId, removed.id)).catch(() => {});
         }
-        await Dambo.storage.set(STORAGE_NS, KEY_ARCHIVE_INDEX, idx);
+        await Dambo.storage.set(STORAGE_NS, indexKey, idx);
+        await mergeSessionUidsIntoVeterans(roomId, toArchive);
     }
 
-    const fresh = createEmptySession(roomState || {
-        room_id: toArchive.room_id,
+    const targetRoomState = roomState || {
+        room_id: roomId,
         room_uname: toArchive.room_uname,
         room_title: toArchive.room_title,
-    });
-    await Dambo.storage.set(STORAGE_NS, KEY_CURRENT, fresh);
+    };
+    const targetRoomId = Math.floor(Number(targetRoomState.room_id || roomId || 0));
+    const fresh = createEmptySession(targetRoomState);
+    await Dambo.storage.set(STORAGE_NS, roomCurrentKey(targetRoomId), fresh);
     return fresh;
 }

@@ -129,6 +129,7 @@ fn test_tray_formatting_and_overlay_labels() {
             is_live,
             connected,
             live_start_time: None,
+            room_like_count: None,
         };
         assert_eq!(
             tray::format_tray_tooltip(locale, &room),

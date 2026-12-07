@@ -16,6 +16,8 @@ pub struct SnapshotItem {
     pub id: u64,
     #[serde(default)]
     pub seq: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub room_id: u64,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub msg_type: Option<u32>,
@@ -27,6 +29,10 @@ pub struct SnapshotItem {
     pub medal_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub medal_level: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medal_room_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_admin: Option<bool>,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub emoticon: Option<String>,
@@ -57,6 +63,8 @@ pub struct SnapshotData {
     pub connected: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_start_time: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_like_count: Option<u64>,
     pub items: Vec<SnapshotItem>,
 }
 
@@ -126,6 +134,9 @@ pub struct RoomStateSnapshot {
     /// Unix timestamp in seconds when the current live stream started (`Some` only while `is_live`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live_start_time: Option<u64>,
+    /// Cumulative room total likes from initial room snapshot or `LIKE_INFO_V3_UPDATE`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_like_count: Option<u64>,
 }
 
 /// Payload for room quick switcher options fetched via Tauri IPC

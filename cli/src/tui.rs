@@ -452,6 +452,7 @@ impl TuiApp {
                 .then_some(self.room_info.start_time)
                 .flatten()
                 .filter(|&t| t > 0),
+            room_like_count: snap.room_like_count,
         };
         self.announce_room_info_if_ready(false);
         for item in &snap.items {
