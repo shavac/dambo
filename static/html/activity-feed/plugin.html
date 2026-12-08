@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <base href="/activity-feed/" />
+  <title>直播间动态流</title>
+  <link rel="stylesheet" href="./plugin.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <main id="board" class="board style-glass">
+      <header class="board-header">
+        <div class="header-left">
+          <span id="live-dot" class="live-dot"></span>
+          <span id="ui-title" class="board-title">直播间动态流</span>
+          <span id="room-pill" class="room-pill hidden">-</span>
+        </div>
+        <div class="header-right">
+          <span id="ws-pill" class="status-pill warn">…</span>
+        </div>
+      </header>
+
+      <section class="kpi-strip">
+        <div class="kpi-item"><span id="lbl-kpi-enter">进房</span><strong id="val-kpi-enter">0</strong></div>
+        <div class="kpi-item"><span id="lbl-kpi-like">点赞</span><strong id="val-kpi-like">0</strong></div>
+        <div class="kpi-item"><span id="lbl-kpi-follow">关注</span><strong id="val-kpi-follow">0</strong></div>
+        <div class="kpi-item"><span id="lbl-kpi-share">分享</span><strong id="val-kpi-share">0</strong></div>
+        <div class="kpi-item kpi-vip"><span id="lbl-kpi-vip">老粉</span><strong id="val-kpi-vip">0</strong></div>
+      </section>
+
+      <nav id="filter-bar" class="filter-bar"></nav>
+      <section id="feed-list" class="feed-list"></section>
+    </main>
+  </div>
+
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./plugin.js"></script>
+</body>
+</html>

@@ -18,6 +18,7 @@ const SCENE_PRESET_I18N_KEYS: &[(&str, &str)] = &[
     ("game", "scene.preset_game"),
     ("singing", "scene.preset_singing"),
     ("watch", "scene.preset_watch"),
+    ("dashboard", "scene.preset_dashboard"),
 ];
 
 pub(crate) fn dicts() -> &'static [HashMap<String, String>; 3] {

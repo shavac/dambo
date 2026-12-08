@@ -412,6 +412,21 @@
     </form>
   </div>
 
+  <!-- Right-side Slide-out Embedded Plugin Settings Drawer -->
+  <aside id="plugin-settings-drawer" class="plugin-settings-drawer" aria-hidden="true">
+    <div class="drawer-header">
+      <div class="drawer-title-wrap">
+        <span id="drawer-plugin-title" class="drawer-title">插件设置</span>
+        <span id="drawer-scene-badge" class="stage-pill">-</span>
+      </div>
+      <div class="drawer-actions">
+        <button type="button" id="btn-drawer-open-tab" class="tb-btn tb-btn-sm" data-action="drawer-open-tab">新标签页打开 ↗</button>
+        <button type="button" id="btn-drawer-close" class="tb-btn tb-btn-sm" data-action="drawer-close" aria-label="Close">×</button>
+      </div>
+    </div>
+    <iframe id="plugin-settings-iframe" class="plugin-settings-iframe" title="Plugin Settings"></iframe>
+  </aside>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/sdk/dambo.js"></script>

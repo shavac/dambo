@@ -9,6 +9,7 @@ mod qr;
 #[cfg(test)]
 mod tests;
 mod tray;
+mod window_bounds;
 
 use crate::app_util::AppExt;
 use crate::bridge::{AppContext, handle_window_event, spawn_event_bridges, spawn_runtime_startup};
@@ -81,6 +82,7 @@ pub fn run(config_path: &str) {
             qr_poll_cancel: qr_poll_cancel.clone(),
             panel: Arc::new(Mutex::new(PanelGeometry::default())),
             overlays,
+            bounds: window_bounds::BoundsDebouncer::default(),
             quitting: Arc::new(AtomicBool::new(false)),
         })
         .on_window_event(move |window, event| {
@@ -129,6 +131,11 @@ pub fn run(config_path: &str) {
             if let Some(main_win) = app_handle.main_win() {
                 let _ = main_win.set_shadow(false);
             }
+            window_bounds::restore_panel_bounds_for_scene(
+                &app_handle,
+                &runtime,
+                runtime.active_scene(),
+            );
             spawn_runtime_startup(app_handle.clone(), runtime.clone());
             tray::init_tray(app, &runtime, &qr_poll_cancel)?;
             spawn_event_bridges(&app_handle, &runtime);

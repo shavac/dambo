@@ -1209,10 +1209,10 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     let (hud, hud_ro) = (srv.manage("hud", &ck, "/hud/m"), srv.plugin("hud"));
     let (me, me1) = ("~/plugins/@self", "~/plugins/@self?scene=1");
     let (cfg, cfg1) = ("~/plugins/@self/config", "~/plugins/@self/config?scene=1");
-    let init_exp = r#"{"active_scene":0,"active_scene_slug":null,"scenes":[{"id":1,"preset_key":"chat","slug":"chat","url_key":"chat","plugin_count":0},{"id":2,"preset_key":"game","slug":"game"},{"id":3,"preset_key":"singing","slug":"singing"},{"id":4,"preset_key":"watch","slug":"watch"}]}"#;
+    let init_exp = r#"{"active_scene":0,"active_scene_slug":null,"scenes":[{"id":1,"preset_key":"chat","slug":"chat","url_key":"chat","plugin_count":0},{"id":2,"preset_key":"game","slug":"game"},{"id":3,"preset_key":"singing","slug":"singing"},{"id":4,"preset_key":"watch","slug":"watch"},{"id":5,"preset_key":"dashboard","slug":"dashboard"}]}"#;
     srv.get_check("~/scenes", init_exp).await;
-    let c5 = adm_new.post("~/scenes").j("{}").json_st(S::CREATED).await;
-    check(&c5["scene"], r#"{"id":5,"name":"场景 5"}"#);
+    let c6 = adm_new.post("~/scenes").j("{}").json_st(S::CREATED).await;
+    check(&c6["scene"], r#"{"id":6,"name":"场景 6"}"#);
     adm_new
         .post("~/scenes")
         .j(r#"{"name":"Dup","slug":"CHAT"}"#)

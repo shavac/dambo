@@ -22,6 +22,44 @@ pub(crate) struct PanelGeometry {
     expanded_width: f64,
 }
 
+impl PanelGeometry {
+    pub(crate) fn bounds_snapshot(&self) -> (f64, f64, f64, bool) {
+        let (min_w, max_w) = compute_panel_width_bounds(self.min_width);
+        (min_w, max_w, self.base_height, self.mini_mode)
+    }
+
+    pub(crate) fn set_restored_expanded_width(&mut self, logical_w: f64) {
+        self.expanded_width = clamp_panel_width(logical_w, self.min_width);
+    }
+
+    /// Capture full expanded bounds (using `expanded_width` & `base_height`, never mini or dropdown height).
+    pub(crate) fn expanded_bounds_for_window(
+        &self,
+        win: &tauri::Window,
+    ) -> Option<dambo_core::state::WindowBounds> {
+        if self.mini_mode || win.is_minimized().unwrap_or(false) {
+            return None;
+        }
+        let pos = win.outer_position().ok()?;
+        let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+        let cur_w = win
+            .inner_size()
+            .ok()
+            .map(|s| f64::from(s.width) / scale)
+            .unwrap_or(self.expanded_width);
+        let logical_w = clamp_panel_width(cur_w, self.min_width);
+        let b = dambo_core::state::WindowBounds {
+            x: pos.x,
+            y: pos.y,
+            width: (logical_w * scale).round().max(1.0) as u32,
+            height: (self.base_height.max(PANEL_COLLAPSED_HEIGHT) * scale)
+                .round()
+                .max(1.0) as u32,
+        };
+        b.is_valid().then_some(b)
+    }
+}
+
 impl Default for PanelGeometry {
     fn default() -> Self {
         Self {
@@ -268,12 +306,25 @@ pub(crate) async fn set_panel_mini_mode(
         move |win, panel| {
             let anchor = WindowAnchorSnapshot::capture(win);
             if enabled {
-                let (target_mini_w, mini_h) = {
+                let (target_mini_w, mini_h, pre_collapse_bounds) = {
                     let mut guard = panel.lock().map_err(|_| "PanelGeometry lock poisoned")?;
-                    if !guard.mini_mode {
+                    let pre_bounds = if !guard.mini_mode {
                         guard.expanded_width =
                             clamp_panel_width(current_logical_width(win), guard.min_width);
-                    }
+                        win.outer_position().ok().map(|pos| {
+                            let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+                            dambo_core::state::WindowBounds {
+                                x: pos.x,
+                                y: pos.y,
+                                width: (guard.expanded_width * scale).round().max(1.0) as u32,
+                                height: (guard.base_height.max(PANEL_COLLAPSED_HEIGHT) * scale)
+                                    .round()
+                                    .max(1.0) as u32,
+                            }
+                        })
+                    } else {
+                        None
+                    };
                     guard.mini_mode = true;
                     guard.target_height = guard.base_height;
                     if let Some(w) = width {
@@ -282,8 +333,13 @@ pub(crate) async fn set_panel_mini_mode(
                     (
                         guard.mini_width,
                         guard.base_height.max(PANEL_COLLAPSED_HEIGHT),
+                        pre_bounds,
                     )
                 };
+                if let (Some(ctx), Some(bounds)) = (win.try_ctx(), pre_collapse_bounds) {
+                    ctx.bounds
+                        .flush_save(&ctx.runtime, "main", ctx.runtime.active_scene(), bounds);
+                }
                 win.set_always_on_top(true)?;
                 apply_logical_bounds(
                     win,

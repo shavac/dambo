@@ -272,13 +272,26 @@ fn test_overlay_labels_control_script_and_hotzones() {
         overlay::plugin_overlay_label("transparent-danmu"),
         "plugin-overlay-transparent-danmu"
     );
+    assert_eq!(
+        overlay::plugin_overlay_label_for_scene("canvas", Some(5)),
+        "plugin-overlay-canvas--scene-5"
+    );
+    assert_eq!(
+        overlay::plugin_overlay_label_for_scene("canvas", Some(0)),
+        "plugin-overlay-canvas"
+    );
     for (label, expected) in [
-        ("plugin-overlay-scoreboard", Some("scoreboard")),
+        ("plugin-overlay-scoreboard", Some(("scoreboard", None))),
+        ("plugin-overlay-canvas--scene-5", Some(("canvas", Some(5)))),
+        (
+            "plugin-overlay-canvas--scene-0",
+            Some(("canvas--scene-0", None)),
+        ),
         ("plugin-overlay-", None),
         ("main", None),
     ] {
         assert_eq!(
-            overlay::overlay_plugin_name_from_label(label),
+            overlay::parse_overlay_label(label),
             expected,
             "label={label}"
         );
@@ -423,4 +436,89 @@ fn test_overlay_labels_control_script_and_hotzones() {
         );
         assert!(overlay::hotzone::evaluate_overlay_hotzone(lx, ly, lw, lh).in_hotzone);
     }
+}
+
+#[test]
+fn test_window_bounds_multi_monitor_and_offscreen_protection() {
+    use crate::window_bounds::{MonitorRect, sanitize_and_clamp_bounds};
+    use dambo_core::state::WindowBounds;
+
+    let primary = MonitorRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1040,
+    };
+    let secondary = MonitorRect {
+        x: 1920,
+        y: 0,
+        width: 1920,
+        height: 1040,
+    };
+
+    // 1. Secondary monitor present -> stays clamped cleanly inside secondary monitor
+    let on_sec = sanitize_and_clamp_bounds(
+        WindowBounds {
+            x: 3600,
+            y: 100,
+            width: 500,
+            height: 700,
+        },
+        (260, 220),
+        None,
+        (420, 720),
+        &[primary, secondary],
+        Some(primary),
+    );
+    assert_eq!(on_sec.x, 1920 + 1920 - 500);
+    assert_eq!(on_sec.y, 100);
+    assert_eq!((on_sec.width, on_sec.height), (500, 700));
+
+    // 2. Secondary monitor unplugged -> falls back to safe default centered inside primary
+    let unplugged = sanitize_and_clamp_bounds(
+        WindowBounds {
+            x: 2400,
+            y: 100,
+            width: 500,
+            height: 700,
+        },
+        (260, 220),
+        None,
+        (420, 720),
+        &[primary],
+        Some(primary),
+    );
+    assert_eq!((unplugged.width, unplugged.height), (420, 720));
+    assert_eq!(unplugged.x, (1920 - 420) / 2);
+    assert_eq!(unplugged.y, (1040 - 720) / 2);
+
+    // 3. Oversized window after resolution shrink -> clamped to monitor work area
+    let small_mon = MonitorRect {
+        x: 0,
+        y: 40,
+        width: 800,
+        height: 600,
+    };
+    let shrunk = sanitize_and_clamp_bounds(
+        WindowBounds {
+            x: 100,
+            y: 60,
+            width: 1200,
+            height: 900,
+        },
+        (260, 220),
+        None,
+        (420, 720),
+        &[small_mon],
+        Some(small_mon),
+    );
+    assert_eq!(
+        shrunk,
+        WindowBounds {
+            x: 0,
+            y: 40,
+            width: 800,
+            height: 600,
+        }
+    );
 }

@@ -1,7 +1,7 @@
 use tauri::AppHandle;
 
 pub(crate) const OVERLAY_TOP_HOTZONE_HEIGHT: f64 = 46.0;
-const OVERLAY_RESIZE_BORDER_PX: f64 = 8.0;
+const OVERLAY_RESIZE_BORDER_PX: f64 = 16.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OverlayHotzoneHit {

@@ -439,7 +439,7 @@ pub(crate) fn handle_tray_menu_event(
             let (app_c, rt_c, plugin_name) = (app.clone(), runtime.clone(), name.to_string());
             tauri::async_runtime::spawn(async move {
                 warn_err(
-                    open_plugin_desktop_window(&app_c, &rt_c, &plugin_name),
+                    open_plugin_desktop_window(&app_c, &rt_c, &plugin_name, None),
                     &format!("open_plugin_desktop('{plugin_name}')"),
                 );
             });
@@ -448,7 +448,7 @@ pub(crate) fn handle_tray_menu_event(
             let (app_c, rt_c, plugin_name) = (app.clone(), runtime.clone(), name.to_string());
             tauri::async_runtime::spawn(async move {
                 warn_err(
-                    close_plugin_desktop_window(&app_c, &rt_c, &plugin_name),
+                    close_plugin_desktop_window(&app_c, &rt_c, &plugin_name, None),
                     &format!("close_plugin_desktop('{plugin_name}')"),
                 );
             });
@@ -458,7 +458,7 @@ pub(crate) fn handle_tray_menu_event(
         }
         ("plugin", Some("open_manage"), Some(name)) => {
             warn_err(
-                open_plugin_manage_page(runtime, name),
+                open_plugin_manage_page(runtime, name, None),
                 &format!("open_plugin_manage('{name}')"),
             );
         }

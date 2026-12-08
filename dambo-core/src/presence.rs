@@ -293,8 +293,11 @@ impl InstanceRegistry {
         self.version_tx.send_replace(next);
     }
 
-    fn desktop_key(plugin_name: &str) -> String {
-        format!("desktop:{plugin_name}")
+    fn desktop_key(plugin_name: &str, locked_scene: Option<u32>) -> String {
+        match locked_scene.filter(|&sid| sid > 0) {
+            Some(sid) => format!("desktop:{plugin_name}@{sid}"),
+            None => format!("desktop:{plugin_name}"),
+        }
     }
 
     fn normalize_web_instance_key(&self, raw_instance_id: Option<&str>) -> String {
@@ -309,7 +312,18 @@ impl InstanceRegistry {
 
     /// Register or update a live `dambo-ui` Desktop overlay window (idempotent overwrite).
     pub fn register_desktop(&self, plugin_name: &str, plugin_id: &str, scene: u32) {
-        let key = Self::desktop_key(plugin_name);
+        self.register_desktop_locked(plugin_name, plugin_id, scene, None);
+    }
+
+    /// Register or update a live `dambo-ui` Desktop overlay window, optionally keyed by a locked Scene ID.
+    pub fn register_desktop_locked(
+        &self,
+        plugin_name: &str,
+        plugin_id: &str,
+        scene: u32,
+        locked_scene: Option<u32>,
+    ) {
+        let key = Self::desktop_key(plugin_name, locked_scene);
         let next = InstanceEntry {
             plugin_name: plugin_name.to_string(),
             plugin_id: plugin_id.to_string(),
@@ -335,7 +349,12 @@ impl InstanceRegistry {
 
     /// Remove a `dambo-ui` Desktop overlay window upon close / `WindowEvent::Destroyed`.
     pub fn unregister_desktop(&self, plugin_name: &str) {
-        let key = Self::desktop_key(plugin_name);
+        self.unregister_desktop_locked(plugin_name, None);
+    }
+
+    /// Remove a `dambo-ui` Desktop overlay window, optionally keyed by a locked Scene ID.
+    pub fn unregister_desktop_locked(&self, plugin_name: &str, locked_scene: Option<u32>) {
+        let key = Self::desktop_key(plugin_name, locked_scene);
         let removed = self.lock_entries().remove(&key).is_some();
         if removed {
             self.notify_changed();
@@ -624,5 +643,17 @@ mod tests {
         assert_eq!(counts(&snap), (0, 0, 0, 0));
         assert!(snap.plugins.is_empty());
         assert!(reg.summary_for_plugin("default").is_none());
+
+        // Per-scene locked canvas desktop windows track independently without colliding
+        reg.register_desktop_locked("canvas", "canvas", 1, Some(1));
+        reg.register_desktop_locked("canvas", "canvas", 5, Some(5));
+        let snap = reg.snapshot();
+        assert_eq!(snap.desktop_count, 2);
+        let canvas = reg.summary_for_plugin("canvas").unwrap();
+        assert_eq!(canvas.by_type.desktop, 2);
+        reg.unregister_desktop_locked("canvas", Some(1));
+        assert_eq!(reg.snapshot().desktop_count, 1);
+        reg.unregister_desktop_locked("canvas", Some(5));
+        assert_eq!(reg.snapshot().desktop_count, 0);
     }
 }

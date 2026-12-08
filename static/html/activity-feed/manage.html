@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <base href="/activity-feed/" />
+  <title>直播间动态流 · 配置与房间管理</title>
+  <link rel="stylesheet" href="./manage.css" />
+</head>
+<body>
+  <main id="dambo-manage-root">
+    <section class="card">
+      <div class="between">
+        <h1 class="intro-title" id="ui-manage-title">直播间动态流 · 配置与房间管理</h1>
+        <div class="row">
+          <button type="button" class="small" id="btn-copy-url" data-action="copy-url">复制动态流链接</button>
+          <button type="button" class="small" id="btn-copy-nosafe" data-action="copy-nosafe">复制纯净链接 (?safe_top=0)</button>
+        </div>
+      </div>
+      <div class="obs-bar">
+        <div class="row">
+          <span class="muted">配置场景</span>
+          <select id="scene-select" aria-label="选择配置场景"></select>
+        </div>
+        <div class="row">
+          <span class="muted mono" id="room-meta-label">-</span>
+          <button type="button" class="danger small" id="btn-clear-room" data-action="clear-room">清空当前房间动态</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="between mb-10">
+        <h2 class="card-title">事件过滤、防刷屏合并与外观</h2>
+        <div class="row">
+          <button type="button" class="primary small" id="btn-save-cfg" data-action="save-cfg">保存配置</button>
+          <button type="button" class="danger small" id="btn-reset-cfg" data-action="reset-cfg">恢复默认</button>
+        </div>
+      </div>
+      <div class="field-grid">
+        <label class="check-row"><input type="checkbox" id="cfg-show-enter" /><span>显示进房动态</span></label>
+        <label class="check-row"><input type="checkbox" id="cfg-show-like" /><span>显示点赞动态</span></label>
+        <label class="check-row"><input type="checkbox" id="cfg-show-follow" /><span>显示关注动态</span></label>
+        <label class="check-row"><input type="checkbox" id="cfg-show-share" /><span>显示分享动态</span></label>
+        <label class="check-row"><input type="checkbox" id="cfg-show-medal" /><span>显示本房灯牌升级提示</span></label>
+        <label>高频点赞/进房合并窗口 (ms)<br />
+          <input type="number" id="cfg-merge-window" min="0" max="15000" step="500" value="4000" />
+        </label>
+        <label>老粉回归本房灯牌等级阈值<br />
+          <input type="number" id="cfg-vip-medal" min="1" max="60" step="1" value="10" />
+        </label>
+        <label>最大保留条数<br />
+          <input type="number" id="cfg-max-items" min="20" max="500" step="10" value="120" />
+        </label>
+        <label>背景风格<br />
+          <select id="cfg-bg-style">
+            <option value="glass">深色毛玻璃</option>
+            <option value="transparent">透明融合</option>
+          </select>
+        </label>
+        <label>背景不透明度 (<span id="val-bg-opacity">86%</span>)<br />
+          <input type="range" id="cfg-bg-opacity" min="0" max="1" step="0.05" value="0.86" />
+        </label>
+        <label>界面语言<br />
+          <select id="cfg-locale">
+            <option value="auto">跟随系统 / 浏览器</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="en">English</option>
+            <option value="ja">日本語</option>
+          </select>
+        </label>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal-backdrop" id="auth-modal">
+    <form class="modal" id="auth-form">
+      <h2 class="card-title">需要管理员口令</h2>
+      <div class="muted">当前主机开启了严格安全模式，请输入 admin_token。</div>
+      <input type="password" id="auth-token-input" placeholder="输入 admin_token" autocomplete="current-password" required />
+      <div class="muted hidden text-danger" id="auth-error-text"></div>
+      <div class="row row-end">
+        <button type="button" class="small" id="btn-auth-cancel">取消</button>
+        <button type="submit" class="primary small" id="btn-auth-submit">验证并解锁</button>
+      </div>
+    </form>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./manage.js"></script>
+</body>
+</html>

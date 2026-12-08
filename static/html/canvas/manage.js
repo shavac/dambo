@@ -120,6 +120,9 @@ const I18N_TABLE = {
     scene_preset_game: ['游戏', 'Gaming', 'ゲーム'],
     scene_preset_singing: ['歌回', 'Singing', '歌枠'],
     scene_preset_watch: ['一起看', 'Watch Party', '同時視聴'],
+    scene_preset_dashboard: ['主播仪表台', 'Streamer Dashboard', '配信ダッシュボード'],
+    drawer_open_tab: ['新标签页打开 ↗', 'Open in New Tab ↗', '新しいタブで開く ↗'],
+    drawer_close: ['关闭', 'Close', '閉じる'],
     layer_default_tag: ['默认参数', 'Default params', 'デフォルト設定'],
     layer_scene_tag: ['场景 #{id}', 'Scene #{id}', 'シーン #{id}'],
     tip_config_layer: ['打开该插件的配置页', 'Open plugin settings', 'プラグイン設定を開く'],
@@ -156,6 +159,7 @@ const STATIC_I18N_MAP = [
     ['ui-inspector-title', 'inspector_title'], ['ui-insp-empty-title', 'insp_empty_title'], ['ui-insp-empty-desc', 'insp_empty_desc'],
     ['ui-lbl-name', 'lbl_name'], ['ui-lbl-plugin', 'lbl_plugin'], ['ui-lbl-use-default', 'lbl_use_default'],
     ['btn-insp-open-plugin-config', 'btn_insp_open_plugin_config'],
+    ['btn-drawer-open-tab', 'drawer_open_tab'],
     ['ui-lbl-w', 'lbl_w'], ['ui-lbl-h', 'lbl_h'], ['ui-lbl-scale', 'lbl_scale'], ['ui-lbl-opacity', 'lbl_opacity'],
     ['ui-lbl-visible', 'lbl_visible'], ['ui-lbl-locked', 'lbl_locked'],
     ['ui-lbl-filters', 'lbl_filters'], ['ui-lbl-filter-enabled', 'lbl_filter_enabled'], ['btn-insp-filter-reset', 'btn_filter_reset'],
@@ -271,6 +275,8 @@ const dom = {
     sceneModalName: $('scene-modal-name-input'), sceneModalSlug: $('scene-modal-slug-input'),
     sceneModalColor: $('scene-modal-color-input'), sceneModalSwatches: $('scene-modal-color-swatches'),
     sceneModalErr: $('scene-modal-error-text'), btnSceneModalCancel: $('btn-scene-modal-cancel'),
+    settingsDrawer: $('plugin-settings-drawer'), drawerTitle: $('drawer-plugin-title'),
+    drawerSceneBadge: $('drawer-scene-badge'), drawerIframe: $('plugin-settings-iframe'),
     btnSceneModalSubmit: $('btn-scene-modal-submit'),
     authModal: $('auth-modal'), authForm: $('auth-form'), authInput: $('auth-token-input'), authErr: $('auth-error-text'),
 };
@@ -297,7 +303,7 @@ const formatPluginTitle = (p) => {
 const formatSceneName = (s) => {
     if (!s) return '';
     const p = String(s.preset_key || '').trim().toLowerCase();
-    if (p === 'chat' || p === 'game' || p === 'singing' || p === 'watch') return t(`scene_preset_${p}`);
+    if (p === 'chat' || p === 'game' || p === 'singing' || p === 'watch' || p === 'dashboard') return t(`scene_preset_${p}`);
     return s.name || `#${s.id}`;
 };
 
@@ -354,7 +360,43 @@ function buildLayerManageUrl(layer) {
     return base;
 }
 
-const openLayerPluginConfig = (layer) => { const u = buildLayerManageUrl(layer); if (u) window.open(u, '_blank', 'noopener'); };
+let drawerFullUrl = '';
+let drawerPluginId = '';
+let drawerLayerId = '';
+
+function openPluginSettingsDrawer(layer) {
+    const fullUrl = buildLayerManageUrl(layer);
+    if (!fullUrl || !dom.settingsDrawer || !dom.drawerIframe) return;
+    drawerFullUrl = fullUrl;
+    drawerPluginId = String(layer.plugin_id || '');
+    drawerLayerId = String(layer.id || '');
+    const embedUrl = fullUrl + (fullUrl.includes('?') ? '&embed=1' : '?embed=1');
+    const pluginMeta = availablePlugins.find((p) => (p.plugin_id || p.plugin_name || p.name) === layer.plugin_id);
+    const label = pluginMeta ? formatPluginTitle(pluginMeta) : (layer.name || layer.plugin_id);
+    if (dom.drawerTitle) dom.drawerTitle.textContent = label;
+    if (dom.drawerSceneBadge) {
+        const sceneObj = findBusinessSceneByRef(editingSceneId);
+        dom.drawerSceneBadge.textContent = layer.use_default_params
+            ? t('layer_default_tag')
+            : (sceneObj ? formatSceneLabelWithKey(sceneObj) : t('layer_scene_tag', { id: editingSceneId }));
+    }
+    if (dom.drawerIframe.getAttribute('src') !== embedUrl) {
+        dom.drawerIframe.setAttribute('src', embedUrl);
+    }
+    dom.settingsDrawer.classList.add('open');
+    dom.settingsDrawer.setAttribute('aria-hidden', 'false');
+}
+
+function closePluginSettingsDrawer() {
+    if (!dom.settingsDrawer) return;
+    dom.settingsDrawer.classList.remove('open');
+    dom.settingsDrawer.setAttribute('aria-hidden', 'true');
+    drawerFullUrl = '';
+    drawerPluginId = '';
+    drawerLayerId = '';
+}
+
+const openLayerPluginConfig = (layer) => openPluginSettingsDrawer(layer);
 
 function buildCanvasOriginUrl(sceneId) {
     const base = `${window.location?.origin || ''}/canvas/`;
@@ -1162,6 +1204,34 @@ function bindEvents() {
         'layer-front': () => { const l = getSelectedLayer(); if (l) { l.z_index = maxZIndex() + 1; markMutated(); } },
         'layer-back': () => { const l = getSelectedLayer(); if (l) { l.z_index = Math.max(0, minZIndex() - 1); markMutated(); } },
         'layer-delete': () => { if (selectedLayerId) deleteLayer(selectedLayerId); },
+        'drawer-open-tab': () => { if (drawerFullUrl) window.open(drawerFullUrl, '_blank', 'noopener'); },
+        'drawer-close': () => closePluginSettingsDrawer(),
+    });
+
+    window.addEventListener('message', (ev) => {
+        if (ev.origin !== window.location.origin) return;
+        if (ev.data && ev.data.type === 'dambo:config-saved') {
+            const targetPlugin = String(ev.data.plugin || drawerPluginId || '');
+            dom.stageLayersHost.querySelectorAll('.stage-layer-box').forEach((box) => {
+                const layer = layout.layers.find((x) => x.id === box.dataset.layerId);
+                if (!layer) return;
+                if (targetPlugin && resolvePluginRouteName(layer.plugin_id) !== targetPlugin && layer.plugin_id !== targetPlugin) return;
+                const iframe = box.querySelector('iframe');
+                if (iframe && iframe.src) {
+                    try {
+                        const u = new URL(iframe.src, window.location.origin);
+                        u.searchParams.set('_r', String(Date.now()));
+                        iframe.src = u.toString();
+                    } catch (_) {}
+                }
+            });
+        }
+    });
+
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && dom.settingsDrawer?.classList.contains('open')) {
+            closePluginSettingsDrawer();
+        }
     });
 
     dom.localeSelect.addEventListener('change', () => applyLocale(dom.localeSelect.value, true));

@@ -163,15 +163,23 @@
           background: transparent;
           touch-action: none;
           z-index: 4;
+          transition: background-color 0.14s ease, box-shadow 0.14s ease;
         }
-        .dambo-resize-n { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; z-index: 5; }
-        .dambo-resize-s { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
-        .dambo-resize-w { left: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
-        .dambo-resize-e { right: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
-        .dambo-resize-nw { top: 0; left: 0; width: 10px; height: 10px; cursor: nwse-resize; z-index: 6; }
-        .dambo-resize-ne { top: 0; right: 0; width: 10px; height: 10px; cursor: nesw-resize; z-index: 6; }
-        .dambo-resize-sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: nesw-resize; z-index: 5; }
-        .dambo-resize-se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: nwse-resize; z-index: 5; }
+        .dambo-resize:hover {
+          background: rgba(56, 189, 248, 0.24);
+        }
+        .dambo-resize-n { top: 0; left: 22px; right: 22px; height: 14px; cursor: ns-resize; z-index: 5; border-radius: 0 0 6px 6px; }
+        .dambo-resize-s { bottom: 0; left: 22px; right: 22px; height: 14px; cursor: ns-resize; border-radius: 6px 6px 0 0; }
+        .dambo-resize-w { left: 0; top: 22px; bottom: 22px; width: 14px; cursor: ew-resize; border-radius: 0 6px 6px 0; }
+        .dambo-resize-e { right: 0; top: 22px; bottom: 22px; width: 14px; cursor: ew-resize; border-radius: 6px 0 0 6px; }
+        .dambo-resize-nw { top: 0; left: 0; width: 22px; height: 22px; cursor: nwse-resize; z-index: 6; border-radius: 10px 0 8px 0; }
+        .dambo-resize-ne { top: 0; right: 0; width: 22px; height: 22px; cursor: nesw-resize; z-index: 6; border-radius: 0 10px 0 8px; }
+        .dambo-resize-sw { bottom: 0; left: 0; width: 22px; height: 22px; cursor: nesw-resize; z-index: 6; border-radius: 0 8px 0 10px; }
+        .dambo-resize-se { bottom: 0; right: 0; width: 22px; height: 22px; cursor: nwse-resize; z-index: 6; border-radius: 8px 0 10px 0; }
+        .dambo-resize-nw:hover, .dambo-resize-ne:hover, .dambo-resize-sw:hover, .dambo-resize-se:hover {
+          background: rgba(56, 189, 248, 0.36);
+          box-shadow: inset 0 0 0 2px rgba(125, 211, 252, 0.85);
+        }
         .dambo-topbar {
           position: fixed;
           top: 0;

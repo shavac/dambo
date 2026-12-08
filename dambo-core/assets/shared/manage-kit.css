@@ -1,6 +1,16 @@
 @import url("/sdk/shared/theme.css");
 
-body.is-embedded .embed-hide { display: none !important; }
+body.is-embedded .embed-hide,
+body.is-embedded .brand,
+body.is-embedded .tb-brand,
+body.is-embedded #locale-select,
+body.is-embedded #btn-copy-url,
+body.is-embedded #btn-copy-nosafe,
+body.is-embedded [data-action="copy-url"],
+body.is-embedded [data-action="copy-nosafe"] { display: none !important; }
+body.is-embedded { padding: 10px 12px 24px; }
+body.is-embedded #dambo-manage-root { max-width: none; gap: 10px; }
+body.is-embedded .topbar { padding: 8px 12px; gap: 8px; }
 
 /* Topbar */
 .topbar {

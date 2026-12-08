@@ -1,0 +1,206 @@
+{
+  "plugin_id": "gift-guard-hub",
+  "version": "1.0.0",
+  "name": "礼物与大航海中心",
+  "title_i18n": {
+    "zh-CN": "礼物与大航海中心",
+    "en": "Gift & Guard Hub",
+    "ja": "ギフト＆大航海ハブ"
+  },
+  "description": "专注承接直播间所有免费/付费礼物与大航海事件，支持主播端（全量明细与已感谢核销）与观众端（OBS 透明目标进度条与高价值播报）双模式，支持目标达成庆祝、公开 Topic 广播与可选积分榜联动。",
+  "obs": {
+    "width": 460,
+    "height": 680
+  },
+  "defaults": {
+    "view_mode": {
+      "type": "enum",
+      "value": "host",
+      "meta": {
+        "label": "默认展示模式",
+        "options": [
+          { "value": "host", "label": "主播端（明细核销）" },
+          { "value": "viewer", "label": "观众端（目标进度与高价值播报）" }
+        ]
+      }
+    },
+    "hide_amounts": {
+      "type": "bool",
+      "value": false,
+      "meta": { "label": "隐藏具体金额数字" }
+    },
+    "currency_mode": {
+      "type": "enum",
+      "value": "cny",
+      "meta": {
+        "label": "收益显示单位",
+        "options": [
+          { "value": "cny", "label": "人民币 (¥)" },
+          { "value": "battery", "label": "电池" }
+        ]
+      }
+    },
+    "viewer_min_battery": {
+      "type": "number",
+      "value": 10,
+      "meta": {
+        "min": 0,
+        "max": 10000,
+        "step": 10,
+        "format": "integer",
+        "label": "观众端最低播报门槛 (电池)",
+        "description": "观众端过滤低于该电池价值的普通小礼物（大航海始终播报）"
+      }
+    },
+    "goal_enabled": {
+      "type": "bool",
+      "value": true,
+      "meta": { "label": "启用直播目标进度条" }
+    },
+    "goal_type": {
+      "type": "enum",
+      "value": "guard",
+      "meta": {
+        "label": "目标统计类型",
+        "options": [
+          { "value": "guard", "label": "大航海人数/月数" },
+          { "value": "gift_count", "label": "指定礼物数量" },
+          { "value": "battery", "label": "礼物电池价值" }
+        ]
+      }
+    },
+    "goal_title": {
+      "type": "string",
+      "value": "本场舰长目标",
+      "meta": { "label": "目标标题" }
+    },
+    "goal_gift_name": {
+      "type": "string",
+      "value": "",
+      "meta": {
+        "label": "指定礼物名称（留空则统计全部礼物）",
+        "description": "仅在目标类型为「指定礼物数量」时生效"
+      }
+    },
+    "goal_target": {
+      "type": "number",
+      "value": 5,
+      "meta": {
+        "min": 1,
+        "max": 1000000,
+        "step": 1,
+        "format": "integer",
+        "label": "单阶段目标值"
+      }
+    },
+    "goal_auto_next": {
+      "type": "bool",
+      "value": true,
+      "meta": { "label": "达成 100% 后自动开启下一阶段目标" }
+    },
+    "goal_next_step": {
+      "type": "number",
+      "value": 5,
+      "meta": {
+        "min": 0,
+        "max": 100000,
+        "step": 1,
+        "format": "integer",
+        "label": "下一阶段目标增量"
+      }
+    },
+    "link_scoreboard": {
+      "type": "bool",
+      "value": false,
+      "meta": {
+        "label": "目标达成时联动积分榜 (scoreboard) 自动加分",
+        "description": "开启后在目标达成 100% 时向公开 score Topic 发送加分事件，可被 scoreboard 自动发现"
+      }
+    },
+    "scoreboard_bonus": {
+      "type": "number",
+      "value": 100,
+      "meta": {
+        "min": 1,
+        "max": 100000,
+        "step": 10,
+        "format": "integer",
+        "label": "联动积分榜加分值"
+      }
+    },
+    "bg_style": {
+      "type": "enum",
+      "value": "glass",
+      "meta": {
+        "label": "背景风格",
+        "options": [
+          { "value": "glass", "label": "深色毛玻璃" },
+          { "value": "transparent", "label": "透明融合" }
+        ]
+      }
+    },
+    "bg_opacity": {
+      "type": "number",
+      "value": 0.86,
+      "meta": {
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "format": "slider",
+        "label": "背景不透明度"
+      }
+    },
+    "locale": {
+      "type": "enum",
+      "value": "auto",
+      "meta": {
+        "label": "界面语言",
+        "options": [
+          { "value": "auto", "label": "跟随系统 / 浏览器" },
+          { "value": "zh-CN", "label": "简体中文" },
+          { "value": "en", "label": "English" },
+          { "value": "ja", "label": "日本語" }
+        ]
+      }
+    }
+  },
+  "exports": {
+    "topics": [
+      {
+        "topic": "goal_reached",
+        "description": "当直播礼物或大航海目标达成 100% 时向总线广播的公开达成事件（无需审批即可订阅）",
+        "schema": {
+          "type": "object",
+          "required": ["room_id", "goal_type", "goal_title", "stage", "current", "target"],
+          "properties": {
+            "room_id": { "type": "number" },
+            "goal_type": { "type": "string" },
+            "goal_title": { "type": "string" },
+            "stage": { "type": "number" },
+            "current": { "type": "number" },
+            "target": { "type": "number" },
+            "trigger_uid": { "type": "number" },
+            "trigger_uname": { "type": "string" },
+            "reached_at": { "type": "number" }
+          }
+        }
+      },
+      {
+        "topic": "score",
+        "description": "可选联动 scoreboard 的公开加分 Topic（开启 link_scoreboard 且目标达成时推送）",
+        "schema": {
+          "type": "object",
+          "required": ["uid", "uname", "delta", "score"],
+          "properties": {
+            "uid": { "type": "number" },
+            "uname": { "type": "string" },
+            "face": { "type": "string" },
+            "delta": { "type": "number" },
+            "score": { "type": "number" },
+            "reason": { "type": "string" }
+          }
+        }
+      }
+    ]
+  }
+}

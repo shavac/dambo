@@ -1026,6 +1026,8 @@ mod tests {
             "danmu-sender",
             "scoreboard",
             "live-stats",
+            "activity-feed",
+            "gift-guard-hub",
             "qr-code",
             "us-stock-hud",
         ];
@@ -1084,6 +1086,18 @@ mod tests {
             (
                 "live-stats",
                 Some((520, 760)),
+                "shared.js",
+                "outerHTML|insertAdjacentHTML|fetch(",
+            ),
+            (
+                "activity-feed",
+                Some((420, 640)),
+                "shared.js",
+                "outerHTML|insertAdjacentHTML|fetch(",
+            ),
+            (
+                "gift-guard-hub",
+                Some((460, 680)),
                 "shared.js",
                 "outerHTML|insertAdjacentHTML|fetch(",
             ),

@@ -1,0 +1,111 @@
+{
+  "plugin_id": "activity-feed",
+  "version": "1.0.0",
+  "name": "直播间动态流",
+  "title_i18n": {
+    "zh-CN": "直播间动态流",
+    "en": "Activity Feed",
+    "ja": "アクティビティ"
+  },
+  "description": "专注展示直播间进房、点赞、关注、分享与粉丝灯牌升级等非弹幕、非消费互动动态，支持按房间隔离、高频合并防刷屏、在舰/灯牌身份徽章与老粉回归高亮。",
+  "obs": {
+    "width": 420,
+    "height": 640
+  },
+  "defaults": {
+    "show_enter": {
+      "type": "bool",
+      "value": true,
+      "meta": { "label": "显示进房动态" }
+    },
+    "show_like": {
+      "type": "bool",
+      "value": true,
+      "meta": { "label": "显示点赞动态" }
+    },
+    "show_follow": {
+      "type": "bool",
+      "value": true,
+      "meta": { "label": "显示关注动态" }
+    },
+    "show_share": {
+      "type": "bool",
+      "value": true,
+      "meta": { "label": "显示分享动态" }
+    },
+    "show_medal_upgrade": {
+      "type": "bool",
+      "value": true,
+      "meta": { "label": "显示本房灯牌升级/点亮提示" }
+    },
+    "merge_window_ms": {
+      "type": "number",
+      "value": 4000,
+      "meta": {
+        "min": 0,
+        "max": 15000,
+        "step": 500,
+        "format": "integer",
+        "label": "高频点赞/进房合并窗口 (ms)",
+        "description": "在此时间窗口内连续点赞或普通进房自动合并计数防刷屏（0 为关闭合并）"
+      }
+    },
+    "vip_medal_min_level": {
+      "type": "number",
+      "value": 10,
+      "meta": {
+        "min": 1,
+        "max": 60,
+        "step": 1,
+        "format": "integer",
+        "label": "老粉回归本房灯牌等级阈值"
+      }
+    },
+    "max_items": {
+      "type": "number",
+      "value": 120,
+      "meta": {
+        "min": 20,
+        "max": 500,
+        "step": 10,
+        "format": "integer",
+        "label": "最大保留动态条数"
+      }
+    },
+    "bg_style": {
+      "type": "enum",
+      "value": "glass",
+      "meta": {
+        "label": "背景风格",
+        "options": [
+          { "value": "glass", "label": "深色毛玻璃" },
+          { "value": "transparent", "label": "透明融合" }
+        ]
+      }
+    },
+    "bg_opacity": {
+      "type": "number",
+      "value": 0.86,
+      "meta": {
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "format": "slider",
+        "label": "背景不透明度"
+      }
+    },
+    "locale": {
+      "type": "enum",
+      "value": "auto",
+      "meta": {
+        "label": "界面语言",
+        "options": [
+          { "value": "auto", "label": "跟随系统 / 浏览器" },
+          { "value": "zh-CN", "label": "简体中文" },
+          { "value": "en", "label": "English" },
+          { "value": "ja", "label": "日本語" }
+        ]
+      }
+    }
+  }
+}

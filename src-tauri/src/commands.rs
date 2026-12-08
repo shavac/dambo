@@ -17,8 +17,11 @@ pub(crate) async fn get_initial_state(ctx: State<'_, AppContext>) -> CmdResult<I
 }
 
 #[tauri::command]
-pub(crate) async fn get_scenes(ctx: State<'_, AppContext>) -> CmdResult<ScenesStateDto> {
-    Ok(build_scenes_state(&ctx.runtime))
+pub(crate) async fn get_scenes(
+    app: AppHandle,
+    ctx: State<'_, AppContext>,
+) -> CmdResult<ScenesStateDto> {
+    Ok(build_scenes_state(&app, &ctx.runtime, None))
 }
 
 #[tauri::command]
@@ -47,11 +50,12 @@ pub(crate) async fn get_active_plugins(
 
 #[tauri::command]
 pub(crate) async fn set_active_scene(
+    app: AppHandle,
     scene_id: u32,
     ctx: State<'_, AppContext>,
 ) -> CmdResult<ScenesStateDto> {
     ctx.runtime.set_active_scene(scene_id)?;
-    Ok(build_scenes_state(&ctx.runtime))
+    Ok(build_scenes_state(&app, &ctx.runtime, None))
 }
 
 #[tauri::command]

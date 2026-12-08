@@ -1729,11 +1729,23 @@
         return out;
     }
 
+    function notifyParentConfigSaved() {
+        try {
+            if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
+                window.parent.postMessage(
+                    { type: 'dambo:config-saved', plugin: parsePluginContext().pluginName || '' },
+                    window.location.origin
+                );
+            }
+        } catch (_) {}
+    }
+
     function writeSceneConfig(ref, keyOrMap, val) {
         if (!ref) {
-            return keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)
+            const p = keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap)
                 ? storageSelf.mset('config', keyOrMap)
                 : storageSelf.set('config', String(keyOrMap), val);
+            return p.then((res) => { notifyParentConfigSaved(); return res; });
         }
         const qs = '?scene=' + encodeURIComponent(ref);
         const selfPath = '/api/v1/plugins/' + encodeURIComponent('@self') + '/config';
@@ -1744,12 +1756,14 @@
             });
             return apiFetch('PUT', selfPath + qs, { entries }).then((res) => {
                 metaCache = null;
+                notifyParentConfigSaved();
                 return res && res.entries ? res.entries : res;
             });
         }
         return apiFetch('PUT', selfPath + '/' + encodeURIComponent(String(keyOrMap)) + qs, { value: val }).then(
             (res) => {
                 metaCache = null;
+                notifyParentConfigSaved();
                 return res && res.entry ? res.entry : res;
             }
         );
@@ -1766,18 +1780,21 @@
             const ref = parsePluginContext().sceneParam;
             const hasKey = key !== undefined && key !== null;
             if (!ref) {
-                return hasKey ? storageSelf.delete('config', String(key)) : storageSelf.clearNamespace('config');
+                const p = hasKey ? storageSelf.delete('config', String(key)) : storageSelf.clearNamespace('config');
+                return p.then((res) => { notifyParentConfigSaved(); return res; });
             }
             const qs = '?scene=' + encodeURIComponent(ref);
             const selfPath = '/api/v1/plugins/' + encodeURIComponent('@self') + '/config';
             if (hasKey) {
                 return apiFetch('DELETE', selfPath + '/' + encodeURIComponent(String(key)) + qs).then((res) => {
                     metaCache = null;
+                    notifyParentConfigSaved();
                     return Boolean(res && res.deleted);
                 });
             }
             return apiFetch('DELETE', selfPath + qs).then((res) => {
                 metaCache = null;
+                notifyParentConfigSaved();
                 return Number((res && res.deleted) || 0);
             });
         },
@@ -2244,3 +2261,17 @@
         },
     };
 });
+
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+    (function applyEmbedClass() {
+        try {
+            const p = new URLSearchParams(window.location.search || '');
+            const flag = (p.get('embed') || '').trim().toLowerCase();
+            if (flag === '1' || flag === 'true') {
+                const add = () => document.body && document.body.classList.add('is-embedded');
+                if (document.body) add();
+                else document.addEventListener('DOMContentLoaded', add, { once: true });
+            }
+        } catch (_) {}
+    })();
+}

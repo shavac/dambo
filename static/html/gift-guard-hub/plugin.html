@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <base href="/gift-guard-hub/" />
+  <title>礼物与大航海中心</title>
+  <link rel="stylesheet" href="./plugin.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <main id="board" class="board style-glass mode-host">
+      <header class="board-header">
+        <div class="header-left">
+          <span id="live-dot" class="live-dot"></span>
+          <span id="ui-title" class="board-title">礼物与大航海中心</span>
+          <span id="room-pill" class="room-pill hidden">-</span>
+        </div>
+        <div class="header-right">
+          <button type="button" id="btn-mode-toggle" class="mode-pill">主播端</button>
+          <span id="ws-pill" class="status-pill warn">…</span>
+        </div>
+      </header>
+
+      <!-- Live Goal Progress Card -->
+      <section id="goal-card" class="goal-card">
+        <div class="goal-head">
+          <span id="goal-title-text" class="goal-title">本场舰长目标</span>
+          <span id="goal-stage-pill" class="goal-stage">阶段 1</span>
+        </div>
+        <div class="goal-bar-track">
+          <div id="goal-bar-fill" class="goal-bar-fill" style="width: 0%;"></div>
+        </div>
+        <div class="goal-foot">
+          <span id="goal-progress-text" class="goal-progress-text">0 / 5</span>
+          <span id="goal-pct-text" class="goal-pct-text">0%</span>
+        </div>
+        <div id="goal-celebrate-banner" class="goal-celebrate hidden"></div>
+      </section>
+
+      <!-- Host KPI Strip (Hidden in Viewer mode) -->
+      <section id="kpi-strip" class="kpi-strip">
+        <div class="kpi-item kpi-rev"><span id="lbl-kpi-total">总收益</span><strong id="val-kpi-total">¥0</strong></div>
+        <div class="kpi-item"><span id="lbl-kpi-guard">大航海</span><strong id="val-kpi-guard">0</strong></div>
+        <div class="kpi-item"><span id="lbl-kpi-paid">付费礼物</span><strong id="val-kpi-paid">0</strong></div>
+        <div class="kpi-item"><span id="lbl-kpi-free">免费礼物</span><strong id="val-kpi-free">0</strong></div>
+      </section>
+
+      <!-- Host Filter Tabs (Hidden in Viewer mode) -->
+      <nav id="tab-bar" class="tab-bar"></nav>
+
+      <!-- Gift & Guard List -->
+      <section id="feed-list" class="feed-list"></section>
+    </main>
+  </div>
+
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./plugin.js"></script>
+</body>
+</html>

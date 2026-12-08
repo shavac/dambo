@@ -3,7 +3,7 @@ use crate::model::RoomInfoSnapshot;
 use anyhow::{Context, Result, anyhow};
 use redb::Database;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -48,6 +48,26 @@ pub struct RoomHistoryEntry {
     pub last_used_at: u64,
 }
 
+/// Persisted physical window geometry (`x`, `y`, `width`, `height`) for Desktop windows.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindowBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl WindowBounds {
+    pub fn is_valid(self) -> bool {
+        self.width > 0 && self.height > 0 && self.width <= 16_384 && self.height <= 16_384
+    }
+}
+
+/// Build the canonical storage key `"{window_key}@{scene_id}"` for per-scene window bounds.
+pub fn window_bounds_key(window_key: &str, scene_id: u32) -> String {
+    format!("{}@{}", window_key.trim(), scene_id)
+}
+
 /// Runtime state persisted separately from the strictly read-only `etc/config.toml`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppPersistedState {
@@ -61,6 +81,9 @@ pub struct AppPersistedState {
     pub record_raw: Option<bool>,
     #[serde(default)]
     pub active_scene: u32,
+    /// Per-window × per-scene persisted Desktop bounds (`"{window_key}@{scene_id}"`, with `@0` fallback).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub window_bounds: BTreeMap<String, WindowBounds>,
 }
 
 /// Thread-safe, fault-tolerant, ACID `redb` persistence store for runtime host state.
@@ -178,6 +201,9 @@ impl StateStore {
             })
             .collect();
         state
+            .window_bounds
+            .retain(|k, b| !k.trim().is_empty() && b.is_valid());
+        state
     }
 
     pub fn snapshot(&self) -> AppPersistedState {
@@ -206,6 +232,62 @@ impl StateStore {
 
     pub fn active_scene(&self) -> u32 {
         self.state_tx.borrow().active_scene
+    }
+
+    /// Look up saved bounds for `(window_key, scene_id)`, falling back to `(window_key, 0)` (default/general).
+    pub fn get_window_bounds(&self, window_key: &str, scene_id: u32) -> Option<WindowBounds> {
+        let key = window_key.trim();
+        if key.is_empty() {
+            return None;
+        }
+        let guard = self.state_tx.borrow();
+        guard
+            .window_bounds
+            .get(&window_bounds_key(key, scene_id))
+            .or_else(|| {
+                (scene_id != 0)
+                    .then(|| guard.window_bounds.get(&window_bounds_key(key, 0)))
+                    .flatten()
+            })
+            .copied()
+            .filter(|b| b.is_valid())
+    }
+
+    /// Persist bounds for `(window_key, scene_id)` and refresh the per-window `@0` general fallback
+    /// without firing redundant `state_tx` change notifications.
+    pub fn set_window_bounds(
+        &self,
+        window_key: &str,
+        scene_id: u32,
+        bounds: WindowBounds,
+    ) -> Result<()> {
+        let key = window_key.trim();
+        if key.is_empty() || !bounds.is_valid() {
+            return Ok(());
+        }
+        let _guard = self
+            .write_lock
+            .lock()
+            .expect("StateStore write_lock poisoned");
+        let scene_k = window_bounds_key(key, scene_id);
+        let fallback_k = window_bounds_key(key, 0);
+        let mut next = self.snapshot();
+        if next.window_bounds.get(&scene_k) == Some(&bounds)
+            && next.window_bounds.get(&fallback_k) == Some(&bounds)
+        {
+            return Ok(());
+        }
+        next.window_bounds.insert(scene_k.clone(), bounds);
+        next.window_bounds.insert(fallback_k.clone(), bounds);
+        let bytes = serde_json::to_vec(&next).context("Failed to serialize AppPersistedState")?;
+        db::write_meta(&self.db, db::KEY_APP_STATE, &bytes)
+            .context("Failed to persist window_bounds to redb")?;
+        self.state_tx.send_if_modified(|s| {
+            s.window_bounds.insert(scene_k, bounds);
+            s.window_bounds.insert(fallback_k, bounds);
+            false
+        });
+        Ok(())
     }
 
     /// Persist active room ID (and move it to top of `room_history` when connected).
@@ -478,5 +560,43 @@ mod tests {
                 .iter()
                 .all(|e| e.room_id != 25)
         );
+    }
+
+    #[test]
+    fn test_window_bounds_per_scene_persistence_and_fallback() {
+        let dir = TempDirGuard::new("window_bounds");
+        let db_path = dir.join("dambo.redb");
+        let store = StateStore::open(&db_path, None).unwrap();
+        let rx = store.subscribe();
+
+        let b1 = WindowBounds {
+            x: 120,
+            y: 80,
+            width: 500,
+            height: 760,
+        };
+        let b2 = WindowBounds {
+            x: 900,
+            y: 40,
+            width: 420,
+            height: 600,
+        };
+        store.set_window_bounds("plugin:live-stats", 1, b1).unwrap();
+        // Should not trigger spurious watch notifications
+        assert!(!rx.has_changed().unwrap());
+        // Scene 1 returns exact bounds; Scene 3 falls back to latest general `@0`
+        assert_eq!(store.get_window_bounds("plugin:live-stats", 1), Some(b1));
+        assert_eq!(store.get_window_bounds("plugin:live-stats", 3), Some(b1));
+
+        store.set_window_bounds("plugin:live-stats", 2, b2).unwrap();
+        assert_eq!(store.get_window_bounds("plugin:live-stats", 1), Some(b1));
+        assert_eq!(store.get_window_bounds("plugin:live-stats", 2), Some(b2));
+        assert_eq!(store.get_window_bounds("plugin:live-stats", 5), Some(b2));
+        drop(store);
+
+        let reopened = StateStore::open(&db_path, None).unwrap();
+        assert_eq!(reopened.get_window_bounds("plugin:live-stats", 1), Some(b1));
+        assert_eq!(reopened.get_window_bounds("plugin:live-stats", 2), Some(b2));
+        assert_eq!(reopened.get_window_bounds("plugin:live-stats", 4), Some(b2));
     }
 }

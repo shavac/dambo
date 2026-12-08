@@ -58,6 +58,7 @@ const PRESET_SCENE_COLORS: &[(&str, &str)] = &[
     ("singing", SCENE_COLOR_PALETTE[2]),
     ("sing", SCENE_COLOR_PALETTE[2]),
     ("watch", SCENE_COLOR_PALETTE[3]),
+    ("dashboard", SCENE_COLOR_PALETTE[4]),
 ];
 
 /// Resolve the default signature hex color for a Scene based on its `preset_key` or numeric `id`.
@@ -251,6 +252,7 @@ impl SceneRecord {
             (2, "游戏", "game"),
             (3, "歌回", "singing"),
             (4, "一起看", "watch"),
+            (5, "主播仪表台", "dashboard"),
         ]
         .into_iter()
         .map(|(id, name, key)| Self {
@@ -1530,10 +1532,16 @@ mod tests {
         let st = SceneStore::from_db(db.clone());
 
         let init = st.list();
-        assert_eq!(init.len(), 4);
-        for (i, (id, slug)) in [(1, "chat"), (2, "game"), (3, "singing"), (4, "watch")]
-            .into_iter()
-            .enumerate()
+        assert_eq!(init.len(), 5);
+        for (i, (id, slug)) in [
+            (1, "chat"),
+            (2, "game"),
+            (3, "singing"),
+            (4, "watch"),
+            (5, "dashboard"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let s = &init[i];
             assert!(
@@ -1562,11 +1570,11 @@ mod tests {
             .create_scene_with_options("冲突", "", Some("CHAT"), None)
             .unwrap_err();
         assert_eq!(err.code, "SLUG_CONFLICT");
-        let s5 = st
+        let s6 = st
             .create_scene_with_options("联动", "", Some("Collab"), None)
             .unwrap();
-        assert!(s5.id == 5 && s5.slug.as_deref() == Some("collab"));
-        assert_eq!(st.resolve_scene_ref("collab").unwrap().id, 5);
+        assert!(s6.id == 6 && s6.slug.as_deref() == Some("collab"));
+        assert_eq!(st.resolve_scene_ref("collab").unwrap().id, 6);
 
         let defs = BTreeMap::from([
             ("font_size".into(), typed(DataType::Number, json!(14))),
@@ -1589,7 +1597,7 @@ mod tests {
                 .is_empty()
         );
 
-        for sid in [2, 3, 4, 5] {
+        for sid in [2, 3, 4, 5, 6] {
             st.delete_scene_cascade(sid).unwrap();
         }
         drop(st);

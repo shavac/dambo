@@ -1,17 +1,37 @@
 import { appendSceneQueryParam, state } from '../state.js';
-import { $id, copyWithFeedback, el, formatPluginDisplayName, showToast, syncFields, t } from '../ui.js';
+import {
+    $id,
+    copyWithFeedback,
+    el,
+    formatPluginDisplayName,
+    formatSceneDisplayName,
+    showToast,
+    syncFields,
+    t,
+} from '../ui.js';
 import { invoke } from '../api.js';
-import { setSceneListExpanded } from './scene-hub.js';
 import { renderPlugins } from './plugins.js';
 
 export function resolveQrRequest() {
+    if (typeof state.qrTarget === 'string' && state.qrTarget.startsWith('scene:')) {
+        const sid = Number(state.qrTarget.slice('scene:'.length));
+        const matchedScene = state.scenes.find((s) => Number(s.id) === sid);
+        if (matchedScene) {
+            const isManage = state.qrPluginPage === 'manage';
+            return {
+                path: appendSceneQueryParam(isManage ? '/canvas/m' : '/canvas/', matchedScene.id),
+                includeToken: isManage,
+                title: formatSceneDisplayName(matchedScene),
+            };
+        }
+    }
     if (state.qrTarget !== '__admin__') {
         const matched = state.plugins.find((p) => p.name === state.qrTarget);
         if (matched) {
             const title = formatPluginDisplayName(matched);
             const isManage = state.qrPluginPage === 'manage';
             return {
-                path: appendSceneQueryParam(isManage ? `/${matched.name}/m` : `/${matched.name}/`, state.activeSceneId),
+                path: isManage ? `/${matched.name}/m` : `/${matched.name}/`,
                 includeToken: isManage,
                 title,
             };
@@ -41,13 +61,12 @@ export function setQrDrawerOpen(open) {
         },
     });
     syncQrViewControls();
-    if (state.expandedPluginName) renderPlugins(state.plugins);
+    if (state.expandedRowKey) renderPlugins(state.plugins);
 }
 
 export function openPluginQrView(target, page = 'view') {
     state.qrTarget = target || '__admin__';
     state.qrPluginPage = page === 'manage' ? 'manage' : 'view';
-    setSceneListExpanded(false);
     syncQrViewControls();
     setQrDrawerOpen(true);
     fetchPluginQrUrls();

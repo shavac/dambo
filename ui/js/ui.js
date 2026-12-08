@@ -269,7 +269,7 @@ export function applySceneThemeVars(node, hex) {
 
 export function formatSceneDisplayName(scene) {
     if (!scene || Number(scene.id) <= 0) return t('scene.unselected');
-    if (['chat', 'game', 'singing', 'watch'].includes(scene.preset_key)) {
+    if (['chat', 'game', 'singing', 'watch', 'dashboard'].includes(scene.preset_key)) {
         return t(`scene.preset_${scene.preset_key}`);
     }
     return scene.name || `#${scene.id}`;

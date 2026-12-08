@@ -16,7 +16,7 @@ import {
     updateRecordRawDisplay,
     updateRoomDisplay,
 } from './js/views/room.js';
-import { bindSceneHubEvents, renderScenes, setSceneListExpanded } from './js/views/scene-hub.js';
+import { bindSceneHubEvents, renderScenes } from './js/views/scene-hub.js';
 import {
     bindPluginHubEvents,
     fetchPendingAclCount,
@@ -59,8 +59,7 @@ function applyTranslations(payload) {
 
 registerMenuHooks({
     onClosePluginMenu: () => {
-        setSceneListExpanded(false);
-        state.expandedPluginName = null;
+        state.expandedRowKey = null;
         setQrDrawerOpen(false);
     },
     onCloseMoreMenu: () => setLangSubmenuOpen(false),

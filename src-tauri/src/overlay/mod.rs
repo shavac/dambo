@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow};
 
 pub(crate) const PLUGIN_OVERLAY_PREFIX: &str = "plugin-overlay-";
+const OVERLAY_SCENE_LOCK_SEP: &str = "--scene-";
 const OVERLAY_MIN_WIDTH: f64 = 220.0;
 const OVERLAY_MIN_HEIGHT: f64 = 120.0;
 const OVERLAY_HOTZONE_POLL_INTERVAL: Duration = Duration::from_millis(33);
@@ -107,15 +108,29 @@ pub(crate) struct OverlayRegistry {
     inner: Arc<Mutex<OverlayRegistryInner>>,
 }
 
-pub(crate) fn overlay_plugin_name_from_label(label: &str) -> Option<&str> {
-    label
-        .strip_prefix(PLUGIN_OVERLAY_PREFIX)
-        .filter(|name| !name.is_empty())
+/// Parse a `plugin-overlay-*` window label into `(plugin_name, optional_locked_scene_id)`.
+pub(crate) fn parse_overlay_label(label: &str) -> Option<(&str, Option<u32>)> {
+    let rest = label.strip_prefix(PLUGIN_OVERLAY_PREFIX)?;
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some((plugin_name, sid_raw)) = rest.rsplit_once(OVERLAY_SCENE_LOCK_SEP)
+        && !plugin_name.is_empty()
+        && let Ok(sid) = sid_raw.parse::<u32>()
+        && sid > dambo_core::scene::DEFAULT_SCENE_ID
+    {
+        return Some((plugin_name, Some(sid)));
+    }
+    Some((rest, None))
+}
+
+fn require_overlay_target(label: &str) -> CmdResult<(&str, Option<u32>)> {
+    parse_overlay_label(label)
+        .ok_or_else(|| "Command is restricted to plugin overlay windows".into())
 }
 
 fn require_overlay_plugin(label: &str) -> CmdResult<&str> {
-    overlay_plugin_name_from_label(label)
-        .ok_or_else(|| "Command is restricted to plugin overlay windows".into())
+    require_overlay_target(label).map(|(name, _)| name)
 }
 
 fn dispatch_overlay_event(win: &WebviewWindow, target: &str, event: &str, detail_json: &str) {
@@ -372,10 +387,8 @@ async fn set_passthrough(window: WebviewWindow, enabled: bool) -> CmdResult<Over
 
 #[tauri::command]
 async fn open_manage(window: WebviewWindow) -> CmdResult<String> {
-    open_plugin_manage_page(
-        &window.ctx().runtime,
-        require_overlay_plugin(window.label())?,
-    )
+    let (plugin_name, locked_scene) = require_overlay_target(window.label())?;
+    open_plugin_manage_page(&window.ctx().runtime, plugin_name, locked_scene)
 }
 
 #[tauri::command]
@@ -394,27 +407,42 @@ async fn set_interacting(
 
 #[tauri::command]
 async fn get_overlay_meta(window: WebviewWindow) -> CmdResult<OverlayMetaDto> {
-    let plugin_name = require_overlay_plugin(window.label())?;
+    let (plugin_name, locked_scene) = require_overlay_target(window.label())?;
     let rt = &window.ctx().runtime;
-    Ok(resolve_overlay_meta(rt, plugin_name, active_locale(rt)))
+    let scene_id = locked_scene.unwrap_or_else(|| rt.active_scene());
+    Ok(resolve_overlay_meta_for_scene(
+        rt,
+        plugin_name,
+        scene_id,
+        active_locale(rt),
+    ))
 }
 
 #[tauri::command]
-pub(crate) async fn open_plugin_desktop(app: AppHandle, plugin_name: String) -> CmdResult<()> {
-    open_plugin_desktop_window(&app, &app.ctx().runtime, &plugin_name)
+pub(crate) async fn open_plugin_desktop(
+    app: AppHandle,
+    plugin_name: String,
+    scene_id: Option<u32>,
+) -> CmdResult<()> {
+    open_plugin_desktop_window(&app, &app.ctx().runtime, &plugin_name, scene_id)
 }
 
 #[tauri::command]
-pub(crate) async fn close_plugin_desktop(app: AppHandle, plugin_name: String) -> CmdResult<()> {
-    close_plugin_desktop_window(&app, &app.ctx().runtime, &plugin_name)
+pub(crate) async fn close_plugin_desktop(
+    app: AppHandle,
+    plugin_name: String,
+    scene_id: Option<u32>,
+) -> CmdResult<()> {
+    close_plugin_desktop_window(&app, &app.ctx().runtime, &plugin_name, scene_id)
 }
 
 #[tauri::command]
 pub(crate) async fn open_plugin_manage(
     plugin_name: String,
+    scene_id: Option<u32>,
     ctx: State<'_, AppContext>,
 ) -> CmdResult<String> {
-    open_plugin_manage_page(&ctx.runtime, &plugin_name)
+    open_plugin_manage_page(&ctx.runtime, &plugin_name, scene_id)
 }
 
 pub(crate) fn init_overlay_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
@@ -434,6 +462,16 @@ pub(crate) fn plugin_overlay_label(plugin_name: &str) -> String {
     format!("{PLUGIN_OVERLAY_PREFIX}{plugin_name}")
 }
 
+pub(crate) fn plugin_overlay_label_for_scene(
+    plugin_name: &str,
+    locked_scene: Option<u32>,
+) -> String {
+    match locked_scene.filter(|&sid| sid > dambo_core::scene::DEFAULT_SCENE_ID) {
+        Some(sid) => format!("{PLUGIN_OVERLAY_PREFIX}{plugin_name}{OVERLAY_SCENE_LOCK_SEP}{sid}"),
+        None => plugin_overlay_label(plugin_name),
+    }
+}
+
 pub(crate) fn is_plugin_desktop_open(
     app: &AppHandle,
     plugin_name: &str,
@@ -441,6 +479,34 @@ pub(crate) fn is_plugin_desktop_open(
 ) -> bool {
     let label = plugin_overlay_label(plugin_name);
     excluding_label != Some(label.as_str()) && app.win(&label).is_some()
+}
+
+pub(crate) fn list_desktop_open_canvas_scenes(
+    app: &AppHandle,
+    runtime: &DamboRuntime,
+    excluding_label: Option<&str>,
+) -> Vec<u32> {
+    let mut ids = Vec::new();
+    for (label, _) in app.webview_windows() {
+        if excluding_label == Some(label.as_str()) {
+            continue;
+        }
+        let Some((plugin_name, locked_scene)) = parse_overlay_label(&label) else {
+            continue;
+        };
+        if !(plugin_name.eq_ignore_ascii_case("canvas")
+            || plugin_name.eq_ignore_ascii_case("scene"))
+        {
+            continue;
+        }
+        let sid = locked_scene.unwrap_or_else(|| runtime.active_scene());
+        if sid > dambo_core::scene::DEFAULT_SCENE_ID {
+            ids.push(sid);
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 fn desktop_overlay_url(runtime: &DamboRuntime, name: &str, scene_id: u32) -> String {
@@ -560,17 +626,17 @@ fn resolve_scene_display_meta(
         )
 }
 
-pub(crate) fn resolve_overlay_meta(
+pub(crate) fn resolve_overlay_meta_for_scene(
     runtime: &DamboRuntime,
     plugin_name: &str,
+    scene_id: u32,
     locale: &str,
 ) -> OverlayMetaDto {
     let plugin_title = runtime.plugins.get(plugin_name).map_or_else(
         || plugin_name.to_string(),
         |p| p.display_title_for_locale(locale).to_string(),
     );
-    let (scene_label, scene_color) =
-        resolve_scene_display_meta(runtime, runtime.active_scene(), locale);
+    let (scene_label, scene_color) = resolve_scene_display_meta(runtime, scene_id, locale);
     OverlayMetaDto {
         plugin_title,
         scene_label,
@@ -588,10 +654,11 @@ fn push_overlay_meta_to_window(win: &WebviewWindow, meta: &OverlayMetaDto) {
 pub(crate) fn refresh_open_overlay_meta(app: &AppHandle, runtime: &DamboRuntime) {
     let locale = active_locale(runtime);
     for (label, win) in app.webview_windows() {
-        let Some(plugin_name) = overlay_plugin_name_from_label(&label) else {
+        let Some((plugin_name, locked_scene)) = parse_overlay_label(&label) else {
             continue;
         };
-        let meta = resolve_overlay_meta(runtime, plugin_name, locale);
+        let scene_id = locked_scene.unwrap_or_else(|| runtime.active_scene());
+        let meta = resolve_overlay_meta_for_scene(runtime, plugin_name, scene_id, locale);
         let _ = win.set_title(&meta.plugin_title);
         push_overlay_meta_to_window(&win, &meta);
     }
@@ -661,18 +728,20 @@ pub(crate) fn open_plugin_desktop_window(
     app: &AppHandle,
     runtime: &DamboRuntime,
     plugin_name: &str,
+    scene_id: Option<u32>,
 ) -> CmdResult<()> {
     let plugin = runtime
         .plugins
         .get(plugin_name)
         .ok_or_else(|| format!("Plugin '{plugin_name}' not found"))?;
-    let active_scene = runtime.active_scene();
-    let raw_url = desktop_overlay_url(runtime, &plugin.name, active_scene);
+    let locked_scene = scene_id.filter(|&sid| sid > dambo_core::scene::DEFAULT_SCENE_ID);
+    let effective_scene = locked_scene.unwrap_or_else(|| runtime.active_scene());
+    let raw_url = desktop_overlay_url(runtime, &plugin.name, effective_scene);
     let parsed_url: tauri::Url = raw_url
         .parse()
         .map_err(|e| format!("Invalid plugin URL '{raw_url}': {e}"))?;
 
-    let label = plugin_overlay_label(&plugin.name);
+    let label = plugin_overlay_label_for_scene(&plugin.name, locked_scene);
     if let Some(win) = app.win(&label) {
         if win.url().ok().as_ref() != Some(&parsed_url) {
             let _ = win.navigate(parsed_url);
@@ -680,14 +749,14 @@ pub(crate) fn open_plugin_desktop_window(
         focus_window(&win);
     } else {
         if (plugin.name.eq_ignore_ascii_case("scene") || plugin.name.eq_ignore_ascii_case("canvas"))
-            && active_scene == dambo_core::scene::DEFAULT_SCENE_ID
+            && effective_scene == dambo_core::scene::DEFAULT_SCENE_ID
         {
             return Err("Select a business scene first".into());
         }
         let width = f64::from(plugin.obs_width.unwrap_or(420)).max(OVERLAY_MIN_WIDTH);
         let height = f64::from(plugin.obs_height.unwrap_or(720)).max(OVERLAY_MIN_HEIGHT);
         let locale = active_locale(runtime);
-        let meta = resolve_overlay_meta(runtime, &plugin.name, locale);
+        let meta = resolve_overlay_meta_for_scene(runtime, &plugin.name, effective_scene, locale);
         let script = build_overlay_control_script(
             locale,
             &meta.plugin_title,
@@ -714,15 +783,27 @@ pub(crate) fn open_plugin_desktop_window(
             },
         )?;
         let _ = win.set_ignore_cursor_events(false);
+        crate::window_bounds::restore_overlay_bounds_for_scene(
+            app,
+            &win,
+            runtime,
+            &plugin.name,
+            effective_scene,
+            (width, height),
+            (OVERLAY_MIN_WIDTH, OVERLAY_MIN_HEIGHT),
+        );
         focus_window(&win);
         if let Some(ctx) = app.try_ctx() {
             ctx.overlays.register_window(&label);
         }
     }
 
-    runtime
-        .instances
-        .register_desktop(&plugin.name, &plugin.plugin_id, active_scene);
+    runtime.instances.register_desktop_locked(
+        &plugin.name,
+        &plugin.plugin_id,
+        effective_scene,
+        locked_scene,
+    );
     sync_scene_ui_state_excluding(app, None);
     Ok(())
 }
@@ -731,16 +812,31 @@ pub(crate) fn close_plugin_desktop_window(
     app: &AppHandle,
     runtime: &DamboRuntime,
     plugin_name: &str,
+    scene_id: Option<u32>,
 ) -> CmdResult<()> {
-    let label = plugin_overlay_label(plugin_name);
+    let locked_scene = scene_id.filter(|&sid| sid > dambo_core::scene::DEFAULT_SCENE_ID);
+    let effective_scene = locked_scene.unwrap_or_else(|| runtime.active_scene());
+    let label = plugin_overlay_label_for_scene(plugin_name, locked_scene);
     if let Some(ctx) = app.try_ctx() {
         ctx.overlays.remove_window(&label);
     }
-    runtime.instances.unregister_desktop(plugin_name);
-    if let Some(win) = app.win(&label)
-        && win.close().is_err()
-    {
-        win.destroy()?;
+    runtime
+        .instances
+        .unregister_desktop_locked(plugin_name, locked_scene);
+    if let Some(win) = app.win(&label) {
+        if let Some(ctx) = app.try_ctx()
+            && let Some(bounds) = crate::window_bounds::capture_webview_overlay_bounds(&win)
+        {
+            ctx.bounds.flush_save(
+                runtime,
+                &crate::window_bounds::overlay_bounds_key(plugin_name),
+                effective_scene,
+                bounds,
+            );
+        }
+        if win.close().is_err() {
+            win.destroy()?;
+        }
     }
     sync_scene_ui_state_excluding(app, Some(&label));
     Ok(())
@@ -749,22 +845,51 @@ pub(crate) fn close_plugin_desktop_window(
 /// Reload-navigate all currently open `plugin-overlay-*` Desktop windows to the target Scene URL.
 pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntime, scene_id: u32) {
     for (label, win) in app.webview_windows() {
-        let Some(plugin_name) = overlay_plugin_name_from_label(&label) else {
+        let Some((plugin_name, locked_scene)) = parse_overlay_label(&label) else {
             continue;
         };
+        // Scene-locked canvas overlays stay pinned to their explicit scene.
+        if locked_scene.is_some() {
+            continue;
+        }
         let is_canvas =
             plugin_name.eq_ignore_ascii_case("canvas") || plugin_name.eq_ignore_ascii_case("scene");
         if is_canvas && scene_id == dambo_core::scene::DEFAULT_SCENE_ID {
-            let _ = close_plugin_desktop_window(app, runtime, plugin_name);
+            let _ = close_plugin_desktop_window(app, runtime, plugin_name, None);
             continue;
         }
-        let plugin_id = runtime
-            .plugins
-            .get(plugin_name)
-            .map_or_else(|| plugin_name.to_string(), |p| p.plugin_id);
+        let plugin_info = runtime.plugins.get(plugin_name);
+        let plugin_id = plugin_info
+            .as_ref()
+            .map_or_else(|| plugin_name.to_string(), |p| p.plugin_id.clone());
+        let def_w = f64::from(
+            plugin_info
+                .as_ref()
+                .and_then(|p| p.obs_width)
+                .unwrap_or(420),
+        )
+        .max(OVERLAY_MIN_WIDTH);
+        let def_h = f64::from(
+            plugin_info
+                .as_ref()
+                .and_then(|p| p.obs_height)
+                .unwrap_or(720),
+        )
+        .max(OVERLAY_MIN_HEIGHT);
         runtime
             .instances
             .register_desktop(plugin_name, &plugin_id, scene_id);
+
+        // Smoothly restore saved bounds for this plugin in the target scene (or fallback `@0`).
+        crate::window_bounds::restore_overlay_bounds_for_scene(
+            app,
+            &win,
+            runtime,
+            plugin_name,
+            scene_id,
+            (def_w, def_h),
+            (OVERLAY_MIN_WIDTH, OVERLAY_MIN_HEIGHT),
+        );
 
         if is_canvas {
             let scene_url_key = runtime
@@ -781,7 +906,12 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
             );
             push_overlay_meta_to_window(
                 &win,
-                &resolve_overlay_meta(runtime, plugin_name, active_locale(runtime)),
+                &resolve_overlay_meta_for_scene(
+                    runtime,
+                    plugin_name,
+                    scene_id,
+                    active_locale(runtime),
+                ),
             );
             continue;
         }
@@ -808,13 +938,17 @@ pub(crate) fn open_url(url: String) -> String {
 pub(crate) fn open_plugin_manage_page(
     runtime: &DamboRuntime,
     plugin_name: &str,
+    scene_id: Option<u32>,
 ) -> CmdResult<String> {
     let plugin = runtime
         .plugins
         .get(plugin_name)
         .ok_or_else(|| format!("Plugin '{plugin_name}' not found"))?;
+    let effective_scene = scene_id
+        .filter(|&sid| sid > dambo_core::scene::DEFAULT_SCENE_ID)
+        .unwrap_or_else(|| runtime.active_scene());
     Ok(open_url(runtime.plugin_manage_url_for_scene(
         &plugin.name,
-        runtime.active_scene(),
+        effective_scene,
     )))
 }

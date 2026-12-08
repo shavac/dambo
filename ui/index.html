@@ -69,16 +69,15 @@
 
             <span class="divider"></span>
 
-            <!-- Fused Scene + Plugins + Management dropdown -->
+            <!-- Scenes & Plugins dropdown -->
             <div class="plugin-menu-group">
-                <button id="plugin-dropdown-btn" class="pill-btn plugin-trigger-btn" type="button" data-i18n-title="plugin.trigger_title" title="Switch Scene & manage plugins" aria-haspopup="true" aria-expanded="false">
+                <button id="plugin-dropdown-btn" class="pill-btn plugin-trigger-btn" type="button" data-i18n-title="plugin.trigger_title" title="Manage scenes & plugins" aria-haspopup="true" aria-expanded="false">
                     <svg class="hub-trigger-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <polygon points="12 2 2 7 12 12 22 7 12 2" fill="currentColor" fill-opacity="0.18" />
                         <polyline points="2 12 12 17 22 12" />
                         <polyline points="2 17 12 22 22 17" />
                     </svg>
-                    <span id="plugin-trigger-scene" class="hub-trigger-scene">No Scene</span>
-                    <span id="plugin-trigger-count" class="hub-trigger-count is-zero">(0)</span>
+                    <span id="plugin-trigger-label" class="hub-trigger-label" data-i18n="hub.trigger_label">Scenes &amp; Plugins</span>
                     <span id="console-pending-badge" class="hub-pending-dot hidden" aria-hidden="true"></span>
                 </button>
 
@@ -96,37 +95,8 @@
                         <button id="hub-acl-review-btn" class="hub-acl-review-btn" type="button" data-i18n="hub.acl_review_btn">Review</button>
                     </div>
 
-                    <!-- Layer 2: Compact Scene Control Row (Isomorphic with External Plugin Rows) -->
-                    <div class="hub-scene-section">
-                        <div class="hub-scene-bar">
-                            <span class="hub-scene-label" data-i18n="hub.scene_label">Scene</span>
-                            <button id="scene-accordion-toggle" class="hub-scene-select-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="scene-expand-list">
-                                <span class="hub-scene-select-left">
-                                    <span id="scene-current-label" class="hub-scene-current-label">No Scene</span>
-                                </span>
-                                <span id="scene-expand-caret" class="hub-scene-caret" aria-hidden="true">▾</span>
-                            </button>
-                            <button id="scene-desktop-btn" class="plugin-desktop-chip hub-scene-desktop-chip" type="button" data-i18n="hub.plugin_desktop_off" data-i18n-title="hub.scene_controls_disabled" title="Select a business scene first" aria-label="Select a business scene first" aria-pressed="false" disabled>Desktop</button>
-                            <button id="scene-copy-url-btn" class="plugin-copy-btn hub-scene-copy-btn" type="button" data-i18n-title="hub.scene_controls_disabled" title="Select a business scene first" aria-label="Select a business scene first" disabled>
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                                </svg>
-                            </button>
-                            <button id="scene-settings-btn" class="hub-scene-gear-btn hub-scene-settings-btn" type="button" data-i18n-title="hub.scene_controls_disabled" title="Select a business scene first" aria-label="Select a business scene first" disabled>
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <circle cx="12" cy="12" r="3" />
-                                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Middle Body: Floating Scene Popover + Scrollable Plugins + Slide-Out QR Drawer -->
+                    <!-- Middle Body: Scrollable Scene Canvases + External Plugins + Slide-Out QR Drawer -->
                     <div class="hub-menu-body">
-                        <div id="scene-expand-list" class="hub-scene-popover hidden" role="listbox"></div>
-
-                        <!-- Layer 3: Active Scene Plugins (Sole Vertical Scroll Area) -->
                         <div class="hub-plugins-section">
                             <div id="plugin-cards-list" class="plugin-rows-list"></div>
                         </div>

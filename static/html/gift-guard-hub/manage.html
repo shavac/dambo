@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <base href="/gift-guard-hub/" />
+  <title>礼物与大航海中心 · 目标与模式管理</title>
+  <link rel="stylesheet" href="./manage.css" />
+</head>
+<body>
+  <main id="dambo-manage-root">
+    <section class="card">
+      <div class="between">
+        <h1 class="intro-title" id="ui-manage-title">礼物与大航海中心 · 目标与模式管理</h1>
+        <div class="row">
+          <button type="button" class="small" id="btn-copy-host" data-action="copy-host">复制主播端链接</button>
+          <button type="button" class="small" id="btn-copy-viewer" data-action="copy-viewer">复制观众端 OBS 链接</button>
+        </div>
+      </div>
+      <div class="obs-bar">
+        <div class="row">
+          <span class="muted">配置场景</span>
+          <select id="scene-select" aria-label="选择配置场景"></select>
+        </div>
+        <div class="row">
+          <span class="muted mono" id="room-meta-label">-</span>
+          <button type="button" class="danger small" id="btn-clear-room" data-action="clear-room">重置当前房间进度与明细</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="between mb-10">
+        <h2 class="card-title">展示模式、目标进度与积分榜联动</h2>
+        <div class="row">
+          <button type="button" class="primary small" id="btn-save-cfg" data-action="save-cfg">保存配置</button>
+          <button type="button" class="danger small" id="btn-reset-cfg" data-action="reset-cfg">恢复默认</button>
+        </div>
+      </div>
+      <div class="field-grid">
+        <label>默认展示模式<br />
+          <select id="cfg-view-mode">
+            <option value="host">主播端（明细核销）</option>
+            <option value="viewer">观众端（OBS 透明目标与高价值播报）</option>
+          </select>
+        </label>
+        <label>收益显示单位<br />
+          <select id="cfg-currency-mode">
+            <option value="cny">人民币 (¥)</option>
+            <option value="battery">电池</option>
+          </select>
+        </label>
+        <label>观众端最低播报门槛 (电池)<br />
+          <input type="number" id="cfg-viewer-min-bat" min="0" max="10000" step="10" value="10" />
+        </label>
+        <label class="check-row"><input type="checkbox" id="cfg-hide-amounts" /><span>隐藏具体金额数字</span></label>
+        <label class="check-row"><input type="checkbox" id="cfg-goal-enabled" /><span>启用直播目标进度条</span></label>
+        <label>目标统计类型<br />
+          <select id="cfg-goal-type">
+            <option value="guard">大航海人数/月数</option>
+            <option value="gift_count">指定礼物数量</option>
+            <option value="battery">礼物电池价值</option>
+          </select>
+        </label>
+        <label>目标标题<br />
+          <input type="text" id="cfg-goal-title" maxlength="40" value="本场舰长目标" />
+        </label>
+        <label>指定礼物名称（留空计全部）<br />
+          <input type="text" id="cfg-goal-gift-name" maxlength="32" placeholder="如：小花花" />
+        </label>
+        <label>单阶段目标值<br />
+          <input type="number" id="cfg-goal-target" min="1" max="1000000" step="1" value="5" />
+        </label>
+        <label class="check-row"><input type="checkbox" id="cfg-goal-auto-next" /><span>达成后自动开启下一阶段</span></label>
+        <label>下一阶段目标增量<br />
+          <input type="number" id="cfg-goal-next-step" min="0" max="100000" step="1" value="5" />
+        </label>
+        <label class="check-row"><input type="checkbox" id="cfg-link-scoreboard" /><span>目标达成联动 scoreboard 自动加分</span></label>
+        <label>联动积分榜加分值<br />
+          <input type="number" id="cfg-scoreboard-bonus" min="1" max="100000" step="10" value="100" />
+        </label>
+        <label>背景风格<br />
+          <select id="cfg-bg-style">
+            <option value="glass">深色毛玻璃</option>
+            <option value="transparent">透明融合</option>
+          </select>
+        </label>
+        <label>背景不透明度 (<span id="val-bg-opacity">86%</span>)<br />
+          <input type="range" id="cfg-bg-opacity" min="0" max="1" step="0.05" value="0.86" />
+        </label>
+        <label>界面语言<br />
+          <select id="cfg-locale">
+            <option value="auto">跟随系统 / 浏览器</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="en">English</option>
+            <option value="ja">日本語</option>
+          </select>
+        </label>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal-backdrop" id="auth-modal">
+    <form class="modal" id="auth-form">
+      <h2 class="card-title">需要管理员口令</h2>
+      <div class="muted">当前主机开启了严格安全模式，请输入 admin_token。</div>
+      <input type="password" id="auth-token-input" placeholder="输入 admin_token" autocomplete="current-password" required />
+      <div class="muted hidden text-danger" id="auth-error-text"></div>
+      <div class="row row-end">
+        <button type="button" class="small" id="btn-auth-cancel">取消</button>
+        <button type="submit" class="primary small" id="btn-auth-submit">验证并解锁</button>
+      </div>
+    </form>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./manage.js"></script>
+</body>
+</html>

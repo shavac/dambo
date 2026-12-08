@@ -1,10 +1,13 @@
 use crate::app_util::{AppExt, CmdResult, EmitExt, MAIN_TRAY, MAIN_WINDOW};
 use crate::overlay::{
     self, OverlayRegistry, PLUGIN_OVERLAY_PREFIX, build_plugin_dtos,
-    overlay_plugin_name_from_label, sync_open_overlays_to_scene,
+    list_desktop_open_canvas_scenes, parse_overlay_label, sync_open_overlays_to_scene,
 };
 use crate::panel::PanelGeometry;
 use crate::qr::{QrPollSlot, cancel_qr_poll, ensure_qr_window};
+use crate::window_bounds::{
+    BoundsDebouncer, capture_overlay_bounds, overlay_bounds_key, restore_panel_bounds_for_scene,
+};
 use crate::{i18n, os, tray};
 use dambo_core::DamboRuntime;
 use dambo_core::active_plugins::GlobalActivePluginsSnapshot;
@@ -22,6 +25,7 @@ pub(crate) struct AppContext {
     pub(crate) qr_poll_cancel: QrPollSlot,
     pub(crate) panel: Arc<Mutex<PanelGeometry>>,
     pub(crate) overlays: OverlayRegistry,
+    pub(crate) bounds: BoundsDebouncer,
     pub(crate) quitting: Arc<AtomicBool>,
 }
 
@@ -62,13 +66,18 @@ pub(crate) struct ScenesStateDto {
     pub(crate) active_scene_slug: Option<String>,
     pub(crate) scenes: Vec<SceneSummaryDto>,
     pub(crate) active_plugins: GlobalActivePluginsSnapshot,
+    pub(crate) desktop_open_scene_ids: Vec<u32>,
 }
 
 pub(crate) fn active_locale(runtime: &DamboRuntime) -> &'static str {
     i18n::resolve_locale(runtime.state_store.locale().as_deref())
 }
 
-pub(crate) fn build_scenes_state(runtime: &DamboRuntime) -> ScenesStateDto {
+pub(crate) fn build_scenes_state(
+    app: &AppHandle,
+    runtime: &DamboRuntime,
+    excluding_label: Option<&str>,
+) -> ScenesStateDto {
     let active_scene = runtime.active_scene();
     ScenesStateDto {
         active_scene,
@@ -80,6 +89,7 @@ pub(crate) fn build_scenes_state(runtime: &DamboRuntime) -> ScenesStateDto {
             &runtime.instances,
         ),
         active_plugins: runtime.active_plugins_snapshot(),
+        desktop_open_scene_ids: list_desktop_open_canvas_scenes(app, runtime, excluding_label),
     }
 }
 
@@ -95,7 +105,7 @@ pub(crate) fn sync_plugin_ui_state(app: &AppHandle, excluding_label: Option<&str
 }
 
 pub(crate) fn sync_scene_ui_state_excluding(app: &AppHandle, excluding_label: Option<&str>) {
-    let payload = build_scenes_state(&app.ctx().runtime);
+    let payload = build_scenes_state(app, &app.ctx().runtime, excluding_label);
     app.emit_main("scenes-updated", &payload);
     app.emit_main("active-plugins-updated", &payload.active_plugins);
     sync_plugin_ui_state(app, excluding_label);
@@ -148,16 +158,45 @@ pub(crate) fn handle_window_event(
                 let _ = tray::hide_main_window_to_tray(&main_win);
             }
         }
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) if label == MAIN_WINDOW => {
+            if window.is_visible().unwrap_or(false)
+                && !window.is_minimized().unwrap_or(false)
+                && let Some(ctx) = window.try_ctx()
+                && let Ok(guard) = ctx.panel.lock()
+                && let Some(bounds) = guard.expanded_bounds_for_window(window)
+            {
+                ctx.bounds.schedule_save(
+                    runtime.clone(),
+                    MAIN_WINDOW.to_string(),
+                    runtime.active_scene(),
+                    bounds,
+                );
+            }
+        }
         WindowEvent::Moved(_) | WindowEvent::Resized(_)
             if label.starts_with(PLUGIN_OVERLAY_PREFIX) =>
         {
             overlays.note_geometry_activity(label);
+            if let Some((plugin_name, locked_scene)) = parse_overlay_label(label)
+                && let Some(ctx) = window.try_ctx()
+                && let Some(bounds) = capture_overlay_bounds(window)
+            {
+                let effective_scene = locked_scene.unwrap_or_else(|| runtime.active_scene());
+                ctx.bounds.schedule_save(
+                    runtime.clone(),
+                    overlay_bounds_key(plugin_name),
+                    effective_scene,
+                    bounds,
+                );
+            }
         }
         WindowEvent::Destroyed if label.starts_with(PLUGIN_OVERLAY_PREFIX) => {
             let destroyed_label = label.to_string();
             overlays.remove_window(&destroyed_label);
-            if let Some(plugin_name) = overlay_plugin_name_from_label(&destroyed_label) {
-                runtime.instances.unregister_desktop(plugin_name);
+            if let Some((plugin_name, locked_scene)) = parse_overlay_label(&destroyed_label) {
+                runtime
+                    .instances
+                    .unregister_desktop_locked(plugin_name, locked_scene);
             }
             let app_c = window.app_handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -295,6 +334,11 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
                     let next_scene = rt_sync.active_scene();
                     if next_scene != last_active_scene {
                         last_active_scene = next_scene;
+                        let app_main = app_sync.clone();
+                        let rt_main = rt_sync.clone();
+                        let _ = app_sync.run_on_main_thread(move || {
+                            restore_panel_bounds_for_scene(&app_main, &rt_main, next_scene);
+                        });
                         sync_open_overlays_to_scene(&app_sync, &rt_sync, next_scene);
                         true
                     } else {

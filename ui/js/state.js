@@ -42,8 +42,8 @@ export const state = {
     plugins: [],
     activeSceneId: 0,
     scenes: [],
+    desktopOpenSceneIds: [],
     activePlugins: { ...DEFAULT_ACTIVE_PLUGINS },
-    sceneListExpanded: false,
     historyRooms: [],
     lastRoomOptions: null,
     recordRawEnabled: false,
@@ -58,7 +58,7 @@ export const state = {
     miniDurationTimer: null,
     lastSyncedMiniWidth: null,
     pendingAclCount: 0,
-    expandedPluginName: null,
+    expandedRowKey: null,
     qrDrawerOpen: false,
     qrTarget: '__admin__',
     qrPluginPage: 'view',
@@ -124,11 +124,23 @@ export function applyActivePluginsState(snapshot) {
     };
 }
 
+export function getSceneUrlKey(scene) {
+    if (!scene) return '';
+    return String(scene.url_key || scene.slug || scene.id || '').trim();
+}
+
+export function buildSceneCanvasUrl(scene) {
+    const baseRaw = getScenePluginDto()?.url || '';
+    const base = baseRaw.split('?')[0] || '/canvas/';
+    const key = getSceneUrlKey(scene);
+    return key ? `${base}?scene=${encodeURIComponent(key)}` : base;
+}
+
 export function appendSceneQueryParam(path, sceneId) {
     const sid = Number(sceneId || 0);
     if (!Number.isFinite(sid) || sid <= 0) return path;
     const matched = state.scenes.find((s) => Number(s.id) === sid);
-    const key = String((matched && (matched.url_key || matched.slug)) || sid).trim();
+    const key = getSceneUrlKey(matched) || String(sid);
     if (!key) return path;
     const sep = path.includes('?') ? '&' : '?';
     return `${path}${sep}scene=${encodeURIComponent(key)}`;

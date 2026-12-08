@@ -1,0 +1,98 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; background: transparent !important; overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #f8fafc; font-size: 13px; -webkit-font-smoothing: antialiased;
+}
+.hidden { display: none !important; }
+.app-shell { width: 100%; height: 100%; padding: 48px 10px 10px; display: flex; flex-direction: column; }
+.app-shell.no-safe-top { padding: 10px; }
+
+.board {
+  --af-opacity: 0.86;
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px;
+  padding: 12px; border-radius: 14px;
+  background: rgba(15, 23, 42, var(--af-opacity));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(14px);
+  overflow: hidden;
+}
+.board.style-transparent {
+  background: rgba(15, 23, 42, calc(var(--af-opacity) * 0.42));
+  border-color: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(6px);
+}
+
+.board-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+.header-left, .header-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; flex-shrink: 0; }
+.live-dot.live { background: #22c55e; box-shadow: 0 0 8px rgba(34, 197, 94, 0.75); }
+.board-title { font-size: 14px; font-weight: 800; white-space: nowrap; }
+.room-pill, .status-pill {
+  font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px;
+}
+.status-pill.ok { color: #86efac; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.14); }
+.status-pill.warn { color: #fde68a; border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.16); }
+
+.kpi-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; flex-shrink: 0; }
+.kpi-item {
+  display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 4px;
+  border-radius: 8px; background: rgba(30, 41, 59, 0.65); border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.kpi-item span { font-size: 10px; color: #94a3b8; }
+.kpi-item strong { font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.kpi-item.kpi-vip { border-color: rgba(250, 204, 21, 0.38); background: rgba(250, 204, 21, 0.1); }
+.kpi-item.kpi-vip strong { color: #fde047; }
+
+.filter-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; flex-shrink: 0; }
+.chip-btn {
+  padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  border: 1px solid rgba(148, 163, 184, 0.22); background: rgba(30, 41, 59, 0.6);
+  color: #94a3b8; cursor: pointer;
+}
+.chip-btn.active { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.55); color: #e0f2fe; }
+.chip-btn.chip-vip.active { background: rgba(250, 204, 21, 0.2); border-color: rgba(250, 204, 21, 0.6); color: #fef08a; }
+
+.feed-list {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px;
+}
+.feed-list::-webkit-scrollbar { width: 5px; }
+.feed-list::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 999px; }
+.empty-box { padding: 28px 12px; text-align: center; color: #94a3b8; font-size: 12px; }
+
+.act-row {
+  display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px;
+  border-radius: 9px; background: rgba(30, 41, 59, 0.62); border: 1px solid rgba(148, 163, 184, 0.14);
+}
+.act-row.is-vip { box-shadow: inset 2.5px 0 0 #facc15; background: rgba(250, 204, 21, 0.08); border-color: rgba(250, 204, 21, 0.3); }
+.act-row.t-follow { border-color: rgba(244, 63, 94, 0.35); background: rgba(244, 63, 94, 0.1); }
+.act-row.t-medal_up { border-color: rgba(251, 146, 60, 0.45); background: rgba(251, 146, 60, 0.12); }
+.act-row.t-guard_enter { border-color: rgba(168, 85, 247, 0.45); background: rgba(168, 85, 247, 0.12); }
+
+.act-avatar { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: #1e293b; }
+.act-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.act-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.act-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.act-user { font-size: 12px; font-weight: 700; color: #f1f5f9; }
+.act-time { font-size: 10px; color: #64748b; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.act-text { font-size: 12px; color: #cbd5e1; line-height: 1.35; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.tag { font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px; flex-shrink: 0; }
+.tag.t-enter { background: rgba(20, 184, 166, 0.22); color: #5eead4; }
+.tag.t-guard_enter { background: rgba(168, 85, 247, 0.28); color: #e9d5ff; }
+.tag.t-like { background: rgba(236, 72, 153, 0.22); color: #f9a8d4; }
+.tag.t-follow { background: rgba(244, 63, 94, 0.28); color: #fda4af; }
+.tag.t-share { background: rgba(56, 189, 248, 0.22); color: #7dd3fc; }
+.tag.t-medal_up { background: rgba(251, 146, 60, 0.28); color: #fed7aa; }
+.tag.g-1 { background: linear-gradient(135deg, #f59e0b, #ef4444); color: #fff; }
+.tag.g-2 { background: linear-gradient(135deg, #a855f7, #ec4899); color: #fff; }
+.tag.g-3 { background: linear-gradient(135deg, #0ea5e9, #3b82f6); color: #fff; }
+.tag.vip { background: rgba(250, 204, 21, 0.25); color: #fef08a; border: 1px solid rgba(250, 204, 21, 0.6); }
+.tag.medal-room { background: rgba(244, 63, 94, 0.3); color: #ffe4e6; border: 1px solid rgba(251, 113, 133, 0.6); }
+.tag.medal-ext { background: rgba(100, 116, 139, 0.25); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+.count-pill {
+  font-size: 10.5px; font-weight: 800; padding: 0 6px; border-radius: 999px;
+  background: rgba(56, 189, 248, 0.22); color: #bae6fd; font-variant-numeric: tabular-nums;
+}
