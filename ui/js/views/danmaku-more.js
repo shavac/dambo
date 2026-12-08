@@ -15,7 +15,6 @@ import {
     waitForViewportHeightAtLeast,
 } from '../panel-window.js';
 import { syncRoomActionButton, updateRecordRawDisplay } from './room.js';
-import { setSceneListExpanded } from './scene-hub.js';
 import { clearMiniGesture } from './mini-mode.js';
 
 export function setLangSubmenuOpen(open) {
@@ -232,24 +231,7 @@ export function bindDanmakuAndMoreEvents({ applyTranslations }) {
         };
         closeIfOutside('room-dropdown-menu', '.room-selector-group', setDropdownOpen);
         closeIfOutside('more-dropdown-menu', '.more-menu-group', setMoreMenuOpen);
-
-        const pluginMenu = $id('plugin-dropdown-menu');
-        const pluginGroup = document.querySelector('.plugin-menu-group');
-        if (pluginMenu && !pluginMenu.classList.contains('hidden')) {
-            if (pluginGroup && !pluginGroup.contains(e.target)) {
-                setPluginMenuOpen(false);
-            } else if (state.sceneListExpanded) {
-                const scenePopover = $id('scene-expand-list');
-                const sceneToggle = $id('scene-accordion-toggle');
-                if (
-                    scenePopover &&
-                    !scenePopover.contains(e.target) &&
-                    (!sceneToggle || !sceneToggle.contains(e.target))
-                ) {
-                    setSceneListExpanded(false);
-                }
-            }
-        }
+        closeIfOutside('plugin-dropdown-menu', '.plugin-menu-group', setPluginMenuOpen);
     });
 
     document.addEventListener(
@@ -268,10 +250,6 @@ export function bindDanmakuAndMoreEvents({ applyTranslations }) {
 
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
-            if (state.sceneListExpanded) {
-                setSceneListExpanded(false);
-                return;
-            }
             closeAllMenus();
             if (state.isDanmakuBarOpen) setDanmakuBarOpen(false);
         }
