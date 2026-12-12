@@ -26,7 +26,7 @@ const CONFIG_KEYS = Object.keys(DEFAULTS);
 const I18N = {
     'zh-CN': {
         page_title: '弹幕输入器 · 快捷常用语与场景配置', brand_title: '弹幕输入器', scene_label: '直播场景',
-        btn_copy_locked: '复制本场景链接', btn_copy_follow: '复制随动链接', btn_reset: '恢复默认', btn_save: '保存并同步', btn_saving: '保存中…',
+        btn_copy_locked: '复制本场景浏览器源', btn_copy_follow: '复制随动浏览器源', btn_reset: '恢复默认', btn_save: '保存并同步', btn_saving: '保存中…',
         console_title: '联调发送台', console_hint: '点击下方快捷语或输入文本立即验证发送效果', mode_real: '真实发送', mode_sim: '模拟调试',
         console_ph: '输入弹幕内容，回车发送…', btn_console_send: '立即发送', btn_console_sticker: '发送测试大图表情',
         btn_console_sc: '模拟 SC', btn_console_gift: '模拟礼物', log_title: '最近发送记录', btn_clear_log: '清空记录',

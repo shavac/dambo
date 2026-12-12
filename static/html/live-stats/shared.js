@@ -109,7 +109,7 @@ export const I18N = {
         btn_confirm_new_session: '再次点击确认归档并清零',
         btn_save: '保存配置',
         btn_reset: '恢复默认',
-        btn_copy_url: '复制看板链接',
+        btn_copy_url: '复制浏览器源',
         btn_copy_nosafe: '复制纯净链接 (?safe_top=0)',
         archive_title: '历史场次归档',
         archive_empty: '暂无历史场次归档',

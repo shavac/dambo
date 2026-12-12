@@ -102,6 +102,8 @@ pub const MANAGE_FALLBACK_HTML: &str = include_str!("../assets/manage_fallback.h
 const SHARED_THEME_CSS: &str = include_str!("../assets/shared/theme.css");
 const SHARED_MANAGE_KIT_CSS: &str = include_str!("../assets/shared/manage-kit.css");
 const SHARED_MANAGE_KIT_JS: &str = include_str!("../assets/shared/manage-kit.js");
+const SHARED_ICONS_JS: &str = include_str!("../assets/shared/icons.js");
+const SHARED_ICONS_SVG: &str = include_str!("../assets/shared/icons.svg");
 
 async fn serve_static_asset(content_type: &'static str, body: &'static str) -> Response {
     ([(header::CONTENT_TYPE, content_type)], body).into_response()
@@ -796,6 +798,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                     SHARED_MANAGE_KIT_JS,
                 )
             }),
+        )
+        .route(
+            "/sdk/shared/icons.js",
+            get(|| serve_static_asset("application/javascript; charset=utf-8", SHARED_ICONS_JS)),
+        )
+        .route(
+            "/sdk/shared/icons.svg",
+            get(|| serve_static_asset("image/svg+xml; charset=utf-8", SHARED_ICONS_SVG)),
         )
         .route("/ws", ws_route(WsKind::ChannelA))
         .route("/ws/ev", ws_route(WsKind::ChannelB))

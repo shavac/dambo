@@ -145,7 +145,16 @@ export async function submitDanmaku() {
 export function bindDanmakuAndMoreEvents({ applyTranslations }) {
     const winActions = {
         'min-btn': () => invoke && invoke('minimize_window').catch(console.error),
-        'close-btn': () => invoke && invoke('close_window').catch(console.error),
+        'close-btn': () => {
+            if (!invoke) return;
+            const shouldConfirm = Boolean(
+                state.auth?.is_login && state.room?.connected && state.room?.room_id > 0 && state.room?.is_live
+            );
+            if (shouldConfirm && !window.confirm(t('confirm.close_while_live'))) {
+                return;
+            }
+            invoke('close_window').catch(console.error);
+        },
         'more-btn': () => {
             const menu = $id('more-dropdown-menu');
             setMoreMenuOpen(menu ? menu.classList.contains('hidden') : false);

@@ -16,7 +16,7 @@ const MAX_ITEMS = 32;
 const I18N = {
     'zh-CN': {
         page_title: '背景与边框 · 素材与画面编排台', brand_title: '背景与边框', scene_label: '目标场景',
-        btn_copy_url: '复制本场景链接', btn_reset: '恢复默认', btn_save: '保存并同步', btn_saving: '保存中…',
+        btn_copy_url: '复制本场景浏览器源', btn_reset: '恢复默认', btn_save: '保存并同步', btn_saving: '保存中…',
         assets_title: '素材库', drop_title: '点击或拖拽图片或视频到此上传', drop_uploading: '正在上传 ({{done}}/{{total}})…',
         drop_hint: '支持 PNG / JPG / WebP / GIF / APNG / MP4 / WebM / MOV', filter_all: '全部', filter_upload: '已上传',
         filter_preset: '预设', filter_idle: '闲置',

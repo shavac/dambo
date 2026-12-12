@@ -384,14 +384,14 @@
           </div>
           <div id="dambo-actions" class="dambo-actions">
             <button type="button" id="dambo-pin-btn" class="dambo-btn dambo-pin" aria-pressed="false">
-              <svg class="dambo-pin-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M16 4V5L14 7V12L17 15V17H13V22H11V17H7V15L10 12V7L8 5V4H16Z" />
+              <svg class="dambo-pin-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="17" x2="12" y2="22" />
+                <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z" />
               </svg>
             </button>
             <button type="button" id="dambo-passthrough-btn" class="dambo-btn dambo-passthrough" aria-pressed="false">
               <svg class="dambo-passthrough-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="14" height="14" rx="3" stroke-dasharray="3 3" />
-                <path d="M12 12l8 3.2-3.5 1.3-1.3 3.5L12 12z" fill="currentColor" stroke="none" />
+                <path d="m4 4 7.07 17 2.51-7.39L21 11.07z" />
               </svg>
             </button>
             <button type="button" id="dambo-settings-btn" class="dambo-btn dambo-settings">
@@ -401,9 +401,9 @@
               </svg>
             </button>
             <button type="button" id="dambo-close-btn" class="dambo-btn dambo-close">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
-                <line x1="6" y1="6" x2="18" y2="18" />
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
             </button>
           </div>

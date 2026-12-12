@@ -103,35 +103,6 @@ export function applyI18nAttributes(payload) {
     });
 }
 
-const ICONS = {
-    gear: [
-        ['circle', { cx: '12', cy: '12', r: '3' }],
-        [
-            'path',
-            {
-                d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
-            },
-        ],
-    ],
-    link: [
-        ['path', { d: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' }],
-        ['path', { d: 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' }],
-    ],
-    qr: [
-        ['rect', { x: '3', y: '3', width: '7', height: '7', rx: '1' }],
-        ['rect', { x: '14', y: '3', width: '7', height: '7', rx: '1' }],
-        ['rect', { x: '3', y: '14', width: '7', height: '7', rx: '1' }],
-        ['path', { d: 'M14 14h3v3h-3zM20 14v3h-3M14 20h6' }],
-    ],
-    moreDots: [5, 12, 19].map((cx) => ['circle', { cx: String(cx), cy: '12', r: '1.8', fill: 'currentColor' }]),
-    check: [['polyline', { points: '20 6 9 17 4 12', 'stroke-width': '2.4' }]],
-    globe: [
-        ['circle', { cx: '12', cy: '12', r: '10' }],
-        ['line', { x1: '2', y1: '12', x2: '22', y2: '12' }],
-        ['path', { d: 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z' }],
-    ],
-};
-
 export function icon(name, size = 12) {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
@@ -148,11 +119,9 @@ export function icon(name, size = 12) {
     })) {
         svg.setAttribute(k, String(v));
     }
-    for (const [tag, attrs] of ICONS[name] || []) {
-        const node = document.createElementNS(ns, tag);
-        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-        svg.appendChild(node);
-    }
+    const use = document.createElementNS(ns, 'use');
+    use.setAttribute('href', `icons.svg#icon-${name}`);
+    svg.appendChild(use);
     return svg;
 }
 

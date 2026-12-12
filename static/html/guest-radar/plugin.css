@@ -501,3 +501,19 @@ body {
   background: rgba(56, 189, 248, 0.24);
   color: #ffffff;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .pinned-capsule.is-pulsing {
+    animation: none;
+  }
+  .pinned-capsule::after {
+    display: none;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -60,7 +60,7 @@ export const I18N = {
         btn_save: '保存配置',
         btn_reset: '恢复默认',
         btn_clear_room: '清空当前房间动态',
-        btn_copy_url: '复制动态流链接',
+        btn_copy_url: '复制浏览器源',
         btn_copy_nosafe: '复制纯净链接 (?safe_top=0)',
         toast_saved: '配置已保存并同步',
         toast_reset: '已恢复默认配置',

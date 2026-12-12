@@ -8,35 +8,51 @@
   <style>
     :root {
       color-scheme: dark;
-      --bg: #0f172a; --bg-elev: #131d33; --panel: #1e293b; --panel-alt: #162032;
-      --border: #334155; --accent-hover: #0ea5e9; --radius: 12px; --sidebar-w: 240px;
+      --bg: #090e1a;
+      --bg-elev: #0f172a;
+      --panel: #141e33;
+      --panel-alt: #0f172a;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --accent-hover: #0ea5e9;
+      --radius: 12px;
+      --sidebar-w: 236px;
+      --shadow-card: 0 2px 12px rgba(2, 6, 23, 0.28);
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
-    html, body { font-size: 14px; min-height: 100%; }
-    #dambo-admin-root { display: flex; min-height: 100vh; }
+    html, body { font-size: 14px; min-height: 100%; background: var(--bg); }
+    #dambo-admin-root { display: flex; min-height: 100vh; background: radial-gradient(ellipse 80% 50% at 50% -10%, rgba(56, 189, 248, 0.06), transparent 65%), var(--bg); }
     .sidebar {
-      width: var(--sidebar-w); flex: 0 0 var(--sidebar-w); background: var(--bg-elev);
-      border-right: 1px solid var(--border); padding: 18px 14px; display: flex;
-      flex-direction: column; gap: 16px; position: sticky; top: 0; height: 100vh;
+      width: var(--sidebar-w); flex: 0 0 var(--sidebar-w); background: rgba(15, 23, 42, 0.92);
+      border-right: 1px solid var(--border); padding: 18px 12px; display: flex;
+      flex-direction: column; gap: 14px; position: sticky; top: 0; height: 100vh;
     }
-    .brand { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
-    .brand h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
-    .nav-list { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+    .brand { display: flex; flex-direction: column; gap: 4px; padding: 2px 6px 14px; border-bottom: 1px solid var(--border); }
+    .brand-row { display: flex; align-items: center; gap: 8px; }
+    .brand-mark { width: 24px; height: 24px; border-radius: 7px; background: linear-gradient(135deg, #38bdf8, #818cf8); display: inline-flex; align-items: center; justify-content: center; color: #082f49; font-weight: 800; font-size: 13px; box-shadow: 0 2px 10px rgba(56, 189, 248, 0.32); flex-shrink: 0; }
+    .brand h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; color: #f8fafc; }
+    .nav-list { display: flex; flex-direction: column; gap: 4px; flex: 1; }
     .nav-btn {
-      appearance: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px;
-      border: 1px solid transparent; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer;
+      position: relative; appearance: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 100%; text-align: left; padding: 9px 11px; border-radius: 9px;
+      border: 1px solid transparent; background: transparent; color: var(--muted); font: inherit; font-weight: 600; font-size: 13.5px; cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
-    .nav-btn:hover { background: var(--panel); border-color: transparent; color: var(--text); }
-    .nav-btn.active, .nav-btn.active:hover { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.48); color: #e0f2fe; }
+    .nav-btn-left { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+    .nav-icon { flex-shrink: 0; opacity: 0.78; transition: opacity 0.15s ease, color 0.15s ease; }
+    .nav-btn:hover { background: rgba(148, 163, 184, 0.08); border-color: transparent; color: #e2e8f0; }
+    .nav-btn:hover .nav-icon { opacity: 1; }
+    .nav-btn.active, .nav-btn.active:hover { background: rgba(56, 189, 248, 0.13); border-color: rgba(56, 189, 248, 0.34); color: #f0f9ff; }
+    .nav-btn.active .nav-icon { opacity: 1; color: #38bdf8; }
+    .nav-btn.active::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 0 3px 3px 0; background: #38bdf8; }
     .sidebar-foot { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
     .main-shell { flex: 1; min-width: 0; display: flex; flex-direction: column; }
     .topbar {
-      position: sticky; top: 0; z-index: 20; background: rgba(15, 23, 42, 0.92); backdrop-filter: blur(8px);
-      border-bottom: 1px solid var(--border); padding: 12px 20px; display: flex; flex-wrap: wrap;
+      position: sticky; top: 0; z-index: 20; background: rgba(9, 14, 26, 0.84); backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border); padding: 11px 22px; display: flex; flex-wrap: wrap;
       align-items: center; justify-content: space-between; gap: 10px;
     }
-    .content { padding: 20px; max-width: 1280px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; flex: 1; }
+    .content { padding: 20px 22px 28px; max-width: 1280px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; flex: 1; }
     .mobile-nav { display: none; }
     @media (max-width: 860px) {
       .sidebar { display: none; }
@@ -45,58 +61,82 @@
       .content { padding: 14px; }
       .mobile-nav {
         display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-        background: var(--bg-elev); border-top: 1px solid var(--border); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); gap: 4px;
+        background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(10px); border-top: 1px solid var(--border); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); gap: 4px;
       }
       .mobile-nav .nav-btn { flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 6px 4px; font-size: 12px; gap: 2px; }
+      .mobile-nav .nav-btn.active::before { display: none; }
     }
-    h2, h3 { margin: 0; }
-    .muted { color: var(--muted); font-size: 12px; }
+    h2, h3 { margin: 0; letter-spacing: -0.01em; color: #f8fafc; }
+    .muted { color: var(--muted); font-size: 12px; line-height: 1.5; }
     .mono { font-family: var(--mono); font-size: 12px; }
-    .card { padding: 16px 18px; }
-    .card.pending-alert { border-color: rgba(245, 158, 11, 0.7); background: linear-gradient(180deg, rgba(245, 158, 11, 0.08), var(--panel)); }
+    .card { padding: 16px 18px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card); transition: border-color 0.16s ease, background 0.16s ease; }
+    .card.pending-alert { border-color: rgba(245, 158, 11, 0.55); background: linear-gradient(180deg, rgba(245, 158, 11, 0.08), var(--panel)); }
     .grid-2 { display: grid; grid-template-columns: 1.55fr 1fr; gap: 16px; align-items: start; }
-    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
     .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
     @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
     .row, .between { flex-wrap: wrap; }
-    .seg-group { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 2px; }
-    .seg-btn { border-color: transparent; background: transparent; color: var(--muted); padding: 4px 10px; font-size: 12px; border-radius: 6px; }
-    .seg-btn:hover { border-color: transparent; background: transparent; color: var(--text); }
-    .seg-btn.active { background: rgba(148, 163, 184, 0.18); color: #f8fafc; border-color: rgba(148, 163, 184, 0.5); }
+    .seg-group { display: inline-flex; background: rgba(9, 14, 26, 0.65); border: 1px solid var(--border); border-radius: 9px; padding: 2px; gap: 2px; }
+    .seg-btn { border-color: transparent; background: transparent; color: var(--muted); padding: 4px 11px; font-size: 12px; border-radius: 7px; }
+    .seg-btn:hover { border-color: transparent; background: rgba(148, 163, 184, 0.08); color: var(--text); }
+    .seg-btn.active { background: rgba(56, 189, 248, 0.16); color: #f0f9ff; border-color: rgba(56, 189, 248, 0.36); }
     .plugin-card { display: flex; flex-direction: column; gap: 12px; }
-    .plugin-title { font-size: 16px; font-weight: 700; line-height: 1.3; }
-    .plugin-desc { font-size: 13px; color: var(--text); line-height: 1.55; margin: 0; }
-    .obs-url-row { background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .obs-url-code { background: transparent; border: none; padding: 0; flex: 1; min-width: 0; }
-    .plugin-foot { margin-top: auto; padding-top: 4px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .plugin-card:hover { border-color: var(--border-strong); }
+    .plugin-title { font-size: 15.5px; font-weight: 700; line-height: 1.3; color: #f8fafc; }
+    .plugin-desc { font-size: 13px; color: #cbd5e1; line-height: 1.55; margin: 0; }
+    .obs-url-row { background: rgba(9, 14, 26, 0.6); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .obs-url-code { background: transparent; border: none; padding: 0; flex: 1; min-width: 0; color: #94a3b8; }
+    .plugin-foot { margin-top: auto; padding-top: 6px; border-top: 1px solid rgba(148, 163, 184, 0.09); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .count-pill { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--danger); color: #fff; }
     .count-pill.hidden { display: none; }
-    button, .btn-link { font-size: 13px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-alt); color: var(--text); cursor: pointer; }
-    button:hover:not(:disabled), .btn-link:hover { border-color: rgba(148, 163, 184, 0.65); background: #223047; color: #fff; }
+    button, .btn-link { font-size: 13px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: rgba(30, 41, 59, 0.72); color: #e2e8f0; cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease; }
+    button:hover:not(:disabled), .btn-link:hover { border-color: var(--border-strong); background: rgba(51, 65, 85, 0.78); color: #ffffff; }
+    button:disabled { opacity: 0.48; cursor: not-allowed; }
     button.primary, .btn-link.primary { background: var(--accent); border-color: var(--accent); color: #082f49; }
     button.primary:hover:not(:disabled), .btn-link.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #082f49; }
-    button.ok { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.5); color: #86efac; }
-    button.warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.5); color: #fcd34d; }
+    button.ok { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.45); color: #86efac; }
+    button.warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.45); color: #fcd34d; }
     button.sm, .btn-link.sm { padding: 5px 10px; font-size: 12px; }
     textarea { font-family: var(--mono); font-size: 12px; resize: vertical; width: 100%; }
     .view-panel { display: none; flex-direction: column; gap: 16px; }
-    .view-panel.active { display: flex; }
+    .view-panel.active { display: flex; animation: admin-fade-in 0.16s cubic-bezier(0.22, 1, 0.36, 1); }
+    @keyframes admin-fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes admin-drawer-in { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }
+    .drawer-backdrop.open .drawer-panel { animation: admin-drawer-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
+    .auth-modal.open .auth-card { animation: admin-fade-in 0.16s cubic-bezier(0.22, 1, 0.36, 1); }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
     .acl-item { background: var(--panel-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
-    .acl-item.urgent { border-color: rgba(239, 68, 68, 0.7); background: rgba(239, 68, 68, 0.08); }
-    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+    .acl-item.urgent { border-color: rgba(239, 68, 68, 0.65); background: rgba(239, 68, 68, 0.08); }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: rgba(9, 14, 26, 0.4); }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-    th { background: var(--panel-alt); color: var(--muted); font-weight: 600; font-size: 12px; }
+    th, td { padding: 9px 11px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { background: rgba(15, 23, 42, 0.92); color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.03em; }
+    tbody tr:hover { background: rgba(148, 163, 184, 0.05); }
     tr:last-child td { border-bottom: none; }
     .val-preview { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; max-width: 420px; max-height: 120px; overflow: auto; margin: 0; }
-    .drawer-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(2, 6, 23, 0.72); display: none; justify-content: flex-end; }
+    .drawer-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(2, 6, 23, 0.68); backdrop-filter: blur(4px); display: none; justify-content: flex-end; }
     .drawer-backdrop.open { display: flex; }
-    .drawer-panel { width: min(860px, 96vw); height: 100%; background: var(--bg-elev); border-left: 1px solid var(--border); display: flex; flex-direction: column; }
-    .drawer-head { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .drawer-panel { width: min(860px, 96vw); height: 100%; background: var(--bg-elev); border-left: 1px solid var(--border-strong); box-shadow: -12px 0 36px rgba(2, 6, 23, 0.55); display: flex; flex-direction: column; }
+    .drawer-head { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(15, 23, 42, 0.95); }
     .drawer-frame { flex: 1; width: 100%; border: none; background: var(--bg); }
-    .auth-modal { position: fixed; inset: 0; z-index: 80; background: rgba(2, 6, 23, 0.8); display: none; align-items: center; justify-content: center; padding: 16px; }
+    .auth-modal { position: fixed; inset: 0; z-index: 80; background: rgba(2, 6, 23, 0.76); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; padding: 16px; }
     .auth-modal.open { display: flex; }
-    .auth-card { width: min(440px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+    .auth-card { width: min(460px, 100%); background: #141e33; border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: 0 20px 50px rgba(2, 6, 23, 0.65); padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .scene-mgmt-card { position: relative; border-left: 3px solid var(--scene-card-color, #38bdf8); }
+    .scene-mgmt-card.is-hidden { opacity: 0.66; }
+    .scene-mgmt-card.is-active { box-shadow: 0 0 0 1px color-mix(in srgb, var(--scene-card-color, #38bdf8) 40%, transparent), var(--shadow-card); }
+    .admin-switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; font-size: 12px; color: #cbd5e1; padding: 3px 6px; border-radius: 8px; transition: background 0.14s ease; }
+    .admin-switch:hover { background: rgba(148, 163, 184, 0.08); }
+    .admin-switch input { position: relative; appearance: none; width: 32px; height: 18px; border-radius: 999px; background: rgba(100, 116, 139, 0.42); border: 1px solid rgba(148, 163, 184, 0.3); cursor: pointer; transition: background 0.18s ease, border-color 0.18s ease; flex-shrink: 0; margin: 0; }
+    .admin-switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #e2e8f0; transition: transform 0.18s ease, background 0.18s ease; }
+    .admin-switch input:checked { background: rgba(34, 197, 94, 0.32); border-color: rgba(74, 222, 128, 0.65); }
+    .admin-switch input:checked::after { transform: translateX(14px); background: #4ade80; }
     .toast-bar { position: fixed; right: 16px; top: 66px; z-index: 90; display: flex; flex-direction: column; gap: 8px; max-width: min(380px, calc(100vw - 32px)); pointer-events: none; }
     .toast-bar .toast { position: static; opacity: 1; transform: none; pointer-events: auto; border-left: 4px solid var(--accent); padding: 10px 12px; }
     .toast-bar .toast.warn { border-left-color: var(--warn); }
@@ -180,27 +220,45 @@
   <div id="dambo-admin-root">
     <aside class="sidebar" aria-label="主导航">
       <div class="brand">
-        <h1>Dambo</h1>
+        <div class="brand-row">
+          <span class="brand-mark" aria-hidden="true">D</span>
+          <h1>Dambo</h1>
+        </div>
         <span id="brand-subtitle" class="muted">实时状态与管理后台</span>
       </div>
       <nav class="nav-list" id="desktop-nav">
         <button type="button" class="nav-btn active" data-view="overview" data-path="/">
-          <span id="nav-label-overview">状态仪表盘</span>
-        </button>
-        <button type="button" class="nav-btn" data-view="plugins" data-path="/admin/plugins">
-          <span id="nav-label-plugins">插件管理</span>
-          <span id="nav-plugin-count" class="badge">0</span>
+          <span class="nav-btn-left">
+            <span class="nav-icon" data-icon="dashboard" data-icon-size="15"></span>
+            <span id="nav-label-overview">状态仪表盘</span>
+          </span>
         </button>
         <button type="button" class="nav-btn" data-view="scenes" data-path="/admin/scenes">
-          <span id="nav-label-scenes">场景管理</span>
+          <span class="nav-btn-left">
+            <span class="nav-icon" data-icon="layers" data-icon-size="15"></span>
+            <span id="nav-label-scenes">场景管理</span>
+          </span>
           <span id="nav-scene-count" class="badge">1</span>
         </button>
+        <button type="button" class="nav-btn" data-view="plugins" data-path="/admin/plugins">
+          <span class="nav-btn-left">
+            <span class="nav-icon" data-icon="plug" data-icon-size="15"></span>
+            <span id="nav-label-plugins">插件管理</span>
+          </span>
+          <span id="nav-plugin-count" class="badge">0</span>
+        </button>
         <button type="button" class="nav-btn" data-view="acl" data-path="/admin/acl">
-          <span id="nav-label-acl">权限中心</span>
+          <span class="nav-btn-left">
+            <span class="nav-icon" data-icon="shield" data-icon-size="15"></span>
+            <span id="nav-label-acl">权限中心</span>
+          </span>
           <span id="desktop-pending-pill" class="count-pill hidden">0</span>
         </button>
         <button type="button" class="nav-btn" data-view="data" data-path="/admin/data">
-          <span id="nav-label-data">数据检视器</span>
+          <span class="nav-btn-left">
+            <span class="nav-icon" data-icon="database" data-icon-size="15"></span>
+            <span id="nav-label-data">数据检视器</span>
+          </span>
         </button>
       </nav>
       <div class="sidebar-foot">
@@ -331,7 +389,7 @@
                   <strong id="idx-plugins-title">插件管理与契约</strong>
                   <span id="idx-plugins-badge" class="badge">0 个插件</span>
                 </div>
-                <div id="idx-plugins-desc" class="muted">管理已安装插件、复制挂件链接、查看 ACL 变量/Topic 契约与 AI Skill 开发向导。</div>
+                <div id="idx-plugins-desc" class="muted">管理已安装插件、复制浏览器源、查看 ACL 变量/Topic 契约与 AI Skill 开发向导。</div>
                 <div class="module-path">/admin/plugins</div>
               </button>
               <button type="button" class="module-index-card" data-nav-path="/admin/acl">
@@ -477,8 +535,8 @@
                 <button type="button" id="btn-scene-detail-open-canvas" class="primary sm">可视化编排画布</button>
               </div>
               <div class="row" style="flex-wrap: wrap; gap: 8px;">
-                <button type="button" id="btn-scene-detail-copy-canvas-locked" class="sm">复制本场景画布链接</button>
-                <button type="button" id="btn-scene-detail-copy-canvas-follow" class="sm">复制多场景可变画布链接</button>
+                <button type="button" id="btn-scene-detail-copy-canvas-locked" class="primary sm">复制本场景浏览器源</button>
+                <button type="button" id="btn-scene-detail-copy-canvas-follow" class="sm">复制随动浏览器源</button>
               </div>
               <div class="muted mono" id="scene-detail-canvas-urls" style="font-size: 12px;">-</div>
             </div>
@@ -685,8 +743,8 @@
           <div id="drawer-subtitle" class="muted mono">-</div>
         </div>
         <div class="row">
+          <button type="button" id="drawer-copy-obs" class="primary sm"><span data-icon="link" data-icon-size="13"></span><span>复制浏览器源</span></button>
           <button type="button" id="drawer-copy-contract" class="sm" title="复制该插件的 AI 友好跨插件联动契约（Markdown）">复制 AI 契约</button>
-          <button type="button" id="drawer-copy-obs" class="sm">复制挂件链接</button>
           <a id="drawer-external-link" class="btn-link sm" href="/" target="_blank" rel="noopener">新标签打开</a>
           <button type="button" id="btn-close-drawer" class="sm">关闭</button>
         </div>
@@ -715,6 +773,44 @@
     </div>
   </div>
 
+  <!-- 新建 / 编辑 Scene 弹窗 -->
+  <div id="scene-edit-modal" class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="scene-edit-modal-title">
+    <div class="auth-card">
+      <div class="between">
+        <h3 id="scene-edit-modal-title">新建场景</h3>
+        <button type="button" id="btn-close-scene-edit" class="sm">关闭</button>
+      </div>
+      <form id="scene-edit-modal-form" class="stack">
+        <label class="stack" style="gap: 4px;">
+          <span class="muted">场景名称</span>
+          <input id="scene-edit-name" type="text" maxlength="64" placeholder="例如：杂谈 / 联机开黑" required />
+        </label>
+        <label class="stack" style="gap: 4px;">
+          <span class="muted">英文标识（可选，用于可读链接如 ?scene=chat）</span>
+          <input id="scene-edit-slug" type="text" maxlength="32" class="mono" placeholder="例如：chat / game" />
+        </label>
+        <label class="stack" style="gap: 4px;">
+          <span class="muted">说明（可选）</span>
+          <input id="scene-edit-desc" type="text" maxlength="256" placeholder="简短描述该场景用途…" />
+        </label>
+        <div class="scene-color-picker-row">
+          <span class="muted" style="font-size: 12px;">主题色：</span>
+          <input id="scene-edit-color" class="scene-color-input" type="color" value="#38bdf8" title="自定义场景主题色" />
+          <div id="scene-edit-color-swatches" class="scene-color-swatches"></div>
+        </div>
+        <label class="admin-switch" style="align-self: flex-start;">
+          <input id="scene-edit-visible" type="checkbox" checked />
+          <span>在 Panel 和插件中显示</span>
+        </label>
+        <div id="scene-edit-error" class="muted" style="color: #fca5a5;"></div>
+        <div class="row" style="justify-content: flex-end;">
+          <button type="button" id="btn-cancel-scene-edit" class="sm">取消</button>
+          <button type="submit" id="btn-submit-scene-edit" class="primary sm">保存场景</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- 删除自定义 Scene 级联清理确认弹窗 -->
   <div id="scene-delete-modal" class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="scene-delete-title">
     <div class="auth-card">
@@ -736,8 +832,10 @@
 
   <script type="module">
     import { copyToClipboard, delegateActions, findSceneByRef as kitFindSceneByRef, sceneUrlKey as kitSceneUrlKey } from '/sdk/shared/manage-kit.js';
+    import { createIcon, hydrateIcons } from '/sdk/shared/icons.js';
     (function () {
       'use strict';
+      hydrateIcons(document);
 
       function el(tag, attrs, ...children) {
         const node = document.createElement(tag);
@@ -850,9 +948,9 @@
           scene_no_active_plugins: '0 个活跃外置插件',
           canvas_links_title: '场景画布链接 (/canvas/)',
           canvas_links_desc: '在直播姬 / OBS 中挂载场景画布，可选择锁定本场景或随主控端多场景自动切换。',
-          btn_copy_canvas_locked: '复制本场景画布链接',
+          btn_copy_canvas_locked: '复制本场景浏览器源',
           btn_copy_canvas_locked_tip: '始终展示本场景画布，适合粘贴到直播姬 / OBS 的独立场景中',
-          btn_copy_canvas_follow: '复制多场景可变画布链接',
+          btn_copy_canvas_follow: '复制随动浏览器源',
           btn_copy_canvas_follow_tip: '随 Dambo 主控切换场景自动切换对应画布',
           btn_open_canvas_editor: '场景画布管理 (/canvas/m)',
           badge_canvas_ref: '画布已编排',
@@ -889,7 +987,7 @@
           idx_scenes_desc: '切换激活场景、为各场景独立覆盖插件参数、创建或清理自定义场景。',
           idx_plugins_title: '插件管理与契约',
           idx_plugins_badge: '{count} 个插件',
-          idx_plugins_desc: '管理已安装插件、复制挂件链接、查看 ACL 变量/Topic 契约与 AI Skill 开发向导。',
+          idx_plugins_desc: '管理已安装插件、复制浏览器源、查看 ACL 变量/Topic 契约与 AI Skill 开发向导。',
           idx_acl_title: '跨插件权限中心',
           idx_acl_badge: '{count} 待审批',
           idx_acl_desc: '集中审批或撤销跨插件数据读写与受控 Topic 订阅授权规则。',
@@ -958,9 +1056,9 @@
           scene_no_active_plugins: '0 active external plugins',
           canvas_links_title: 'Scene Canvas URLs (/canvas/)',
           canvas_links_desc: 'Mount the composite canvas in LiveHime / OBS for this scene or as a multi-scene auto-switching source.',
-          btn_copy_canvas_locked: 'Copy Scene Canvas URL',
+          btn_copy_canvas_locked: 'Copy Scene Browser Source',
           btn_copy_canvas_locked_tip: 'Always renders this scene; ideal for dedicated LiveHime / OBS scenes',
-          btn_copy_canvas_follow: 'Copy Multi-Scene Canvas URL',
+          btn_copy_canvas_follow: 'Copy Follow Browser Source',
           btn_copy_canvas_follow_tip: 'Automatically switches canvas when the active scene changes in Dambo',
           btn_open_canvas_editor: 'Scene Canvas Manager (/canvas/m)',
           badge_canvas_ref: 'In Canvas',
@@ -1066,9 +1164,9 @@
           scene_no_active_plugins: 'アクティブ外部プラグイン 0 件',
           canvas_links_title: 'シーンキャンバス URL (/canvas/)',
           canvas_links_desc: 'LiveHime / OBS に合成キャンバスを追加します。このシーン専用またはメインパネル連動のマルチシーン切替を選べます。',
-          btn_copy_canvas_locked: 'このシーンのキャンバスURLをコピー',
+          btn_copy_canvas_locked: 'このシーンのブラウザソースをコピー',
           btn_copy_canvas_locked_tip: 'このシーンのキャンバスを表示します（LiveHime / OBS の個別シーンに最適）',
-          btn_copy_canvas_follow: 'マルチシーン切替キャンバスURLをコピー',
+          btn_copy_canvas_follow: '連動ブラウザソースをコピー',
           btn_copy_canvas_follow_tip: 'Dambo メインパネルのシーン切替に合わせて自動で切り替わります',
           btn_open_canvas_editor: 'シーンキャンバス管理 (/canvas/m)',
           badge_canvas_ref: 'キャンバス配置済み',
@@ -2056,6 +2154,86 @@
         return list;
       }
 
+      let editingSceneModalId = null;
+      const SCENE_MODAL_PALETTE = ['#38bdf8', '#a855f7', '#fb7185', '#f59e0b', '#10b981', '#6366f1', '#ef4444', '#facc15', '#ec4899', '#14b8a6'];
+
+      function syncSceneEditModalSwatches(activeHex) {
+        const host = $('scene-edit-color-swatches');
+        if (!host) return;
+        const norm = String(activeHex || '#38bdf8').trim().toLowerCase();
+        host.replaceChildren(...SCENE_MODAL_PALETTE.map((hex) => el('button', {
+          type: 'button',
+          className: 'scene-color-swatch' + (hex === norm ? ' active' : ''),
+          style: { background: hex },
+          title: hex,
+          onClick: () => {
+            const inp = $('scene-edit-color');
+            if (inp) inp.value = hex;
+            syncSceneEditModalSwatches(hex);
+          }
+        })));
+      }
+
+      function openSceneEditModal(scene) {
+        editingSceneModalId = scene ? Number(scene.id) : null;
+        $('scene-edit-modal-title').textContent = scene ? '编辑场景' : '新建场景';
+        $('scene-edit-name').value = scene ? String(scene.name || '') : '';
+        $('scene-edit-slug').value = scene && scene.slug ? String(scene.slug) : '';
+        $('scene-edit-desc').value = scene ? String(scene.description || '') : '';
+        const col = (scene && scene.color) ? String(scene.color) : '#38bdf8';
+        $('scene-edit-color').value = col;
+        $('scene-edit-visible').checked = scene ? scene.visible !== false : true;
+        $('scene-edit-error').textContent = '';
+        syncSceneEditModalSwatches(col);
+        $('scene-edit-modal').classList.add('open');
+        $('scene-edit-name').focus();
+      }
+
+      function closeSceneEditModal() {
+        editingSceneModalId = null;
+        $('scene-edit-modal').classList.remove('open');
+      }
+
+      function submitSceneEditModal(ev) {
+        ev.preventDefault();
+        const name = String($('scene-edit-name').value || '').trim();
+        const slugRaw = String($('scene-edit-slug').value || '').trim();
+        const description = String($('scene-edit-desc').value || '').trim();
+        const color = String($('scene-edit-color').value || '').trim() || '#38bdf8';
+        const visible = Boolean($('scene-edit-visible').checked);
+        const errEl = $('scene-edit-error');
+        if (!name) {
+          errEl.textContent = '请输入场景名称';
+          return;
+        }
+        errEl.textContent = '';
+        const isEdit = editingSceneModalId !== null;
+        const url = isEdit ? ('/api/v1/scenes/' + encodeURIComponent(String(editingSceneModalId))) : '/api/v1/scenes';
+        const method = isEdit ? 'PUT' : 'POST';
+        const payload = { name, description, slug: slugRaw || null, color, visible };
+        apiFetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          const createdId = !isEdit && res && res.scene ? Number(res.scene.id) : null;
+          if (createdId && !visible) {
+            return apiFetch('/api/v1/scenes/' + encodeURIComponent(String(createdId)), {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+          }
+          return res;
+        }).then(function () {
+          closeSceneEditModal();
+          showToast(isEdit ? '已保存场景设置' : '已新建场景', 'ok');
+          return refreshScenes();
+        }).catch(function (err) {
+          errEl.textContent = err.message || '保存失败';
+        });
+      }
+
       function toggleSceneVisibility(scene, nextVisible) {
         return apiFetch('/api/v1/scenes/' + encodeURIComponent(String(scene.id)), {
           method: 'PUT',
@@ -2097,16 +2275,14 @@
           const visToggleLabel = el(
             'label',
             {
-              className: 'row',
-              style: { gap: '5px', cursor: 'pointer', fontSize: '12px', color: isVisible ? 'var(--text)' : 'var(--muted)' },
+              className: 'admin-switch',
               title: '控制该场景是否显示在 Panel 下拉菜单、托盘菜单与其他插件的场景列表中'
             },
             visCheckbox,
-            el('span', null, '在 Panel 和插件中显示')
+            el('span', null, isVisible ? '显示' : '已隐藏')
           );
-          return el('div', {
-            className: 'card stack',
-            style: Object.assign({}, isActive ? { borderColor: sColor } : {}, !isVisible ? { opacity: '0.72' } : {})
+          const cardEl = el('div', {
+            className: 'card stack scene-mgmt-card' + (isActive ? ' is-active' : '') + (!isVisible ? ' is-hidden' : '')
           },
             el('div', 'between',
               el('div', 'row',
@@ -2119,8 +2295,9 @@
               ),
               el('div', 'row',
                 visToggleLabel,
-                el('button', { type: 'button', className: isActive ? 'sm active' : 'primary sm', disabled: isActive || !isVisible, onClick: () => switchActiveScene(scene.id) }, isActive ? '当前激活' : '设为当前场景'),
+                el('button', { type: 'button', className: isActive ? 'sm active' : 'primary sm', disabled: isActive || !isVisible, onClick: () => switchActiveScene(scene.id) }, isActive ? '当前激活' : '设为当前'),
                 el('button', { type: 'button', className: 'sm', onClick: () => navigateToPath('/canvas/m?scene=' + encodeURIComponent(sceneUrlKey(scene))) }, '画布编排'),
+                el('button', { type: 'button', className: 'sm', onClick: () => openSceneEditModal(scene) }, '编辑'),
                 !scene.is_builtin && el('button', { type: 'button', className: 'danger sm', onClick: () => openSceneDeleteModal(scene) }, '删除')
               )
             ),
@@ -2141,6 +2318,8 @@
               )
             ))
           );
+          cardEl.style.setProperty('--scene-card-color', sColor);
+          return cardEl;
         }));
       }
 
@@ -2228,7 +2407,7 @@
             ),
             el('div', 'row',
               el('button', { type: 'button', className: 'primary sm', onClick: () => openPluginDrawer(plugin, scene.id) }, '配置插件'),
-              el('button', { type: 'button', className: 'sm', onClick: () => copyObsUrl(buildObsPluginUrl(plugin, scene.id)) }, '复制链接'),
+              el('button', { type: 'button', className: 'primary sm', onClick: () => copyObsUrl(buildObsPluginUrl(plugin, scene.id)) }, createIcon('link', 12), '复制浏览器源'),
               overrideCount > 0 && el('button', { type: 'button', className: 'danger sm', onClick: () => clearScenePluginConfig(plugin.plugin_name, scene.id) }, '清除配置')
             )
           );
@@ -2427,9 +2606,8 @@
             ),
             el('p', 'plugin-desc', plugin.description || '该插件未填写说明，可在 plugin.json 的 description 字段补充。'),
             el('div', 'obs-url-row',
-              el('span', 'muted', '挂件地址'),
               el('code', 'obs-url-code', obsUrl),
-              el('button', { type: 'button', className: 'sm', onClick: () => copyObsUrl(obsUrl) }, '复制')
+              el('button', { type: 'button', className: 'primary sm', onClick: () => copyObsUrl(obsUrl) }, createIcon('link', 13), '复制浏览器源')
             ),
             el('div', 'row',
               plugin.obs && (plugin.obs.width || plugin.obs.height) && el('span', 'badge', `画幅 ${plugin.obs.width || '?'}×${plugin.obs.height || '?'}`),
@@ -2943,6 +3121,12 @@
           applyLocale($('topbar-locale-select').value, true);
         });
 
+        $('scene-edit-modal-form')?.addEventListener('submit', submitSceneEditModal);
+        $('scene-edit-color')?.addEventListener('input', (ev) => syncSceneEditModalSwatches(ev.target.value));
+        $('scene-edit-modal')?.addEventListener('click', (ev) => {
+          if (ev.target === $('scene-edit-modal')) closeSceneEditModal();
+        });
+
         $('btn-ov-scene-detail').addEventListener('click', function () {
           var key = sceneUrlKey(Number(state.activeScene || 0));
           if (key) {
@@ -2954,13 +3138,15 @@
         const findCanvas = () => (state.plugins || []).find((p) => p && (p.plugin_name === 'canvas' || p.plugin_id === 'canvas'));
         const openFolder = (kind, label) => tauriInvoke('open_folder', { kind }).catch((e) => showToast(`打开${label}失败: ${e?.message || e}`, 'danger'));
         const clickMap = {
-          'btn-ov-scene-list': () => window.location.assign('/canvas/m'),
-          'btn-scene-new-entry': () => navigateToPath('/admin/scene/new'),
+          'btn-ov-scene-list': () => navigateToPath('/admin/scenes'),
+          'btn-scene-new-entry': () => openSceneEditModal(null),
+          'btn-close-scene-edit': closeSceneEditModal,
+          'btn-cancel-scene-edit': closeSceneEditModal,
           'btn-reload-scenes': refreshScenes,
           'btn-scene-new-retry': runAutoCreateNewScene,
-          'btn-scene-new-back': () => navigateToPath('/admin/scene/'),
-          'btn-scene-detail-back': () => navigateToPath('/admin/scene/'),
-          'btn-scene-notfound-back': () => navigateToPath('/admin/scene/'),
+          'btn-scene-new-back': () => navigateToPath('/admin/scenes'),
+          'btn-scene-detail-back': () => navigateToPath('/admin/scenes'),
+          'btn-scene-notfound-back': () => navigateToPath('/admin/scenes'),
           'btn-scene-detail-activate': () => state.detailSceneId !== null && switchActiveScene(state.detailSceneId),
           'btn-scene-detail-copy-canvas-locked': () => state.detailSceneId > 0 && copyObsUrl(buildObsPluginUrl(findCanvas() || { plugin_name: 'canvas' }, Number(state.detailSceneId))),
           'btn-scene-detail-copy-canvas-follow': () => copyObsUrl(buildObsPluginUrl(findCanvas() || { plugin_name: 'canvas' }, 0)),

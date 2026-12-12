@@ -843,11 +843,21 @@ html[lang="ja"] .plugin-desktop-chip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 5px;
     padding: 5px 8px 6px;
+    max-height: 140px;
+    opacity: 1;
+    overflow: hidden;
     border-top: 1px solid rgba(255, 255, 255, 0.07);
     background: rgba(12, 14, 20, 0.45);
+    transition: max-height 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease, padding 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s ease;
 }
 .plugin-subactions.hidden {
-    display: none;
+    display: grid;
+    max-height: 0;
+    opacity: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-top-color: transparent;
+    pointer-events: none;
 }
 
 .plugin-sub-btn {
@@ -1630,4 +1640,33 @@ html[lang="ja"] .plugin-desktop-chip {
 .danmaku-send-btn:disabled {
     opacity: 0.42;
     cursor: not-allowed;
+}
+
+@keyframes panel-reveal {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.plugin-dropdown-menu:not(.hidden),
+.more-dropdown-menu:not(.hidden),
+.room-dropdown-menu:not(.hidden),
+.danmaku-bar:not(.hidden) {
+    animation: panel-reveal 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
 }

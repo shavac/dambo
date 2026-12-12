@@ -11,7 +11,7 @@ import {
 const I18N = {
     'zh-CN': {
         page_title: '透明弹幕 · 参数配置与实时预览', brand_title: '透明弹幕', scene_label: '直播场景',
-        btn_copy_locked: '复制本场景链接', btn_copy_follow: '复制随动链接', btn_reset: '恢复默认',
+        btn_copy_locked: '复制本场景浏览器源', btn_copy_follow: '复制随动浏览器源', btn_reset: '恢复默认',
         btn_save: '保存并同步', btn_saving: '保存中…', preview_title: '实时预览',
         bg_checker: '棋盘格', bg_dark: '深色', bg_light: '浅色', btn_clear_preview: '清空预览',
         test_placeholder: '输入测试弹幕内容（留空发送随机样例）…',

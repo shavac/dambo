@@ -1,7 +1,7 @@
 import { copyToClipboard, createToast, delegateActions } from '/sdk/shared/manage-kit.js';
+import { createIcon } from '/sdk/shared/icons.js';
 
 const LOCALE_STORAGE_KEY = 'dambo_admin_locale';
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const GRID_STEP = 10;
 const CENTER_SNAP_THRESHOLD = 8;
 const MIN_LAYER_SIZE = 40;
@@ -40,9 +40,9 @@ const I18N_TABLE = {
     bg_checker: ['棋盘格', 'Checker', '市松模様'],
     bg_dark: ['深色底', 'Dark', 'ダーク'],
     bg_light: ['浅色底', 'Light', 'ライト'],
-    btn_copy_locked: ['复制本场景画布链接', 'Copy Scene Canvas URL', 'このシーンのURLをコピー'],
+    btn_copy_locked: ['复制本场景浏览器源', 'Copy Scene Browser Source', 'このシーンのブラウザソースをコピー'],
     btn_copy_locked_tip: ['始终展示本场景画布，适合粘贴到直播姬 / OBS 的独立场景中', 'Always renders this scene canvas; ideal for dedicated LiveHime / OBS scenes', 'このシーンを表示します（LiveHime / OBS の個別シーンに最適）'],
-    btn_copy_follow: ['复制多场景可变画布链接', 'Copy Multi-Scene Canvas URL', 'マルチシーン切替URLをコピー'],
+    btn_copy_follow: ['复制随动浏览器源', 'Copy Follow Browser Source', '連動ブラウザソースをコピー'],
     btn_copy_follow_tip: ['随 Dambo 主控切换场景自动切换对应画布', 'Automatically switches canvas when the active scene changes in Dambo', 'Dambo メインパネルのシーン切替に合わせて自動で切り替わります'],
     btn_save: ['保存并同步', 'Save & Sync', '保存して同期'],
     btn_saving: ['保存中…', 'Saving…', '保存中…'],
@@ -413,26 +413,14 @@ function buildCanvasOriginUrl(sceneId) {
     return Dambo.scene.appendToUrl(base, key);
 }
 
-function createSvgIcon(paths, size = 13) {
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    Object.entries({ width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })
-        .forEach(([k, v]) => svg.setAttribute(k, String(v)));
-    paths.forEach(([tag, attrs]) => {
-        const node = document.createElementNS(SVG_NS, tag);
-        Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, String(v)));
-        svg.appendChild(node);
-    });
-    return svg;
-}
-
 const ICONS = {
-    eyeOn: () => createSvgIcon([['path', { d: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z' }], ['circle', { cx: 12, cy: 12, r: 3 }]]),
-    eyeOff: () => createSvgIcon([['path', { d: 'M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94' }], ['path', { d: 'M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19' }], ['line', { x1: 1, y1: 1, x2: 23, y2: 23 }]]),
-    lockOn: () => createSvgIcon([['rect', { x: 3, y: 11, width: 18, height: 11, rx: 2, ry: 2 }], ['path', { d: 'M7 11V7a5 5 0 0 1 10 0v4' }]]),
-    lockOff: () => createSvgIcon([['rect', { x: 3, y: 11, width: 18, height: 11, rx: 2, ry: 2 }], ['path', { d: 'M7 11V7a5 5 0 0 1 9.9-1' }]]),
-    gear: () => createSvgIcon([['circle', { cx: 12, cy: 12, r: 3 }], ['path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z' }]]),
-    trash: () => createSvgIcon([['polyline', { points: '3 6 5 6 21 6' }], ['path', { d: 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6' }], ['path', { d: 'M10 11v6' }], ['path', { d: 'M14 11v6' }]]),
-    grip: () => createSvgIcon([['circle', { cx: 9, cy: 6, r: 1.2 }], ['circle', { cx: 15, cy: 6, r: 1.2 }], ['circle', { cx: 9, cy: 12, r: 1.2 }], ['circle', { cx: 15, cy: 12, r: 1.2 }], ['circle', { cx: 9, cy: 18, r: 1.2 }], ['circle', { cx: 15, cy: 18, r: 1.2 }]], 12),
+    eyeOn: () => createIcon('eye', 13),
+    eyeOff: () => createIcon('eyeOff', 13),
+    lockOn: () => createIcon('lock', 13),
+    lockOff: () => createIcon('unlock', 13),
+    gear: () => createIcon('gear', 13),
+    trash: () => createIcon('trash', 13),
+    grip: () => createIcon('grip', 12),
 };
 
 function normalizeFilterColor(raw, fb) {

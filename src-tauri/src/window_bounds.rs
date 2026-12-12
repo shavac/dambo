@@ -397,17 +397,20 @@ pub(crate) fn restore_panel_bounds_for_scene(
             mini_clamped.y,
         )));
     } else {
-        // Restore expanded width & position while preserving any currently open dropdown/bar height.
+        // If a dropdown menu or danmaku input bar is currently open on the Panel,
+        // keep the Panel anchored under the user's cursor instead of jumping away.
         let base_h = (base_h_log * scale).round().max(1.0) as u32;
         let cur_h = win.inner_size().map_or(base_h, |s| s.height);
-        let target_h = cur_h.max(base_h).min(max_phys.1);
+        if cur_h > base_h.saturating_add(4) {
+            return;
+        }
         apply_bounds_to_webview(
             &win,
             WindowBounds {
                 x: safe.x,
                 y: safe.y,
                 width: safe.width,
-                height: target_h,
+                height: base_h,
             },
         );
     }
