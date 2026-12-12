@@ -1363,6 +1363,7 @@
 
     const SCENE_CONFIG_WATCH_TOPIC = 'dambo-scene-cfg';
     const ACTIVE_SCENE_WATCH_TOPIC = 'dambo-active-scene';
+    const LOCALE_WATCH_TOPIC = 'dambo-locale';
     const resolvedSceneMap = Object.create(null);
 
     function cacheSceneSlug(sc) {
@@ -2100,6 +2101,36 @@
             return apiFetch('GET', '/api/v1/system/lan-urls' + qs, undefined, { skipPluginHeader: true });
         },
     };
+
+    // Auto-sync Panel/App locale to every plugin page (standalone overlay, /canvas/ iframe, browser, OBS, /m)
+    (function initSystemLocaleSync() {
+        if (typeof window === 'undefined' || typeof document === 'undefined') return;
+        function applySystemLocale(raw) {
+            const loc = typeof raw === 'string' ? raw.trim() : '';
+            if (!loc) return;
+            const root = document.documentElement;
+            if (!root || root.dataset.damboLocale === loc) return;
+            root.dataset.damboLocale = loc;
+            try {
+                window.dispatchEvent(new CustomEvent('dambo-locale-changed', { detail: { locale: loc } }));
+            } catch (_) {}
+        }
+        systemApi
+            .status()
+            .then((st) => {
+                if (st && typeof st.locale === 'string') applySystemLocale(st.locale);
+            })
+            .catch(() => {});
+        if (platform && typeof platform.subscribeTopic === 'function' && !isCanvasPreviewMode()) {
+            try {
+                platform.subscribeTopic('@self', LOCALE_WATCH_TOPIC, (payload) => {
+                    if (payload && typeof payload.locale === 'string') {
+                        applySystemLocale(payload.locale);
+                    }
+                });
+            } catch (_) {}
+        }
+    })();
 
     // Auto-mount 2px Scene Edge Ring top signal bar + #scene-select Edge Ring on all manage pages (`/<plugin>/m` & `/canvas/m`)
     (function initManageSceneEdgeRing() {

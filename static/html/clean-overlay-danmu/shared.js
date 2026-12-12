@@ -110,7 +110,10 @@ export function buildDanmuElement(item, cfg, renderContentFn = Dambo.utils.rende
         }
     }
 
-    if (cfg.show_medal && item.medal_name) {
+    const medalRoomId = Number(item.medal_room_id || 0);
+    const itemRoomId = Number(item.room_id || 0);
+    const isCrossRoomMedal = medalRoomId > 0 && itemRoomId > 0 && medalRoomId !== itemRoomId;
+    if (cfg.show_medal && item.medal_name && !isCrossRoomMedal) {
         const mLvl = Number(item.medal_level || 0);
         metaChildren.push(el('span', 'cod-medal',
             el('span', null, String(item.medal_name)),

@@ -119,6 +119,68 @@ function buildCountGroup(summary) {
     ]);
 }
 
+function buildSceneTabsBar(orderedScenes, activeSceneId) {
+    const bar = el('div', { className: 'scene-tabs-bar', attrs: { role: 'tablist' } });
+    bar.addEventListener(
+        'wheel',
+        (e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && bar.scrollWidth > bar.clientWidth) {
+                e.preventDefault();
+                bar.scrollLeft += e.deltaY;
+            }
+        },
+        { passive: false }
+    );
+
+    const openSet = new Set(Array.isArray(state.desktopOpenSceneIds) ? state.desktopOpenSceneIds : []);
+    for (const scene of orderedScenes) {
+        const sceneId = Number(scene.id);
+        const isActive = sceneId === activeSceneId;
+        const isDesktopOpen = openSet.has(sceneId);
+        const displayName = formatSceneDisplayName(scene);
+        const tabBtn = el('button', {
+            type: 'button',
+            className: `scene-tab-btn${isActive ? ' active' : ''}${isDesktopOpen ? ' desktop-open' : ''}`,
+            text: displayName,
+            title: [displayName, scene.description || ''].filter(Boolean).join(' · '),
+            attrs: {
+                role: 'tab',
+                'aria-selected': String(isActive),
+            },
+            onclick: async (e) => {
+                e.stopPropagation();
+                if (sceneId === state.activeSceneId) return;
+                const prevSceneId = state.activeSceneId;
+                state.activeSceneId = sceneId;
+                if (state.expandedRowKey?.startsWith('scene:')) {
+                    state.expandedRowKey = `scene:${sceneId}`;
+                }
+                renderPlugins(state.plugins);
+                if (!invoke) return;
+                const freshScenes = await safeInvoke(
+                    'set_active_scene',
+                    { sceneId },
+                    { errLabel: 'set_active_scene' }
+                );
+                if (freshScenes) {
+                    renderScenes(freshScenes);
+                    if (state.qrDrawerOpen && typeof state.qrTarget === 'string' && state.qrTarget.startsWith('scene:')) {
+                        openPluginQrView(`scene:${sceneId}`, state.qrPage || 'view');
+                    }
+                    const freshPlugins = await invoke('get_plugins').catch(() => null);
+                    renderPlugins(Array.isArray(freshPlugins) ? freshPlugins : state.plugins);
+                } else {
+                    state.activeSceneId = prevSceneId;
+                    renderPlugins(state.plugins);
+                }
+            },
+        });
+        tabBtn.style.setProperty('--tab-color', scene.color || '#38bdf8');
+        bar.appendChild(tabBtn);
+    }
+    return bar;
+}
+
 function buildSceneCanvasRow(scene, canvasPlugin) {
     const sceneId = Number(scene.id);
     const rowKey = `scene:${sceneId}`;
@@ -131,9 +193,6 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
     const summary = buildSceneCanvasOpenSummary(canvasPlugin, sceneId);
     const desktopTitle = t(isDesktopOpen ? 'hub.scene_desktop_close_title' : 'hub.scene_desktop_open_title');
     const canvasPluginName = canvasPlugin?.name || 'canvas';
-
-    const dotEl = el('span', { className: 'scene-canvas-dot', attrs: { 'aria-hidden': 'true' } });
-    dotEl.style.setProperty('--dot-color', sceneColor);
 
     const copyBtn = el(
         'button',
@@ -150,7 +209,7 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
         [icon('link', 12)]
     );
 
-    return el(
+    const card = el(
         'div',
         {
             className: `plugin-row-card scene-canvas-row${isDesktopOpen ? ' desktop-open' : ''}${isExpanded ? ' expanded' : ''}`,
@@ -158,7 +217,6 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
         [
             el('div', { className: 'plugin-row-top' }, [
                 el('div', { className: 'plugin-row-main' }, [
-                    dotEl,
                     el('span', {
                         className: 'plugin-row-title',
                         text: displayName,
@@ -259,6 +317,8 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
             ]),
         ]
     );
+    card.style.setProperty('--scene-accent', sceneColor);
+    return card;
 }
 
 function buildPluginSceneDots(refs) {
@@ -440,7 +500,10 @@ export function renderPlugins(plugins) {
     if (orderedScenes.length === 0) {
         listEl.appendChild(el('div', { className: 'plugin-empty', text: t('scene.unselected') }));
     } else {
-        orderedScenes.forEach((scene) => listEl.appendChild(buildSceneCanvasRow(scene, canvasPlugin)));
+        const activeScene =
+            orderedScenes.find((s) => Number(s.id) === Number(state.activeSceneId)) || orderedScenes[0];
+        listEl.appendChild(buildSceneTabsBar(orderedScenes, Number(activeScene.id)));
+        listEl.appendChild(buildSceneCanvasRow(activeScene, canvasPlugin));
     }
 
     // Section 2: External Plugins

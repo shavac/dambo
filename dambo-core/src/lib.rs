@@ -617,7 +617,10 @@ impl DamboRuntime {
     }
 
     pub fn set_locale(&self, locale: Option<String>) -> Result<AppPersistedState> {
-        self.state_store.set_locale(locale)
+        let state = self.state_store.set_locale(locale)?;
+        let effective = state.locale.as_deref().unwrap_or("zh-CN");
+        crate::plugin_hub::publish_locale_changed(&self.plugin_hub, &self.plugins, effective);
+        Ok(state)
     }
 
     pub fn remove_history_room(&self, room_id: u64) -> Result<Vec<RoomHistoryEntry>> {

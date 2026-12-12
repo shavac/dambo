@@ -14,6 +14,7 @@
   const INITIAL_PLUGIN_TITLE = __DAMBO_PLUGIN_TITLE__;
   const INITIAL_SCENE_LABEL = __DAMBO_SCENE_LABEL__;
   const INITIAL_SCENE_COLOR = __DAMBO_SCENE_COLOR__;
+  const INITIAL_LOCALE = __DAMBO_LOCALE__;
 
   function invokeRaw(cmd, args) {
     return window.__TAURI_INTERNALS__?.invoke?.(cmd, args);
@@ -482,7 +483,7 @@
       }
       lastRenderedSceneSig = nextSig;
     };
-    renderMeta({ plugin_title: INITIAL_PLUGIN_TITLE, scene_label: INITIAL_SCENE_LABEL, scene_color: INITIAL_SCENE_COLOR }, false);
+    renderMeta({ plugin_title: INITIAL_PLUGIN_TITLE, scene_label: INITIAL_SCENE_LABEL, scene_color: INITIAL_SCENE_COLOR, locale: INITIAL_LOCALE }, false);
 
     Promise.resolve(invokeOverlayCmd('get_overlay_meta'))
       .then((meta) => {

@@ -66,6 +66,27 @@ pub fn publish_active_scene_changed(
     );
 }
 
+/// Reserved system topic broadcast to all plugins when the Panel/App locale changes.
+pub const LOCALE_WATCH_TOPIC: &str = "dambo-locale";
+
+/// Broadcast a `system.locale_changed` frame to admin SSE subscribers and push a
+/// `dambo-locale` topic event to all plugin subscribers so every open plugin page
+/// (desktop overlay, `/canvas/` iframe, browser, OBS, and `/m` manage page) stays in sync.
+pub fn publish_locale_changed(hub: &WebEventHub, plugins: &PluginRegistry, locale: &str) {
+    let payload = serde_json::json!({
+        "locale": locale,
+        "ts": Utc::now().timestamp_millis(),
+    });
+    hub.publish_admin_json("system.locale_changed", &payload);
+
+    let list = plugins.list();
+    let _ = hub.broadcast_topic_message(
+        list.iter().map(|info| info.namedomain.as_str()),
+        LOCALE_WATCH_TOPIC,
+        &payload,
+    );
+}
+
 /// Broadcast an `instances.changed` frame carrying the latest [`ActiveInstancesSnapshot`]
 /// to active admin SSE subscribers on [`WebEventHub`].
 pub fn publish_instances_changed(hub: &WebEventHub, snapshot: &ActiveInstancesSnapshot) {

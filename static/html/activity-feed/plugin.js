@@ -109,8 +109,8 @@ function renderFeed() {
         if (it.guard_level >= 1 && it.guard_level <= 3) {
             badges.push(el('span', `tag g-${it.guard_level}`, t(`badge_guard_${it.guard_level}`)));
         }
-        if (it.medal_name) {
-            badges.push(el('span', `tag ${it.is_room_medal ? 'medal-room' : 'medal-ext'}`, `${it.medal_name}${it.medal_level > 0 ? ` ${it.medal_level}` : ''}`));
+        if (it.is_room_medal && it.medal_name) {
+            badges.push(el('span', 'tag medal-room', `${it.medal_name}${it.medal_level > 0 ? ` ${it.medal_level}` : ''}`));
         }
         if (it.is_returning_vip) {
             badges.push(el('span', 'tag vip', t('badge_vip')));

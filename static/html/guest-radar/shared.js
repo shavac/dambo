@@ -26,7 +26,7 @@ export const FALLBACK_CONFIG = {
     enabled_chart_windows: '5m,10m,1h,session',
     custom_chart_minutes: 30,
     chart_cycle_secs: 6,
-    bg_opacity: 0.42,
+    bg_opacity: 0.36,
     locale: 'auto',
 };
 
@@ -344,17 +344,19 @@ export function normalizeRelationTail(raw) {
 }
 
 /**
- * Classify an entering viewer into S-tier (guard/admin), A-tier (high room medal /
- * returning veteran / relation_tail / high protocol contribution newcomer), or N-tier (regular visitor).
+ * Classify an entering viewer using strictly current-room permissions and metadata:
+ * S-tier (current-room guard/admin), A-tier (current-room high medal / returning veteran /
+ * relation_tail / high protocol contribution newcomer), or N-tier (regular visitor).
  */
 export function classifyGuest(ev, { roomId, veteransSet, config }) {
     const guardLevel = Number(ev.guard_level || 0);
     const isAdmin = Boolean(ev.is_admin);
-    const medalName = String(ev.medal_name || '').trim();
-    const medalLevel = Number(ev.medal_level || 0);
+    const rawMedalName = String(ev.medal_name || '').trim();
+    const rawMedalLevel = Number(ev.medal_level || 0);
     const medalRoomId = Number(ev.medal_room_id || 0);
-    const isRoomMedal = Boolean(medalName && medalLevel > 0 && roomId > 0 && (medalRoomId === 0 || medalRoomId === roomId));
-    const isExternalMedal = Boolean(medalName && medalLevel > 0 && roomId > 0 && medalRoomId > 0 && medalRoomId !== roomId);
+    const isRoomMedal = Boolean(rawMedalName && rawMedalLevel > 0 && roomId > 0 && medalRoomId > 0 && medalRoomId === roomId);
+    const medalName = isRoomMedal ? rawMedalName : '';
+    const medalLevel = isRoomMedal ? rawMedalLevel : 0;
     const uid = Number(ev.uid || 0);
     const isReturning = uid > 0 && veteransSet.has(uid);
     const contrib = Number(ev.contribution || 0);
@@ -378,7 +380,69 @@ export function classifyGuest(ev, { roomId, veteransSet, config }) {
         medalName,
         medalLevel,
         isRoomMedal,
-        isExternalMedal,
+        isReturning,
+        isHighValueNewcomer,
+        relationTail,
+    };
+}
+
+/**
+ * Merge a duplicate entry event (e.g. `enter` + `guard_enter` for the same uid within a few seconds)
+ * so room-local privileges and metadata are combined into a single record without double-counting.
+ */
+export function mergeGuestInfo(prev, next, config) {
+    const pickGuard = (a, b) => {
+        const ga = a >= 1 && a <= 3 ? a : 0;
+        const gb = b >= 1 && b <= 3 ? b : 0;
+        if (ga > 0 && gb > 0) return Math.min(ga, gb);
+        return ga || gb;
+    };
+    const guardLevel = pickGuard(Number(prev.guardLevel || 0), Number(next.guardLevel || 0));
+    const isAdmin = Boolean(prev.isAdmin || next.isAdmin);
+    const prevMedal = Boolean(prev.isRoomMedal && prev.medalName && prev.medalLevel > 0);
+    const nextMedal = Boolean(next.isRoomMedal && next.medalName && next.medalLevel > 0);
+    let isRoomMedal = false;
+    let medalName = '';
+    let medalLevel = 0;
+    if (prevMedal && nextMedal) {
+        isRoomMedal = true;
+        if (next.medalLevel >= prev.medalLevel) {
+            medalName = next.medalName;
+            medalLevel = next.medalLevel;
+        } else {
+            medalName = prev.medalName;
+            medalLevel = prev.medalLevel;
+        }
+    } else if (nextMedal) {
+        isRoomMedal = true;
+        medalName = next.medalName;
+        medalLevel = next.medalLevel;
+    } else if (prevMedal) {
+        isRoomMedal = true;
+        medalName = prev.medalName;
+        medalLevel = prev.medalLevel;
+    }
+    const isReturning = Boolean(prev.isReturning || next.isReturning);
+    const isHighValueNewcomer = Boolean(prev.isHighValueNewcomer || next.isHighValueNewcomer);
+    const relationTail = next.relationTail || prev.relationTail || null;
+    const isHighMedal = isRoomMedal && medalLevel >= Number(config?.medal_level_min || 10);
+
+    let tier = 'N';
+    if (guardLevel >= 1 && guardLevel <= 3) {
+        tier = 'S';
+    } else if (isAdmin) {
+        tier = 'S';
+    } else if (isHighMedal || isReturning || isHighValueNewcomer || Boolean(relationTail)) {
+        tier = 'A';
+    }
+
+    return {
+        tier,
+        guardLevel,
+        isAdmin,
+        medalName,
+        medalLevel,
+        isRoomMedal,
         isReturning,
         isHighValueNewcomer,
         relationTail,

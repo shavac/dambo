@@ -67,7 +67,6 @@ impl From<RawBiliEvent> for CollectorPacket {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InteractMeta {
     pub contribution: Option<u64>,
-    pub is_admin: Option<bool>,
     pub relation_tail: Option<RelationTail>,
 }
 
@@ -107,7 +106,6 @@ fn extract_relation_tail_from_interact_obj(obj: &serde_json::Value) -> Option<Re
 fn extract_meta_from_obj(obj: &serde_json::Value) -> InteractMeta {
     InteractMeta {
         contribution: extract_grade_from_interact_obj(obj),
-        is_admin: extract_admin_from_interact_obj(obj),
         relation_tail: extract_relation_tail_from_interact_obj(obj),
     }
 }
@@ -131,14 +129,7 @@ fn extract_grade_from_interact_obj(obj: &serde_json::Value) -> Option<u64> {
     }
 }
 
-fn extract_admin_from_interact_obj(obj: &serde_json::Value) -> Option<bool> {
-    obj.get("identities")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|arr| arr.iter().any(|v| v.as_u64() == Some(2)))
-        .then_some(true)
-}
-
-/// Extract protocol contribution value score, room-admin flag, and `relation_tail` from `INTERACT_WORD` / `INTERACT_WORD_V2`.
+/// Extract protocol contribution value score and `relation_tail` from `INTERACT_WORD` / `INTERACT_WORD_V2`.
 pub fn extract_interact_meta(
     cmd: &str,
     raw: &serde_json::Value,
@@ -584,9 +575,6 @@ fn run_blocking_ws_session(
                         if ev.kind == "live" && ev.start_time.is_none() {
                             ev.start_time = state.meta.start_time;
                         }
-                        if interact_meta.is_admin == Some(true) && ev.is_admin.is_none() {
-                            ev.is_admin = Some(true);
-                        }
                         normalize_current_room_guard_level(
                             cmd,
                             val,
@@ -694,7 +682,7 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_interact_meta_decodes_contribution_and_admin() {
+    fn test_extract_interact_meta_decodes_contribution_and_relation_tail() {
         let v1 = json!({
             "cmd": "INTERACT_WORD",
             "data": {
@@ -715,7 +703,6 @@ mod tests {
             extract_interact_meta("INTERACT_WORD", &v1, None),
             InteractMeta {
                 contribution: Some(350),
-                is_admin: Some(true),
                 relation_tail: Some(RelationTail {
                     icon: Some("https://i0.hdslb.com/tail.png".to_string()),
                     text: "常来看你".to_string(),
@@ -741,7 +728,6 @@ mod tests {
             extract_interact_meta("INTERACT_WORD_V2", &v2_enriched, Some(&v2_enriched)),
             InteractMeta {
                 contribution: Some(88),
-                is_admin: None,
                 relation_tail: None,
             }
         );

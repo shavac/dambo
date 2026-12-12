@@ -1,5 +1,5 @@
 :root {
-  --bg-opacity: 0.42;
+  --bg-opacity: 0.36;
   --text-main: #f8fafc;
   --text-sub: #cbd5e1;
   --text-muted: #94a3b8;
@@ -49,12 +49,10 @@ body {
   background: rgba(12, 16, 24, var(--bg-opacity));
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 9px;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   overflow: hidden;
-  padding: 5px 6px 4px;
+  padding: 5px 5px 4px;
   gap: 4px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
 }
 
 /* Optional Entry Heat Sparkline */
@@ -156,13 +154,25 @@ body {
 
 @keyframes radar-entry-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(var(--accent-rgb, 56, 189, 248), 0.55), inset 0 0 12px rgba(var(--accent-rgb, 56, 189, 248), 0.24);
+    box-shadow: 0 0 0 0 rgba(var(--accent-rgb, 56, 189, 248), 0.55), inset 0 0 14px rgba(var(--accent-rgb, 56, 189, 248), 0.28);
   }
   45% {
-    box-shadow: 0 0 9px 1px rgba(var(--accent-rgb, 56, 189, 248), 0.42), inset 0 0 9px rgba(var(--accent-rgb, 56, 189, 248), 0.18);
+    box-shadow: 0 0 9px 1px rgba(var(--accent-rgb, 56, 189, 248), 0.42), inset 0 0 10px rgba(var(--accent-rgb, 56, 189, 248), 0.2);
   }
   100% {
     box-shadow: 0 0 0 0 rgba(var(--accent-rgb, 56, 189, 248), 0), inset 0 0 0 rgba(var(--accent-rgb, 56, 189, 248), 0);
+  }
+}
+
+@keyframes radar-shimmer-float {
+  0% {
+    background-position: 140% 0;
+  }
+  50% {
+    background-position: -40% 0;
+  }
+  100% {
+    background-position: 140% 0;
   }
 }
 
@@ -172,10 +182,10 @@ body {
   align-items: center;
   gap: 4px;
   min-height: 23px;
-  padding: 2px 5px 3px 7px;
+  padding: 2px 5px 2px 7px;
   border-radius: 5px;
-  background: rgba(var(--accent-rgb, 56, 189, 248), 0.18);
-  border: 1px solid rgba(var(--accent-rgb, 56, 189, 248), 0.4);
+  background: rgba(var(--accent-rgb, 56, 189, 248), 0.08);
+  border: 1px solid rgba(var(--accent-rgb, 56, 189, 248), 0.42);
   cursor: pointer;
   overflow: hidden;
   transition: background 0.14s ease, border-color 0.14s ease, opacity 0.16s ease;
@@ -188,9 +198,28 @@ body {
   bottom: 0;
   width: 3px;
   background: var(--accent-color, #38bdf8);
+  z-index: 3;
+}
+.pinned-capsule::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    112deg,
+    transparent 12%,
+    rgba(var(--accent-rgb, 56, 189, 248), 0.16) 34%,
+    rgba(255, 255, 255, 0.22) 50%,
+    rgba(var(--accent-rgb, 56, 189, 248), 0.16) 66%,
+    transparent 88%
+  );
+  background-size: 240% 100%;
+  background-position: 140% 0;
+  animation: radar-shimmer-float 3.4s ease-in-out infinite;
 }
 .pinned-capsule:hover {
-  background: rgba(var(--accent-rgb, 56, 189, 248), 0.26);
+  background: rgba(var(--accent-rgb, 56, 189, 248), 0.16);
   border-color: rgba(var(--accent-rgb, 56, 189, 248), 0.68);
 }
 .pinned-capsule.is-pulsing {
@@ -199,8 +228,13 @@ body {
 .radar-app.reduce-motion .pinned-capsule.is-pulsing {
   animation: none;
 }
+.radar-app.reduce-motion .pinned-capsule::after {
+  display: none;
+}
 
 .capsule-name {
+  position: relative;
+  z-index: 2;
   flex: 1 1 auto;
   min-width: 0;
   font-size: 11px;
@@ -212,6 +246,8 @@ body {
 }
 
 .capsule-badges {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -252,11 +288,6 @@ body {
   background: rgba(251, 191, 36, 0.22);
   color: #fef08a;
   border: 1px solid rgba(251, 191, 36, 0.4);
-}
-.guest-badge.medal-ext {
-  background: rgba(148, 163, 184, 0.16);
-  color: #cbd5e1;
-  border: 1px solid rgba(148, 163, 184, 0.3);
 }
 .guest-badge.vip {
   background: rgba(251, 191, 36, 0.24);
@@ -303,7 +334,23 @@ body {
   }
 }
 
+@media (max-width: 175px) {
+  .chart-metrics,
+  .history-time {
+    display: none;
+  }
+  .chart-tab-btn {
+    padding: 1px 3px;
+    font-size: 8.5px;
+  }
+  .capsule-dismiss {
+    display: none;
+  }
+}
+
 .capsule-dismiss {
+  position: relative;
+  z-index: 2;
   flex: 0 0 auto;
   width: 14px;
   height: 14px;
@@ -325,19 +372,24 @@ body {
 
 .capsule-progress {
   position: absolute;
+  z-index: 0;
+  top: 0;
   left: 3px;
   right: 0;
   bottom: 0;
-  height: 2px;
-  background: rgba(255, 255, 255, 0.1);
   pointer-events: none;
+  overflow: hidden;
 }
 .capsule-progress-bar {
   height: 100%;
   width: 100%;
-  background: var(--accent-color, #38bdf8);
-  opacity: 0.78;
-  transform-origin: left center;
+  background: linear-gradient(
+    90deg,
+    rgba(var(--accent-rgb, 56, 189, 248), 0.3) 0%,
+    rgba(var(--accent-rgb, 56, 189, 248), 0.18) 100%
+  );
+  border-right: 1px solid rgba(var(--accent-rgb, 56, 189, 248), 0.55);
+  transition: width 0.2s linear;
 }
 
 /* Bottom Full Entry History Stream */

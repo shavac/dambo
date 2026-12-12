@@ -145,7 +145,7 @@ function readConfigFromForm() {
 
 async function loadSceneConfig() {
     try {
-        const raw = await Dambo.config.getAll(editingSceneRef || undefined);
+        const raw = editingSceneRef ? await Dambo.config.getForScene(editingSceneRef) : await Dambo.config.get();
         config = normalizeConfig(raw);
     } catch (err) {
         console.warn('[guest-radar/m] load config failed:', err);
@@ -157,10 +157,11 @@ async function loadSceneConfig() {
 
 async function saveConfig() {
     const next = readConfigFromForm();
-    const opts = editingSceneRef ? { scene: editingSceneRef } : undefined;
     try {
-        for (const [k, v] of Object.entries(next)) {
-            await Dambo.config.set(k, v, opts);
+        if (editingSceneRef) {
+            await Dambo.config.setForScene(editingSceneRef, next);
+        } else {
+            await Dambo.config.set(next);
         }
         config = next;
         writeFormFromConfig(config);
@@ -175,10 +176,11 @@ async function saveConfig() {
 }
 
 async function resetConfig() {
-    const opts = editingSceneRef ? { scene: editingSceneRef } : undefined;
     try {
-        for (const [k, v] of Object.entries(FALLBACK_CONFIG)) {
-            await Dambo.config.set(k, v, opts);
+        if (editingSceneRef) {
+            await Dambo.config.setForScene(editingSceneRef, FALLBACK_CONFIG);
+        } else {
+            await Dambo.config.reset();
         }
         config = normalizeConfig(FALLBACK_CONFIG);
         writeFormFromConfig(config);
@@ -246,6 +248,10 @@ async function init() {
     client.on('room_state', (rs) => {
         currentRoomId = Math.floor(Number(rs?.room_id || 0));
         $('room-meta-label').textContent = currentRoomId > 0 ? `Room #${currentRoomId}` : t('room_none');
+    });
+
+    window.addEventListener('dambo-locale-changed', () => {
+        if (config.locale === 'auto') applyLocaleTexts();
     });
 
     await loadSceneConfig();

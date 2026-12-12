@@ -167,7 +167,10 @@ export function buildUserIdentity(item, cfg, options = {}) {
             children.push(avatar);
         }
     }
-    if (showMedal && item.medal_name) {
+    const medalRoomId = Number(item.medal_room_id || 0);
+    const itemRoomId = Number(item.room_id || 0);
+    const isCrossRoomMedal = medalRoomId > 0 && itemRoomId > 0 && medalRoomId !== itemRoomId;
+    if (showMedal && item.medal_name && !isCrossRoomMedal) {
         children.push(el('span', 'medal-badge', `${item.medal_name} ${item.medal_level || ''}`.trim()));
     }
     if (options.extraBadge?.text) {

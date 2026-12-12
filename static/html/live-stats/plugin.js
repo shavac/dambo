@@ -113,9 +113,8 @@ function buildIdentityBadges(ev, { showFirst = false, showVip = true } = {}) {
     if (ev?.is_admin) {
         nodes.push(el('span', 'id-badge admin-b', t('badge_admin')));
     }
-    if (ev?.medal_name) {
-        const cls = ev.is_room_medal ? 'id-badge medal-b is-room' : 'id-badge medal-b is-ext';
-        nodes.push(el('span', cls,
+    if (ev?.is_room_medal && ev?.medal_name) {
+        nodes.push(el('span', 'id-badge medal-b is-room',
             el('span', 'medal-name', ev.medal_name),
             ev.medal_level > 0 ? el('span', 'medal-lv', String(ev.medal_level)) : null
         ));

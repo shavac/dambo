@@ -3,6 +3,7 @@ import {
     classifyGuest,
     createBlankRoomState,
     formatTimeShort,
+    mergeGuestInfo,
     normalizeConfig,
     parseEnabledWindows,
     resolveLocale,
@@ -37,6 +38,8 @@ let roomState = createBlankRoomState(0);
 let veteransSet = new Set();
 let pinnedAlerts = [];
 let cooldownByUid = new Map();
+let recentEnterByUid = new Map();
+const ENTER_DEDUP_WINDOW_MS = 5000;
 let activeChartWindow = '5m';
 let cycleTimer = null;
 let saveTimer = null;
@@ -105,9 +108,8 @@ function buildBadgesList(rec, { isHistory = false, maxBadges = 2 } = {}) {
     if (rec.isAdmin) {
         out.push(el('span', { className: 'guest-badge admin' }, t('badge_admin')));
     }
-    if (rec.medalName && rec.medalLevel > 0) {
-        const cls = rec.isRoomMedal ? 'medal-room' : 'medal-ext';
-        out.push(el('span', { className: `guest-badge ${cls}` }, `${rec.medalName} ${rec.medalLevel}`));
+    if (rec.isRoomMedal && rec.medalName && rec.medalLevel > 0) {
+        out.push(el('span', { className: 'guest-badge medal-room' }, `${rec.medalName} ${rec.medalLevel}`));
     }
     if (rec.relationTail) {
         out.push(buildRelationTailBadge(rec.relationTail, isHistory));
@@ -123,7 +125,7 @@ function buildBadgesList(rec, { isHistory = false, maxBadges = 2 } = {}) {
 function buildGuestTooltip(rec, extraHint) {
     const parts = [];
     if (rec.relationTail?.text) parts.push(rec.relationTail.text);
-    if (rec.medalName && rec.medalLevel > 0) parts.push(`${rec.medalName} Lv.${rec.medalLevel}`);
+    if (rec.isRoomMedal && rec.medalName && rec.medalLevel > 0) parts.push(`${rec.medalName} Lv.${rec.medalLevel}`);
     if (extraHint) parts.push(extraHint);
     return parts.join(' · ') || undefined;
 }
@@ -316,7 +318,6 @@ function pushHistoryRecord(rec) {
         medalName: rec.medalName,
         medalLevel: rec.medalLevel,
         isRoomMedal: rec.isRoomMedal,
-        isExternalMedal: rec.isExternalMedal,
         isReturning: rec.isReturning,
         isHighValueNewcomer: rec.isHighValueNewcomer,
         relationTail: rec.relationTail || null,
@@ -339,7 +340,7 @@ function renderPinned() {
         const isPulsing = !config.reduce_motion && now - alert.enteredAt < 2600;
         const pct = Math.max(0, Math.min(1, (alert.expiresAt - now) / alert.durationMs));
         const bar = el('div', { className: 'capsule-progress-bar' });
-        bar.style.transform = `scaleX(${pct.toFixed(3)})`;
+        bar.style.width = `${(pct * 100).toFixed(1)}%`;
 
         const card = el(
             'div',
@@ -420,7 +421,7 @@ function tickPinnedCountdowns() {
         const node = dom.pinnedList.querySelector(`[data-alert-id="${a.id}"] .capsule-progress-bar`);
         if (node) {
             const pct = Math.max(0, Math.min(1, (a.expiresAt - now) / a.durationMs));
-            node.style.transform = `scaleX(${pct.toFixed(3)})`;
+            node.style.width = `${(pct * 100).toFixed(1)}%`;
         }
     }
 }
@@ -434,10 +435,93 @@ function canTriggerTopAlert(uid, nowMs) {
     return nowMs - prev >= cdSecs * 1000;
 }
 
+function pruneRecentEnters(nowMs) {
+    if (recentEnterByUid.size <= 256) return;
+    for (const [k, v] of recentEnterByUid.entries()) {
+        if (nowMs - v.ts > ENTER_DEDUP_WINDOW_MS) {
+            recentEnterByUid.delete(k);
+        }
+    }
+}
+
+function tryMergeRecentEnter(uid, uname, info, nowMs) {
+    if (!uid || uid <= 0) return false;
+    const wallNow = Date.now();
+    const recent = recentEnterByUid.get(uid);
+    if (!recent || wallNow - recent.ts > ENTER_DEDUP_WINDOW_MS) return false;
+
+    const pinned = pinnedAlerts.find((a) => a.id === recent.recordId);
+    if (pinned) {
+        const merged = mergeGuestInfo(pinned, info, config);
+        Object.assign(pinned, merged, {
+            uname: uname || pinned.uname,
+            accent: accentForInfo(merged),
+        });
+        recent.ts = wallNow;
+        renderPinned();
+        schedulePersistRoomState();
+        return true;
+    }
+
+    const histIdx = roomState.history.findIndex((r) => r.id === recent.recordId);
+    if (histIdx !== -1) {
+        const prev = roomState.history[histIdx];
+        const wasKey = prev.tier === 'S' || prev.tier === 'A';
+        const merged = mergeGuestInfo(prev, info, config);
+        const nowKey = merged.tier === 'S' || merged.tier === 'A';
+        const updated = {
+            ...prev,
+            ...merged,
+            uname: uname || prev.uname,
+            accent: accentForInfo(merged),
+        };
+        recent.ts = wallNow;
+
+        if (!wasKey && nowKey) {
+            roomState.key_enters += 1;
+            veteransSet.add(uid);
+            if (canTriggerTopAlert(uid, nowMs)) {
+                roomState.history.splice(histIdx, 1);
+                cooldownByUid.set(uid, nowMs);
+                const durationMs = Math.max(3, Number(config.alert_duration_secs || 15)) * 1000;
+                pinnedAlerts.unshift({
+                    ...updated,
+                    enteredAt: Date.now(),
+                    durationMs,
+                    expiresAt: Date.now() + durationMs,
+                });
+                const maxPinned = Math.max(1, Number(config.max_pinned_alerts || 4));
+                while (pinnedAlerts.length > maxPinned) {
+                    const overflow = pinnedAlerts.pop();
+                    if (overflow) pushHistoryRecord({ ...overflow, sunk: true });
+                }
+                renderPinned();
+                renderHistory();
+                renderStats();
+                schedulePersistRoomState();
+                return true;
+            }
+        }
+
+        roomState.history[histIdx] = updated;
+        renderHistory();
+        renderStats();
+        schedulePersistRoomState();
+        return true;
+    }
+
+    return false;
+}
+
 function handleEnterEvent(ev) {
     const nowMs = Number(ev.timestamp || Date.now());
     const uid = Number(ev.uid || 0);
     const uname = String(ev.uname || '').trim() || (uid > 0 ? `UID:${uid}` : 'Guest');
+    const info = classifyGuest(ev, { roomId: currentRoomId, veteransSet, config });
+
+    if (tryMergeRecentEnter(uid, uname, info, nowMs)) {
+        return;
+    }
 
     roomState.total_enters += 1;
     roomState.entry_timestamps.push(nowMs);
@@ -445,7 +529,6 @@ function handleEnterEvent(ev) {
         roomState.entry_timestamps.splice(0, roomState.entry_timestamps.length - 12000);
     }
 
-    const info = classifyGuest(ev, { roomId: currentRoomId, veteransSet, config });
     const accent = accentForInfo(info);
     const rec = {
         id: `gr-${++recordSeq}-${nowMs}`,
@@ -455,6 +538,12 @@ function handleEnterEvent(ev) {
         ...info,
         accent,
     };
+
+    if (uid > 0) {
+        const wallNow = Date.now();
+        recentEnterByUid.set(uid, { ts: wallNow, recordId: rec.id });
+        pruneRecentEnters(wallNow);
+    }
 
     const isKey = info.tier === 'S' || info.tier === 'A';
     if (isKey) {
@@ -525,6 +614,7 @@ async function switchRoom(nextRoomId) {
     currentRoomId = cleanId;
     pinnedAlerts = [];
     cooldownByUid.clear();
+    recentEnterByUid.clear();
     roomState = createBlankRoomState(cleanId);
     veteransSet = new Set();
 
@@ -567,7 +657,7 @@ function bindScrollHandling() {
 
 async function loadConfig() {
     try {
-        const initialCfg = await Dambo.config.getAll();
+        const initialCfg = await Dambo.config.get();
         config = normalizeConfig(initialCfg);
     } catch (err) {
         console.warn('[guest-radar] load config failed:', err);
@@ -601,6 +691,7 @@ async function init() {
                 if (roomState.total_enters === 0) {
                     pinnedAlerts = [];
                     cooldownByUid.clear();
+                    recentEnterByUid.clear();
                 }
                 renderAll();
             }

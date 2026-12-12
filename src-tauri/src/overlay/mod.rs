@@ -18,8 +18,8 @@ use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow};
 
 pub(crate) const PLUGIN_OVERLAY_PREFIX: &str = "plugin-overlay-";
 const OVERLAY_SCENE_LOCK_SEP: &str = "--scene-";
-const OVERLAY_MIN_WIDTH: f64 = 180.0;
-const OVERLAY_MIN_HEIGHT: f64 = 120.0;
+const OVERLAY_MIN_WIDTH: f64 = 136.0;
+const OVERLAY_MIN_HEIGHT: f64 = 100.0;
 const OVERLAY_HOTZONE_POLL_INTERVAL: Duration = Duration::from_millis(33);
 const OVERLAY_INTERACT_GRACE: Duration = Duration::from_millis(700);
 const OVERLAY_GEOMETRY_GRACE: Duration = Duration::from_millis(300);
@@ -709,10 +709,12 @@ pub(crate) fn build_overlay_control_script(
     let title_json = serde_json::to_string(plugin_title).unwrap_or_else(|_| "\"\"".to_string());
     let scene_json = serde_json::to_string(scene_label).unwrap_or_else(|_| "\"\"".to_string());
     let color_json = serde_json::to_string(scene_color).unwrap_or_else(|_| "\"\"".to_string());
+    let locale_json = serde_json::to_string(locale).unwrap_or_else(|_| "\"zh-CN\"".to_string());
     let base = include_str!("../overlay_control.js")
         .replace("__DAMBO_PLUGIN_TITLE__", &title_json)
         .replace("__DAMBO_SCENE_LABEL__", &scene_json)
-        .replace("__DAMBO_SCENE_COLOR__", &color_json);
+        .replace("__DAMBO_SCENE_COLOR__", &color_json)
+        .replace("__DAMBO_LOCALE__", &locale_json);
     TITLE_KEYS
         .iter()
         .fold(base, |acc, &(placeholder, key, fallback)| {
