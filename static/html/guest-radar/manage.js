@@ -51,16 +51,29 @@ function applyLocaleTexts() {
         'btn-clear-room': 'btn_clear_room',
         'btn-save-cfg': 'btn_save',
         'btn-reset-cfg': 'btn_reset',
+        'sec-rules': 'sec_rules',
+        'sec-rules-desc': 'sec_rules_desc',
+        'rule-guard': 'rule_guard',
+        'rule-guard-desc': 'rule_guard_desc',
+        'rule-admin': 'rule_admin',
+        'rule-admin-desc': 'rule_admin_desc',
+        'rule-high-medal': 'rule_high_medal',
+        'rule-high-medal-desc': 'rule_high_medal_desc',
+        'rule-returning': 'rule_returning',
+        'rule-returning-desc': 'rule_returning_desc',
+        'rule-relation-tail': 'rule_relation_tail',
+        'rule-relation-tail-desc': 'rule_relation_tail_desc',
+        'rule-high-value': 'rule_high_value',
+        'rule-high-value-desc': 'rule_high_value_desc',
+        'lbl-threshold-lv': 'lbl_threshold_lv',
+        'lbl-threshold-score': 'lbl_threshold_score',
         'sec-alert': 'sec_alert',
-        'sec-tier': 'sec_tier',
         'sec-chart': 'sec_chart',
         'sec-appearance': 'sec_appearance',
         'lbl-alert-duration': 'lbl_alert_duration',
         'lbl-max-pinned': 'lbl_max_pinned',
         'lbl-dismiss-on-chat': 'lbl_dismiss_on_chat',
         'lbl-reduce-motion': 'lbl_reduce_motion',
-        'lbl-medal-min': 'lbl_medal_min',
-        'lbl-contrib-min': 'lbl_contrib_min',
         'lbl-cooldown': 'lbl_cooldown',
         'lbl-max-history': 'lbl_max_history',
         'lbl-show-chart': 'lbl_show_chart',
@@ -97,7 +110,34 @@ function renderSceneSelect() {
     sel.replaceChildren(...opts);
 }
 
+function syncRuleCardStates() {
+    const pairs = [
+        ['cfg-pin-guard', 'rule-card-guard', null],
+        ['cfg-pin-admin', 'rule-card-admin', null],
+        ['cfg-pin-high-medal', 'rule-card-medal', 'cfg-medal-min'],
+        ['cfg-pin-returning', 'rule-card-returning', null],
+        ['cfg-pin-relation-tail', 'rule-card-tail', null],
+        ['cfg-pin-high-value', 'rule-card-newcomer', 'cfg-contrib-min'],
+    ];
+    for (const [chkId, cardId, inputId] of pairs) {
+        const on = Boolean($(chkId)?.checked);
+        $(cardId)?.classList.toggle('is-off', !on);
+        if (inputId && $(inputId)) {
+            $(inputId).disabled = !on;
+        }
+    }
+    const showChart = Boolean($('cfg-show-chart')?.checked);
+    $('chart-options-body')?.classList.toggle('is-collapsed', !showChart);
+}
+
 function writeFormFromConfig(cfg) {
+    $('cfg-pin-guard').checked = cfg.pin_guard !== false;
+    $('cfg-pin-admin').checked = cfg.pin_admin !== false;
+    $('cfg-pin-high-medal').checked = cfg.pin_high_medal !== false;
+    $('cfg-pin-returning').checked = cfg.pin_returning !== false;
+    $('cfg-pin-relation-tail').checked = cfg.pin_relation_tail !== false;
+    $('cfg-pin-high-value').checked = cfg.pin_high_value !== false;
+
     $('cfg-alert-duration').value = String(cfg.alert_duration_secs);
     $('cfg-max-pinned').value = String(cfg.max_pinned_alerts);
     $('cfg-dismiss-on-chat').checked = Boolean(cfg.dismiss_on_chat);
@@ -118,6 +158,7 @@ function writeFormFromConfig(cfg) {
     document.querySelectorAll('.cfg-win-chk').forEach((chk) => {
         chk.checked = enabled.has(chk.value);
     });
+    syncRuleCardStates();
 }
 
 function readConfigFromForm() {
@@ -125,6 +166,12 @@ function readConfigFromForm() {
         .filter((chk) => chk.checked)
         .map((chk) => chk.value);
     return normalizeConfig({
+        pin_guard: $('cfg-pin-guard').checked,
+        pin_admin: $('cfg-pin-admin').checked,
+        pin_high_medal: $('cfg-pin-high-medal').checked,
+        pin_returning: $('cfg-pin-returning').checked,
+        pin_relation_tail: $('cfg-pin-relation-tail').checked,
+        pin_high_value: $('cfg-pin-high-value').checked,
         alert_duration_secs: Number($('cfg-alert-duration').value),
         max_pinned_alerts: Number($('cfg-max-pinned').value),
         dismiss_on_chat: $('cfg-dismiss-on-chat').checked,
@@ -209,6 +256,17 @@ function bindEvents() {
     $('cfg-bg-opacity').addEventListener('input', (e) => {
         $('val-bg-opacity').textContent = `${Math.round(Number(e.target.value) * 100)}%`;
     });
+    for (const id of [
+        'cfg-pin-guard',
+        'cfg-pin-admin',
+        'cfg-pin-high-medal',
+        'cfg-pin-returning',
+        'cfg-pin-relation-tail',
+        'cfg-pin-high-value',
+        'cfg-show-chart',
+    ]) {
+        $(id)?.addEventListener('change', syncRuleCardStates);
+    }
     $('btn-save-cfg').addEventListener('click', saveConfig);
     $('btn-reset-cfg').addEventListener('click', resetConfig);
     $('btn-clear-room').addEventListener('click', clearCurrentRoom);

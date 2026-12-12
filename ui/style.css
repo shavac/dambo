@@ -535,6 +535,14 @@ body {
     cursor: default;
     transition: all 0.15s ease;
 }
+.hub-section-action-btn.is-icon {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
 .hub-section-action-btn:hover {
     background: rgba(56, 189, 248, 0.14);
     border-color: rgba(56, 189, 248, 0.45);
@@ -666,9 +674,11 @@ body {
 .plugin-scene-dots {
     display: inline-flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 4px;
     flex-shrink: 0;
-    margin-left: 2px;
+    margin-left: auto;
+    padding-right: 2px;
 }
 
 .plugin-scene-dot {
@@ -797,6 +807,11 @@ html[lang="ja"] .plugin-desktop-chip {
 .plugin-copy-btn:disabled {
     opacity: 0.36;
     cursor: not-allowed;
+}
+.plugin-copy-btn.active {
+    border-color: rgba(56, 189, 248, 0.55);
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
 }
 .plugin-copy-btn.copied {
     border-color: rgba(34, 197, 94, 0.65);

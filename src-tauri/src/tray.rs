@@ -151,7 +151,12 @@ pub(crate) fn build_tray_menu_excluding(
         .try_fold(
             SubmenuBuilder::new(app, i18n::t(locale, "tray.scene_menu")),
             |sub, s| {
-                let name = i18n::scene_display_name(locale, s.preset_key.as_deref(), &s.name);
+                let name = i18n::scene_display_name(
+                    locale,
+                    s.preset_key.as_deref(),
+                    s.slug.as_deref(),
+                    &s.name,
+                );
                 let label = match s.slug.as_deref() {
                     Some(slug) if !slug.is_empty() => format!("{name} ({slug})"),
                     _ => format!("{name} (#{})", s.id),

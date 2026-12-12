@@ -113,7 +113,7 @@
   "hub.scene_settings_title": "シーン・キャンバス管理 (/canvas/m)",
   "hub.scene_controls_disabled": "先にシーンを選択してください",
   "hub.plugin_desktop_on": "表示中",
-  "hub.plugin_desktop_off": "デスクトップ",
+  "hub.plugin_desktop_off": "開く",
   "hub.plugin_more_title": "その他の操作",
   "hub.plugin_action_qr": "QRコード",
   "hub.plugin_action_copy": "ブラウザソースをコピー",

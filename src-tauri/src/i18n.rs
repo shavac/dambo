@@ -74,18 +74,40 @@ pub(crate) fn t<'a>(locale: &str, key: &'a str) -> &'a str {
         .map_or(key, String::as_str)
 }
 
-pub(crate) fn scene_display_name<'a>(
+fn title_case_slug(raw: &str) -> String {
+    raw.trim()
+        .split(['-', '_'])
+        .filter(|s| !s.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(crate) fn scene_display_name(
     locale: &str,
     preset_key: Option<&str>,
-    fallback: &'a str,
-) -> &'a str {
-    preset_key
-        .and_then(|key| {
-            SCENE_PRESET_I18N_KEYS
-                .iter()
-                .find_map(|&(k, i18n_key)| (k == key).then(|| t(locale, i18n_key)))
-        })
-        .unwrap_or(fallback)
+    slug: Option<&str>,
+    fallback: &str,
+) -> String {
+    if let Some(translated) = preset_key.and_then(|key| {
+        SCENE_PRESET_I18N_KEYS
+            .iter()
+            .find_map(|&(k, i18n_key)| (k == key).then(|| t(locale, i18n_key)))
+    }) {
+        return translated.to_string();
+    }
+    if normalize_locale(locale) == Some(LOCALE_EN)
+        && let Some(s) = slug.map(str::trim).filter(|s| !s.is_empty())
+    {
+        return title_case_slug(s);
+    }
+    fallback.to_string()
 }
 
 pub(crate) fn t_fmt(locale: &str, key: &str, args: &[(&str, &str)]) -> String {

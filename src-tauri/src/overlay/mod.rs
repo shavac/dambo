@@ -616,8 +616,12 @@ fn resolve_scene_display_meta(
         .map_or_else(
             || (String::new(), String::new()),
             |s| {
-                let label =
-                    i18n::scene_display_name(locale, s.preset_key.as_deref(), &s.name).to_string();
+                let label = i18n::scene_display_name(
+                    locale,
+                    s.preset_key.as_deref(),
+                    s.slug.as_deref(),
+                    &s.name,
+                );
                 let color = s.resolved_color();
                 (label, color)
             },

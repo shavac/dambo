@@ -16,6 +16,12 @@ export const FALLBACK_CONFIG = {
     alert_duration_secs: 15,
     dismiss_on_chat: true,
     max_pinned_alerts: 4,
+    pin_guard: true,
+    pin_admin: true,
+    pin_high_medal: true,
+    pin_returning: true,
+    pin_relation_tail: true,
+    pin_high_value: true,
     medal_level_min: 10,
     contribution_threshold: 100,
     cooldown_secs: 0,
@@ -66,7 +72,23 @@ export const I18N = {
         toast_reset: '已恢复默认配置',
         toast_cleared: '已清空本场记录并保留老粉名册',
         toast_copied: '已复制链接',
-        sec_alert: '上方关键提醒与下沉',
+        sec_rules: '上方重点栏触发类别',
+        sec_rules_desc: '勾选需要在上方重点栏高亮提醒的观众类别；未勾选的类别仅记录在下方历史流中。',
+        rule_guard: '大航海（总督 / 提督 / 舰长）',
+        rule_guard_desc: '本房间在舰贵宾进房时立即置顶提醒',
+        rule_admin: '本间房管',
+        rule_admin_desc: '本房间管理员进房提醒',
+        rule_high_medal: '本间高灯牌',
+        rule_high_medal_desc: '佩戴本房灯牌且等级达到设定门槛',
+        rule_returning: '老粉回归',
+        rule_returning_desc: '本场或历史记录中有互动的熟客观众',
+        rule_relation_tail: '关系标签',
+        rule_relation_tail_desc: '带有「常来 / 回归 / 新粉」等互动关系标签',
+        rule_high_value: '高价值新客',
+        rule_high_value_desc: '协议进房价值估算分达到设定阈值',
+        lbl_threshold_lv: '门槛等级 ≥',
+        lbl_threshold_score: '价值分 ≥',
+        sec_alert: '提醒行为与历史流',
         sec_tier: '观众分级与防刷屏冷却',
         sec_chart: '进房热度折线图',
         sec_appearance: '外观与语言',
@@ -132,7 +154,23 @@ export const I18N = {
         toast_reset: 'Defaults restored',
         toast_cleared: 'Cleared session history (VIP roster kept)',
         toast_copied: 'Copied URL',
-        sec_alert: 'Top Pinned Alerts & Auto-Sink',
+        sec_rules: 'Top Priority Zone Categories',
+        sec_rules_desc: 'Choose which viewer types trigger the top priority bar. Unchecked types still appear in the history stream below.',
+        rule_guard: 'Room Guards (Gov / Adm / Cap)',
+        rule_guard_desc: 'Highlight current-room guards upon entry',
+        rule_admin: 'Room Moderators',
+        rule_admin_desc: 'Highlight current-room moderators',
+        rule_high_medal: 'High Room Medal',
+        rule_high_medal_desc: 'Current-room medal at or above level threshold',
+        rule_returning: 'Returning Veterans',
+        rule_returning_desc: 'Known viewers from current or past sessions',
+        rule_relation_tail: 'Relation Badges',
+        rule_relation_tail_desc: 'Viewers carrying frequent / returning / newcomer tags',
+        rule_high_value: 'High-Value Newcomers',
+        rule_high_value_desc: 'Protocol contribution grade at or above threshold',
+        lbl_threshold_lv: 'Min Lv ≥',
+        lbl_threshold_score: 'Score ≥',
+        sec_alert: 'Alert Behavior & History',
         sec_tier: 'Guest Tiering & Cooldown',
         sec_chart: 'Entry Heat Sparkline',
         sec_appearance: 'Appearance & Language',
@@ -198,7 +236,23 @@ export const I18N = {
         toast_reset: 'デフォルト設定に戻しました',
         toast_cleared: '履歴をクリアしました（常連リスト保持）',
         toast_copied: 'URL をコピーしました',
-        sec_alert: '上部ピン留め通知と自動アーカイブ',
+        sec_rules: '上部注目欄の表示カテゴリ',
+        sec_rules_desc: '上部ピン留め通知に表示する視聴者カテゴリを選択します。オフのカテゴリは下部履歴のみに記録されます。',
+        rule_guard: '大航海（総督 / 提督 / 艦長）',
+        rule_guard_desc: '自枠の大航海メンバー入室時に上部通知',
+        rule_admin: 'ルーム管理者',
+        rule_admin_desc: '自枠のモデレーター入室時に通知',
+        rule_high_medal: '高レベル自枠バッジ',
+        rule_high_medal_desc: '設定レベル以上の自枠バッジを着用',
+        rule_returning: '常連リスナー復帰',
+        rule_returning_desc: '過去・本配信で交流履歴のある常連視聴者',
+        rule_relation_tail: '関係タグ（常連/復帰/新規）',
+        rule_relation_tail_desc: '配信者との関係ラベル付き視聴者',
+        rule_high_value: '高価値新規リスナー',
+        rule_high_value_desc: 'プロトコル貢献値スコアが閾値以上',
+        lbl_threshold_lv: 'レベル ≥',
+        lbl_threshold_score: 'スコア ≥',
+        sec_alert: '通知動作と入室履歴',
         sec_tier: '視聴者ランク判定とクールダウン',
         sec_chart: '入室ヒート折れ線グラフ',
         sec_appearance: '外観と言語',
@@ -273,6 +327,12 @@ export function normalizeConfig(raw) {
     cfg.alert_duration_secs = clampInt(cfg.alert_duration_secs, 3, 120, FALLBACK_CONFIG.alert_duration_secs);
     cfg.dismiss_on_chat = Boolean(cfg.dismiss_on_chat);
     cfg.max_pinned_alerts = clampInt(cfg.max_pinned_alerts, 1, 12, FALLBACK_CONFIG.max_pinned_alerts);
+    cfg.pin_guard = cfg.pin_guard !== false;
+    cfg.pin_admin = cfg.pin_admin !== false;
+    cfg.pin_high_medal = cfg.pin_high_medal !== false;
+    cfg.pin_returning = cfg.pin_returning !== false;
+    cfg.pin_relation_tail = cfg.pin_relation_tail !== false;
+    cfg.pin_high_value = cfg.pin_high_value !== false;
     cfg.medal_level_min = clampInt(cfg.medal_level_min, 1, 60, FALLBACK_CONFIG.medal_level_min);
     cfg.contribution_threshold = clampInt(cfg.contribution_threshold, 10, 100000, FALLBACK_CONFIG.contribution_threshold);
     cfg.cooldown_secs = clampInt(cfg.cooldown_secs, 0, 3600, FALLBACK_CONFIG.cooldown_secs);
@@ -343,10 +403,27 @@ export function normalizeRelationTail(raw) {
     };
 }
 
+function resolveTier(info, config) {
+    const cfg = config || FALLBACK_CONFIG;
+    const isHighMedal = info.isRoomMedal && info.medalLevel >= Number(cfg.medal_level_min || 10);
+    if (cfg.pin_guard !== false && info.guardLevel >= 1 && info.guardLevel <= 3) return 'S';
+    if (cfg.pin_admin !== false && info.isAdmin) return 'S';
+    if (
+        (cfg.pin_high_medal !== false && isHighMedal) ||
+        (cfg.pin_returning !== false && info.isReturning) ||
+        (cfg.pin_relation_tail !== false && Boolean(info.relationTail)) ||
+        (cfg.pin_high_value !== false && info.isHighValueNewcomer)
+    ) {
+        return 'A';
+    }
+    return 'N';
+}
+
 /**
  * Classify an entering viewer using strictly current-room permissions and metadata:
  * S-tier (current-room guard/admin), A-tier (current-room high medal / returning veteran /
- * relation_tail / high protocol contribution newcomer), or N-tier (regular visitor).
+ * relation_tail / high protocol contribution newcomer), or N-tier (regular visitor),
+ * gated by per-category priority-zone toggles in config.
  */
 export function classifyGuest(ev, { roomId, veteransSet, config }) {
     const guardLevel = Number(ev.guard_level || 0);
@@ -361,20 +438,9 @@ export function classifyGuest(ev, { roomId, veteransSet, config }) {
     const isReturning = uid > 0 && veteransSet.has(uid);
     const contrib = Number(ev.contribution || 0);
     const isHighValueNewcomer = contrib >= Number(config.contribution_threshold || 100);
-    const isHighMedal = isRoomMedal && medalLevel >= Number(config.medal_level_min || 10);
     const relationTail = normalizeRelationTail(ev.relation_tail);
 
-    let tier = 'N'; // 'S' | 'A' | 'N'
-    if (guardLevel >= 1 && guardLevel <= 3) {
-        tier = 'S';
-    } else if (isAdmin) {
-        tier = 'S';
-    } else if (isHighMedal || isReturning || isHighValueNewcomer || Boolean(relationTail)) {
-        tier = 'A';
-    }
-
-    return {
-        tier,
+    const base = {
         guardLevel: guardLevel >= 1 && guardLevel <= 3 ? guardLevel : 0,
         isAdmin,
         medalName,
@@ -383,6 +449,11 @@ export function classifyGuest(ev, { roomId, veteransSet, config }) {
         isReturning,
         isHighValueNewcomer,
         relationTail,
+    };
+
+    return {
+        tier: resolveTier(base, config),
+        ...base,
     };
 }
 
@@ -425,19 +496,8 @@ export function mergeGuestInfo(prev, next, config) {
     const isReturning = Boolean(prev.isReturning || next.isReturning);
     const isHighValueNewcomer = Boolean(prev.isHighValueNewcomer || next.isHighValueNewcomer);
     const relationTail = next.relationTail || prev.relationTail || null;
-    const isHighMedal = isRoomMedal && medalLevel >= Number(config?.medal_level_min || 10);
 
-    let tier = 'N';
-    if (guardLevel >= 1 && guardLevel <= 3) {
-        tier = 'S';
-    } else if (isAdmin) {
-        tier = 'S';
-    } else if (isHighMedal || isReturning || isHighValueNewcomer || Boolean(relationTail)) {
-        tier = 'A';
-    }
-
-    return {
-        tier,
+    const base = {
         guardLevel,
         isAdmin,
         medalName,
@@ -446,6 +506,11 @@ export function mergeGuestInfo(prev, next, config) {
         isReturning,
         isHighValueNewcomer,
         relationTail,
+    };
+
+    return {
+        tier: resolveTier(base, config),
+        ...base,
     };
 }
 

@@ -10,123 +10,244 @@
   <link rel="stylesheet" href="./manage.css" />
 </head>
 <body>
-  <main id="dambo-manage-root">
-    <section class="card">
-      <div class="between">
-        <h1 class="intro-title" id="ui-manage-title">进房提示 · 参数配置</h1>
-        <div class="row">
+  <main id="dambo-manage-root" class="gr-manage">
+    <!-- Sticky Top Header -->
+    <header class="card gr-topbar">
+      <div class="gr-topbar-row">
+        <div class="gr-title-block">
+          <h1 class="intro-title" id="ui-manage-title">进房提示 · 参数配置</h1>
+          <div class="gr-meta-strip">
+            <label class="gr-scene-inline">
+              <span class="muted" id="lbl-scene">配置场景</span>
+              <select id="scene-select" aria-label="选择配置场景"></select>
+            </label>
+            <span class="gr-room-pill mono" id="room-meta-label">-</span>
+          </div>
+        </div>
+        <div class="gr-topbar-actions">
           <button type="button" class="small primary" id="btn-copy-url">复制浏览器源</button>
-        </div>
-      </div>
-      <div class="obs-bar">
-        <div class="row">
-          <span class="muted" id="lbl-scene">配置场景</span>
-          <select id="scene-select" aria-label="选择配置场景"></select>
-        </div>
-        <div class="row">
-          <span class="muted mono" id="room-meta-label">-</span>
+          <button type="button" class="small gr-save-btn" id="btn-save-cfg">保存配置</button>
+          <button type="button" class="small" id="btn-reset-cfg">恢复默认</button>
           <button type="button" class="danger small" id="btn-clear-room">清空当前房间记录</button>
         </div>
       </div>
-    </section>
+    </header>
 
-    <section class="card">
-      <div class="between mb-10">
-        <h2 class="card-title" id="sec-alert">上方关键提醒与下沉</h2>
-        <div class="row">
-          <button type="button" class="primary small" id="btn-save-cfg">保存配置</button>
-          <button type="button" class="danger small" id="btn-reset-cfg">恢复默认</button>
+    <!-- Section 1: Priority Zone Category Rules -->
+    <section class="card gr-section">
+      <div class="gr-section-head">
+        <div>
+          <h2 class="card-title" id="sec-rules">上方重点栏触发类别</h2>
+          <p class="gr-section-desc" id="sec-rules-desc">勾选需要在上方重点栏高亮提醒的观众类别；未勾选的类别仅记录在下方历史流中。</p>
         </div>
       </div>
-      <div class="field-grid">
-        <label>
-          <span id="lbl-alert-duration">顶端停留倒计时 (秒)</span><br />
-          <input type="number" id="cfg-alert-duration" min="3" max="120" step="1" value="15" />
-        </label>
-        <label>
-          <span id="lbl-max-pinned">上方最大同时条数</span><br />
-          <input type="number" id="cfg-max-pinned" min="1" max="12" step="1" value="4" />
-        </label>
-        <label class="check-row">
-          <input type="checkbox" id="cfg-dismiss-on-chat" checked />
-          <span id="lbl-dismiss-on-chat">发首条弹幕时提前下沉</span>
-        </label>
-        <label class="check-row">
-          <input type="checkbox" id="cfg-reduce-motion" />
-          <span id="lbl-reduce-motion">减弱动态提示（仅静态颜色区分）</span>
-        </label>
+
+      <div class="gr-rules-grid">
+        <!-- Guard -->
+        <div class="gr-rule-card" data-accent="guard" id="rule-card-guard">
+          <div class="gr-rule-top">
+            <div class="gr-rule-info">
+              <div class="gr-rule-title-row">
+                <span class="gr-rule-dot dot-guard"></span>
+                <strong class="gr-rule-name" id="rule-guard">大航海（总督 / 提督 / 舰长）</strong>
+                <span class="gr-tier-pill tier-s">S</span>
+              </div>
+              <div class="gr-rule-desc" id="rule-guard-desc">本房间在舰贵宾进房时立即置顶提醒</div>
+            </div>
+            <label class="gr-switch" aria-label="大航海">
+              <input type="checkbox" id="cfg-pin-guard" checked />
+            </label>
+          </div>
+        </div>
+
+        <!-- Admin -->
+        <div class="gr-rule-card" data-accent="admin" id="rule-card-admin">
+          <div class="gr-rule-top">
+            <div class="gr-rule-info">
+              <div class="gr-rule-title-row">
+                <span class="gr-rule-dot dot-admin"></span>
+                <strong class="gr-rule-name" id="rule-admin">本间房管</strong>
+                <span class="gr-tier-pill tier-s">S</span>
+              </div>
+              <div class="gr-rule-desc" id="rule-admin-desc">本房间管理员进房提醒</div>
+            </div>
+            <label class="gr-switch" aria-label="本间房管">
+              <input type="checkbox" id="cfg-pin-admin" checked />
+            </label>
+          </div>
+        </div>
+
+        <!-- High Room Medal -->
+        <div class="gr-rule-card" data-accent="medal" id="rule-card-medal">
+          <div class="gr-rule-top">
+            <div class="gr-rule-info">
+              <div class="gr-rule-title-row">
+                <span class="gr-rule-dot dot-medal"></span>
+                <strong class="gr-rule-name" id="rule-high-medal">本间高灯牌</strong>
+                <span class="gr-tier-pill tier-a">A</span>
+              </div>
+              <div class="gr-rule-desc" id="rule-high-medal-desc">佩戴本房灯牌且等级达到设定门槛</div>
+            </div>
+            <label class="gr-switch" aria-label="本间高灯牌">
+              <input type="checkbox" id="cfg-pin-high-medal" checked />
+            </label>
+          </div>
+          <div class="gr-rule-threshold">
+            <span class="gr-threshold-label" id="lbl-threshold-lv">门槛等级 ≥</span>
+            <input type="number" id="cfg-medal-min" min="1" max="60" step="1" value="10" />
+          </div>
+        </div>
+
+        <!-- Returning VIP -->
+        <div class="gr-rule-card" data-accent="returning" id="rule-card-returning">
+          <div class="gr-rule-top">
+            <div class="gr-rule-info">
+              <div class="gr-rule-title-row">
+                <span class="gr-rule-dot dot-returning"></span>
+                <strong class="gr-rule-name" id="rule-returning">老粉回归</strong>
+                <span class="gr-tier-pill tier-a">A</span>
+              </div>
+              <div class="gr-rule-desc" id="rule-returning-desc">本场或历史记录中有互动的熟客观众</div>
+            </div>
+            <label class="gr-switch" aria-label="老粉回归">
+              <input type="checkbox" id="cfg-pin-returning" checked />
+            </label>
+          </div>
+        </div>
+
+        <!-- Relation Tail -->
+        <div class="gr-rule-card" data-accent="tail" id="rule-card-tail">
+          <div class="gr-rule-top">
+            <div class="gr-rule-info">
+              <div class="gr-rule-title-row">
+                <span class="gr-rule-dot dot-tail"></span>
+                <strong class="gr-rule-name" id="rule-relation-tail">关系标签</strong>
+                <span class="gr-tier-pill tier-a">A</span>
+              </div>
+              <div class="gr-rule-desc" id="rule-relation-tail-desc">带有「常来 / 回归 / 新粉」等互动关系标签</div>
+            </div>
+            <label class="gr-switch" aria-label="关系标签">
+              <input type="checkbox" id="cfg-pin-relation-tail" checked />
+            </label>
+          </div>
+        </div>
+
+        <!-- High-Value Newcomer -->
+        <div class="gr-rule-card" data-accent="newcomer" id="rule-card-newcomer">
+          <div class="gr-rule-top">
+            <div class="gr-rule-info">
+              <div class="gr-rule-title-row">
+                <span class="gr-rule-dot dot-newcomer"></span>
+                <strong class="gr-rule-name" id="rule-high-value">高价值新客</strong>
+                <span class="gr-tier-pill tier-a">A</span>
+              </div>
+              <div class="gr-rule-desc" id="rule-high-value-desc">协议进房价值估算分达到设定阈值</div>
+            </div>
+            <label class="gr-switch" aria-label="高价值新客">
+              <input type="checkbox" id="cfg-pin-high-value" checked />
+            </label>
+          </div>
+          <div class="gr-rule-threshold">
+            <span class="gr-threshold-label" id="lbl-threshold-score">价值分 ≥</span>
+            <input type="number" id="cfg-contrib-min" min="10" max="100000" step="10" value="100" />
+          </div>
+        </div>
       </div>
     </section>
 
-    <section class="card">
-      <h2 class="card-title mb-10" id="sec-tier">观众分级与防刷屏冷却</h2>
-      <div class="field-grid">
-        <label>
-          <span id="lbl-medal-min">本房灯牌关注门槛 (级)</span><br />
-          <input type="number" id="cfg-medal-min" min="1" max="60" step="1" value="10" />
+    <!-- Section 2: Alert Behavior & History Stream -->
+    <section class="card gr-section">
+      <div class="gr-section-head">
+        <h2 class="card-title" id="sec-alert">提醒行为与历史流</h2>
+      </div>
+      <div class="gr-fields-grid">
+        <label class="gr-field">
+          <span class="gr-field-label" id="lbl-alert-duration">顶端停留倒计时 (秒)</span>
+          <input type="number" id="cfg-alert-duration" min="3" max="120" step="1" value="15" />
         </label>
-        <label>
-          <span id="lbl-contrib-min">协议价值分阈值（高价值新客）</span><br />
-          <input type="number" id="cfg-contrib-min" min="10" max="100000" step="10" value="100" />
+        <label class="gr-field">
+          <span class="gr-field-label" id="lbl-max-pinned">上方最大同时条数</span>
+          <input type="number" id="cfg-max-pinned" min="1" max="12" step="1" value="4" />
         </label>
-        <label>
-          <span id="lbl-cooldown">同观众强提醒冷却 (秒，0=单场一次)</span><br />
+        <label class="gr-field">
+          <span class="gr-field-label" id="lbl-cooldown">同观众强提醒冷却 (秒，0=单场一次)</span>
           <input type="number" id="cfg-cooldown" min="0" max="3600" step="10" value="0" />
         </label>
-        <label>
-          <span id="lbl-max-history">下方历史最大保留条数</span><br />
+        <label class="gr-field">
+          <span class="gr-field-label" id="lbl-max-history">下方历史最大保留条数</span>
           <input type="number" id="cfg-max-history" min="30" max="1000" step="10" value="240" />
         </label>
       </div>
-    </section>
-
-    <section class="card">
-      <h2 class="card-title mb-10" id="sec-chart">进房热度折线图</h2>
-      <div class="field-grid">
-        <label class="check-row">
-          <input type="checkbox" id="cfg-show-chart" checked />
-          <span id="lbl-show-chart">显示进房热度折线图</span>
+      <div class="gr-toggles-row">
+        <label class="gr-switch-card">
+          <span id="lbl-dismiss-on-chat">发首条弹幕时提前下沉</span>
+          <span class="gr-switch"><input type="checkbox" id="cfg-dismiss-on-chat" checked /></span>
         </label>
-        <label>
-          <span id="lbl-default-win">默认时间跨度</span><br />
-          <select id="cfg-default-win">
-            <option value="5m" id="opt-win-5m">5 分钟</option>
-            <option value="10m" id="opt-win-10m">10 分钟</option>
-            <option value="1h" id="opt-win-1h">1 小时</option>
-            <option value="session" id="opt-win-session">整场</option>
-            <option value="custom" id="opt-win-custom">自定义时长</option>
-          </select>
-        </label>
-        <label>
-          <span id="lbl-custom-mins">自定义时长 (分钟)</span><br />
-          <input type="number" id="cfg-custom-mins" min="1" max="720" step="5" value="30" />
-        </label>
-        <label>
-          <span id="lbl-cycle-secs">自动轮播切换间隔 (秒，0=手动)</span><br />
-          <input type="number" id="cfg-cycle-secs" min="0" max="120" step="1" value="6" />
+        <label class="gr-switch-card">
+          <span id="lbl-reduce-motion">减弱动态提示（仅静态颜色区分）</span>
+          <span class="gr-switch"><input type="checkbox" id="cfg-reduce-motion" /></span>
         </label>
       </div>
-      <div class="win-checks-wrap">
-        <div class="win-checks-title" id="lbl-enabled-wins">显示的时间跨度</div>
-        <div class="win-checks-row">
-          <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="5m" checked /><span>5m</span></label>
-          <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="10m" checked /><span>10m</span></label>
-          <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="1h" checked /><span>1h</span></label>
-          <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="session" checked /><span id="chk-win-session">整场</span></label>
-          <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="custom" /><span id="chk-win-custom">自定义</span></label>
+    </section>
+
+    <!-- Section 3: Entry Heat Sparkline -->
+    <section class="card gr-section" id="sec-chart-card">
+      <div class="gr-section-head between">
+        <h2 class="card-title" id="sec-chart">进房热度折线图</h2>
+        <label class="gr-switch-inline">
+          <span class="muted" id="lbl-show-chart">显示进房热度折线图</span>
+          <span class="gr-switch"><input type="checkbox" id="cfg-show-chart" checked /></span>
+        </label>
+      </div>
+      <div id="chart-options-body" class="gr-chart-body">
+        <div class="gr-fields-grid cols-3">
+          <label class="gr-field">
+            <span class="gr-field-label" id="lbl-default-win">默认时间跨度</span>
+            <select id="cfg-default-win">
+              <option value="5m" id="opt-win-5m">5 分钟</option>
+              <option value="10m" id="opt-win-10m">10 分钟</option>
+              <option value="1h" id="opt-win-1h">1 小时</option>
+              <option value="session" id="opt-win-session">整场</option>
+              <option value="custom" id="opt-win-custom">自定义时长</option>
+            </select>
+          </label>
+          <label class="gr-field">
+            <span class="gr-field-label" id="lbl-custom-mins">自定义时长 (分钟)</span>
+            <input type="number" id="cfg-custom-mins" min="1" max="720" step="5" value="30" />
+          </label>
+          <label class="gr-field">
+            <span class="gr-field-label" id="lbl-cycle-secs">自动轮播间隔 (秒，0=手动)</span>
+            <input type="number" id="cfg-cycle-secs" min="0" max="120" step="1" value="6" />
+          </label>
+        </div>
+        <div class="win-checks-wrap">
+          <div class="win-checks-title" id="lbl-enabled-wins">显示的时间跨度</div>
+          <div class="win-checks-row">
+            <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="5m" checked /><span>5m</span></label>
+            <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="10m" checked /><span>10m</span></label>
+            <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="1h" checked /><span>1h</span></label>
+            <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="session" checked /><span id="chk-win-session">整场</span></label>
+            <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="custom" /><span id="chk-win-custom">自定义</span></label>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="card">
-      <h2 class="card-title mb-10" id="sec-appearance">外观与语言</h2>
-      <div class="field-grid">
-        <label>
-          <span id="lbl-bg-opacity">背景不透明度</span> (<span id="val-bg-opacity">36%</span>)<br />
+    <!-- Section 4: Appearance & Language -->
+    <section class="card gr-section">
+      <div class="gr-section-head">
+        <h2 class="card-title" id="sec-appearance">外观与语言</h2>
+      </div>
+      <div class="gr-fields-grid">
+        <label class="gr-field">
+          <div class="between">
+            <span class="gr-field-label" id="lbl-bg-opacity">背景不透明度</span>
+            <span class="gr-val-pill mono" id="val-bg-opacity">36%</span>
+          </div>
           <input type="range" id="cfg-bg-opacity" min="0" max="1" step="0.02" value="0.36" />
         </label>
-        <label>
-          <span id="lbl-locale">界面语言</span><br />
+        <label class="gr-field">
+          <span class="gr-field-label" id="lbl-locale">界面语言</span>
           <select id="cfg-locale">
             <option value="auto" id="opt-loc-auto">自动跟随</option>
             <option value="zh-CN">简体中文</option>

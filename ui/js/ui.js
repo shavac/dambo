@@ -236,10 +236,22 @@ export function applySceneThemeVars(node, hex) {
     return true;
 }
 
+function titleCaseSlug(raw) {
+    return String(raw || '')
+        .trim()
+        .split(/[-_]+/)
+        .filter(Boolean)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ');
+}
+
 export function formatSceneDisplayName(scene) {
     if (!scene || Number(scene.id) <= 0) return t('scene.unselected');
     if (['chat', 'game', 'sing', 'watch', 'dashboard'].includes(scene.preset_key)) {
         return t(`scene.preset_${scene.preset_key}`);
+    }
+    if (String(state.locale || '').toLowerCase().startsWith('en') && typeof scene.slug === 'string' && scene.slug.trim()) {
+        return titleCaseSlug(scene.slug);
     }
     return scene.name || `#${scene.id}`;
 }

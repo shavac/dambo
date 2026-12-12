@@ -14,70 +14,6 @@ import { closeAllMenus, scheduleSyncPanelMinWidth, setPluginMenuOpen, syncWindow
 import { renderScenes, updateTopbarTrigger } from './scene-hub.js';
 import { openPluginQrView, setQrDrawerOpen, syncQrViewControls } from './qr-drawer.js';
 
-function formatCompactCount(raw) {
-    const n = Math.max(0, Math.floor(Number(raw || 0)));
-    return n > 99 ? '99+' : String(n);
-}
-
-const SOURCE_ORDER_NO_DESKTOP = [
-    ['livehime', 'hub.source_livehime'],
-    ['obs', 'hub.source_obs'],
-    ['lan', 'hub.source_lan'],
-    ['browser', 'hub.source_browser'],
-];
-
-function formatSourceCountsLine(byType, includeDesktop) {
-    if (!byType) return '';
-    const order = includeDesktop
-        ? [['desktop', 'hub.source_desktop'], ...SOURCE_ORDER_NO_DESKTOP]
-        : SOURCE_ORDER_NO_DESKTOP;
-    return order
-        .map(([key, labelKey]) => {
-            const n = Number(byType[key] || 0);
-            return n > 0 ? `${t(labelKey)} ×${n}` : '';
-        })
-        .filter(Boolean)
-        .join(' · ');
-}
-
-function formatCountsBreakdownTooltip(summary) {
-    if (!summary) return t('hub.tooltip_no_web_clients');
-    const segments = [];
-    const displayLine = formatSourceCountsLine(summary.display_by_type, false);
-    if (displayLine) segments.push(`${t('hub.tooltip_display_prefix')}${displayLine}`);
-    const manageLine = formatSourceCountsLine(summary.manage_by_type, false);
-    if (manageLine) segments.push(`${t('hub.tooltip_manage_prefix')}${manageLine}`);
-    return segments.length > 0 ? segments.join(t('hub.tooltip_separator')) : t('hub.tooltip_no_web_clients');
-}
-
-function buildSceneCanvasOpenSummary(canvasPlugin, sceneId) {
-    const breakdown = canvasPlugin?.open_instances?.breakdown;
-    if (!Array.isArray(breakdown) || breakdown.length === 0) return null;
-    const displayByType = { desktop: 0, livehime: 0, obs: 0, lan: 0, browser: 0 };
-    const manageByType = { desktop: 0, livehime: 0, obs: 0, lan: 0, browser: 0 };
-    let displayWebCount = 0;
-    let manageCount = 0;
-    for (const item of breakdown) {
-        if (!item || Number(item.scene) !== Number(sceneId)) continue;
-        const cnt = Math.max(0, Math.floor(Number(item.count || 0)));
-        if (cnt === 0) continue;
-        const ctype = String(item.client_type || '');
-        if (item.page_kind === 'manage') {
-            if (ctype in manageByType) manageByType[ctype] += cnt;
-            manageCount += cnt;
-        } else {
-            if (ctype in displayByType) displayByType[ctype] += cnt;
-            if (ctype !== 'desktop') displayWebCount += cnt;
-        }
-    }
-    return {
-        display_web_count: displayWebCount,
-        manage_count: manageCount,
-        display_by_type: displayByType,
-        manage_by_type: manageByType,
-    };
-}
-
 function buildPluginSceneRefMap(orderedScenes) {
     const sceneById = new Map(orderedScenes.map((s) => [Number(s.id), s]));
     const byPlugin = new Map();
@@ -103,20 +39,6 @@ function buildPluginSceneRefMap(orderedScenes) {
         }
     }
     return byPlugin;
-}
-
-function buildCountGroup(summary) {
-    const displayWebCount = summary ? Number(summary.display_web_count || 0) : 0;
-    const manageCount = summary ? Number(summary.manage_count || 0) : 0;
-    const countSlot = (count, iconName) =>
-        el('span', { className: `plugin-count-slot${count === 0 ? ' is-zero' : ''}` }, [
-            el('span', { className: 'plugin-count-num', text: formatCompactCount(count) }),
-            icon(iconName, 12),
-        ]);
-    return el('div', { className: 'plugin-count-group', title: formatCountsBreakdownTooltip(summary) }, [
-        countSlot(displayWebCount, 'globe'),
-        countSlot(manageCount, 'gear'),
-    ]);
 }
 
 function buildSceneTabsBar(orderedScenes, activeSceneId) {
@@ -202,10 +124,8 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
     const displayName = formatSceneDisplayName(scene);
     const sceneColor = scene.color || '#38bdf8';
     const isDesktopOpen = state.desktopOpenSceneIds.includes(sceneId);
-    const isExpanded = state.expandedRowKey === rowKey;
     const isQrActive = state.qrDrawerOpen && state.qrTarget === rowKey;
     const canvasUrl = buildSceneCanvasUrl(scene);
-    const summary = buildSceneCanvasOpenSummary(canvasPlugin, sceneId);
     const canvasInfo = buildSceneCanvasSummaryInfo(sceneId);
     const summaryText =
         canvasInfo.count > 0
@@ -239,7 +159,7 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
     const card = el(
         'div',
         {
-            className: `plugin-row-card scene-canvas-row${isDesktopOpen ? ' desktop-open' : ''}${isExpanded ? ' expanded' : ''}`,
+            className: `plugin-row-card scene-canvas-row${isDesktopOpen ? ' desktop-open' : ''}`,
         },
         [
             el('div', { className: 'plugin-row-top' }, [
@@ -250,7 +170,6 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
                         title: summaryTooltip || undefined,
                     }),
                 ]),
-                buildCountGroup(summary),
                 el('button', {
                     type: 'button',
                     className: `plugin-desktop-chip${isDesktopOpen ? ' active' : ''}`,
@@ -278,41 +197,27 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
                     'button',
                     {
                         type: 'button',
-                        className: 'plugin-more-btn',
-                        title: t('hub.plugin_more_title'),
+                        className: `plugin-copy-btn${isQrActive ? ' active' : ''}`,
+                        title: t('hub.plugin_action_qr'),
                         attrs: {
-                            'aria-label': `${t('hub.plugin_more_title')} · ${displayName}`,
-                            'aria-expanded': String(isExpanded),
+                            'aria-label': `${t('hub.plugin_action_qr')} · ${displayName}`,
+                            'aria-pressed': String(isQrActive),
                         },
-                        onclick: (e) => {
-                            e.stopPropagation();
-                            state.expandedRowKey = isExpanded ? null : rowKey;
-                            renderPlugins(state.plugins);
-                        },
-                    },
-                    [icon('moreDots', 12)]
-                ),
-            ]),
-            el('div', { className: `plugin-subactions${isExpanded ? '' : ' hidden'}` }, [
-                el(
-                    'button',
-                    {
-                        type: 'button',
-                        className: `plugin-sub-btn${isQrActive ? ' active' : ''}`,
                         onclick: (e) => {
                             e.stopPropagation();
                             if (state.qrDrawerOpen && state.qrTarget === rowKey) setQrDrawerOpen(false);
                             else openPluginQrView(rowKey, 'view');
                         },
                     },
-                    [icon('qr', 11), el('span', { text: t('hub.plugin_action_qr') })]
+                    [icon('qr', 12)]
                 ),
                 el(
                     'button',
                     {
                         type: 'button',
-                        className: 'plugin-sub-btn',
+                        className: 'plugin-copy-btn',
                         title: t('hub.scene_settings_title'),
+                        attrs: { 'aria-label': `${t('hub.scene_settings_title')} · ${displayName}` },
                         onclick: async (e) => {
                             e.stopPropagation();
                             setPluginMenuOpen(false);
@@ -322,24 +227,7 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
                             });
                         },
                     },
-                    [icon('gear', 11), el('span', { text: t('hub.scene_action_canvas') })]
-                ),
-                el(
-                    'button',
-                    {
-                        type: 'button',
-                        className: 'plugin-sub-btn',
-                        title: t('hub.scene_detail_title'),
-                        onclick: async (e) => {
-                            e.stopPropagation();
-                            setPluginMenuOpen(false);
-                            await safeInvoke('open_scene_detail', { sceneId }, {
-                                toastOk: t('toast.opened_scene_detail', { name: displayName }),
-                                errLabel: 'open_scene_detail',
-                            });
-                        },
-                    },
-                    [icon('gear', 11), el('span', { text: t('hub.scene_action_settings') })]
+                    [icon('gear', 12)]
                 ),
             ]),
         ]
@@ -370,11 +258,8 @@ function buildPluginSceneDots(refs) {
 }
 
 function buildPluginCard(p, sceneRefs) {
-    const rowKey = `plugin:${p.name}`;
     const isDesktopOpen = Boolean(p.is_desktop_open);
-    const isExpanded = state.expandedRowKey === rowKey;
     const displayName = formatPluginDisplayName(p);
-    const summary = p.open_instances || null;
     const desktopTitle = t(isDesktopOpen ? 'plugin.close_desktop' : 'plugin.open_desktop');
     const isQrActive = state.qrDrawerOpen && state.qrTarget === p.name;
     const refNames =
@@ -400,7 +285,7 @@ function buildPluginCard(p, sceneRefs) {
     return el(
         'div',
         {
-            className: `plugin-row-card${isDesktopOpen ? ' desktop-open' : ''}${isExpanded ? ' expanded' : ''}`,
+            className: `plugin-row-card${isDesktopOpen ? ' desktop-open' : ''}`,
         },
         [
             el('div', { className: 'plugin-row-top' }, [
@@ -412,7 +297,6 @@ function buildPluginCard(p, sceneRefs) {
                     }),
                     buildPluginSceneDots(sceneRefs),
                 ]),
-                buildCountGroup(summary),
                 el('button', {
                     type: 'button',
                     className: `plugin-desktop-chip${isDesktopOpen ? ' active' : ''}`,
@@ -435,41 +319,27 @@ function buildPluginCard(p, sceneRefs) {
                     'button',
                     {
                         type: 'button',
-                        className: 'plugin-more-btn',
-                        title: t('hub.plugin_more_title'),
+                        className: `plugin-copy-btn${isQrActive ? ' active' : ''}`,
+                        title: t('hub.plugin_action_qr'),
                         attrs: {
-                            'aria-label': `${t('hub.plugin_more_title')} · ${displayName}`,
-                            'aria-expanded': String(isExpanded),
+                            'aria-label': `${t('hub.plugin_action_qr')} · ${displayName}`,
+                            'aria-pressed': String(isQrActive),
                         },
-                        onclick: (e) => {
-                            e.stopPropagation();
-                            state.expandedRowKey = isExpanded ? null : rowKey;
-                            renderPlugins(state.plugins);
-                        },
-                    },
-                    [icon('moreDots', 12)]
-                ),
-            ]),
-            el('div', { className: `plugin-subactions${isExpanded ? '' : ' hidden'}` }, [
-                el(
-                    'button',
-                    {
-                        type: 'button',
-                        className: `plugin-sub-btn${isQrActive ? ' active' : ''}`,
                         onclick: (e) => {
                             e.stopPropagation();
                             if (state.qrDrawerOpen && state.qrTarget === p.name) setQrDrawerOpen(false);
                             else openPluginQrView(p.name, 'view');
                         },
                     },
-                    [icon('qr', 11), el('span', { text: t('hub.plugin_action_qr') })]
+                    [icon('qr', 12)]
                 ),
                 el(
                     'button',
                     {
                         type: 'button',
-                        className: 'plugin-sub-btn',
+                        className: 'plugin-copy-btn',
                         title: t('plugin.open_manage'),
+                        attrs: { 'aria-label': `${t('plugin.open_manage')} · ${displayName}` },
                         onclick: async (e) => {
                             e.stopPropagation();
                             await safeInvoke('open_plugin_manage', { pluginName: p.name }, {
@@ -477,7 +347,7 @@ function buildPluginCard(p, sceneRefs) {
                             });
                         },
                     },
-                    [icon('gear', 11), el('span', { text: t('hub.plugin_action_settings') })]
+                    [icon('gear', 12)]
                 ),
             ]),
         ]
@@ -510,17 +380,21 @@ export function renderPlugins(plugins) {
             className: 'hub-section-title',
             text: t('hub.section_scene_canvases', { count: orderedScenes.length }),
         }),
-        el('button', {
-            type: 'button',
-            className: 'hub-section-action-btn',
-            text: t('hub.scene_manage_short'),
-            title: t('hub.manage_all_scenes'),
-            onclick: async (e) => {
-                e.stopPropagation();
-                setPluginMenuOpen(false);
-                await safeInvoke('open_scenes_manage', undefined, { toastOk: t('toast.opened_scenes') });
+        el(
+            'button',
+            {
+                type: 'button',
+                className: 'hub-section-action-btn is-icon',
+                title: t('hub.manage_all_scenes'),
+                attrs: { 'aria-label': t('hub.manage_all_scenes') },
+                onclick: async (e) => {
+                    e.stopPropagation();
+                    setPluginMenuOpen(false);
+                    await safeInvoke('open_scenes_manage', undefined, { toastOk: t('toast.opened_scenes') });
+                },
             },
-        }),
+            [icon('plus', 12)]
+        ),
     ]);
     listEl.appendChild(scenesHeader);
 

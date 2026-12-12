@@ -42,6 +42,48 @@
         "label": "上方最大同时展示条数"
       }
     },
+    "pin_guard": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "重点栏显示：大航海（总督/提督/舰长）"
+      }
+    },
+    "pin_admin": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "重点栏显示：本间房管"
+      }
+    },
+    "pin_high_medal": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "重点栏显示：本间高灯牌"
+      }
+    },
+    "pin_returning": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "重点栏显示：老粉回归"
+      }
+    },
+    "pin_relation_tail": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "重点栏显示：关系标签（常来/回归/新粉等）"
+      }
+    },
+    "pin_high_value": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "重点栏显示：高价值新客（协议价值分达标）"
+      }
+    },
     "medal_level_min": {
       "type": "number",
       "value": 10,
