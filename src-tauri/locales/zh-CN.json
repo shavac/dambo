@@ -223,5 +223,5 @@
   "lan.path_admin": "管理后台",
   "lan.path_portal": "插件门户",
   "lan.qr_alt": "局域网访问二维码",
-  "confirm.close_while_live": "当前已登录且直播间正在直播，确定要关闭 Dambo 吗？"
+  "confirm.close_while_live": "当前直播中，4 秒内再次点击 × 确认关闭"
 }

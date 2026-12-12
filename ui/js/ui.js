@@ -73,7 +73,7 @@ export function t(key, vars) {
 }
 
 let toastTimer = null;
-export function showToast(text) {
+export function showToast(text, durationMs = 1800) {
     const node = $id('toast-banner');
     if (!node || !text) return;
     node.textContent = text;
@@ -82,7 +82,7 @@ export function showToast(text) {
     toastTimer = setTimeout(() => {
         node.classList.add('hidden');
         toastTimer = null;
-    }, 1800);
+    }, Math.max(800, Number(durationMs) || 1800));
 }
 
 export function applyI18nAttributes(payload) {

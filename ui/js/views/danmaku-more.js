@@ -143,6 +143,15 @@ export async function submitDanmaku() {
 }
 
 export function bindDanmakuAndMoreEvents({ applyTranslations }) {
+    let closeConfirmTimer = null;
+    const clearCloseConfirm = () => {
+        if (closeConfirmTimer !== null) {
+            clearTimeout(closeConfirmTimer);
+            closeConfirmTimer = null;
+        }
+        $id('close-btn')?.classList.remove('confirm-close');
+    };
+
     const winActions = {
         'min-btn': () => invoke && invoke('minimize_window').catch(console.error),
         'close-btn': () => {
@@ -150,9 +159,13 @@ export function bindDanmakuAndMoreEvents({ applyTranslations }) {
             const shouldConfirm = Boolean(
                 state.auth?.is_login && state.room?.connected && state.room?.room_id > 0 && state.room?.is_live
             );
-            if (shouldConfirm && !window.confirm(t('confirm.close_while_live'))) {
+            if (shouldConfirm && closeConfirmTimer === null) {
+                $id('close-btn')?.classList.add('confirm-close');
+                showToast(t('confirm.close_while_live'), 3800);
+                closeConfirmTimer = setTimeout(clearCloseConfirm, 4000);
                 return;
             }
+            clearCloseConfirm();
             invoke('close_window').catch(console.error);
         },
         'more-btn': () => {
@@ -229,6 +242,9 @@ export function bindDanmakuAndMoreEvents({ applyTranslations }) {
     danmakuSendBtnEl?.addEventListener('click', () => submitDanmaku());
 
     document.addEventListener('click', (e) => {
+        if (e.target instanceof Element && !e.target.closest('#close-btn')) {
+            clearCloseConfirm();
+        }
         if (e.target instanceof Node && !e.target.isConnected) return;
 
         const closeIfOutside = (menuId, groupSel, closer) => {

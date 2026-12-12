@@ -223,5 +223,5 @@
   "lan.path_admin": "管理コンソール",
   "lan.path_portal": "プラグインポータル",
   "lan.qr_alt": "LAN アクセス QR コード",
-  "confirm.close_while_live": "ログイン中かつ配信ルームが生放送中です。本当に Dambo を終了しますか？"
+  "confirm.close_while_live": "配信中です。4秒以内にもう一度 × を押すと終了します"
 }

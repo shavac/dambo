@@ -223,5 +223,5 @@
   "lan.path_admin": "Admin Console",
   "lan.path_portal": "Plugin Portal",
   "lan.qr_alt": "LAN Access QR Code",
-  "confirm.close_while_live": "You are signed in and the connected room is currently live. Are you sure you want to close Dambo?"
+  "confirm.close_while_live": "Room is live — click × again within 4s to close"
 }

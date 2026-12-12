@@ -1233,6 +1233,14 @@ html[lang="ja"] .plugin-desktop-chip {
     pointer-events: none;
 }
 
+#close-btn.confirm-close,
+#close-btn.confirm-close:hover {
+    background: rgba(239, 68, 68, 0.34);
+    border-color: rgba(248, 113, 113, 0.9);
+    color: #fecaca;
+    box-shadow: 0 0 8px rgba(239, 68, 68, 0.45);
+}
+
 .toast-banner {
     position: fixed;
     left: 50%;
