@@ -147,6 +147,7 @@ pub(crate) fn build_tray_menu_excluding(
         .scene_store
         .list()
         .iter()
+        .filter(|s| s.visible)
         .try_fold(
             SubmenuBuilder::new(app, i18n::t(locale, "tray.scene_menu")),
             |sub, s| {

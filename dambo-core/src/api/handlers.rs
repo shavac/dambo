@@ -226,6 +226,14 @@ struct SceneUpsertBody {
     slug: Option<String>,
     #[serde(default)]
     color: Option<String>,
+    #[serde(default)]
+    visible: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+struct ListScenesQuery {
+    #[serde(default)]
+    include_hidden: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -888,9 +896,16 @@ async fn get_active_plugins(
     Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
 }
 
-async fn list_scenes(State(state): State<Arc<AppState>>) -> Result<impl IntoResponse, ApiError> {
+async fn list_scenes(
+    Query(query): Query<ListScenesQuery>,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let include_hidden = query
+        .include_hidden
+        .as_deref()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
     let (active_scene, active_scene_slug) = active_scene_meta(&state);
-    let scenes = match state.scene_store.as_ref() {
+    let mut scenes = match state.scene_store.as_ref() {
         Some(store) => {
             store
                 .list_summaries(
@@ -903,6 +918,9 @@ async fn list_scenes(State(state): State<Arc<AppState>>) -> Result<impl IntoResp
         }
         None => Vec::new(),
     };
+    if !include_hidden {
+        scenes.retain(|s| s.visible);
+    }
     Ok(Json(json!({
         "active_scene": active_scene,
         "active_scene_slug": active_scene_slug,
@@ -943,14 +961,37 @@ async fn put_scene(
         .color
         .as_deref()
         .map(|c| Some(c.trim()).filter(|t| !t.is_empty()));
-    let updated = scene_store.update_scene_with_options(
+    let updated = scene_store.update_scene_full(
         scene_id,
         &body.name,
         &body.description,
         slug_update,
         color_update,
+        body.visible,
     )?;
+    let mut active_scene_changed = false;
+    let mut active_scene = current_active_scene(&state);
+    if !updated.visible
+        && let Some(state_store) = state.state_store.as_ref()
+        && state_store.active_scene() == scene_id
+        && let Some(next_vis) = scene_store.list().into_iter().find(|s| s.visible)
+    {
+        state_store
+            .set_active_scene(next_vis.id)
+            .map_err(internal_err)?;
+        active_scene = next_vis.id;
+        active_scene_changed = true;
+    }
     publish_scenes_changed(&state.plugin_hub);
+    if active_scene_changed {
+        let active_scene_slug = scene_store.slug_for_id(active_scene);
+        publish_active_scene_changed(
+            &state.plugin_hub,
+            &state.plugins,
+            active_scene,
+            active_scene_slug.as_deref(),
+        );
+    }
     notify_active_plugins_changed(&state);
     Ok(Json(json!({ "scene": updated })))
 }

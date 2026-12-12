@@ -735,6 +735,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/admin/",
             static_redirect(StatusCode::MOVED_PERMANENTLY, "/", true),
         )
+        .route("/admin/scenes", get(serve_admin_page))
+        .route(
+            "/admin/scenes/",
+            static_redirect(StatusCode::MOVED_PERMANENTLY, "/admin/scenes", true),
+        )
         .route("/admin/plugins", get(serve_admin_page))
         .route(
             "/admin/plugins/",
@@ -1205,8 +1210,8 @@ mod tests {
         let sdk = "VERSION: '2.0.0'|class DamboClient|class DamboError|function connect(options)|plugin: pluginApi|scene: sceneApi|config: configApi|storage: storageApi|acl: aclApi|assets: assetsApi|system: systemApi";
         let m_ok = "id=\"dambo-manage-root\"|/sdk/dambo.js|Dambo.config|Dambo.acl|Dambo.plugin.unlockManage|Dambo.plugin.contract|is-embedded";
         let m_no = "innerHTML|no-referrer|fetch(|href=\"/admin\"|href=\"/\"|<a |open-view-link|Dambo.system";
-        let a_ok = "id=\"dambo-admin-root\"|instances.changed|/admin/plugins|/canvas/m|embed=1|__TAURI_INTERNALS__|/api/v1/events?mode=admin|/api/v1/system/status|/api/v1/scenes|/api/v1/acl|/api/v1/admin/acl";
-        let a_no = "room-switch-form|danmaku-form|/admin/scenes|id=\"link-portal\"|drawer-preview-link|innerHTML|no-referrer";
+        let a_ok = "id=\"dambo-admin-root\"|instances.changed|/admin/scenes|/admin/plugins|/canvas/m|embed=1|__TAURI_INTERNALS__|/api/v1/events?mode=admin|/api/v1/system/status|/api/v1/scenes|/api/v1/acl|/api/v1/admin/acl";
+        let a_no = "room-switch-form|danmaku-form|id=\"link-portal\"|drawer-preview-link|innerHTML|no-referrer";
         for (name, content, must, forbid) in [
             ("sdk", DAMBO_SDK_JS, sdk, "let rootPlugin = 'default'"),
             ("manage_fallback", MANAGE_FALLBACK_HTML, m_ok, m_no),

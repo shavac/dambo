@@ -355,13 +355,25 @@ body {
     color: var(--text-main);
     background: var(--bg-card);
     border-color: var(--border-color);
+    transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.plugin-trigger-btn.scene-themed {
+    border-color: color-mix(in srgb, var(--scene-color, #38bdf8) 62%, transparent);
 }
 .plugin-trigger-btn:hover,
 .plugin-trigger-btn.active,
 .plugin-trigger-btn[aria-expanded="true"] {
-    color: var(--accent-blue);
+    color: #f8fafc;
     background: var(--bg-hover);
-    border-color: var(--accent-blue);
+    border-color: rgba(255, 255, 255, 0.34);
+}
+.plugin-trigger-btn.scene-themed:hover,
+.plugin-trigger-btn.scene-themed.active,
+.plugin-trigger-btn.scene-themed[aria-expanded="true"] {
+    color: #f8fafc;
+    background: color-mix(in srgb, var(--scene-color, #38bdf8) 16%, rgba(15, 23, 42, 0.56));
+    border-color: var(--scene-color, #38bdf8);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--scene-color, #38bdf8) 28%, transparent);
 }
 .hub-trigger-icon {
     flex-shrink: 0;
@@ -586,6 +598,10 @@ body {
 
 .plugin-row-card.scene-canvas-row {
     border-left: 2.5px solid var(--scene-accent, #38bdf8);
+}
+.scene-canvas-summary {
+    color: var(--text-sub);
+    font-size: 11px;
 }
 
 .plugin-row-card {

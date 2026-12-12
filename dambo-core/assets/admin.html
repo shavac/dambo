@@ -191,7 +191,7 @@
           <span id="nav-label-plugins">插件管理</span>
           <span id="nav-plugin-count" class="badge">0</span>
         </button>
-        <button type="button" class="nav-btn" data-view="scenes" data-path="/canvas/m">
+        <button type="button" class="nav-btn" data-view="scenes" data-path="/admin/scenes">
           <span id="nav-label-scenes">场景管理</span>
           <span id="nav-scene-count" class="badge">1</span>
         </button>
@@ -318,13 +318,13 @@
               </div>
             </div>
             <div id="module-index-grid" class="module-index-grid">
-              <button type="button" class="module-index-card" data-nav-path="/canvas/m">
+              <button type="button" class="module-index-card" data-nav-path="/admin/scenes">
                 <div class="between">
-                  <strong id="idx-scenes-title">场景与画布管理</strong>
+                  <strong id="idx-scenes-title">场景管理</strong>
                   <span id="idx-scenes-badge" class="badge">1 个场景</span>
                 </div>
-                <div id="idx-scenes-desc" class="muted">在画布编排台中统一新建/编辑/删除直播场景与排版图层。</div>
-                <div class="module-path">/canvas/m</div>
+                <div id="idx-scenes-desc" class="muted">控制各直播场景在 Panel 与插件中是否显示，快速切换、新建、删除或跳转画布编排。</div>
+                <div class="module-path">/admin/scenes</div>
               </button>
               <button type="button" class="module-index-card" data-nav-path="/admin/plugins">
                 <div class="between">
@@ -663,7 +663,7 @@
       <button type="button" class="nav-btn" data-view="plugins" data-path="/admin/plugins">
         <span id="mnav-label-plugins">插件</span>
       </button>
-      <button type="button" class="nav-btn" data-view="scenes" data-path="/canvas/m">
+      <button type="button" class="nav-btn" data-view="scenes" data-path="/admin/scenes">
         <span id="mnav-label-scenes">场景</span>
       </button>
       <button type="button" class="nav-btn" data-view="acl" data-path="/admin/acl">
@@ -1350,6 +1350,9 @@
         if (trimmed === '/' || trimmed === '/admin') {
           return { view: 'overview', path: '/' };
         }
+        if (trimmed === '/admin/scenes') {
+          return { view: 'scenes', path: '/admin/scenes' };
+        }
         if (trimmed === '/admin/plugins') {
           return { view: 'plugins', path: '/admin/plugins' };
         }
@@ -1379,7 +1382,7 @@
 
       function pathForView(viewName, sceneRef) {
         if (viewName === 'plugins') return '/admin/plugins';
-        if (viewName === 'scenes') return '/admin/scene/';
+        if (viewName === 'scenes') return '/admin/scenes';
         if (viewName === 'scene_new') return '/admin/scene/new';
         if (viewName === 'scene_detail') return '/admin/scene/' + encodeURIComponent(String(sceneRef || ''));
         if (viewName === 'acl') return '/admin/acl';
@@ -2053,6 +2056,26 @@
         return list;
       }
 
+      function toggleSceneVisibility(scene, nextVisible) {
+        return apiFetch('/api/v1/scenes/' + encodeURIComponent(String(scene.id)), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: scene.name,
+            description: scene.description || '',
+            slug: scene.slug || null,
+            color: scene.color || null,
+            visible: Boolean(nextVisible)
+          })
+        }).then(function () {
+          showToast(nextVisible ? '已恢复在 Panel 和插件中显示该场景' : '已在 Panel 和插件中隐藏该场景', 'ok');
+          return refreshScenes();
+        }).catch(function (err) {
+          showToast('更新场景显示状态失败: ' + err.message, 'danger');
+          return refreshScenes();
+        });
+      }
+
       function renderScenes() {
         renderTopbarSceneSelect();
         renderOverviewIndex();
@@ -2062,21 +2085,42 @@
         if (!list.length) { grid.replaceChildren(el('div', 'empty-state', '暂无场景数据')); return; }
         grid.replaceChildren(...list.map((scene) => {
           const isActive = Number(scene.id) === Number(state.activeScene || 0);
+          const isVisible = scene.visible !== false;
           const pCount = getActivePluginCountForScene(scene.id);
           const usages = Array.isArray(scene.plugins) ? scene.plugins : [];
           const sColor = scene.color || '#38bdf8';
-          return el('div', { className: 'card stack', style: isActive ? { borderColor: sColor } : null },
+          const visCheckbox = el('input', {
+            type: 'checkbox',
+            checked: isVisible,
+            onChange: (ev) => toggleSceneVisibility(scene, Boolean(ev.target.checked))
+          });
+          const visToggleLabel = el(
+            'label',
+            {
+              className: 'row',
+              style: { gap: '5px', cursor: 'pointer', fontSize: '12px', color: isVisible ? 'var(--text)' : 'var(--muted)' },
+              title: '控制该场景是否显示在 Panel 下拉菜单、托盘菜单与其他插件的场景列表中'
+            },
+            visCheckbox,
+            el('span', null, '在 Panel 和插件中显示')
+          );
+          return el('div', {
+            className: 'card stack',
+            style: Object.assign({}, isActive ? { borderColor: sColor } : {}, !isVisible ? { opacity: '0.72' } : {})
+          },
             el('div', 'between',
               el('div', 'row',
                 el('span', { className: 'scene-color-dot', style: { background: sColor }, title: sColor }),
                 el('strong', { style: { fontSize: '15px' } }, formatSceneName(scene)),
                 el('span', 'badge mono', scene.slug ? `${scene.slug} · #${scene.id}` : `#${scene.id}`),
                 isActive && el('span', 'badge ok', '当前激活'),
+                !isVisible && el('span', 'badge warn', '已隐藏'),
                 pCount > 0 && el('span', 'badge accent', `${pCount} 个插件`)
               ),
               el('div', 'row',
-                el('button', { type: 'button', className: isActive ? 'sm active' : 'primary sm', disabled: isActive, onClick: () => switchActiveScene(scene.id) }, isActive ? '当前激活' : '设为当前场景'),
-                el('button', { type: 'button', className: 'sm', onClick: () => navigateToPath('/admin/scene/' + encodeURIComponent(sceneUrlKey(scene))) }, '场景设置'),
+                visToggleLabel,
+                el('button', { type: 'button', className: isActive ? 'sm active' : 'primary sm', disabled: isActive || !isVisible, onClick: () => switchActiveScene(scene.id) }, isActive ? '当前激活' : '设为当前场景'),
+                el('button', { type: 'button', className: 'sm', onClick: () => navigateToPath('/canvas/m?scene=' + encodeURIComponent(sceneUrlKey(scene))) }, '画布编排'),
                 !scene.is_builtin && el('button', { type: 'button', className: 'danger sm', onClick: () => openSceneDeleteModal(scene) }, '删除')
               )
             ),
@@ -2243,7 +2287,7 @@
       }
 
       function refreshScenes() {
-        return apiFetch('/api/v1/scenes').then(function (data) {
+        return apiFetch('/api/v1/scenes?include_hidden=1').then(function (data) {
           if (data && typeof data === 'object') {
             state.scenesLoaded = true;
             state.activeScene = Number(data.active_scene || 0);

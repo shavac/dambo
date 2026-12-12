@@ -298,9 +298,9 @@ impl DamboRuntime {
         )
     }
 
-    /// Build the direct URL to the unified Scene & Canvas manager (`http://{host}:{port}/canvas/m`).
+    /// Build the direct URL to the standalone Scene Management page (`http://{host}:{port}/admin/scenes`).
     pub fn scenes_url(&self) -> String {
-        format!("{}/canvas/m", self.local_http_origin())
+        format!("{}/admin/scenes", self.local_http_origin())
     }
 
     /// Build the direct URL to manage a specific business Scene (`http://{host}:{port}/canvas/m?scene={slug_or_id}`).

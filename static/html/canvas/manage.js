@@ -394,7 +394,17 @@ function closePluginSettingsDrawer() {
     drawerLayerId = '';
 }
 
-const openLayerPluginConfig = (layer) => openPluginSettingsDrawer(layer);
+const openLayerPluginConfig = (layer) => {
+    if (
+        dom.settingsDrawer?.classList.contains('open') &&
+        drawerLayerId &&
+        drawerLayerId === String(layer?.id || '')
+    ) {
+        closePluginSettingsDrawer();
+        return;
+    }
+    openPluginSettingsDrawer(layer);
+};
 
 function buildCanvasOriginUrl(sceneId) {
     const base = `${window.location?.origin || ''}/canvas/`;
@@ -1209,9 +1219,14 @@ function bindEvents() {
         'layer-front': () => { const l = getSelectedLayer(); if (l) { l.z_index = maxZIndex() + 1; markMutated(); } },
         'layer-back': () => { const l = getSelectedLayer(); if (l) { l.z_index = Math.max(0, minZIndex() - 1); markMutated(); } },
         'layer-delete': () => { if (selectedLayerId) deleteLayer(selectedLayerId); },
-        'drawer-open-tab': () => { if (drawerFullUrl) window.open(drawerFullUrl, '_blank', 'noopener'); },
-        'drawer-close': () => closePluginSettingsDrawer(),
     });
+
+    if (dom.settingsDrawer) {
+        delegateActions(dom.settingsDrawer, {
+            'drawer-open-tab': () => { if (drawerFullUrl) window.open(drawerFullUrl, '_blank', 'noopener'); },
+            'drawer-close': () => closePluginSettingsDrawer(),
+        });
+    }
 
     window.addEventListener('message', (ev) => {
         if (ev.origin !== window.location.origin) return;

@@ -10,7 +10,7 @@ import {
     t,
 } from '../ui.js';
 import { invoke, safeInvoke, toggleDesktopOverlay } from '../api.js';
-import { closeAllMenus, scheduleSyncPanelMinWidth, setPluginMenuOpen } from '../panel-window.js';
+import { closeAllMenus, scheduleSyncPanelMinWidth, setPluginMenuOpen, syncWindowHeight } from '../panel-window.js';
 import { renderScenes, updateTopbarTrigger } from './scene-hub.js';
 import { openPluginQrView, setQrDrawerOpen, syncQrViewControls } from './qr-drawer.js';
 
@@ -169,6 +169,7 @@ function buildSceneTabsBar(orderedScenes, activeSceneId) {
                     }
                     const freshPlugins = await invoke('get_plugins').catch(() => null);
                     renderPlugins(Array.isArray(freshPlugins) ? freshPlugins : state.plugins);
+                    syncWindowHeight();
                 } else {
                     state.activeSceneId = prevSceneId;
                     renderPlugins(state.plugins);
@@ -181,6 +182,20 @@ function buildSceneTabsBar(orderedScenes, activeSceneId) {
     return bar;
 }
 
+function buildSceneCanvasSummaryInfo(sceneId) {
+    const ssotScenes = Array.isArray(state.activePlugins?.scenes) ? state.activePlugins.scenes : [];
+    const entry = ssotScenes.find((s) => Number(s?.scene_id) === Number(sceneId));
+    const list = Array.isArray(entry?.active_plugins)
+        ? entry.active_plugins.filter((ap) => ap && ap.referenced_by_canvas && ap.plugin_name)
+        : [];
+    const pluginByName = new Map((Array.isArray(state.plugins) ? state.plugins : []).map((p) => [p.name, p]));
+    const names = list.map((ap) => {
+        const dto = pluginByName.get(ap.plugin_name);
+        return dto ? formatPluginDisplayName(dto) : ap.plugin_name;
+    });
+    return { count: list.length, names };
+}
+
 function buildSceneCanvasRow(scene, canvasPlugin) {
     const sceneId = Number(scene.id);
     const rowKey = `scene:${sceneId}`;
@@ -191,6 +206,18 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
     const isQrActive = state.qrDrawerOpen && state.qrTarget === rowKey;
     const canvasUrl = buildSceneCanvasUrl(scene);
     const summary = buildSceneCanvasOpenSummary(canvasPlugin, sceneId);
+    const canvasInfo = buildSceneCanvasSummaryInfo(sceneId);
+    const summaryText =
+        canvasInfo.count > 0
+            ? t('hub.scene_canvas_summary', { count: canvasInfo.count })
+            : t('hub.scene_canvas_empty');
+    const summaryTooltip = [
+        canvasInfo.names.length > 0 ? canvasInfo.names.join(' / ') : '',
+        scene.description || '',
+        canvasUrl,
+    ]
+        .filter(Boolean)
+        .join('\n');
     const desktopTitle = t(isDesktopOpen ? 'hub.scene_desktop_close_title' : 'hub.scene_desktop_open_title');
     const canvasPluginName = canvasPlugin?.name || 'canvas';
 
@@ -218,9 +245,9 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
             el('div', { className: 'plugin-row-top' }, [
                 el('div', { className: 'plugin-row-main' }, [
                     el('span', {
-                        className: 'plugin-row-title',
-                        text: displayName,
-                        title: [scene.description || '', canvasUrl].filter(Boolean).join('\n') || undefined,
+                        className: 'plugin-row-title scene-canvas-summary',
+                        text: summaryText,
+                        title: summaryTooltip || undefined,
                     }),
                 ]),
                 buildCountGroup(summary),

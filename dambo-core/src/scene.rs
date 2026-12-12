@@ -197,6 +197,10 @@ pub fn validate_scene_slug(raw: Option<&str>) -> Result<Option<String>, PluginAp
     Ok(Some(lower))
 }
 
+fn default_scene_visible() -> bool {
+    true
+}
+
 /// Persisted business Scene metadata record stored in `SCENES_TABLE` (`id >= 1`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SceneRecord {
@@ -204,19 +208,22 @@ pub struct SceneRecord {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Optional unique lowercase English identifier (e.g. `"chat"`, `"game"`, `"singing"`, `"watch"`),
+    /// Optional unique lowercase English identifier (e.g. `"chat"`, `"game"`, `"sing"`, `"watch"`),
     /// preferred over numeric ID in generated URLs when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
     #[serde(default)]
     pub is_builtin: bool,
-    /// Optional preset identifier (`"chat"`, `"game"`, `"singing"`, `"watch"`) used for dynamic localization
+    /// Optional preset identifier (`"chat"`, `"game"`, `"sing"`, `"watch"`, `"dashboard"`) used for dynamic localization
     /// until the user renames the scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset_key: Option<String>,
     /// Optional Scene Color Signature (`#rrggbb` lowercase hex); falls back to palette default when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Whether this scene is visible in Panel tabs, Tray menu, and plugin scene selectors.
+    #[serde(default = "default_scene_visible")]
+    pub visible: bool,
     #[serde(default)]
     pub created_at: u64,
     #[serde(default)]
@@ -262,6 +269,7 @@ impl SceneRecord {
             is_builtin: false,
             preset_key: Some(key.to_string()),
             color: Some(default_scene_color(id, Some(key))),
+            visible: true,
             created_at: now,
             updated_at: now,
         })
@@ -296,6 +304,8 @@ pub struct SceneSummaryDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset_key: Option<String>,
     pub color: String,
+    #[serde(default = "default_scene_visible")]
+    pub visible: bool,
     pub created_at: u64,
     pub updated_at: u64,
     pub is_active: bool,
@@ -823,6 +833,7 @@ impl SceneStore {
             is_builtin: false,
             preset_key: None,
             color: Some(final_color),
+            visible: true,
             created_at: now,
             updated_at: now,
         };
@@ -872,6 +883,18 @@ impl SceneStore {
         slug: Option<Option<&str>>,
         color: Option<Option<&str>>,
     ) -> Result<SceneRecord, PluginApiError> {
+        self.update_scene_full(scene_id, name, description, slug, color, None)
+    }
+
+    pub fn update_scene_full(
+        &self,
+        scene_id: u32,
+        name: &str,
+        description: &str,
+        slug: Option<Option<&str>>,
+        color: Option<Option<&str>>,
+        visible: Option<bool>,
+    ) -> Result<SceneRecord, PluginApiError> {
         if scene_id == DEFAULT_SCENE_ID {
             return Err(scene_not_found_error(scene_id));
         }
@@ -905,6 +928,9 @@ impl SceneStore {
             existing.color = Some(new_color.unwrap_or_else(|| {
                 default_scene_color(existing.id, existing.preset_key.as_deref())
             }));
+        }
+        if let Some(vis) = visible {
+            existing.visible = vis;
         }
         existing.updated_at = now_unix_secs();
         let updated = existing.clone();
@@ -1305,6 +1331,7 @@ impl SceneStore {
                     is_builtin: false,
                     preset_key: s.preset_key,
                     color,
+                    visible: s.visible,
                     created_at: s.created_at,
                     updated_at: s.updated_at,
                     is_active: s.id == active_scene,

@@ -1,5 +1,5 @@
 import { applyActivePluginsState, state } from '../state.js';
-import { $id, clearSceneThemeVars, syncFields, t } from '../ui.js';
+import { $id, applySceneThemeVars, clearSceneThemeVars, syncFields, t } from '../ui.js';
 import { invoke } from '../api.js';
 import { scheduleSyncPanelMinWidth, setPluginMenuOpen } from '../panel-window.js';
 import { fetchPendingAclCount, renderPlugins } from './plugins.js';
@@ -15,13 +15,19 @@ export function updateTopbarTrigger() {
     });
 
     const triggerBtn = $id('plugin-dropdown-btn');
-    if (triggerBtn) clearSceneThemeVars(triggerBtn);
+    if (triggerBtn) {
+        const activeScene = state.scenes.find((s) => Number(s.id) === Number(state.activeSceneId));
+        if (activeScene?.color) applySceneThemeVars(triggerBtn, activeScene.color);
+        else clearSceneThemeVars(triggerBtn);
+    }
 }
 
 export function renderScenes(payload) {
     if (payload && typeof payload === 'object') {
         if (typeof payload.active_scene === 'number') state.activeSceneId = payload.active_scene;
-        if (Array.isArray(payload.scenes)) state.scenes = payload.scenes.filter((s) => s && Number(s.id) > 0);
+        if (Array.isArray(payload.scenes)) {
+            state.scenes = payload.scenes.filter((s) => s && Number(s.id) > 0 && s.visible !== false);
+        }
         if (Array.isArray(payload.desktop_open_scene_ids)) {
             state.desktopOpenSceneIds = payload.desktop_open_scene_ids
                 .map((id) => Number(id))

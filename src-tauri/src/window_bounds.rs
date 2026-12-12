@@ -397,8 +397,10 @@ pub(crate) fn restore_panel_bounds_for_scene(
             mini_clamped.y,
         )));
     } else {
-        // Restore expanded width & position while keeping the panel's current base collapsed height.
-        let target_h = (base_h_log * scale).round().max(1.0) as u32;
+        // Restore expanded width & position while preserving any currently open dropdown/bar height.
+        let base_h = (base_h_log * scale).round().max(1.0) as u32;
+        let cur_h = win.inner_size().map_or(base_h, |s| s.height);
+        let target_h = cur_h.max(base_h).min(max_phys.1);
         apply_bounds_to_webview(
             &win,
             WindowBounds {

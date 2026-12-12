@@ -2299,9 +2299,26 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
             const p = new URLSearchParams(window.location.search || '');
             const flag = (p.get('embed') || '').trim().toLowerCase();
             if (flag === '1' || flag === 'true') {
-                const add = () => document.body && document.body.classList.add('is-embedded');
-                if (document.body) add();
-                else document.addEventListener('DOMContentLoaded', add, { once: true });
+                const lockSceneSelect = () => {
+                    const sel = document.getElementById('scene-select');
+                    if (sel && !sel.disabled) {
+                        sel.disabled = true;
+                        sel.setAttribute('aria-disabled', 'true');
+                        if (!sel.title) sel.title = '已在画布中锁定当前场景';
+                    }
+                };
+                const mount = () => {
+                    if (document.body) document.body.classList.add('is-embedded');
+                    if (!document.getElementById('dambo-embed-lock-style')) {
+                        const st = document.createElement('style');
+                        st.id = 'dambo-embed-lock-style';
+                        st.textContent = 'body.is-embedded #scene-select{opacity:0.62;cursor:not-allowed;pointer-events:none;}';
+                        (document.head || document.documentElement).appendChild(st);
+                    }
+                    lockSceneSelect();
+                };
+                if (document.body) mount();
+                else document.addEventListener('DOMContentLoaded', mount, { once: true });
             }
         } catch (_) {}
     })();
