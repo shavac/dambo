@@ -25,8 +25,8 @@ export const FALLBACK_CONFIG = {
     default_chart_window: '5m',
     enabled_chart_windows: '5m,10m,1h,session',
     custom_chart_minutes: 30,
-    chart_cycle_secs: 0,
-    bg_opacity: 0.86,
+    chart_cycle_secs: 6,
+    bg_opacity: 0.42,
     locale: 'auto',
 };
 
@@ -302,9 +302,50 @@ export function createBlankRoomState(roomId) {
     };
 }
 
+export function shortenRelationTail(rawText) {
+    const s = String(rawText || '').trim();
+    if (!s) return '';
+    const rules = [
+        [/常来|经常/, '常来'],
+        [/久别|好久|重逢|回归|回访/, '回归'],
+        [/铁粉|挚爱|真爱/, '铁粉'],
+        [/老粉|熟客/, '老粉'],
+        [/新粉|新关注|首次|初来/, '新粉'],
+        [/互动|活跃/, '活跃'],
+    ];
+    for (const [re, shortLabel] of rules) {
+        if (re.test(s)) return shortLabel;
+    }
+    return [...s].slice(0, 3).join('');
+}
+
+export function relationTailTone(tailType, rawText) {
+    const s = String(rawText || '').trim();
+    if (/新粉|新关注|首次|初来/.test(s)) return 'fresh';
+    if (/久别|好久|重逢|回归|回访/.test(s)) return 'special';
+    if (Number(tailType || 0) === 1) return 'fresh';
+    if (Number(tailType || 0) === 3) return 'special';
+    return 'warm';
+}
+
+export function normalizeRelationTail(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const icon = typeof raw.icon === 'string' && raw.icon.trim() ? raw.icon.trim() : null;
+    const text = String(raw.text || raw.tail_guide_text || '').trim();
+    const tailType = Math.max(0, Math.floor(Number(raw.tail_type || 0)));
+    if (!icon && !text) return null;
+    return {
+        icon,
+        text,
+        shortText: shortenRelationTail(text),
+        tailType,
+        tone: relationTailTone(tailType, text),
+    };
+}
+
 /**
- * Classify an entering viewer into S-tier (guard/admin/high-VIP), A-tier (high room medal /
- * returning veteran / high protocol contribution newcomer), or N-tier (regular visitor).
+ * Classify an entering viewer into S-tier (guard/admin), A-tier (high room medal /
+ * returning veteran / relation_tail / high protocol contribution newcomer), or N-tier (regular visitor).
  */
 export function classifyGuest(ev, { roomId, veteransSet, config }) {
     const guardLevel = Number(ev.guard_level || 0);
@@ -319,13 +360,14 @@ export function classifyGuest(ev, { roomId, veteransSet, config }) {
     const contrib = Number(ev.contribution || 0);
     const isHighValueNewcomer = contrib >= Number(config.contribution_threshold || 100);
     const isHighMedal = isRoomMedal && medalLevel >= Number(config.medal_level_min || 10);
+    const relationTail = normalizeRelationTail(ev.relation_tail);
 
     let tier = 'N'; // 'S' | 'A' | 'N'
     if (guardLevel >= 1 && guardLevel <= 3) {
         tier = 'S';
     } else if (isAdmin) {
         tier = 'S';
-    } else if (isHighMedal || isReturning || isHighValueNewcomer) {
+    } else if (isHighMedal || isReturning || isHighValueNewcomer || Boolean(relationTail)) {
         tier = 'A';
     }
 
@@ -339,6 +381,7 @@ export function classifyGuest(ev, { roomId, veteransSet, config }) {
         isExternalMedal,
         isReturning,
         isHighValueNewcomer,
+        relationTail,
     };
 }
 

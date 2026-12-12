@@ -11,15 +11,12 @@ import {
     tr,
 } from './shared.js';
 
-const { el } = Dambo.utils;
+const { el, getQueryBool } = Dambo.utils;
 const $ = (id) => document.getElementById(id);
 
 const dom = {
+    shell: $('app-shell'),
     app: $('radar-app'),
-    wsDot: $('ws-dot'),
-    title: $('radar-title'),
-    statKey: $('stat-key'),
-    statTotal: $('stat-total'),
     chartBox: $('radar-chart-box'),
     chartTabs: $('chart-window-tabs'),
     chartRate: $('chart-rate'),
@@ -38,8 +35,8 @@ let locale = resolveLocale('auto');
 let currentRoomId = 0;
 let roomState = createBlankRoomState(0);
 let veteransSet = new Set();
-let pinnedAlerts = []; // [{ id, uid, uname, ts, expiresAt, durationMs, tier, accent, badges, ... }]
-let cooldownByUid = new Map(); // uid -> lastAlertAtMs
+let pinnedAlerts = [];
+let cooldownByUid = new Map();
 let activeChartWindow = '5m';
 let cycleTimer = null;
 let saveTimer = null;
@@ -50,18 +47,57 @@ function t(key, vars) {
     return tr(locale, key, vars);
 }
 
+function syncSafeTop() {
+    const inIframe = window.self !== window.top;
+    const safeTop = getQueryBool('safe_top', !inIframe);
+    dom.shell?.classList.toggle('no-safe-top', !safeTop);
+}
+
 function accentForInfo(info) {
     if (info.guardLevel === 1) return { hex: '#fb7185', rgb: '251, 113, 133' };
     if (info.guardLevel === 2) return { hex: '#c084fc', rgb: '192, 132, 252' };
     if (info.guardLevel === 3) return { hex: '#38bdf8', rgb: '56, 189, 248' };
     if (info.isAdmin) return { hex: '#f59e0b', rgb: '245, 158, 11' };
+    if (info.relationTail) {
+        if (info.relationTail.tone === 'fresh') return { hex: '#10b981', rgb: '16, 185, 129' };
+        if (info.relationTail.tone === 'special') return { hex: '#f472b6', rgb: '244, 114, 182' };
+        return { hex: '#fbbf24', rgb: '251, 191, 36' };
+    }
     if (info.isHighValueNewcomer && !info.isReturning && !info.isRoomMedal) {
         return { hex: '#10b981', rgb: '16, 185, 129' };
     }
     return { hex: '#fbbf24', rgb: '251, 191, 36' };
 }
 
-function buildBadgesList(rec) {
+function buildRelationTailBadge(rt, isHistory) {
+    const hasIcon = Boolean(rt.icon);
+    const hasText = Boolean(rt.shortText);
+    const children = [];
+    if (hasIcon && !isHistory) {
+        children.push(
+            el('img', {
+                className: 'tail-icon',
+                src: rt.icon,
+                alt: '',
+                referrerPolicy: 'no-referrer',
+                loading: 'lazy',
+            })
+        );
+    }
+    if (hasText) {
+        children.push(el('span', { className: `tail-text${hasIcon && !isHistory ? ' has-icon' : ''}` }, rt.shortText));
+    }
+    return el(
+        'span',
+        {
+            className: `guest-badge tail-${rt.tone || 'warm'}${isHistory ? ' is-history-tail' : ''}`,
+            title: rt.text || undefined,
+        },
+        children
+    );
+}
+
+function buildBadgesList(rec, { isHistory = false, maxBadges = 2 } = {}) {
     const out = [];
     if (rec.guardLevel >= 1 && rec.guardLevel <= 3) {
         out.push(el('span', { className: `guest-badge guard-${rec.guardLevel}` }, t(`badge_guard_${rec.guardLevel}`)));
@@ -73,13 +109,23 @@ function buildBadgesList(rec) {
         const cls = rec.isRoomMedal ? 'medal-room' : 'medal-ext';
         out.push(el('span', { className: `guest-badge ${cls}` }, `${rec.medalName} ${rec.medalLevel}`));
     }
-    if (rec.isReturning && rec.guardLevel === 0) {
+    if (rec.relationTail) {
+        out.push(buildRelationTailBadge(rec.relationTail, isHistory));
+    } else if (rec.isReturning && rec.guardLevel === 0) {
         out.push(el('span', { className: 'guest-badge vip' }, t('badge_vip')));
     }
     if (rec.isHighValueNewcomer && rec.guardLevel === 0 && !rec.isAdmin) {
         out.push(el('span', { className: 'guest-badge newcomer' }, t('badge_high_value')));
     }
-    return out;
+    return out.slice(0, maxBadges);
+}
+
+function buildGuestTooltip(rec, extraHint) {
+    const parts = [];
+    if (rec.relationTail?.text) parts.push(rec.relationTail.text);
+    if (rec.medalName && rec.medalLevel > 0) parts.push(`${rec.medalName} Lv.${rec.medalLevel}`);
+    if (extraHint) parts.push(extraHint);
+    return parts.join(' · ') || undefined;
 }
 
 function applyConfigStyles() {
@@ -88,7 +134,6 @@ function applyConfigStyles() {
     dom.app.style.setProperty('--bg-opacity', String(config.bg_opacity));
     dom.app.classList.toggle('reduce-motion', Boolean(config.reduce_motion));
     dom.chartBox.classList.toggle('hidden', !config.show_chart);
-    dom.title.textContent = t('plugin_title');
     dom.historyLabel.textContent = t('history_label');
     dom.jumpLatestBtn.textContent = t('jump_latest').replace('↓', '↑');
 
@@ -118,8 +163,6 @@ function restartChartCycle() {
 }
 
 function renderStats() {
-    dom.statKey.textContent = t('key_enters', { count: roomState.key_enters });
-    dom.statTotal.textContent = t('total_enters', { count: roomState.total_enters });
     dom.historyCount.textContent = String(roomState.history.length);
 }
 
@@ -183,9 +226,9 @@ function renderChart() {
     dom.chartRate.textContent = t('chart_rate', { n: rate });
 
     const svgNS = 'http://www.w3.org/2000/svg';
-    const w = 260;
-    const h = 28;
-    const padY = 3;
+    const w = 220;
+    const h = 24;
+    const padY = 2.5;
     const maxVal = Math.max(1, peak);
 
     const svg = document.createElementNS(svgNS, 'svg');
@@ -202,7 +245,7 @@ function renderChart() {
     const s1 = document.createElementNS(svgNS, 'stop');
     s1.setAttribute('offset', '0%');
     s1.setAttribute('stop-color', '#38bdf8');
-    s1.setAttribute('stop-opacity', '0.38');
+    s1.setAttribute('stop-opacity', '0.42');
     const s2 = document.createElementNS(svgNS, 'stop');
     s2.setAttribute('offset', '100%');
     s2.setAttribute('stop-color', '#38bdf8');
@@ -239,7 +282,7 @@ function renderChart() {
         const dot = document.createElementNS(svgNS, 'circle');
         dot.setAttribute('cx', lastPt[0]);
         dot.setAttribute('cy', lastPt[1]);
-        dot.setAttribute('r', '2.2');
+        dot.setAttribute('r', '2');
         dot.setAttribute('fill', '#7dd3fc');
         svg.appendChild(dot);
     }
@@ -276,6 +319,7 @@ function pushHistoryRecord(rec) {
         isExternalMedal: rec.isExternalMedal,
         isReturning: rec.isReturning,
         isHighValueNewcomer: rec.isHighValueNewcomer,
+        relationTail: rec.relationTail || null,
         accent: rec.accent,
         sunk: Boolean(rec.sunk),
     });
@@ -301,13 +345,13 @@ function renderPinned() {
             'div',
             {
                 className: `pinned-capsule tier-${alert.tier}${isPulsing ? ' is-pulsing' : ''}`,
-                title: t('click_to_sink'),
+                title: buildGuestTooltip(alert, t('click_to_sink')),
                 'data-alert-id': alert.id,
                 onclick: () => sinkPinnedAlert(alert.id),
             },
             [
                 el('span', { className: 'capsule-name' }, alert.uname),
-                el('span', { className: 'capsule-badges' }, buildBadgesList(alert)),
+                el('span', { className: 'capsule-badges' }, buildBadgesList(alert, { isHistory: false, maxBadges: 2 })),
                 el(
                     'button',
                     {
@@ -337,10 +381,10 @@ function renderHistory() {
         return;
     }
     const nodes = roomState.history.map((rec) => {
-        const row = el('div', { className: `history-row tier-${rec.tier}` }, [
+        const row = el('div', { className: `history-row tier-${rec.tier}`, title: buildGuestTooltip(rec) }, [
             el('span', { className: 'history-time' }, formatTimeShort(rec.ts)),
             el('span', { className: 'history-name' }, rec.uname),
-            el('span', { className: 'capsule-badges' }, buildBadgesList(rec)),
+            el('span', { className: 'capsule-badges' }, buildBadgesList(rec, { isHistory: true, maxBadges: 2 })),
         ]);
         if (rec.accent && (rec.tier === 'S' || rec.tier === 'A')) {
             row.style.setProperty('--accent-color', rec.accent.hex);
@@ -386,7 +430,7 @@ function canTriggerTopAlert(uid, nowMs) {
     const prev = cooldownByUid.get(uid);
     if (prev === undefined) return true;
     const cdSecs = Number(config.cooldown_secs || 0);
-    if (cdSecs <= 0) return false; // 0 = once per session
+    if (cdSecs <= 0) return false;
     return nowMs - prev >= cdSecs * 1000;
 }
 
@@ -521,58 +565,81 @@ function bindScrollHandling() {
     });
 }
 
-async function init() {
-    bindScrollHandling();
-
+async function loadConfig() {
     try {
         const initialCfg = await Dambo.config.getAll();
         config = normalizeConfig(initialCfg);
     } catch (err) {
         console.warn('[guest-radar] load config failed:', err);
     }
+    applyConfigStyles();
+}
+
+async function init() {
+    syncSafeTop();
+    bindScrollHandling();
+
+    await loadConfig();
     activeChartWindow = config.default_chart_window;
     applyConfigStyles();
 
-    Dambo.config.watch((nextCfg) => {
-        config = normalizeConfig(nextCfg);
-        applyConfigStyles();
+    const srv = Dambo?.system?.currentSession ? await Dambo.system.currentSession().catch(() => null) : null;
+    if (srv?.room_id) await switchRoom(Number(srv.room_id));
+
+    Dambo.config.watch(() => loadConfig());
+    Dambo.storage.watch(STORAGE_NS, (ev) => {
+        const key = roomStateKey(currentRoomId);
+        if (ev?.values && Object.prototype.hasOwnProperty.call(ev.values, key)) {
+            const incoming = ev.values[key];
+            if (incoming && Number(incoming.room_id) === currentRoomId) {
+                roomState = {
+                    ...createBlankRoomState(currentRoomId),
+                    ...incoming,
+                    entry_timestamps: Array.isArray(incoming.entry_timestamps) ? incoming.entry_timestamps : [],
+                    history: Array.isArray(incoming.history) ? incoming.history : [],
+                };
+                if (roomState.total_enters === 0) {
+                    pinnedAlerts = [];
+                    cooldownByUid.clear();
+                }
+                renderAll();
+            }
+        }
     });
 
     window.addEventListener('dambo-locale-changed', () => {
         if (config.locale === 'auto') applyConfigStyles();
     });
 
-    const client = Dambo.connect({
-        onStatus: (connected) => {
-            dom.wsDot.classList.toggle('offline', !connected);
-        },
-        onSnapshot: (snap) => {
-            const rid = Number(snap?.room_id || 0);
-            if (rid !== currentRoomId) switchRoom(rid);
-        },
-        onRoomState: (rs) => {
-            const rid = Number(rs?.room_id || 0);
-            if (rid !== currentRoomId) switchRoom(rid);
-        },
-        onEvent: (ev) => {
-            if (!ev || !ev.kind) return;
-            const rid = Number(ev.room_id || 0);
-            if (rid > 0 && rid !== currentRoomId) {
-                switchRoom(rid).then(() => {
-                    if (ev.kind === 'enter' || ev.kind === 'guard_enter') handleEnterEvent(ev);
-                    else if (ev.kind === 'chat') handleChatEvent(ev);
-                });
-                return;
-            }
-            if (ev.kind === 'enter' || ev.kind === 'guard_enter') {
-                handleEnterEvent(ev);
-            } else if (ev.kind === 'chat') {
-                handleChatEvent(ev);
-            }
-        },
+    const client = Dambo.connect({ channel: 'feed', showLike: false, replaySnapshot: false });
+
+    client.on('snapshot', (snap) => {
+        const rid = Math.floor(Number(snap?.room_id || 0));
+        if (rid > 0 && rid !== currentRoomId) switchRoom(rid);
     });
 
-    // Countdown & sparkline refresh tickers
+    client.on('room_state', (rs) => {
+        const rid = Math.floor(Number(rs?.room_id || 0));
+        if (rid !== currentRoomId) switchRoom(rid);
+    });
+
+    client.on('event', (ev) => {
+        if (!ev || !ev.kind) return;
+        const rid = Math.floor(Number(ev.room_id || 0));
+        if (rid > 0 && rid !== currentRoomId) {
+            switchRoom(rid).then(() => {
+                if (ev.kind === 'enter' || ev.kind === 'guard_enter') handleEnterEvent(ev);
+                else if (ev.kind === 'chat') handleChatEvent(ev);
+            });
+            return;
+        }
+        if (ev.kind === 'enter' || ev.kind === 'guard_enter') {
+            handleEnterEvent(ev);
+        } else if (ev.kind === 'chat') {
+            handleChatEvent(ev);
+        }
+    });
+
     setInterval(tickPinnedCountdowns, 200);
     setInterval(() => {
         if (config.show_chart) renderChart();

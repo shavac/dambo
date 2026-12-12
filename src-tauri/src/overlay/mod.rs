@@ -18,7 +18,7 @@ use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow};
 
 pub(crate) const PLUGIN_OVERLAY_PREFIX: &str = "plugin-overlay-";
 const OVERLAY_SCENE_LOCK_SEP: &str = "--scene-";
-const OVERLAY_MIN_WIDTH: f64 = 220.0;
+const OVERLAY_MIN_WIDTH: f64 = 180.0;
 const OVERLAY_MIN_HEIGHT: f64 = 120.0;
 const OVERLAY_HOTZONE_POLL_INTERVAL: Duration = Duration::from_millis(33);
 const OVERLAY_INTERACT_GRACE: Duration = Duration::from_millis(700);

@@ -234,15 +234,18 @@ async function init() {
         scenes = [];
     }
 
-    Dambo.connect({
-        onSnapshot: (snap) => {
-            currentRoomId = Math.floor(Number(snap?.room_id || 0));
-            $('room-meta-label').textContent = currentRoomId > 0 ? `Room #${currentRoomId}` : t('room_none');
-        },
-        onRoomState: (rs) => {
-            currentRoomId = Math.floor(Number(rs?.room_id || 0));
-            $('room-meta-label').textContent = currentRoomId > 0 ? `Room #${currentRoomId}` : t('room_none');
-        },
+    const srv = Dambo?.system?.currentSession ? await Dambo.system.currentSession().catch(() => null) : null;
+    currentRoomId = Math.floor(Number(srv?.room_id || 0));
+    $('room-meta-label').textContent = currentRoomId > 0 ? `Room #${currentRoomId}` : t('room_none');
+
+    const client = Dambo.connect({ channel: 'feed', showLike: false, replaySnapshot: false });
+    client.on('snapshot', (snap) => {
+        currentRoomId = Math.floor(Number(snap?.room_id || 0));
+        $('room-meta-label').textContent = currentRoomId > 0 ? `Room #${currentRoomId}` : t('room_none');
+    });
+    client.on('room_state', (rs) => {
+        currentRoomId = Math.floor(Number(rs?.room_id || 0));
+        $('room-meta-label').textContent = currentRoomId > 0 ? `Room #${currentRoomId}` : t('room_none');
     });
 
     await loadSceneConfig();

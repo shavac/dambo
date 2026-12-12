@@ -248,6 +248,7 @@ fn event_item_from_raw(ev: RawBiliEvent, face: Option<String>, count: u32) -> Ev
         price: ev.price,
         guard_level: ev.guard_level,
         contribution: None,
+        relation_tail: None,
         batch_combo_id: ev.batch_combo_id,
         ids: ev.ids,
     }

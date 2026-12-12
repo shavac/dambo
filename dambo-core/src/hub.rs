@@ -1,7 +1,7 @@
 use crate::config::FeedConfig;
 use crate::model::{
-    ChannelAMessage, RawBiliEvent, RoomInfoSnapshot, RoomStateSnapshot, SnapshotData, SnapshotItem,
-    now_unix_ms,
+    ChannelAMessage, RawBiliEvent, RelationTail, RoomInfoSnapshot, RoomStateSnapshot, SnapshotData,
+    SnapshotItem, now_unix_ms,
 };
 use std::collections::VecDeque;
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -29,6 +29,7 @@ impl SnapshotItem {
         event: &RawBiliEvent,
         show_medal: bool,
         contribution: Option<u64>,
+        relation_tail: Option<RelationTail>,
     ) -> Self {
         let (medal_name, medal_level, medal_room_id) = if show_medal {
             (
@@ -53,6 +54,7 @@ impl SnapshotItem {
             medal_room_id,
             is_admin: event.is_admin,
             contribution,
+            relation_tail,
             content: event.content.clone(),
             emoticon: event.emoticon.clone(),
             emots: event.emots.clone(),
@@ -300,12 +302,17 @@ impl StateHub {
     /// Broadcast an event in real time to `/ws` subscribers while keeping the `Snapshot`
     /// ring buffer focused on core visual events (`chat`, `gift`, `superchat`, `guard`).
     pub fn push_event(&self, event: &RawBiliEvent) {
-        self.push_event_with_meta(event, None);
+        self.push_event_with_meta(event, None, None);
     }
 
     /// Broadcast an event in real time to `/ws` subscribers with optional protocol metadata
-    /// (such as `INTERACT_WORD` / `INTERACT_WORD_V2` user contribution value score).
-    pub fn push_event_with_meta(&self, event: &RawBiliEvent, contribution: Option<u64>) {
+    /// (such as `INTERACT_WORD` / `INTERACT_WORD_V2` contribution value score and `relation_tail`).
+    pub fn push_event_with_meta(
+        &self,
+        event: &RawBiliEvent,
+        contribution: Option<u64>,
+        relation_tail: Option<RelationTail>,
+    ) {
         if event.kind == "like_update" {
             if let Some(count) = event.room_like_count {
                 self.update_room_like_count(count);
@@ -320,7 +327,7 @@ impl StateHub {
         }
 
         let mut item_opt = (event.kind != "enter" || self.show_enter)
-            .then(|| SnapshotItem::from_raw(event, self.show_medal, contribution));
+            .then(|| SnapshotItem::from_raw(event, self.show_medal, contribution, relation_tail));
 
         let keep_in_history = self.max_history > 0 && is_snapshot_history_kind(&event.kind);
         let state_update = {

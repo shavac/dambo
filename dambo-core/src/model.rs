@@ -10,6 +10,17 @@ fn is_zero_u64(v: &u64) -> bool {
     *v == 0
 }
 
+/// Compact viewer relationship tail badge from `INTERACT_WORD` / `INTERACT_WORD_V2`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RelationTail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(default)]
+    pub tail_type: u32,
+}
+
 /// Channel A Snapshot item (/ws)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SnapshotItem {
@@ -35,6 +46,8 @@ pub struct SnapshotItem {
     pub is_admin: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contribution: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation_tail: Option<RelationTail>,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub emoticon: Option<String>,
@@ -100,6 +113,8 @@ pub struct EventItem {
     pub guard_level: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contribution: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation_tail: Option<RelationTail>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_combo_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

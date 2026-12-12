@@ -283,6 +283,7 @@ struct SystemSimulateBody {
     num: Option<u32>,
     is_admin: Option<bool>,
     contribution: Option<u64>,
+    relation_tail: Option<crate::model::RelationTail>,
 }
 
 #[derive(Deserialize)]
@@ -650,7 +651,9 @@ async fn post_system_simulate(
     };
 
     // Inject into both Channel A (/ws) and Channel B (/ws/ev) WITHOUT writing to live JSONL recordings.
-    state.hub.push_event_with_meta(&ev, body.contribution);
+    state
+        .hub
+        .push_event_with_meta(&ev, body.contribution, body.relation_tail);
     if let Some(engine) = state.event_engine.as_ref() {
         engine.enqueue(ev.sanitized_for_standard_stream());
     }

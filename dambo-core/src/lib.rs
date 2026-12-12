@@ -376,6 +376,7 @@ impl DamboRuntime {
                             let crate::collector::CollectorPacket {
                                 event: ev,
                                 contribution,
+                                relation_tail,
                             } = packet;
                             if ev.kind == "combo_end" {
                                 event_engine.enqueue(ev);
@@ -427,7 +428,7 @@ impl DamboRuntime {
 
                             // Channel A (/ws) retains full `face` for OBS visual rendering;
                             // Channel B (/ws/ev) receives paid-only `face` sanitized events.
-                            hub.push_event_with_meta(&ev, contribution);
+                            hub.push_event_with_meta(&ev, contribution, relation_tail);
                             event_engine.enqueue(standard_ev);
                         }
                         Err(broadcast::error::RecvError::Lagged(n)) => {

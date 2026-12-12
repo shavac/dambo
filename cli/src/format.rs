@@ -885,6 +885,7 @@ pub(crate) mod tests {
             medal_room_id: None,
             is_admin: None,
             contribution: None,
+            relation_tail: None,
             content: content.into(),
             emoticon: None,
             emots: None,

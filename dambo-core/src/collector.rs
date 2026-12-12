@@ -1,7 +1,7 @@
 use crate::auth::AuthManager;
 use crate::event_engine::EventEngine;
 use crate::hub::StateHub;
-use crate::model::{RawBiliEvent, RoomInfoSnapshot, now_unix_ms};
+use crate::model::{RawBiliEvent, RelationTail, RoomInfoSnapshot, now_unix_ms};
 use crate::recorder::Recorder;
 use blive_proto::api::BiliApiClient;
 pub use blive_proto::commands::{EventNormalizer as CollectorNormalizer, parse_room_input};
@@ -50,6 +50,7 @@ struct CollectorSessionState {
 pub struct CollectorPacket {
     pub event: RawBiliEvent,
     pub contribution: Option<u64>,
+    pub relation_tail: Option<RelationTail>,
 }
 
 impl From<RawBiliEvent> for CollectorPacket {
@@ -57,7 +58,57 @@ impl From<RawBiliEvent> for CollectorPacket {
         Self {
             event,
             contribution: None,
+            relation_tail: None,
         }
+    }
+}
+
+/// Extracted `INTERACT_WORD` / `INTERACT_WORD_V2` protocol metadata.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InteractMeta {
+    pub contribution: Option<u64>,
+    pub is_admin: Option<bool>,
+    pub relation_tail: Option<RelationTail>,
+}
+
+fn extract_relation_tail_from_interact_obj(obj: &serde_json::Value) -> Option<RelationTail> {
+    let rt = obj.get("relation_tail")?;
+    let icon = rt
+        .get("icon")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.strip_prefix("http://")
+                .map_or_else(|| s.to_string(), |rest| format!("https://{rest}"))
+        });
+    let text = rt
+        .get("tail_guide_text")
+        .or_else(|| rt.get("text"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let tail_type = rt
+        .get("tail_type")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(0);
+    if icon.is_none() && text.is_empty() {
+        return None;
+    }
+    Some(RelationTail {
+        icon,
+        text,
+        tail_type,
+    })
+}
+
+fn extract_meta_from_obj(obj: &serde_json::Value) -> InteractMeta {
+    InteractMeta {
+        contribution: extract_grade_from_interact_obj(obj),
+        is_admin: extract_admin_from_interact_obj(obj),
+        relation_tail: extract_relation_tail_from_interact_obj(obj),
     }
 }
 
@@ -87,15 +138,15 @@ fn extract_admin_from_interact_obj(obj: &serde_json::Value) -> Option<bool> {
         .then_some(true)
 }
 
-/// Extract protocol contribution value score and room-admin flag from `INTERACT_WORD` / `INTERACT_WORD_V2`.
+/// Extract protocol contribution value score, room-admin flag, and `relation_tail` from `INTERACT_WORD` / `INTERACT_WORD_V2`.
 pub fn extract_interact_meta(
     cmd: &str,
     raw: &serde_json::Value,
     enriched: Option<&serde_json::Value>,
-) -> (Option<u64>, Option<bool>) {
+) -> InteractMeta {
     let base_cmd = cmd.split(':').next().unwrap_or(cmd).trim();
     if base_cmd != "INTERACT_WORD" && base_cmd != "INTERACT_WORD_V2" {
-        return (None, None);
+        return InteractMeta::default();
     }
 
     if base_cmd == "INTERACT_WORD_V2" {
@@ -103,27 +154,18 @@ pub fn extract_interact_meta(
             .and_then(|v| v.get("data"))
             .and_then(|d| d.get("pb_decoded"));
         if let Some(decoded) = decoded_from_enriched {
-            return (
-                extract_grade_from_interact_obj(decoded),
-                extract_admin_from_interact_obj(decoded),
-            );
+            return extract_meta_from_obj(decoded);
         }
         let decoded_owned = enrich_raw_json_with_pb_decoded(raw);
         if let Some(decoded) = decoded_owned.get("data").and_then(|d| d.get("pb_decoded")) {
-            return (
-                extract_grade_from_interact_obj(decoded),
-                extract_admin_from_interact_obj(decoded),
-            );
+            return extract_meta_from_obj(decoded);
         }
     }
 
     if let Some(data) = raw.get("data") {
-        return (
-            extract_grade_from_interact_obj(data),
-            extract_admin_from_interact_obj(data),
-        );
+        return extract_meta_from_obj(data);
     }
-    (None, None)
+    InteractMeta::default()
 }
 
 /// Manages single-room live collection lifecycle, sequencing, and exponential backoff reconnection.
@@ -536,14 +578,13 @@ fn run_blocking_ws_session(
                         state.meta.room_id,
                         &state.meta.uname,
                     );
-                    let (interact_contribution, interact_admin) =
-                        extract_interact_meta(cmd, val, enriched_for_raw.as_ref());
+                    let interact_meta = extract_interact_meta(cmd, val, enriched_for_raw.as_ref());
                     for mut ev in events {
                         ev.timestamp = sanitize_live_timestamp(ev.timestamp, now_ms);
                         if ev.kind == "live" && ev.start_time.is_none() {
                             ev.start_time = state.meta.start_time;
                         }
-                        if interact_admin == Some(true) && ev.is_admin.is_none() {
+                        if interact_meta.is_admin == Some(true) && ev.is_admin.is_none() {
                             ev.is_admin = Some(true);
                         }
                         normalize_current_room_guard_level(
@@ -554,12 +595,13 @@ fn run_blocking_ws_session(
                             state.meta.uid,
                             &mut ev,
                         );
-                        let contribution = (ev.kind == "enter" || ev.kind == "guard_enter")
-                            .then_some(interact_contribution)
-                            .flatten();
+                        let is_enter = ev.kind == "enter" || ev.kind == "guard_enter";
                         let _ = raw_tx.send(CollectorPacket {
                             event: ev,
-                            contribution,
+                            contribution: is_enter.then_some(interact_meta.contribution).flatten(),
+                            relation_tail: is_enter
+                                .then(|| interact_meta.relation_tail.clone())
+                                .flatten(),
                         });
                     }
                 }
@@ -661,12 +703,25 @@ mod tests {
                 "msg_type": 1,
                 "identities": [1, 2],
                 "contribution": { "grade": 120 },
-                "contribution_v2": { "grade": 350 }
+                "contribution_v2": { "grade": 350 },
+                "relation_tail": {
+                    "icon": "http://i0.hdslb.com/tail.png",
+                    "tail_guide_text": "常来看你",
+                    "tail_type": 2
+                }
             }
         });
         assert_eq!(
             extract_interact_meta("INTERACT_WORD", &v1, None),
-            (Some(350), Some(true))
+            InteractMeta {
+                contribution: Some(350),
+                is_admin: Some(true),
+                relation_tail: Some(RelationTail {
+                    icon: Some("https://i0.hdslb.com/tail.png".to_string()),
+                    text: "常来看你".to_string(),
+                    tail_type: 2,
+                }),
+            }
         );
 
         let v2_enriched = json!({
@@ -677,13 +732,18 @@ mod tests {
                     "uid": 2002,
                     "identities": [3],
                     "contribution": { "grade": 88 },
-                    "contribution_v2": { "grade": 0 }
+                    "contribution_v2": { "grade": 0 },
+                    "relation_tail": { "icon": "", "tail_guide_text": "", "tail_type": 0 }
                 }
             }
         });
         assert_eq!(
             extract_interact_meta("INTERACT_WORD_V2", &v2_enriched, Some(&v2_enriched)),
-            (Some(88), None)
+            InteractMeta {
+                contribution: Some(88),
+                is_admin: None,
+                relation_tail: None,
+            }
         );
     }
 }

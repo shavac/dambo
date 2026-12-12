@@ -9,7 +9,7 @@
   },
   "description": "专为主播屏幕角落设计的桌面端进房关注挂件：上方紧凑关键提醒可倒计时/发弹幕/手动点击消隐并下沉至下方全量历史流，支持拉高或滚动回溯、协议价值分分级、瞬态呼吸微光提醒与多时间跨度进房热度折线图。",
   "obs": {
-    "width": 320,
+    "width": 236,
     "height": 220
   },
   "defaults": {
@@ -135,7 +135,7 @@
     },
     "chart_cycle_secs": {
       "type": "number",
-      "value": 0,
+      "value": 6,
       "meta": {
         "min": 0,
         "max": 120,
@@ -146,7 +146,7 @@
     },
     "bg_opacity": {
       "type": "number",
-      "value": 0.86,
+      "value": 0.42,
       "meta": {
         "min": 0,
         "max": 1,
