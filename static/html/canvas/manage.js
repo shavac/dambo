@@ -116,11 +116,11 @@ const I18N_TABLE = {
     auth_cancel: ['取消', 'Cancel', 'キャンセル'],
     auth_submit: ['解锁并重试', 'Unlock & Retry', '解除して再試行'],
     auth_failed: ['令牌验证失败：{error}', 'Unlock failed: {error}', '認証エラー：{error}'],
-    scene_preset_chat: ['杂谈', 'Chatting', '雑談'],
-    scene_preset_game: ['游戏', 'Gaming', 'ゲーム'],
-    scene_preset_singing: ['歌回', 'Singing', '歌枠'],
-    scene_preset_watch: ['一起看', 'Watch Party', '同時視聴'],
-    scene_preset_dashboard: ['主播仪表台', 'Streamer Dashboard', '配信ダッシュボード'],
+    scene_preset_chat: ['杂谈', 'Chat', '雑談'],
+    scene_preset_game: ['游戏', 'Game', 'ゲーム'],
+    scene_preset_sing: ['歌回', 'Sing', '歌枠'],
+    scene_preset_watch: ['鉴赏', 'Watch', '同時視聴'],
+    scene_preset_dashboard: ['仪表台', 'Dashboard', '配信ダッシュボード'],
     drawer_open_tab: ['新标签页打开 ↗', 'Open in New Tab ↗', '新しいタブで開く ↗'],
     drawer_close: ['关闭', 'Close', '閉じる'],
     layer_default_tag: ['默认参数', 'Default params', 'デフォルト設定'],
@@ -303,12 +303,18 @@ const formatPluginTitle = (p) => {
 const formatSceneName = (s) => {
     if (!s) return '';
     const p = String(s.preset_key || '').trim().toLowerCase();
-    if (p === 'chat' || p === 'game' || p === 'singing' || p === 'watch' || p === 'dashboard') return t(`scene_preset_${p}`);
+    if (p === 'chat' || p === 'game' || p === 'sing' || p === 'watch' || p === 'dashboard') return t(`scene_preset_${p}`);
     return s.name || `#${s.id}`;
 };
 
 const sceneUrlKey = (s) => String(s?.url_key || s?.slug || (Number(s?.id) > 0 ? s.id : '')).trim();
-const formatSceneLabelWithKey = (s) => (!s ? '-' : `${formatSceneName(s)} (${String(s.slug || '').trim() || `#${s.id}`})`);
+const formatSceneLabelWithKey = (s) => {
+    if (!s) return '-';
+    const name = formatSceneName(s);
+    const slug = String(s.slug || '').trim();
+    if (slug && slug.toLowerCase() === String(name || '').trim().toLowerCase()) return name;
+    return `${name} (${slug || `#${s.id}`})`;
+};
 
 function findBusinessSceneByRef(ref) {
     const raw = String(ref ?? '').trim();
@@ -320,16 +326,8 @@ function findBusinessSceneByRef(ref) {
 
 const generateLayerId = () => (typeof crypto?.randomUUID === 'function' ? `l-${crypto.randomUUID().slice(0, 12)}` : `l-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
 
-function normalizeLegacyPluginId(rawId) {
-    const clean = String(rawId || '').trim();
-    if (clean.toLowerCase() === 'default' && !availablePlugins.some((p) => p && (p.plugin_id === 'default' || p.plugin_name === 'default'))) {
-        return 'transparent-danmu';
-    }
-    return clean;
-}
-
 function resolvePluginRouteName(pluginId) {
-    const clean = normalizeLegacyPluginId(pluginId);
+    const clean = String(pluginId || '').trim();
     if (!clean || isSelfCanvasId(clean)) return '';
     const matched = availablePlugins.find((p) => p.plugin_id === clean || p.plugin_name === clean);
     return matched?.plugin_name && !isSelfCanvasId(matched.plugin_name) ? matched.plugin_name : clean;
@@ -493,7 +491,7 @@ function normalizeLayout(raw) {
     (Array.isArray(obj.layers) ? obj.layers : []).forEach((item, i) => {
         if (!item || typeof item !== 'object') return;
         const id = String(item.id || '').trim() || generateLayerId();
-        const pluginId = normalizeLegacyPluginId(item.plugin_id);
+        const pluginId = String(item.plugin_id || '').trim();
         if (!pluginId || isSelfCanvasId(pluginId) || seen.has(id)) return;
         seen.add(id);
         layers.push({
@@ -1090,7 +1088,14 @@ async function submitSceneModal(mode, nameVal, slugVal, colorVal) {
             const updated = res?.scene || null;
             if (updated) {
                 const idx = businessScenes.findIndex((s) => Number(s.id) === Number(updated.id));
-                if (idx !== -1) businessScenes[idx] = { ...businessScenes[idx], ...updated, url_key: updated.slug || String(updated.id) };
+                if (idx !== -1) {
+                    businessScenes[idx] = {
+                        ...businessScenes[idx],
+                        ...updated,
+                        preset_key: updated.preset_key ?? null,
+                        url_key: updated.slug || String(updated.id),
+                    };
+                }
             }
             updateUrlSceneParam(editingSceneId);
             renderSceneSelectors();

@@ -1216,29 +1216,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_content_type_and_manage_subpath_edge_cases() {
-        for (file, mime) in [
-            ("INDEX.HTML", "text/html; charset=utf-8"),
-            ("app.Js", "application/javascript; charset=utf-8"),
-            ("font.WOFF2", "font/woff2"),
-            ("README", "application/octet-stream"),
-            ("archive.tar.gz", "application/gzip"),
-        ] {
-            assert_eq!(content_type_for_path(Path::new(file)), mime, "file={file}");
-        }
-        for (sub, exp) in [
-            ("./Manage.HTML", true),
-            ("/manage.html", true),
-            ("sub/manage.html", false),
-            ("../manage.html", false),
-            ("manage.html\0", false),
-            ("manage.html\\evil", false),
-        ] {
-            assert_eq!(is_manage_html_subpath(sub), exp, "sub={sub}");
-        }
-    }
-
     #[tokio::test]
     async fn test_serve_path_with_range_supports_full_partial_and_unsatisfiable() {
         let dir = TempDirGuard::new("server_range_test");

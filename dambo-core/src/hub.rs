@@ -25,7 +25,11 @@ fn resolve_live_start(is_live: bool, info_start: Option<u64>, prev: Option<u64>)
 }
 
 impl SnapshotItem {
-    pub(crate) fn from_raw(event: &RawBiliEvent, show_medal: bool) -> Self {
+    pub(crate) fn from_raw(
+        event: &RawBiliEvent,
+        show_medal: bool,
+        contribution: Option<u64>,
+    ) -> Self {
         let (medal_name, medal_level, medal_room_id) = if show_medal {
             (
                 event.medal_name.clone(),
@@ -48,6 +52,7 @@ impl SnapshotItem {
             medal_level,
             medal_room_id,
             is_admin: event.is_admin,
+            contribution,
             content: event.content.clone(),
             emoticon: event.emoticon.clone(),
             emots: event.emots.clone(),
@@ -295,6 +300,12 @@ impl StateHub {
     /// Broadcast an event in real time to `/ws` subscribers while keeping the `Snapshot`
     /// ring buffer focused on core visual events (`chat`, `gift`, `superchat`, `guard`).
     pub fn push_event(&self, event: &RawBiliEvent) {
+        self.push_event_with_meta(event, None);
+    }
+
+    /// Broadcast an event in real time to `/ws` subscribers with optional protocol metadata
+    /// (such as `INTERACT_WORD` / `INTERACT_WORD_V2` user contribution value score).
+    pub fn push_event_with_meta(&self, event: &RawBiliEvent, contribution: Option<u64>) {
         if event.kind == "like_update" {
             if let Some(count) = event.room_like_count {
                 self.update_room_like_count(count);
@@ -309,7 +320,7 @@ impl StateHub {
         }
 
         let mut item_opt = (event.kind != "enter" || self.show_enter)
-            .then(|| SnapshotItem::from_raw(event, self.show_medal));
+            .then(|| SnapshotItem::from_raw(event, self.show_medal, contribution));
 
         let keep_in_history = self.max_history > 0 && is_snapshot_history_kind(&event.kind);
         let state_update = {

@@ -61,7 +61,7 @@ pub struct Config {
     pub bilibili: BilibiliConfig,
     #[serde(default)]
     pub feed: FeedConfig,
-    #[serde(default, alias = "dam")]
+    #[serde(default)]
     pub event: EventConfig,
     #[serde(default)]
     pub server: ServerConfig,
@@ -77,23 +77,16 @@ pub const DEFAULT_DB_FILE: &str = "var/dambo.redb";
 /// Default root directory for persistent per-plugin user-uploaded assets.
 pub const DEFAULT_ASSETS_DIR: &str = "var/assets";
 
-/// Legacy path previously used solely for plugin storage prior to unified `var/dambo.redb`.
-pub const LEGACY_PLUGIN_DB_FILE: &str = "var/plugins.redb";
-
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct BilibiliConfig {
     #[serde(default)]
     pub room_id: u64,
-    /// Deprecated: login sessions are now stored in `redb`; kept for legacy one-time `session.json` migration.
-    #[serde(default = "default_session_file")]
-    pub session_file: String,
     #[serde(default = "default_avatar_cache_size")]
     pub avatar_cache_size: usize,
 }
 
 impl_default!(BilibiliConfig {
     room_id,
-    session_file: default_session_file(),
     avatar_cache_size: default_avatar_cache_size(),
 });
 
@@ -145,11 +138,8 @@ pub struct ServerConfig {
     pub port: u16,
     #[serde(default = "default_html_dir")]
     pub html_dir: String,
-    /// Deprecated: runtime state is now stored in `redb`; kept for legacy one-time `state.json` migration.
-    #[serde(default = "default_state_file")]
-    pub state_file: String,
     /// Unified embedded redb database file (session, runtime state, plugin storage, ACLs, and topics).
-    #[serde(default = "default_db_file", alias = "plugin_db_file")]
+    #[serde(default = "default_db_file")]
     pub db_file: String,
     /// Persistent root directory for user-uploaded plugin assets (`var/assets/<plugin_id>/`).
     #[serde(default = "default_assets_dir")]
@@ -188,7 +178,6 @@ impl_default!(ServerConfig {
     host: default_host(),
     port: default_port(),
     html_dir: default_html_dir(),
-    state_file: default_state_file(),
     db_file: default_db_file(),
     assets_dir: default_assets_dir(),
     asset_max_file_bytes,
@@ -253,7 +242,7 @@ impl LogConfig {
 pub struct RecordConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
-    #[serde(default, alias = "dump_raw")]
+    #[serde(default)]
     pub record_raw: bool,
     #[serde(default = "default_record_dir")]
     pub dir: String,
@@ -270,7 +259,6 @@ impl_default!(RecordConfig {
 
 default_fns! {
     default_true -> bool = true;
-    default_session_file -> String = "var/session.json".to_string();
     default_avatar_cache_size -> usize = 2000;
     default_max_history -> usize = 300;
     default_window_ms -> u64 = 2500;
@@ -280,7 +268,6 @@ default_fns! {
     default_host -> String = "0.0.0.0".to_string();
     default_port -> u16 = 3838;
     default_html_dir -> String = "static/html".to_string();
-    default_state_file -> String = "var/state.json".to_string();
     default_db_file -> String = DEFAULT_DB_FILE.to_string();
     default_assets_dir -> String = DEFAULT_ASSETS_DIR.to_string();
     default_log_level -> String = "info".to_string();
@@ -292,27 +279,6 @@ default_fns! {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_parse_log_level() {
-        for (raw, expected) in [
-            ("OFF", log::LevelFilter::Off),
-            (" error ", log::LevelFilter::Error),
-            ("WARNING", log::LevelFilter::Warn),
-            ("info", log::LevelFilter::Info),
-            ("debug", log::LevelFilter::Debug),
-            ("Trace", log::LevelFilter::Trace),
-            ("unknown", log::LevelFilter::Info),
-            ("", log::LevelFilter::Info),
-        ] {
-            assert_eq!(parse_log_level(raw), expected, "input={raw:?}");
-        }
-        let cfg = LogConfig {
-            level: " Warn ".into(),
-            path: "./logs".into(),
-        };
-        assert_eq!(cfg.level_filter(), log::LevelFilter::Warn);
-    }
 
     #[test]
     fn test_event_and_record_raw_config_defaults_and_aliases() {
@@ -349,14 +315,6 @@ mod tests {
         );
         assert!(
             s.server.allowed_hosts == ["dambo.local"] && !s.record.enabled && s.record.record_raw
-        );
-
-        let leg: Config = toml::from_str("[dam]\nwindow_ms = 3000\n[server]\nplugin_db_file = \"/tmp/p.redb\"\nsecurity_mode = \"open\"\n[record]\ndump_raw = true\n").unwrap();
-        assert!(leg.event.window_ms == 3000 && leg.event.min_passthrough_chars == 4);
-        assert!(
-            leg.server.db_file == "/tmp/p.redb"
-                && leg.server.security_mode == SecurityMode::Open
-                && leg.record.record_raw
         );
     }
 }

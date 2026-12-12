@@ -4,7 +4,6 @@ use anyhow::{Context, Result, anyhow};
 use redb::Database;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -98,50 +97,15 @@ fn non_empty_trim(s: &str) -> Option<&str> {
     (!trimmed.is_empty()).then_some(trimmed)
 }
 
-fn try_migrate_legacy_state(db: &Database, legacy_path: &Path) -> Option<AppPersistedState> {
-    db::migrate_legacy_json(
-        db,
-        legacy_path,
-        db::KEY_APP_STATE,
-        db::KEY_APP_STATE_MIGRATED,
-        "state.json",
-        |path| {
-            let raw = fs::read_to_string(path)
-                .map_err(|e| {
-                    log::warn!(
-                        "Failed to read legacy state file {:?} ({}); falling back to default runtime state",
-                        path,
-                        e
-                    );
-                })
-                .ok()?;
-            let parsed = serde_json::from_str::<AppPersistedState>(&raw)
-                .map_err(|e| {
-                    log::warn!(
-                        "Failed to parse legacy state file {:?} ({}); falling back to default runtime state",
-                        path,
-                        e
-                    );
-                })
-                .ok()?;
-            Some(StateStore::sanitize_state(
-                parsed,
-                &path.display().to_string(),
-            ))
-        },
-    )
-}
-
 impl StateStore {
-    /// Open a dedicated `redb` database at `db_path` (with optional legacy `state.json` migration).
-    pub fn open<P: AsRef<Path>>(db_path: P, legacy_state_path: Option<&Path>) -> Result<Self> {
+    /// Open a dedicated `redb` database at `db_path`.
+    pub fn open<P: AsRef<Path>>(db_path: P) -> Result<Self> {
         let db = db::open_database(db_path.as_ref())?;
-        Ok(Self::from_db(db, legacy_state_path))
+        Ok(Self::from_db(db))
     }
 
-    /// Initialize [`StateStore`] backed by a shared `redb::Database`, performing a one-time
-    /// migration from `legacy_state_path` if `redb` has no persisted state yet and has not migrated before.
-    pub fn from_db(db: Arc<Database>, legacy_state_path: Option<&Path>) -> Self {
+    /// Initialize [`StateStore`] backed by a shared `redb::Database`.
+    pub fn from_db(db: Arc<Database>) -> Self {
         let state = match db::read_meta(&db, db::KEY_APP_STATE) {
             Ok(Some(bytes)) => serde_json::from_slice::<AppPersistedState>(&bytes)
                 .map(|parsed| Self::sanitize_state(parsed, "redb:app_state"))
@@ -159,9 +123,7 @@ impl StateStore {
                 );
                 AppPersistedState::default()
             }
-            Ok(None) => legacy_state_path
-                .and_then(|p| try_migrate_legacy_state(&db, p))
-                .unwrap_or_default(),
+            Ok(None) => AppPersistedState::default(),
         };
 
         let (state_tx, _) = watch::channel(state);
@@ -447,42 +409,26 @@ mod tests {
     use crate::test_util::{TempDirGuard, sample_room_info};
     use std::path::PathBuf;
 
-    fn temp_state_paths(tag: &str) -> (TempDirGuard, PathBuf, PathBuf) {
+    fn temp_state_db(tag: &str) -> (TempDirGuard, PathBuf) {
         let dir = TempDirGuard::new(&format!("state_{tag}"));
-        let var = dir.join("var");
-        (dir, var.join("dambo.redb"), var.join("state.json"))
+        let db_path = dir.join("var").join("dambo.redb");
+        (dir, db_path)
     }
 
     #[test]
-    fn test_state_store_missing_file_and_corrupt_json_fallback() {
-        let (_dir, db_path, legacy_path) = temp_state_paths("missing_corrupt");
+    fn test_state_store_default_and_sanitize() {
+        let (_dir, db_path) = temp_state_db("default_sanitize");
 
-        let store = StateStore::open(&db_path, Some(&legacy_path)).unwrap();
-        assert!(db_path.exists() && !legacy_path.exists());
+        let store = StateStore::open(&db_path).unwrap();
+        assert!(db_path.exists());
         assert_eq!(store.snapshot(), AppPersistedState::default());
         drop(store);
 
-        let corrupt_db = db_path.parent().unwrap().join("corrupt.redb");
-        fs::write(&legacy_path, "{ not valid json !!!").unwrap();
-        let corrupt = StateStore::open(&corrupt_db, Some(&legacy_path)).unwrap();
-        assert!(corrupt.snapshot() == AppPersistedState::default() && legacy_path.exists());
-        drop(corrupt);
-
-        let migrate_db = db_path.parent().unwrap().join("migrated.redb");
-        let raw = r#"{"current_room_id":0,"theme":"default","locale":"fr-FR","room_history":[{"room_id":0,"uname":"invalid"},{"room_id":101,"uname":"主播A","title":"第一"},{"room_id":101,"uname":"重复","title":"旧"}]}"#;
-        fs::write(&legacy_path, raw).unwrap();
-        let sanitized = StateStore::open(&migrate_db, Some(&legacy_path)).unwrap();
-        let s = sanitized.snapshot();
+        let raw = r#"{"current_room_id":0,"locale":"fr-FR","room_history":[{"room_id":0,"uname":"invalid"},{"room_id":101,"uname":"主播A","title":"第一"},{"room_id":101,"uname":"重复","title":"旧"}]}"#;
+        let parsed: AppPersistedState = serde_json::from_str(raw).unwrap();
+        let s = StateStore::sanitize_state(parsed, "test");
         assert!(s.current_room_id.is_none() && s.locale.is_none() && s.room_history.len() == 1);
         assert!(s.room_history[0].room_id == 101 && s.room_history[0].uname == "主播A");
-        assert!(!legacy_path.exists());
-        drop(sanitized);
-        assert_eq!(
-            StateStore::open(&migrate_db, Some(&legacy_path))
-                .unwrap()
-                .snapshot(),
-            s
-        );
     }
 
     #[test]
@@ -502,8 +448,8 @@ mod tests {
             assert_eq!(normalize_locale(raw), expected, "locale={raw:?}");
         }
 
-        let (_dir, db_path, _) = temp_state_paths("locale_persist");
-        let store = StateStore::open(&db_path, None).unwrap();
+        let (_dir, db_path) = temp_state_db("locale_persist");
+        let store = StateStore::open(&db_path).unwrap();
         assert!(store.set_locale(Some("fr-FR".into())).is_err());
         assert_eq!(
             store
@@ -516,15 +462,15 @@ mod tests {
         store.set_record_raw(Some(true)).unwrap();
         drop(store);
 
-        let rel = StateStore::open(&db_path, None).unwrap();
+        let rel = StateStore::open(&db_path).unwrap();
         assert!(rel.locale().as_deref() == Some("ja") && rel.record_raw() == Some(true));
         assert_eq!(rel.set_locale(None).unwrap().locale, None);
     }
 
     #[test]
     fn test_state_store_room_history_dedup_reorder_and_cap_20() {
-        let (_dir, db_path, _) = temp_state_paths("history_cap");
-        let store = StateStore::open(&db_path, None).unwrap();
+        let (_dir, db_path) = temp_state_db("history_cap");
+        let store = StateStore::open(&db_path).unwrap();
         for id in 1..=25u64 {
             store
                 .record_room_visit(id, &format!("主播{id}"), &format!("标题{id}"))
@@ -554,7 +500,7 @@ mod tests {
         store.remove_history_room(25).unwrap();
         drop(store);
         assert!(
-            StateStore::open(&db_path, None)
+            StateStore::open(&db_path)
                 .unwrap()
                 .room_history()
                 .iter()
@@ -566,7 +512,7 @@ mod tests {
     fn test_window_bounds_per_scene_persistence_and_fallback() {
         let dir = TempDirGuard::new("window_bounds");
         let db_path = dir.join("dambo.redb");
-        let store = StateStore::open(&db_path, None).unwrap();
+        let store = StateStore::open(&db_path).unwrap();
         let rx = store.subscribe();
 
         let b1 = WindowBounds {
@@ -594,7 +540,7 @@ mod tests {
         assert_eq!(store.get_window_bounds("plugin:live-stats", 5), Some(b2));
         drop(store);
 
-        let reopened = StateStore::open(&db_path, None).unwrap();
+        let reopened = StateStore::open(&db_path).unwrap();
         assert_eq!(reopened.get_window_bounds("plugin:live-stats", 1), Some(b1));
         assert_eq!(reopened.get_window_bounds("plugin:live-stats", 2), Some(b2));
         assert_eq!(reopened.get_window_bounds("plugin:live-stats", 4), Some(b2));

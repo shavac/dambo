@@ -72,13 +72,7 @@
     }
 
     function isSelfCanvasId(rawId) {
-        const lower = String(rawId || '').trim().toLowerCase();
-        return lower === 'scene' || lower === 'canvas';
-    }
-
-    function normalizeLegacyPluginId(rawId) {
-        const clean = String(rawId || '').trim();
-        return clean.toLowerCase() === 'default' && !pluginRouteMap.has('default') ? 'transparent-danmu' : clean;
+        return String(rawId || '').trim().toLowerCase() === 'canvas';
     }
 
     function normalizeLayerFilters(raw) {
@@ -169,7 +163,7 @@
             const item = rawLayers[i];
             if (!item || typeof item !== 'object') continue;
             const id = String(item.id || '').trim();
-            const pluginId = normalizeLegacyPluginId(item.plugin_id);
+            const pluginId = String(item.plugin_id || '').trim();
             if (!id || !pluginId || isSelfCanvasId(pluginId) || seenIds.has(id)) continue;
             seenIds.add(id);
             layers.push({
@@ -198,7 +192,7 @@
     }
 
     function buildChildIframeSrc(layer, sceneRef) {
-        const clean = normalizeLegacyPluginId(layer.plugin_id);
+        const clean = String(layer.plugin_id || '').trim();
         const routeName = !clean || isSelfCanvasId(clean) ? '' : (pluginRouteMap.get(clean) || clean);
         if (!routeName || isSelfCanvasId(routeName)) return '';
         const base = `/${encodeURIComponent(routeName)}/`;

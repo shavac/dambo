@@ -89,7 +89,7 @@ export function getActiveBusinessScene() {
 }
 
 export function getScenePluginDto() {
-    return state.plugins.find((p) => p && (p.name === 'canvas' || p.name === 'scene')) || null;
+    return state.plugins.find((p) => p && p.name === 'canvas') || null;
 }
 
 export function getSceneActivePluginCount(sceneId) {

@@ -81,7 +81,7 @@ impl TestServer {
             max_plugin_bytes: cfg.server.asset_max_plugin_bytes,
             max_plugin_count: cfg.server.asset_max_plugin_count,
         };
-        let ss = Arc::new(crate::state::StateStore::from_db(db.clone(), None));
+        let ss = Arc::new(crate::state::StateStore::from_db(db.clone()));
         let mut raw = AppState {
             config: Arc::new(cfg),
             plugins,
@@ -1115,7 +1115,7 @@ async fn test_system_controls_require_admin_and_update_runtime_state() {
         |st, db, dir, _| {
             let ss = st.state_store.as_ref().unwrap();
             ss.record_room_visit(12345, "主播甲", "测试标题").unwrap();
-            let auth = Arc::new(AuthManager::from_db(db.clone(), None));
+            let auth = Arc::new(AuthManager::from_db(db.clone()));
             let s = SessionData {
                 sessdata: "s".into(),
                 bili_jct: "j".into(),
@@ -1209,7 +1209,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     let (hud, hud_ro) = (srv.manage("hud", &ck, "/hud/m"), srv.plugin("hud"));
     let (me, me1) = ("~/plugins/@self", "~/plugins/@self?scene=1");
     let (cfg, cfg1) = ("~/plugins/@self/config", "~/plugins/@self/config?scene=1");
-    let init_exp = r#"{"active_scene":0,"active_scene_slug":null,"scenes":[{"id":1,"preset_key":"chat","slug":"chat","url_key":"chat","plugin_count":0},{"id":2,"preset_key":"game","slug":"game"},{"id":3,"preset_key":"singing","slug":"singing"},{"id":4,"preset_key":"watch","slug":"watch"},{"id":5,"preset_key":"dashboard","slug":"dashboard"}]}"#;
+    let init_exp = r#"{"active_scene":0,"active_scene_slug":null,"scenes":[{"id":1,"preset_key":"chat","slug":"chat","url_key":"chat","plugin_count":0},{"id":2,"preset_key":"game","slug":"game"},{"id":3,"preset_key":"sing","slug":"sing"},{"id":4,"preset_key":"watch","slug":"watch"},{"id":5,"preset_key":"dashboard","slug":"dashboard"}]}"#;
     srv.get_check("~/scenes", init_exp).await;
     let c6 = adm_new.post("~/scenes").j("{}").json_st(S::CREATED).await;
     check(&c6["scene"], r#"{"id":6,"name":"场景 6"}"#);

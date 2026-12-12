@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>进房提示 · Guest Radar</title>
+  <link rel="stylesheet" href="./plugin.css" />
+</head>
+<body>
+  <div id="radar-app" class="radar-app">
+    <header class="radar-topbar">
+      <div class="radar-topbar-left">
+        <span id="ws-dot" class="ws-dot offline" aria-hidden="true"></span>
+        <span id="radar-title" class="radar-title">进房提示</span>
+      </div>
+      <div class="radar-topbar-stats">
+        <span id="stat-key" class="stat-pill stat-pill-key">0 重点</span>
+        <span id="stat-total" class="stat-pill">0 进房</span>
+      </div>
+    </header>
+
+    <section id="radar-chart-box" class="radar-chart-box">
+      <div class="chart-meta-row">
+        <div id="chart-window-tabs" class="chart-tabs" role="tablist"></div>
+        <div class="chart-metrics">
+          <span id="chart-rate" class="chart-metric">0/分</span>
+          <span id="chart-peak" class="chart-metric">峰值 0</span>
+        </div>
+      </div>
+      <div id="chart-svg-host" class="chart-svg-host" aria-hidden="true"></div>
+    </section>
+
+    <section id="pinned-zone" class="pinned-zone" aria-live="polite">
+      <div id="pinned-list" class="pinned-list"></div>
+    </section>
+
+    <section id="history-zone" class="history-zone">
+      <div class="history-divider">
+        <span id="history-label" class="history-divider-label">进房历史</span>
+        <span id="history-count" class="history-divider-count">0</span>
+      </div>
+      <div id="history-scroll" class="history-scroll">
+        <div id="history-list" class="history-list"></div>
+      </div>
+      <button id="jump-latest-btn" class="jump-latest-btn hidden" type="button">回到最新 ↑</button>
+    </section>
+  </div>
+
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./plugin.js"></script>
+</body>
+</html>

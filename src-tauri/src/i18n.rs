@@ -16,7 +16,7 @@ pub(crate) const SUPPORTED_LOCALES: &[(&str, &str)] = &[
 const SCENE_PRESET_I18N_KEYS: &[(&str, &str)] = &[
     ("chat", "scene.preset_chat"),
     ("game", "scene.preset_game"),
-    ("singing", "scene.preset_singing"),
+    ("sing", "scene.preset_sing"),
     ("watch", "scene.preset_watch"),
     ("dashboard", "scene.preset_dashboard"),
 ];

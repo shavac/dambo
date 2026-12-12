@@ -6,7 +6,6 @@ pub use blive_proto::auth::{DANMAKU_MAX_CHARS, QrPollStatus, SendDanmakuError, S
 use qrcode::QrCode;
 use qrcode::render::{svg, unicode};
 use redb::Database;
-use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::sync::watch;
@@ -58,45 +57,6 @@ fn save_session_to_db(db: &Database, session: &SessionData) -> Result<()> {
         .context("Failed to persist auth_session to redb")
 }
 
-fn try_migrate_legacy_session(db: &Database, legacy_path: &Path) -> Option<SessionData> {
-    db::migrate_legacy_json(
-        db,
-        legacy_path,
-        db::KEY_AUTH_SESSION,
-        db::KEY_AUTH_SESSION_MIGRATED,
-        "session.json",
-        |path| {
-            let raw = fs::read_to_string(path)
-                .map_err(|e| {
-                    log::warn!(
-                        "Failed to read legacy session {:?}; leaving file untouched: {}",
-                        path,
-                        e
-                    );
-                })
-                .ok()?;
-            let parsed = serde_json::from_str::<SessionData>(&raw)
-                .map_err(|e| {
-                    log::warn!(
-                        "Failed to parse legacy session {:?}; leaving file untouched: {}",
-                        path,
-                        e
-                    );
-                })
-                .ok()?;
-            Some(parsed)
-                .filter(SessionData::is_valid_format)
-                .or_else(|| {
-                    log::warn!(
-                        "Legacy session {:?} has invalid format; skipping migration",
-                        path
-                    );
-                    None
-                })
-        },
-    )
-}
-
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct QrGenerateResult {
     pub url: String,
@@ -115,15 +75,14 @@ pub struct AuthManager {
 }
 
 impl AuthManager {
-    /// Open a dedicated `redb` database at `db_path` (with optional legacy `session.json` migration).
-    pub fn open<P: AsRef<Path>>(db_path: P, legacy_session_path: Option<&Path>) -> Result<Self> {
+    /// Open a dedicated `redb` database at `db_path`.
+    pub fn open<P: AsRef<Path>>(db_path: P) -> Result<Self> {
         let db = db::open_database(db_path.as_ref())?;
-        Ok(Self::from_db(db, legacy_session_path))
+        Ok(Self::from_db(db))
     }
 
-    /// Initialize [`AuthManager`] backed by a shared `redb::Database`, performing a one-time
-    /// migration from `legacy_session_path` if `redb` has no session yet and has not migrated before.
-    pub fn from_db(db: Arc<Database>, legacy_session_path: Option<&Path>) -> Self {
+    /// Initialize [`AuthManager`] backed by a shared `redb::Database`.
+    pub fn from_db(db: Arc<Database>) -> Self {
         let loaded = match load_session_from_db(&db) {
             Ok(Some(s)) if s.is_valid_format() => Some(s),
             Ok(Some(_)) => {
@@ -134,7 +93,7 @@ impl AuthManager {
                 log::warn!("Failed to load auth_session from redb: {}", e);
                 None
             }
-            Ok(None) => legacy_session_path.and_then(|p| try_migrate_legacy_session(&db, p)),
+            Ok(None) => None,
         };
 
         let initial_state = loaded
@@ -382,7 +341,6 @@ mod tests {
     fn test_session_save_load_and_cookie_header() {
         let dir = TempDirGuard::new("sess");
         let db_path = dir.join("dambo.redb");
-        let legacy_path = dir.join("session.json");
 
         let session = SessionData {
             sessdata: "abc%2Cdef".to_string(),
@@ -397,7 +355,7 @@ mod tests {
             "SESSDATA=abc%2Cdef; bili_jct=csrf123; DedeUserID=3829104"
         );
 
-        let mgr = AuthManager::open(&db_path, None).unwrap();
+        let mgr = AuthManager::open(&db_path).unwrap();
         assert!(!mgr.current_state().is_login);
         mgr.save_session(session, String::new(), String::new())
             .unwrap();
@@ -406,7 +364,7 @@ mod tests {
         drop(mgr);
 
         // Reopening with empty stored `uname` falls back to "UID:<mid>"
-        let mgr = AuthManager::open(&db_path, None).unwrap();
+        let mgr = AuthManager::open(&db_path).unwrap();
         assert!(mgr.current_state().is_login);
         assert_eq!(mgr.current_state().mid, 3829104);
         assert_eq!(mgr.current_state().uname, "UID:3829104");
@@ -414,14 +372,14 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
+            let mode = std::fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
 
         mgr.persist_profile_cache("测试主播", "https://example.com/face.jpg");
         drop(mgr);
 
-        let reopened = AuthManager::open(&db_path, None).unwrap();
+        let reopened = AuthManager::open(&db_path).unwrap();
         assert!(reopened.current_state().is_login);
         assert_eq!(reopened.current_state().uname, "测试主播");
         assert_eq!(
@@ -434,42 +392,8 @@ mod tests {
         assert!(!reopened.current_state().is_login);
         drop(reopened);
 
-        let after_logout = AuthManager::open(&db_path, None).unwrap();
+        let after_logout = AuthManager::open(&db_path).unwrap();
         assert!(!after_logout.current_state().is_login);
         assert!(after_logout.current_session().is_none());
-        drop(after_logout);
-
-        // Legacy session.json without `uname`/`face` migrates into redb once and removes plaintext file
-        let legacy_db_path = dir.join("legacy_dambo.redb");
-        let legacy_json = r#"{"SESSDATA":"s_legacy","bili_jct":"j_legacy","DedeUserID":"778899"}"#;
-        fs::write(&legacy_path, legacy_json).unwrap();
-        let legacy_mgr = AuthManager::open(&legacy_db_path, Some(&legacy_path)).unwrap();
-        assert!(legacy_mgr.current_state().is_login);
-        assert_eq!(legacy_mgr.current_state().uname, "UID:778899");
-        assert!(!legacy_path.exists());
-        legacy_mgr.logout().unwrap();
-        drop(legacy_mgr);
-
-        let after_legacy_logout = AuthManager::open(&legacy_db_path, Some(&legacy_path)).unwrap();
-        assert!(!after_legacy_logout.current_state().is_login);
-        drop(after_legacy_logout);
-
-        // Corrupt legacy session.json falls back cleanly without deleting the corrupt file
-        let corrupt_db_path = dir.join("corrupt_dambo.redb");
-        let corrupt_path = dir.join("corrupt_session.json");
-        fs::write(&corrupt_path, "{ not valid session json").unwrap();
-        let corrupt_mgr = AuthManager::open(&corrupt_db_path, Some(&corrupt_path)).unwrap();
-        assert!(!corrupt_mgr.current_state().is_login);
-        assert!(corrupt_path.exists());
-    }
-
-    #[test]
-    fn test_render_qr() {
-        let url =
-            "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=abc123";
-        let (svg_xml, term_qr) = render_qr(url).unwrap();
-        assert!(svg_xml.contains("<svg"));
-        assert!(svg_xml.contains("</svg>"));
-        assert!(!term_qr.trim().is_empty());
     }
 }

@@ -494,9 +494,7 @@ pub(crate) fn list_desktop_open_canvas_scenes(
         let Some((plugin_name, locked_scene)) = parse_overlay_label(&label) else {
             continue;
         };
-        if !(plugin_name.eq_ignore_ascii_case("canvas")
-            || plugin_name.eq_ignore_ascii_case("scene"))
-        {
+        if !plugin_name.eq_ignore_ascii_case("canvas") {
             continue;
         }
         let sid = locked_scene.unwrap_or_else(|| runtime.active_scene());
@@ -748,7 +746,7 @@ pub(crate) fn open_plugin_desktop_window(
         }
         focus_window(&win);
     } else {
-        if (plugin.name.eq_ignore_ascii_case("scene") || plugin.name.eq_ignore_ascii_case("canvas"))
+        if plugin.name.eq_ignore_ascii_case("canvas")
             && effective_scene == dambo_core::scene::DEFAULT_SCENE_ID
         {
             return Err("Select a business scene first".into());
@@ -852,8 +850,7 @@ pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, runtime: &DamboRuntim
         if locked_scene.is_some() {
             continue;
         }
-        let is_canvas =
-            plugin_name.eq_ignore_ascii_case("canvas") || plugin_name.eq_ignore_ascii_case("scene");
+        let is_canvas = plugin_name.eq_ignore_ascii_case("canvas");
         if is_canvas && scene_id == dambo_core::scene::DEFAULT_SCENE_ID {
             let _ = close_plugin_desktop_window(app, runtime, plugin_name, None);
             continue;

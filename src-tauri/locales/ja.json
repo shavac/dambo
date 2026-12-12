@@ -51,7 +51,7 @@
   "scene.unselected": "シーン未選択",
   "scene.preset_chat": "雑談",
   "scene.preset_game": "ゲーム",
-  "scene.preset_singing": "歌枠",
+  "scene.preset_sing": "歌枠",
   "scene.preset_watch": "同時視聴",
   "scene.preset_dashboard": "配信ダッシュボード",
   "scene.trigger_title": "アクティブなシーンを切替",

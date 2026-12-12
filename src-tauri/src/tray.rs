@@ -285,7 +285,7 @@ pub(crate) fn refresh_tray_ui_excluding(app: &AppHandle, excluding_label: Option
     });
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 pub(crate) fn has_open_overlay_labels<'a>(
     labels: impl IntoIterator<Item = &'a str>,
     excluding_label: Option<&str>,

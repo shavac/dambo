@@ -903,7 +903,7 @@ function renderProtocolExamples() {
         {
             title: '方式二：直接写入积分榜存储（需先在上方授予 write 权限）',
             desc: '适合由外部插件全权维护某个子来源玩家的绝对分值，支持携带可选维度字段，覆盖更新实时同步。',
-            code: "// 先在「推送协议与权限」中授予对方插件 persist:scores 的 write 权限\nawait Dambo.storage.of('scoreboard').set('scores', 'src:myplugin:uid:42', {\n  source_id: 'myplugin',\n  uid: 42,\n  uname: '玩家A',\n  score: 120,\n  category: 'gift',\n  scene: 'singing',\n  tag: '礼物答谢',\n  timestamp: Date.now(),\n  updated_at: Date.now()\n});",
+            code: "// 先在「推送协议与权限」中授予对方插件 persist:scores 的 write 权限\nawait Dambo.storage.of('scoreboard').set('scores', 'src:myplugin:uid:42', {\n  source_id: 'myplugin',\n  uid: 42,\n  uname: '玩家A',\n  score: 120,\n  category: 'gift',\n  scene: 'sing',\n  tag: '礼物答谢',\n  timestamp: Date.now(),\n  updated_at: Date.now()\n});",
         },
         {
             title: '方式三：Topic 批量快照（snapshot）与来源清零（reset）',

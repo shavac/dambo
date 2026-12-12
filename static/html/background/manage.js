@@ -37,7 +37,7 @@ const I18N = {
         btn_reset_transform: '重置变换', btn_duplicate: '复制图层', btn_remove: '移除',
         auth_title: '管理员解锁', auth_desc: '当前处于 Strict 安全模式，请输入管理令牌以继续操作。',
         auth_placeholder: '输入管理员令牌…', auth_cancel: '取消', auth_submit: '解锁并重试', auth_failed: '令牌验证失败：{{error}}',
-        scene_unselected: '暂无可用场景', scene_preset_chat: '杂谈', scene_preset_game: '游戏', scene_preset_singing: '歌回', scene_preset_watch: '一起看',
+        scene_unselected: '暂无可用场景', scene_preset_chat: '杂谈', scene_preset_game: '游戏', scene_preset_sing: '歌回', scene_preset_watch: '鉴赏', scene_preset_dashboard: '仪表台',
         toast_saved: '已保存并同步到「{{scene}}」', toast_save_failed: '保存失败：{{error}}', toast_reset_ok: '已恢复「{{scene}}」的默认配置',
         toast_copied_url: '已复制展示链接：{{url}}', toast_copy_failed: '复制失败，请检查剪贴板权限',
         toast_uploaded: '已上传 {{count}} 个素材', toast_upload_failed: '上传「{{name}}」失败：{{error}}',
@@ -71,7 +71,7 @@ const I18N = {
         btn_reset_transform: 'Reset Transform', btn_duplicate: 'Duplicate', btn_remove: 'Remove',
         auth_title: 'Admin Unlock', auth_desc: 'Strict security mode requires the admin token to modify assets or config.',
         auth_placeholder: 'Enter admin token…', auth_cancel: 'Cancel', auth_submit: 'Unlock & Retry', auth_failed: 'Unlock failed: {{error}}',
-        scene_unselected: 'No Scenes', scene_preset_chat: 'Chatting', scene_preset_game: 'Gaming', scene_preset_singing: 'Singing', scene_preset_watch: 'Watch Party',
+        scene_unselected: 'No Scenes', scene_preset_chat: 'Chat', scene_preset_game: 'Game', scene_preset_sing: 'Sing', scene_preset_watch: 'Watch', scene_preset_dashboard: 'Dashboard',
         toast_saved: 'Saved & synced to "{{scene}}"', toast_save_failed: 'Save failed: {{error}}', toast_reset_ok: 'Reset "{{scene}}" to default',
         toast_copied_url: 'Copied overlay URL: {{url}}', toast_copy_failed: 'Clipboard copy failed',
         toast_uploaded: 'Uploaded {{count}} asset(s)', toast_upload_failed: 'Upload "{{name}}" failed: {{error}}',
@@ -105,7 +105,7 @@ const I18N = {
         btn_reset_transform: '変形リセット', btn_duplicate: '複製', btn_remove: '削除',
         auth_title: '管理者ロック解除', auth_desc: 'Strict モードでは素材・設定変更に管理トークンが必要です。',
         auth_placeholder: '管理トークンを入力…', auth_cancel: 'キャンセル', auth_submit: '解除して再試行', auth_failed: '認証エラー：{{error}}',
-        scene_unselected: 'シーンなし', scene_preset_chat: '雑談', scene_preset_game: 'ゲーム', scene_preset_singing: '歌枠', scene_preset_watch: '同時視聴',
+        scene_unselected: 'シーンなし', scene_preset_chat: '雑談', scene_preset_game: 'ゲーム', scene_preset_sing: '歌枠', scene_preset_watch: '同時視聴', scene_preset_dashboard: '配信ダッシュボード',
         toast_saved: '「{{scene}}」に保存・同期しました', toast_save_failed: '保存失敗：{{error}}', toast_reset_ok: '「{{scene}}」を初期設定に戻しました',
         toast_copied_url: 'URLをコピーしました：{{url}}', toast_copy_failed: 'コピーに失敗しました',
         toast_uploaded: '{{count}} 件の素材をアップロードしました', toast_upload_failed: '「{{name}}」のアップロード失敗：{{error}}',
@@ -276,7 +276,7 @@ function setDirty(next) {
 function formatBgSceneName(sc) {
     if (!sc || Number(sc.id) <= 0) return t('scene_unselected');
     const preset = String(sc.preset_key || '').trim().toLowerCase();
-    const map = { chat: 'scene_preset_chat', game: 'scene_preset_game', singing: 'scene_preset_singing', watch: 'scene_preset_watch' };
+    const map = { chat: 'scene_preset_chat', game: 'scene_preset_game', sing: 'scene_preset_sing', watch: 'scene_preset_watch', dashboard: 'scene_preset_dashboard' };
     return map[preset] ? t(map[preset]) : (sc.name || `#${sc.id}`);
 }
 

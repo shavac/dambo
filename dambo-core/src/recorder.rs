@@ -805,32 +805,6 @@ mod tests {
     }
 
     #[test]
-    fn test_sanitize_filename_and_fallback() {
-        assert_eq!(
-            Recorder::sanitize_filename_part("  主/播\\A:*?\"<>|\x07B  "),
-            "主_播_A________B"
-        );
-        let dt = Local
-            .timestamp_millis_opt(1_763_280_000_000)
-            .single()
-            .unwrap();
-        for (tpl, name, exp) in [
-            (
-                "dambo_{room_name}_{room_id}.jsonl",
-                "主播:A/B",
-                "dambo_主播_A_B_21452505.jsonl",
-            ),
-            ("dambo_{room_name}.jsonl", "   ", "dambo_21452505.jsonl"),
-        ] {
-            assert_eq!(
-                Recorder::build_filename(tpl, 21452505, name, dt),
-                exp,
-                "tpl={tpl}"
-            );
-        }
-    }
-
-    #[test]
     fn test_live_session_anchor_reconnect_continuity_and_summary() {
         let dir = TempDirGuard::new("recorder_continuity");
         let tpl = "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".into();

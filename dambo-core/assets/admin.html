@@ -840,8 +840,9 @@
           scene_general: '未选场景',
           scene_chat: '杂谈',
           scene_game: '游戏',
-          scene_singing: '歌回',
-          scene_watch: '一起看',
+          scene_sing: '歌回',
+          scene_watch: '鉴赏',
+          scene_dashboard: '仪表台',
           scene_fallback: '场景 {id}',
           scene_overrides: '{count} 个插件已独立配置',
           scene_no_overrides: '当前场景暂无独立插件配置',
@@ -946,9 +947,10 @@
           rec_disabled: 'Recording disabled',
           scene_general: 'No Scene',
           scene_chat: 'Chat',
-          scene_game: 'Gaming',
-          scene_singing: 'Singing',
-          scene_watch: 'Watch Party',
+          scene_game: 'Game',
+          scene_sing: 'Sing',
+          scene_watch: 'Watch',
+          scene_dashboard: 'Dashboard',
           scene_fallback: 'Scene {id}',
           scene_overrides: '{count} plugin(s) customized',
           scene_no_overrides: 'No scene-specific overrides',
@@ -1054,8 +1056,9 @@
           scene_general: 'シーン未選択',
           scene_chat: '雑談',
           scene_game: 'ゲーム',
-          scene_singing: '歌枠',
+          scene_sing: '歌枠',
           scene_watch: '同時視聴',
+          scene_dashboard: '配信ダッシュボード',
           scene_fallback: 'シーン {id}',
           scene_overrides: '{count} 個のプラグインに個別設定あり',
           scene_no_overrides: 'このシーンに個別設定はありません',
@@ -1925,8 +1928,9 @@
         var presetKeyMap = {
           chat: 'scene_chat',
           game: 'scene_game',
-          singing: 'scene_singing',
-          watch: 'scene_watch'
+          sing: 'scene_sing',
+          watch: 'scene_watch',
+          dashboard: 'scene_dashboard'
         };
         if (scene.preset_key && presetKeyMap[scene.preset_key]) {
           return t(presetKeyMap[scene.preset_key]);
@@ -1936,8 +1940,11 @@
 
       function formatSceneLabel(scene) {
         if (!scene || Number(scene.id) === 0) return t('scene_general');
-        var suffix = scene.slug ? (' (' + scene.slug + ' · #' + scene.id + ')') : (' (#' + scene.id + ')');
-        return formatSceneName(scene) + suffix;
+        var name = formatSceneName(scene);
+        var slug = typeof scene.slug === 'string' ? scene.slug.trim() : '';
+        var sameAsName = slug && slug.toLowerCase() === String(name || '').trim().toLowerCase();
+        var suffix = slug && !sameAsName ? (' (' + slug + ' · #' + scene.id + ')') : (' (#' + scene.id + ')');
+        return name + suffix;
       }
 
       function renderTopbarSceneSelect() {

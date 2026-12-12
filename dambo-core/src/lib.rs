@@ -131,22 +131,24 @@ impl DamboRuntime {
         base_dir: PathBuf,
         cfg: Config,
     ) -> Result<Self> {
-        let legacy_session_path = resolve_path(&base_dir, &cfg.bilibili.session_file);
-        let legacy_state_path = resolve_path(&base_dir, &cfg.server.state_file);
         let db_path = resolve_path(&base_dir, &cfg.server.db_file);
-        let legacy_plugin_db = (cfg.server.db_file == crate::config::DEFAULT_DB_FILE)
-            .then(|| resolve_path(&base_dir, crate::config::LEGACY_PLUGIN_DB_FILE));
         let html_dir = resolve_path(&base_dir, &cfg.server.html_dir);
         let assets_dir = resolve_path(&base_dir, &cfg.server.assets_dir);
         let rec_dir = resolve_path(&base_dir, &cfg.record.dir);
         let log_dir = resolve_path(&base_dir, &cfg.log.path);
 
-        let db = db::open_runtime_database(&db_path, legacy_plugin_db.as_deref())?;
-        let state_store = Arc::new(StateStore::from_db(db.clone(), Some(&legacy_state_path)));
+        let db = db::open_database(&db_path)?;
+        let state_store = Arc::new(StateStore::from_db(db.clone()));
         let scene_store = Arc::new(SceneStore::from_db(db.clone()));
         let saved_scene = state_store.active_scene();
-        if saved_scene != scene::DEFAULT_SCENE_ID && !scene_store.contains(saved_scene) {
-            let _ = state_store.set_active_scene(scene::DEFAULT_SCENE_ID);
+        if saved_scene == scene::DEFAULT_SCENE_ID || !scene_store.contains(saved_scene) {
+            let default_scene_id = scene_store
+                .resolve_scene_ref("chat")
+                .or_else(|| scene_store.list().into_iter().next())
+                .map_or(scene::DEFAULT_SCENE_ID, |s| s.id);
+            if saved_scene != default_scene_id {
+                let _ = state_store.set_active_scene(default_scene_id);
+            }
         }
         let startup_auto_connect = Arc::new(AtomicBool::new(
             state_store.current_room_id().is_some_and(|id| id > 0) || cfg.bilibili.room_id > 0,
@@ -176,7 +178,7 @@ impl DamboRuntime {
         let started_at_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
 
         let cancel = CancellationToken::new();
-        let auth = Arc::new(AuthManager::from_db(db, Some(&legacy_session_path)));
+        let auth = Arc::new(AuthManager::from_db(db));
         let collector = Arc::new(CollectorManager::with_cancel(cancel.child_token()));
         let recorder = Arc::new(Recorder::new(
             cfg.record.enabled,
@@ -370,7 +372,11 @@ impl DamboRuntime {
                 tokio::select! {
                     _ = tap_cancel.cancelled() => break,
                     recv = raw_rx.recv() => match recv {
-                        Ok(ev) => {
+                        Ok(packet) => {
+                            let crate::collector::CollectorPacket {
+                                event: ev,
+                                contribution,
+                            } = packet;
                             if ev.kind == "combo_end" {
                                 event_engine.enqueue(ev);
                                 continue;
@@ -421,7 +427,7 @@ impl DamboRuntime {
 
                             // Channel A (/ws) retains full `face` for OBS visual rendering;
                             // Channel B (/ws/ev) receives paid-only `face` sanitized events.
-                            hub.push_event(&ev);
+                            hub.push_event_with_meta(&ev, contribution);
                             event_engine.enqueue(standard_ev);
                         }
                         Err(broadcast::error::RecvError::Lagged(n)) => {

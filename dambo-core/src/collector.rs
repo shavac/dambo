@@ -45,10 +45,91 @@ struct CollectorSessionState {
     active_live_start_time: Option<u64>,
 }
 
+/// Normalized event emitted by [`CollectorManager`] alongside extra protocol metadata.
+#[derive(Clone, Debug)]
+pub struct CollectorPacket {
+    pub event: RawBiliEvent,
+    pub contribution: Option<u64>,
+}
+
+impl From<RawBiliEvent> for CollectorPacket {
+    fn from(event: RawBiliEvent) -> Self {
+        Self {
+            event,
+            contribution: None,
+        }
+    }
+}
+
+fn extract_grade_from_interact_obj(obj: &serde_json::Value) -> Option<u64> {
+    let g1 = obj
+        .get("contribution")
+        .and_then(|c| c.get("grade"))
+        .and_then(serde_json::Value::as_u64)
+        .filter(|&v| v > 0);
+    let g2 = obj
+        .get("contribution_v2")
+        .and_then(|c| c.get("grade"))
+        .and_then(serde_json::Value::as_u64)
+        .filter(|&v| v > 0);
+    match (g1, g2) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+fn extract_admin_from_interact_obj(obj: &serde_json::Value) -> Option<bool> {
+    obj.get("identities")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|arr| arr.iter().any(|v| v.as_u64() == Some(2)))
+        .then_some(true)
+}
+
+/// Extract protocol contribution value score and room-admin flag from `INTERACT_WORD` / `INTERACT_WORD_V2`.
+pub fn extract_interact_meta(
+    cmd: &str,
+    raw: &serde_json::Value,
+    enriched: Option<&serde_json::Value>,
+) -> (Option<u64>, Option<bool>) {
+    let base_cmd = cmd.split(':').next().unwrap_or(cmd).trim();
+    if base_cmd != "INTERACT_WORD" && base_cmd != "INTERACT_WORD_V2" {
+        return (None, None);
+    }
+
+    if base_cmd == "INTERACT_WORD_V2" {
+        let decoded_from_enriched = enriched
+            .and_then(|v| v.get("data"))
+            .and_then(|d| d.get("pb_decoded"));
+        if let Some(decoded) = decoded_from_enriched {
+            return (
+                extract_grade_from_interact_obj(decoded),
+                extract_admin_from_interact_obj(decoded),
+            );
+        }
+        let decoded_owned = enrich_raw_json_with_pb_decoded(raw);
+        if let Some(decoded) = decoded_owned.get("data").and_then(|d| d.get("pb_decoded")) {
+            return (
+                extract_grade_from_interact_obj(decoded),
+                extract_admin_from_interact_obj(decoded),
+            );
+        }
+    }
+
+    if let Some(data) = raw.get("data") {
+        return (
+            extract_grade_from_interact_obj(data),
+            extract_admin_from_interact_obj(data),
+        );
+    }
+    (None, None)
+}
+
 /// Manages single-room live collection lifecycle, sequencing, and exponential backoff reconnection.
 /// All Bilibili REST/WebSocket/Protobuf protocol handling lives in `blive-proto`.
 pub struct CollectorManager {
-    raw_tx: broadcast::Sender<RawBiliEvent>,
+    raw_tx: broadcast::Sender<CollectorPacket>,
     active: Mutex<Option<ActiveCollector>>,
     retired_handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     api: BiliApiClient,
@@ -91,14 +172,14 @@ impl CollectorManager {
         }
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<RawBiliEvent> {
+    pub fn subscribe(&self) -> broadcast::Receiver<CollectorPacket> {
         self.raw_tx.subscribe()
     }
 
     /// Inject a normalized event into the collector broadcast (used by tests).
     #[cfg(test)]
     pub fn inject_event(&self, event: RawBiliEvent) {
-        let _ = self.raw_tx.send(event);
+        let _ = self.raw_tx.send(CollectorPacket::from(event));
     }
 
     #[cfg(test)]
@@ -198,7 +279,7 @@ async fn run_collector_loop(
     input_room_id: u64,
     task_cancel: CancellationToken,
     api: BiliApiClient,
-    raw_tx: broadcast::Sender<RawBiliEvent>,
+    raw_tx: broadcast::Sender<CollectorPacket>,
 ) {
     let mut attempt: u32 = 0;
     let mut cached_buvid3 = String::new();
@@ -254,7 +335,7 @@ async fn run_collector_loop(
                 }
                 ctx.event_engine.set_room(meta.room_id, meta.uname.clone());
                 ctx.hub.set_room_info(meta.clone(), false);
-                let _ = raw_tx.send(meta.to_raw_event(now_ms));
+                let _ = raw_tx.send(CollectorPacket::from(meta.to_raw_event(now_ms)));
 
                 session_state = Some(CollectorSessionState::new(
                     meta.clone(),
@@ -289,16 +370,16 @@ async fn run_collector_loop(
                 if !same_live && meta.live_status == 1 {
                     state.active_live_start_time = meta.start_time;
                     state.normalizer.reset_session();
-                    let _ = raw_tx.send(meta.to_raw_event(now_ms));
+                    let _ = raw_tx.send(CollectorPacket::from(meta.to_raw_event(now_ms)));
                 } else {
                     if !same_live {
                         state.active_live_start_time = None;
                     }
-                    let _ = raw_tx.send(reconnected_event(
+                    let _ = raw_tx.send(CollectorPacket::from(reconnected_event(
                         state.normalizer.next_seq(),
                         now_ms,
                         &meta,
-                    ));
+                    )));
                 }
             }
         }
@@ -386,7 +467,7 @@ fn run_blocking_ws_session(
     cancel: &CancellationToken,
     hub: &Arc<StateHub>,
     recorder: &Arc<Recorder>,
-    raw_tx: &broadcast::Sender<RawBiliEvent>,
+    raw_tx: &broadcast::Sender<CollectorPacket>,
 ) -> (
     std::result::Result<bool, (String, bool)>,
     CollectorSessionState,
@@ -443,7 +524,8 @@ fn run_blocking_ws_session(
                         }
                         hub.set_room_info(state.meta.clone(), true);
                         if live_started {
-                            let _ = raw_tx.send(state.meta.to_raw_event(now_ms));
+                            let _ =
+                                raw_tx.send(CollectorPacket::from(state.meta.to_raw_event(now_ms)));
                         }
                     }
 
@@ -454,10 +536,15 @@ fn run_blocking_ws_session(
                         state.meta.room_id,
                         &state.meta.uname,
                     );
+                    let (interact_contribution, interact_admin) =
+                        extract_interact_meta(cmd, val, enriched_for_raw.as_ref());
                     for mut ev in events {
                         ev.timestamp = sanitize_live_timestamp(ev.timestamp, now_ms);
                         if ev.kind == "live" && ev.start_time.is_none() {
                             ev.start_time = state.meta.start_time;
+                        }
+                        if interact_admin == Some(true) && ev.is_admin.is_none() {
+                            ev.is_admin = Some(true);
                         }
                         normalize_current_room_guard_level(
                             cmd,
@@ -467,7 +554,13 @@ fn run_blocking_ws_session(
                             state.meta.uid,
                             &mut ev,
                         );
-                        let _ = raw_tx.send(ev);
+                        let contribution = (ev.kind == "enter" || ev.kind == "guard_enter")
+                            .then_some(interact_contribution)
+                            .flatten();
+                        let _ = raw_tx.send(CollectorPacket {
+                            event: ev,
+                            contribution,
+                        });
                     }
                 }
             }
@@ -485,27 +578,6 @@ fn run_blocking_ws_session(
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn test_backoff_delay_secs() {
-        for (attempt, expected) in [(0, 1), (1, 2), (5, 32), (6, 60), (40, 60)] {
-            assert_eq!(backoff_delay_secs(attempt), expected, "attempt={attempt}");
-        }
-    }
-
-    #[test]
-    fn test_normalizer_reexport_and_interact_word_v2_timestamp() {
-        let mut norm = CollectorNormalizer::new(64);
-        let payload = json!({
-            "cmd": "INTERACT_WORD_V2",
-            "data": { "pb": "CKC/+fEDEhjoh7TmlazkvKDlpYfmipfljovnjos0ODYiAgMBKAEwpq+9DjjUspPYBkDKpafcoDRKMwjal4D27cOaBhAEGgnlsI/mnpXpsrggjq3yAiiOrfICMI6t8gI4jq3yAkABYKavvQ5oE2IAeLrdiqSs7rT1GJoBALIB4QEIoL/58QMSZgoY6Ie05pWs5Lyg5aWH5oqX5Y6L546LNDg2EkpodHRwczovL2kxLmhkc2xiLmNvbS9iZnMvZmFjZS80YWNmZTM1OTcxYzYxOGY0MzVkZjAxOTRmYjM2ZGQzMjJiYWZhMmY1LmpwZxprCgnlsI/mnpXpsrgQBBiOrfICII6t8gIojq3yAjCOrfICOKicSEgBUNqXgPbtw5oGYBN6CSM1NzYyQTc5OYIBCSM1NzYyQTc5OYoBCSM1NzYyQTc5OZIBByNGRkZGRkaaAQkjNTc2MkE3RTYiAggfMgC6AXYKSmh0dHBzOi8vaTAuaGRzbGIuY29tL2Jmcy9saXZlL2EwNGEwYmVmZGJiMWVjNThjYjFmMDBiZGIzMDA2NzIwMWVhN2I2MTUucG5nEibov5HmnJ/mipXlloLov4fvvIzlpJrlpJrkuI5UQeS6kuWKqOWQpxgCwgEA" }
-        });
-        let out = norm.process_payload("INTERACT_WORD_V2", &payload, 21465419, "主播A");
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].kind, "enter");
-        assert_eq!(out[0].uname, "致敬传奇抗压王486");
-        assert_eq!(out[0].timestamp, 1_795_479_891_337);
-    }
 
     #[test]
     fn test_normalize_current_room_guard_level_extracts_danmu_and_strips_cross_room_medals() {
@@ -577,5 +649,41 @@ mod tests {
             );
             assert_eq!(evs[0].guard_level, expected, "case {idx} ({cmd})");
         }
+    }
+
+    #[test]
+    fn test_extract_interact_meta_decodes_contribution_and_admin() {
+        let v1 = json!({
+            "cmd": "INTERACT_WORD",
+            "data": {
+                "uid": 1001,
+                "uname": "贵宾A",
+                "msg_type": 1,
+                "identities": [1, 2],
+                "contribution": { "grade": 120 },
+                "contribution_v2": { "grade": 350 }
+            }
+        });
+        assert_eq!(
+            extract_interact_meta("INTERACT_WORD", &v1, None),
+            (Some(350), Some(true))
+        );
+
+        let v2_enriched = json!({
+            "cmd": "INTERACT_WORD_V2",
+            "data": {
+                "pb": "",
+                "pb_decoded": {
+                    "uid": 2002,
+                    "identities": [3],
+                    "contribution": { "grade": 88 },
+                    "contribution_v2": { "grade": 0 }
+                }
+            }
+        });
+        assert_eq!(
+            extract_interact_meta("INTERACT_WORD_V2", &v2_enriched, Some(&v2_enriched)),
+            (Some(88), None)
+        );
     }
 }

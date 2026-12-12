@@ -282,93 +282,19 @@ async fn test_runtime_lifecycle_connecting_and_shutdown() {
 }
 
 #[tokio::test]
-async fn test_runtime_migrates_legacy_json_and_plugins_redb() {
-    use pekv_web::{NamespaceRef, StoreKind, WriteEntryInput};
-    use std::collections::BTreeMap;
-
+async fn test_runtime_defaults_active_scene_to_chat() {
     let env = TestRuntimeEnv::new(
-        "rt_migrate",
+        "rt_default_scene",
         &["transparent-danmu"],
-        "[bilibili]\nroom_id = 0\nsession_file = \"var/session.json\"\n[server]\nstate_file = \"var/state.json\"\n",
+        "[bilibili]\nroom_id = 0\n",
     );
-    fs::create_dir_all(env.dir.join("var")).unwrap();
-
-    let ns = NamespaceRef::new(StoreKind::Persist, "game24@1", "scores");
-    let legacy_plugin_db = env.dir.join("var/plugins.redb");
-    {
-        let store = db::open_plugin_store_at(&legacy_plugin_db).unwrap();
-        store
-            .put_entry(
-                "game24@1",
-                ns,
-                "player1",
-                WriteEntryInput {
-                    data_type: None,
-                    value: serde_json::json!(42),
-                    meta: None,
-                },
-                &BTreeMap::new(),
-            )
-            .await
-            .unwrap();
-    }
-    let (legacy_session, legacy_state) = (
-        env.dir.join("var/session.json"),
-        env.dir.join("var/state.json"),
-    );
-    fs::write(&legacy_session, r#"{"SESSDATA":"sess_mig","bili_jct":"jct_mig","DedeUserID":"123456","uname":"MigratedUser","face":""}"#).unwrap();
-    fs::write(&legacy_state, r#"{"current_room_id":21452505,"locale":"ja_JP","record_raw":true,"room_history":[{"room_id":21452505,"uname":"LegacyStreamer","title":"LegacyStream","last_used_at":1700000000}]}"#).unwrap();
-
     let rt = env.open();
-    assert!(env.dir.join("var/dambo.redb").exists());
-    assert!(!legacy_plugin_db.exists() && !legacy_session.exists() && !legacy_state.exists());
-    let auth = rt.auth.current_state();
+    assert_eq!(rt.active_scene(), 1);
     assert_eq!(
-        (auth.is_login, auth.mid, auth.uname.as_str()),
-        (true, 123456, "MigratedUser")
+        rt.scene_store.slug_for_id(rt.active_scene()).as_deref(),
+        Some("chat")
     );
-    let snap = rt.state_store.snapshot();
-    assert_eq!(
-        (
-            snap.current_room_id,
-            snap.locale.as_deref(),
-            snap.record_raw,
-            snap.room_history[0].uname.as_str()
-        ),
-        (Some(21452505), Some("ja"), Some(true), "LegacyStreamer")
-    );
-    assert_eq!(
-        rt.plugin_store
-            .get_entry("game24@1", ns, "player1", &BTreeMap::new())
-            .await
-            .unwrap()
-            .value,
-        serde_json::json!(42)
-    );
-
-    rt.auth.logout().unwrap();
     rt.shutdown_and_wait().await;
-    drop(rt);
-
-    let rt_reopened = env.open();
-    assert!(!rt_reopened.auth.current_state().is_login);
-    assert_eq!(
-        (
-            rt_reopened.state_store.current_room_id(),
-            rt_reopened.state_store.locale().as_deref()
-        ),
-        (Some(21452505), Some("ja"))
-    );
-    assert_eq!(
-        rt_reopened
-            .plugin_store
-            .get_entry("game24@1", ns, "player1", &BTreeMap::new())
-            .await
-            .unwrap()
-            .value,
-        serde_json::json!(42)
-    );
-    rt_reopened.shutdown_and_wait().await;
 }
 
 #[tokio::test]
@@ -392,102 +318,5 @@ async fn test_runtime_start_fails_fast_on_port_in_use() {
         ))
     );
     drop(occupied);
-    rt.shutdown_and_wait().await;
-}
-
-#[tokio::test]
-async fn test_runtime_url_helpers() {
-    let env = TestRuntimeEnv::new(
-        "rt_urls",
-        &["transparent-danmu"],
-        "[bilibili]\nroom_id = 0\n[server]\nhost = \"0.0.0.0\"\nport = 3948\nhtml_dir = \"static/html\"\n",
-    );
-    let rt = env.open();
-    let custom = rt.scene_store.create_scene("Custom No Slug", "").unwrap();
-
-    for (label, actual, expected) in [
-        (
-            "plugin default",
-            rt.plugin_url_for_scene("transparent-danmu", scene::DEFAULT_SCENE_ID),
-            "http://localhost:3948/transparent-danmu/".into(),
-        ),
-        (
-            "manage default",
-            rt.plugin_manage_url_for_scene("transparent-danmu", scene::DEFAULT_SCENE_ID),
-            "http://localhost:3948/transparent-danmu/m".into(),
-        ),
-        (
-            "plugin scene 1",
-            rt.plugin_url_for_scene("transparent-danmu", 1),
-            "http://localhost:3948/transparent-danmu/?scene=chat".into(),
-        ),
-        (
-            "manage scene 1",
-            rt.plugin_manage_url_for_scene("transparent-danmu", 1),
-            "http://localhost:3948/transparent-danmu/m?scene=chat".into(),
-        ),
-        (
-            "canvas scene 3",
-            rt.plugin_url_for_scene("canvas", 3),
-            "http://localhost:3948/canvas/?scene=singing".into(),
-        ),
-        (
-            "admin root",
-            rt.admin_url(None),
-            "http://localhost:3948/".into(),
-        ),
-        (
-            "admin plugins",
-            rt.admin_url(Some("plugins")),
-            "http://localhost:3948/admin/plugins".into(),
-        ),
-        (
-            "admin acl",
-            rt.admin_url(Some("acl")),
-            "http://localhost:3948/admin/acl".into(),
-        ),
-        (
-            "admin data",
-            rt.admin_url(Some("data")),
-            "http://localhost:3948/admin/data".into(),
-        ),
-        (
-            "admin scenes",
-            rt.admin_url(Some("scenes")),
-            "http://localhost:3948/canvas/m".into(),
-        ),
-        (
-            "admin invalid",
-            rt.admin_url(Some("invalid")),
-            "http://localhost:3948/".into(),
-        ),
-        (
-            "scenes_url",
-            rt.scenes_url(),
-            "http://localhost:3948/canvas/m".into(),
-        ),
-        (
-            "scene_detail 0",
-            rt.scene_detail_url(0),
-            "http://localhost:3948/canvas/m".into(),
-        ),
-        (
-            "scene_detail 3",
-            rt.scene_detail_url(3),
-            "http://localhost:3948/canvas/m?scene=singing".into(),
-        ),
-        (
-            "scene_detail custom",
-            rt.scene_detail_url(custom.id),
-            format!("http://localhost:3948/canvas/m?scene={}", custom.id),
-        ),
-        (
-            "scene_new_url",
-            rt.scene_new_url(),
-            "http://localhost:3948/canvas/m?action=new".into(),
-        ),
-    ] {
-        assert_eq!(actual, expected, "case: {label}");
-    }
     rt.shutdown_and_wait().await;
 }

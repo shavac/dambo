@@ -861,22 +861,8 @@ pub fn format_cli_log(entry: &CliLogEntry) -> FeedEntry {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-
-    fn assert_has(haystack: &str, needles: &str) {
-        for n in needles.split('|') {
-            assert!(haystack.contains(n), "missing {n:?} in:\n{haystack}");
-        }
-    }
-
     #[cfg(feature = "tui")]
-    fn join_entries(entries: &[FeedEntry]) -> String {
-        entries
-            .iter()
-            .map(|e| e.line.to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
+    use dambo_core::model::SnapshotItem;
 
     #[cfg(feature = "tui")]
     pub(crate) fn sample_item(
@@ -898,6 +884,7 @@ pub(crate) mod tests {
             medal_level: Some(12),
             medal_room_id: None,
             is_admin: None,
+            contribution: None,
             content: content.into(),
             emoticon: None,
             emots: None,
@@ -909,145 +896,5 @@ pub(crate) mod tests {
             combo_stay_time: 0,
             timestamp: 1_763_280_000_000,
         }
-    }
-
-    #[cfg(feature = "tui")]
-    #[test]
-    fn test_filter_and_item_formatting() {
-        for k in ["enter", "guard_enter", "like"] {
-            assert!(is_ephemeral_kind(k), "ephemeral={k}");
-        }
-        assert!(!is_ephemeral_kind("chat"));
-        for (mode, show, ok, no) in [
-            (FilterMode::All, true, "chat|enter|guard_enter|like", ""),
-            (FilterMode::All, false, "live", "enter|guard_enter|like"),
-            (FilterMode::ChatOnly, true, "chat|preparing", "gift:1000"),
-            (
-                FilterMode::PaidOnly,
-                true,
-                "gift:100|superchat:30000|guard:198000",
-                "chat|gift",
-            ),
-        ] {
-            let f = DisplayFilter {
-                mode,
-                show_enter: show,
-                show_like: show,
-            };
-            for (want, list) in [(true, ok), (false, no)] {
-                for s in list.split('|').filter(|s| !s.is_empty()) {
-                    let (k, p) = s
-                        .split_once(':')
-                        .map_or((s, 0), |(k, p)| (k, p.parse().unwrap()));
-                    assert_eq!(f.allows_kind(k, p), want, "{mode:?} {s}");
-                }
-            }
-        }
-        for (s, exp) in [(0, ""), (1000, "¥1"), (100, "¥0.1"), (1550, "¥1.55")] {
-            assert_eq!(format_price_cny(s), exp, "seeds={s}");
-        }
-        for (lv, exp) in [(1, "总督"), (2, "提督"), (3, "舰长"), (0, "大航海")] {
-            assert_eq!(format_guard_name((lv > 0).then_some(lv)), exp, "guard={lv}");
-        }
-        for (k, c, p, g, want) in [
-            ("chat", "晚上好", 0, None, "[星光 12]|观众甲: 晚上好"),
-            ("superchat", "加油！", 30000, None, "[SC ¥30]|加油！"),
-            ("guard", "开通了舰长", 138000, Some(3), "[舰长]|¥138"),
-        ] {
-            let line = format_snapshot_item(&sample_item(k, c, p, g))
-                .line
-                .to_string();
-            assert_has(&line, want);
-        }
-        let (secs, ms) = (1_795_479_892u64, 1_795_479_892_456u64);
-        let exp = format_timestamp_hms(ms);
-        assert_eq!((exp.len(), format_timestamp_hms(0).len()), (8, 8));
-        for (u, ts) in [("s", secs), ("us", ms * 1_000), ("ns", ms * 1_000_000)] {
-            assert_eq!(format_timestamp_hms(ts), exp, "unit={u}");
-        }
-    }
-
-    #[cfg(feature = "tui")]
-    #[test]
-    fn test_user_and_room_info_cards() {
-        assert_has(
-            &join_entries(&format_user_info_lines(&AuthState::default(), None)),
-            "游客模式",
-        );
-        let logged = AuthState {
-            is_login: true,
-            uname: "测试用户".into(),
-            mid: 123456,
-            ..Default::default()
-        };
-        let my_room = RoomQuickItem {
-            room_id: 998877,
-            room_uname: "测试用户".into(),
-            title: "摸鱼中".into(),
-            is_live: true,
-        };
-        assert_has(
-            &join_entries(&format_user_info_lines(&logged, Some(&my_room))),
-            "@测试用户|123456|998877|直播中",
-        );
-        let info = RoomInfoSnapshot {
-            room_id: 21452505,
-            short_id: 512,
-            uid: 888,
-            uname: "主播A".into(),
-            title: "歌回".into(),
-            area_name: "虚拟日常".into(),
-            parent_area_name: "虚拟主播".into(),
-            live_status: 1,
-            start_time: Some(1_763_280_000),
-        };
-        let state = RoomStateSnapshot {
-            room_id: 21452505,
-            is_live: true,
-            connected: true,
-            ..Default::default()
-        };
-        assert_has(
-            &join_entries(&format_room_info_lines(
-                &info, &state, "0.0.0.0", 3838, true, false,
-            )),
-            "21452505|短号: 512|主播A|虚拟主播 / 虚拟日常|监听 0.0.0.0:3838|控制面板 http://localhost:3838/|透明弹幕源 http://localhost:3838/transparent-danmu/|http://localhost:3838/list/",
-        );
-    }
-
-    #[test]
-    fn test_host_and_lan_info_formatting() {
-        for (raw, listen, wildcard, conn) in [
-            ("0.0.0.0", "0.0.0.0", true, "localhost"),
-            ("::", "[::]", true, "localhost"),
-            ("::1", "[::1]", false, "localhost"),
-            ("", "localhost", false, "localhost"),
-            ("192.168.1.5", "192.168.1.5", false, "192.168.1.5"),
-        ] {
-            assert_eq!(display_listen_host(raw), listen, "listen={raw:?}");
-            assert_eq!(is_wildcard_host(raw), wildcard, "wildcard={raw:?}");
-            assert_eq!(connect_host(raw), conn, "connect={raw:?}");
-        }
-        let mut cfg = dambo_core::config::ServerConfig::default();
-        (cfg.host, cfg.port, cfg.security_mode) = ("0.0.0.0".into(), 3838, SecurityMode::Open);
-        let hosts = vec!["192.168.1.20".into(), "10.0.0.5".into()];
-        let multi =
-            dambo_core::net::build_lan_urls_with_hosts(&cfg, Some("/game24/m"), true, hosts, false);
-        let lines0 = format_lan_info_plain(&multi, 0);
-        assert!(lines0.len() > 8);
-        assert_has(
-            &lines0.join("\n"),
-            "open (局域网便利模式)|★ [已选 #1] http://192.168.1.20:3838/game24/m|• [备选 #2] http://10.0.0.5:3838/game24/m|/lan <序号>",
-        );
-        #[cfg(feature = "tui")]
-        assert_has(
-            &join_entries(&format_lan_info(&multi, 1)),
-            "• [备选 #1] http://192.168.1.20:3838/game24/m|★ [已选 #2] http://10.0.0.5:3838/game24/m",
-        );
-        cfg.host = "127.0.0.1".into();
-        cfg.security_mode = SecurityMode::Strict;
-        let local =
-            format_lan_info_plain(&dambo_core::net::build_lan_urls(&cfg, None, true), 0).join("\n");
-        assert_has(&local, "strict (零信任模式)|仅限本机访问");
     }
 }

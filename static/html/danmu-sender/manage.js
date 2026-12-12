@@ -37,7 +37,7 @@ const I18N = {
         sec_sim: '本地模拟默认身份', lbl_sim_uname: '发送者昵称', lbl_sim_medal_name: '粉丝勋章名', lbl_sim_medal_level: '勋章等级', lbl_sim_guard: '大航海身份',
         guard_0: '普通观众', guard_3: '舰长', guard_2: '提督', guard_1: '总督',
         badge_override: '已覆写', scene_empty: '暂无直播场景（编辑全局默认）',
-        scene_preset_chat: '杂谈', scene_preset_game: '游戏', scene_preset_singing: '歌回', scene_preset_watch: '一起看',
+        scene_preset_chat: '杂谈', scene_preset_game: '游戏', scene_preset_sing: '歌回', scene_preset_watch: '鉴赏', scene_preset_dashboard: '仪表台',
         auth_title: '管理员解锁', auth_desc: '当前处于 Strict 安全模式，请输入管理令牌以继续操作。', auth_placeholder: '输入管理员令牌…', auth_cancel: '取消', auth_submit: '解锁并重试',
         toast_saved: '已保存并同步到「{{scene}}」', toast_save_failed: '保存失败：{{error}}', toast_reset_ok: '已恢复「{{scene}}」为默认继承配置',
         toast_copied: '已复制展示链接：{{url}}', toast_copy_failed: '复制失败，请检查剪贴板权限',
@@ -57,7 +57,7 @@ const I18N = {
         sec_sim: 'Default Simulated Identity', lbl_sim_uname: 'Sender Nickname', lbl_sim_medal_name: 'Fan Medal Name', lbl_sim_medal_level: 'Medal Level', lbl_sim_guard: 'Guard Role',
         guard_0: 'Viewer', guard_3: 'Captain', guard_2: 'Admiral', guard_1: 'Governor',
         badge_override: 'Custom', scene_empty: 'No Live Scenes (Global Defaults)',
-        scene_preset_chat: 'Chatting', scene_preset_game: 'Gaming', scene_preset_singing: 'Singing', scene_preset_watch: 'Watch Party',
+        scene_preset_chat: 'Chat', scene_preset_game: 'Game', scene_preset_sing: 'Sing', scene_preset_watch: 'Watch', scene_preset_dashboard: 'Dashboard',
         auth_title: 'Admin Unlock', auth_desc: 'Strict security mode requires the admin token to continue.', auth_placeholder: 'Enter admin token…', auth_cancel: 'Cancel', auth_submit: 'Unlock & Retry',
         toast_saved: 'Saved & synced to "{{scene}}"', toast_save_failed: 'Save failed: {{error}}', toast_reset_ok: 'Reset "{{scene}}" to inherited defaults',
         toast_copied: 'Copied overlay URL: {{url}}', toast_copy_failed: 'Clipboard copy failed',
@@ -77,7 +77,7 @@ const I18N = {
         sec_sim: '模擬送信デフォルト情報', lbl_sim_uname: '送信者ニックネーム', lbl_sim_medal_name: 'ファンバッジ名', lbl_sim_medal_level: 'バッジレベル', lbl_sim_guard: '艦長ステータス',
         guard_0: '一般視聴者', guard_3: '艦長', guard_2: '提督', guard_1: '総督',
         badge_override: '個別設定', scene_empty: '配信シーンなし（既定設定）',
-        scene_preset_chat: '雑談', scene_preset_game: 'ゲーム', scene_preset_singing: '歌枠', scene_preset_watch: '同時視聴',
+        scene_preset_chat: '雑談', scene_preset_game: 'ゲーム', scene_preset_sing: '歌枠', scene_preset_watch: '同時視聴', scene_preset_dashboard: '配信ダッシュボード',
         auth_title: '管理者ロック解除', auth_desc: 'Strict モードでは操作の続行に管理トークンが必要です。', auth_placeholder: '管理トークンを入力…', auth_cancel: 'キャンセル', auth_submit: '解除して再試行',
         toast_saved: '「{{scene}}」に保存・同期しました', toast_save_failed: '保存失敗：{{error}}', toast_reset_ok: '「{{scene}}」の設定をデフォルトに戻しました',
         toast_copied: 'URLをコピーしました：{{url}}', toast_copy_failed: 'コピーに失敗しました',
@@ -134,10 +134,10 @@ const t = i18n.t;
 
 function formatSceneLabel(scene) {
     if (!scene) return t('scene_empty');
-    if (['chat', 'game', 'singing', 'watch'].includes(scene.preset_key)) {
+    if (['chat', 'game', 'sing', 'watch', 'dashboard'].includes(scene.preset_key)) {
         const key = sceneUrlKey(scene);
         const name = t('scene_preset_' + scene.preset_key);
-        return key ? `${name} (${key})` : name;
+        return key && key.toLowerCase() !== String(name || '').toLowerCase() ? `${name} (${key})` : name;
     }
     return formatSceneLabelWithKey(scene, formatSceneName(scene));
 }

@@ -68,8 +68,9 @@ function formatSceneName(sc) {
   const map = {
     chat: 'scene_preset_chat',
     game: 'scene_preset_game',
-    singing: 'scene_preset_singing',
+    sing: 'scene_preset_sing',
     watch: 'scene_preset_watch',
+    dashboard: 'scene_preset_dashboard',
   };
   return map[preset] ? t(map[preset]) : (sc.name || `#${sc.id}`);
 }

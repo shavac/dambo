@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <base href="/guest-radar/" />
+  <title>进房提示 · 参数配置</title>
+  <link rel="stylesheet" href="/sdk/shared/manage-kit.css" />
+  <link rel="stylesheet" href="./manage.css" />
+</head>
+<body>
+  <main id="dambo-manage-root">
+    <section class="card">
+      <div class="between">
+        <h1 class="intro-title" id="ui-manage-title">进房提示 · 参数配置</h1>
+        <div class="row">
+          <button type="button" class="small" id="btn-copy-url">复制展示链接</button>
+        </div>
+      </div>
+      <div class="obs-bar">
+        <div class="row">
+          <span class="muted" id="lbl-scene">配置场景</span>
+          <select id="scene-select" aria-label="选择配置场景"></select>
+        </div>
+        <div class="row">
+          <span class="muted mono" id="room-meta-label">-</span>
+          <button type="button" class="danger small" id="btn-clear-room">清空当前房间记录</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="between mb-10">
+        <h2 class="card-title" id="sec-alert">上方关键提醒与下沉</h2>
+        <div class="row">
+          <button type="button" class="primary small" id="btn-save-cfg">保存配置</button>
+          <button type="button" class="danger small" id="btn-reset-cfg">恢复默认</button>
+        </div>
+      </div>
+      <div class="field-grid">
+        <label>
+          <span id="lbl-alert-duration">顶端停留倒计时 (秒)</span><br />
+          <input type="number" id="cfg-alert-duration" min="3" max="120" step="1" value="15" />
+        </label>
+        <label>
+          <span id="lbl-max-pinned">上方最大同时条数</span><br />
+          <input type="number" id="cfg-max-pinned" min="1" max="12" step="1" value="4" />
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="cfg-dismiss-on-chat" checked />
+          <span id="lbl-dismiss-on-chat">发首条弹幕时提前下沉</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="cfg-reduce-motion" />
+          <span id="lbl-reduce-motion">减弱动态提示（仅静态颜色区分）</span>
+        </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title mb-10" id="sec-tier">观众分级与防刷屏冷却</h2>
+      <div class="field-grid">
+        <label>
+          <span id="lbl-medal-min">本房灯牌关注门槛 (级)</span><br />
+          <input type="number" id="cfg-medal-min" min="1" max="60" step="1" value="10" />
+        </label>
+        <label>
+          <span id="lbl-contrib-min">协议价值分阈值（高价值新客）</span><br />
+          <input type="number" id="cfg-contrib-min" min="10" max="100000" step="10" value="100" />
+        </label>
+        <label>
+          <span id="lbl-cooldown">同观众强提醒冷却 (秒，0=单场一次)</span><br />
+          <input type="number" id="cfg-cooldown" min="0" max="3600" step="10" value="0" />
+        </label>
+        <label>
+          <span id="lbl-max-history">下方历史最大保留条数</span><br />
+          <input type="number" id="cfg-max-history" min="30" max="1000" step="10" value="240" />
+        </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title mb-10" id="sec-chart">进房热度折线图</h2>
+      <div class="field-grid">
+        <label class="check-row">
+          <input type="checkbox" id="cfg-show-chart" checked />
+          <span id="lbl-show-chart">显示进房热度折线图</span>
+        </label>
+        <label>
+          <span id="lbl-default-win">默认时间跨度</span><br />
+          <select id="cfg-default-win">
+            <option value="5m" id="opt-win-5m">5 分钟</option>
+            <option value="10m" id="opt-win-10m">10 分钟</option>
+            <option value="1h" id="opt-win-1h">1 小时</option>
+            <option value="session" id="opt-win-session">整场</option>
+            <option value="custom" id="opt-win-custom">自定义时长</option>
+          </select>
+        </label>
+        <label>
+          <span id="lbl-custom-mins">自定义时长 (分钟)</span><br />
+          <input type="number" id="cfg-custom-mins" min="1" max="720" step="5" value="30" />
+        </label>
+        <label>
+          <span id="lbl-cycle-secs">自动轮播切换间隔 (秒，0=手动)</span><br />
+          <input type="number" id="cfg-cycle-secs" min="0" max="120" step="1" value="0" />
+        </label>
+      </div>
+      <div class="win-checks-wrap">
+        <div class="win-checks-title" id="lbl-enabled-wins">显示的时间跨度</div>
+        <div class="win-checks-row">
+          <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="5m" checked /><span>5m</span></label>
+          <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="10m" checked /><span>10m</span></label>
+          <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="1h" checked /><span>1h</span></label>
+          <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="session" checked /><span id="chk-win-session">整场</span></label>
+          <label class="check-chip"><input type="checkbox" class="cfg-win-chk" value="custom" /><span id="chk-win-custom">自定义</span></label>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title mb-10" id="sec-appearance">外观与语言</h2>
+      <div class="field-grid">
+        <label>
+          <span id="lbl-bg-opacity">背景不透明度</span> (<span id="val-bg-opacity">86%</span>)<br />
+          <input type="range" id="cfg-bg-opacity" min="0" max="1" step="0.02" value="0.86" />
+        </label>
+        <label>
+          <span id="lbl-locale">界面语言</span><br />
+          <select id="cfg-locale">
+            <option value="auto" id="opt-loc-auto">自动跟随</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="en">English</option>
+            <option value="ja">日本語</option>
+          </select>
+        </label>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./manage.js"></script>
+</body>
+</html>

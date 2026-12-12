@@ -1028,6 +1028,7 @@ mod tests {
             "live-stats",
             "activity-feed",
             "gift-guard-hub",
+            "guest-radar",
             "qr-code",
             "us-stock-hud",
         ];

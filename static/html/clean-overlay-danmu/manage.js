@@ -20,7 +20,7 @@ const I18N = {
         lbl_text_color: '正文颜色', lbl_meta_color: '用户名色', lbl_stroke_color: '描边颜色', lbl_sticker_size: '大图表情尺寸 (px)',
         sec_identity: '身份元素显隐', lbl_show_avatar: '显示用户头像', lbl_show_medal: '显示粉丝勋章', lbl_show_guard: '显示舰长等级图标',
         badge_override: '已覆写', scene_empty: '暂无直播场景（编辑全局默认）',
-        scene_preset_chat: '杂谈', scene_preset_game: '游戏', scene_preset_singing: '歌回', scene_preset_watch: '一起看',
+        scene_preset_chat: '杂谈', scene_preset_game: '游戏', scene_preset_sing: '歌回', scene_preset_watch: '鉴赏', scene_preset_dashboard: '仪表台',
         auth_title: '管理员解锁', auth_desc: '当前处于 Strict 安全模式，请输入管理令牌以保存配置。',
         auth_placeholder: '输入管理员令牌…', auth_cancel: '取消', auth_submit: '解锁并重试',
         toast_saved: '已保存并同步到「{{scene}}」', toast_save_failed: '保存失败：{{error}}',
@@ -41,7 +41,7 @@ const I18N = {
         lbl_text_color: 'Body Color', lbl_meta_color: 'Name Color', lbl_stroke_color: 'Stroke Color', lbl_sticker_size: 'Sticker Size (px)',
         sec_identity: 'Identity Visibility', lbl_show_avatar: 'Show Avatar', lbl_show_medal: 'Show Fan Medal', lbl_show_guard: 'Show Guard Badge',
         badge_override: 'Custom', scene_empty: 'No Live Scenes (Global Defaults)',
-        scene_preset_chat: 'Chatting', scene_preset_game: 'Gaming', scene_preset_singing: 'Singing', scene_preset_watch: 'Watch Party',
+        scene_preset_chat: 'Chat', scene_preset_game: 'Game', scene_preset_sing: 'Sing', scene_preset_watch: 'Watch', scene_preset_dashboard: 'Dashboard',
         auth_title: 'Admin Unlock', auth_desc: 'Strict security mode requires the admin token to save changes.',
         auth_placeholder: 'Enter admin token…', auth_cancel: 'Cancel', auth_submit: 'Unlock & Retry',
         toast_saved: 'Saved & synced to "{{scene}}"', toast_save_failed: 'Save failed: {{error}}',
@@ -62,7 +62,7 @@ const I18N = {
         lbl_text_color: '本文色', lbl_meta_color: 'ユーザー名色', lbl_stroke_color: '縁取り色', lbl_sticker_size: 'スタンプサイズ (px)',
         sec_identity: 'ユーザー情報の表示', lbl_show_avatar: 'アバターを表示', lbl_show_medal: 'ファンバッジを表示', lbl_show_guard: '艦長アイコンを表示',
         badge_override: '個別設定', scene_empty: '配信シーンなし（既定設定）',
-        scene_preset_chat: '雑談', scene_preset_game: 'ゲーム', scene_preset_singing: '歌枠', scene_preset_watch: '同時視聴',
+        scene_preset_chat: '雑談', scene_preset_game: 'ゲーム', scene_preset_sing: '歌枠', scene_preset_watch: '同時視聴', scene_preset_dashboard: '配信ダッシュボード',
         auth_title: '管理者ロック解除', auth_desc: 'Strict モードでは設定保存に管理トークンが必要です。',
         auth_placeholder: '管理トークンを入力…', auth_cancel: 'キャンセル', auth_submit: '解除して再試行',
         toast_saved: '「{{scene}}」に保存・同期しました', toast_save_failed: '保存失敗：{{error}}',
@@ -142,10 +142,10 @@ const t = i18n.t;
 
 function formatSceneLabel(scene) {
     if (!scene) return t('scene_empty');
-    if (['chat', 'game', 'singing', 'watch'].includes(scene.preset_key)) {
+    if (['chat', 'game', 'sing', 'watch', 'dashboard'].includes(scene.preset_key)) {
         const key = sceneUrlKey(scene);
         const name = t('scene_preset_' + scene.preset_key);
-        return key ? `${name} (${key})` : name;
+        return key && key.toLowerCase() !== String(name || '').toLowerCase() ? `${name} (${key})` : name;
     }
     return formatSceneLabelWithKey(scene, formatSceneName(scene));
 }

@@ -55,7 +55,6 @@ pub const SCENE_COLOR_PALETTE: &[&str] = &[
 const PRESET_SCENE_COLORS: &[(&str, &str)] = &[
     ("chat", SCENE_COLOR_PALETTE[0]),
     ("game", SCENE_COLOR_PALETTE[1]),
-    ("singing", SCENE_COLOR_PALETTE[2]),
     ("sing", SCENE_COLOR_PALETTE[2]),
     ("watch", SCENE_COLOR_PALETTE[3]),
     ("dashboard", SCENE_COLOR_PALETTE[4]),
@@ -250,9 +249,9 @@ impl SceneRecord {
         [
             (1, "杂谈", "chat"),
             (2, "游戏", "game"),
-            (3, "歌回", "singing"),
-            (4, "一起看", "watch"),
-            (5, "主播仪表台", "dashboard"),
+            (3, "歌回", "sing"),
+            (4, "鉴赏", "watch"),
+            (5, "仪表台", "dashboard"),
         ]
         .into_iter()
         .map(|(id, name, key)| Self {
@@ -559,11 +558,10 @@ pub struct SceneStore {
 }
 
 impl SceneStore {
-    /// Initialize [`SceneStore`] backed by a shared `redb::Database`, seeding the 4 editable
-    /// starter scenes (`chat`, `game`, `singing`, `watch`) once on first initialization.
+    /// Initialize [`SceneStore`] backed by a shared `redb::Database`, seeding the 5 editable
+    /// starter scenes (`chat`, `game`, `sing`, `watch`, `dashboard`) once on first initialization.
     pub fn from_db(db: Arc<Database>) -> Self {
         Self::seed_initial_presets_if_needed(&db);
-        Self::migrate_legacy_scene_configs(&db);
         let initial = Self::load_all_scenes(&db);
         let (scenes_tx, _) = watch::channel(initial);
         let (config_rev_tx, _) = watch::channel(0u64);
@@ -583,94 +581,6 @@ impl SceneStore {
         let out = f(&write_txn)?;
         write_txn.commit().map_err(db_err)?;
         Ok(out)
-    }
-
-    fn rewrite_legacy_layout_default_pid(raw: &[u8]) -> Option<Vec<u8>> {
-        let mut entry = serde_json::from_slice::<TypedEntry>(raw).ok()?;
-        let layers = entry.value.get_mut("layers")?.as_array_mut()?;
-        let mut changed = false;
-        for layer in layers {
-            let is_legacy = layer
-                .get("plugin_id")
-                .and_then(|v| v.as_str())
-                .is_some_and(|s| s.trim().eq_ignore_ascii_case("default"));
-            if is_legacy && let Some(obj) = layer.as_object_mut() {
-                obj.insert(
-                    "plugin_id".to_string(),
-                    serde_json::Value::String("transparent-danmu".to_string()),
-                );
-                changed = true;
-            }
-        }
-        changed.then(|| serde_json::to_vec(&entry).ok()).flatten()
-    }
-
-    /// Idempotent single-pass startup migration:
-    /// 1. Moves legacy `(sid, "scene@1", "layout")` -> `(sid, "canvas@1", "layout")`.
-    /// 2. Rewrites legacy `plugin_id: "default"` -> `"transparent-danmu"` inside saved layouts.
-    /// 3. Moves legacy `(sid, "default@1", key)` -> `(sid, "transparent-danmu@1", key)`.
-    fn migrate_legacy_scene_configs(db: &Database) {
-        let Ok(write_txn) = db.begin_write() else {
-            return;
-        };
-        let mut existing_canvas_layouts: BTreeSet<u32> = BTreeSet::new();
-        let mut legacy_scene_layouts: Vec<(u32, Vec<u8>)> = Vec::new();
-        let mut updated_canvas_layouts: Vec<(u32, Vec<u8>)> = Vec::new();
-        let mut existing_danmu_keys: BTreeSet<(u32, String)> = BTreeSet::new();
-        let mut legacy_default_entries: Vec<(u32, String, Vec<u8>)> = Vec::new();
-        {
-            let Ok(mut table) = write_txn.open_table(SCENE_CONFIGS_TABLE) else {
-                return;
-            };
-            if let Ok(iter) = table.iter() {
-                for item in iter.flatten() {
-                    let (sid, domain, key) = item.0.value();
-                    let val = item.1.value();
-                    match (domain, key) {
-                        ("canvas@1", "layout") => {
-                            existing_canvas_layouts.insert(sid);
-                            if let Some(bytes) = Self::rewrite_legacy_layout_default_pid(val) {
-                                updated_canvas_layouts.push((sid, bytes));
-                            }
-                        }
-                        ("scene@1", "layout") => legacy_scene_layouts.push((sid, val.to_vec())),
-                        ("transparent-danmu@1", _) => {
-                            existing_danmu_keys.insert((sid, key.to_string()));
-                        }
-                        ("default@1", _) => {
-                            legacy_default_entries.push((sid, key.to_string(), val.to_vec()));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            if legacy_scene_layouts.is_empty()
-                && updated_canvas_layouts.is_empty()
-                && legacy_default_entries.is_empty()
-            {
-                return;
-            }
-            for (sid, bytes) in &updated_canvas_layouts {
-                let _ = table.insert((*sid, "canvas@1", "layout"), bytes.as_slice());
-            }
-            for (sid, bytes) in legacy_scene_layouts {
-                if !existing_canvas_layouts.contains(&sid) {
-                    let migrated = Self::rewrite_legacy_layout_default_pid(&bytes).unwrap_or(bytes);
-                    let _ = table.insert((sid, "canvas@1", "layout"), migrated.as_slice());
-                }
-                let _ = table.remove((sid, "scene@1", "layout"));
-            }
-            for (sid, key, bytes) in &legacy_default_entries {
-                if !existing_danmu_keys.contains(&(*sid, key.clone())) {
-                    let _ = table.insert(
-                        (*sid, "transparent-danmu@1", key.as_str()),
-                        bytes.as_slice(),
-                    );
-                }
-                let _ = table.remove((*sid, "default@1", key.as_str()));
-            }
-        }
-        let _ = write_txn.commit();
     }
 
     fn seed_initial_presets_if_needed(db: &Database) {
@@ -728,16 +638,9 @@ impl SceneStore {
                     Ok(mut rec) => {
                         rec.id = id;
                         rec.is_builtin = false;
-                        // Backfill English slug from preset_key for persisted starter scenes
-                        if rec.slug.is_none()
-                            && let Some(ref pk) = rec.preset_key
-                            && let Ok(valid) = validate_scene_slug(Some(pk))
-                        {
-                            rec.slug = valid;
-                        } else if let Some(ref existing_slug) = rec.slug {
+                        if let Some(ref existing_slug) = rec.slug {
                             rec.slug = validate_scene_slug(Some(existing_slug)).ok().flatten();
                         }
-                        // Backfill Scene Color Signature for persisted scenes created before color support
                         rec.color = Some(rec.resolved_color());
                         by_id.insert(id, rec);
                     }
@@ -1278,7 +1181,6 @@ impl SceneStore {
         let canvas_namedomain = plugins
             .get("canvas")
             .or_else(|| plugins.resolve_target(None, "canvas"))
-            .or_else(|| plugins.get("scene"))
             .map(|p| p.namedomain);
 
         let mut snapshot = CustomSceneSnapshot::default();
@@ -1536,7 +1438,7 @@ mod tests {
         for (i, (id, slug)) in [
             (1, "chat"),
             (2, "game"),
-            (3, "singing"),
+            (3, "sing"),
             (4, "watch"),
             (5, "dashboard"),
         ]
@@ -1697,22 +1599,5 @@ mod tests {
             assert!(s2.plugin_count == 0 && s2.active_plugin_count == 0);
             assert!(s2.plugins.iter().all(|x| !x.referenced_by_canvas));
         }
-
-        let leg = json!({"resolution":{"width":1920,"height":1080},"layers":[layer("l-l","default",1,None)]});
-        put_l(2, "scene@1", leg);
-        let b_in = w_in(Some(DataType::Bool), json!(false));
-        st.put_scene_entry(2, "default@1", "show_avatar", b_in, &BTreeMap::new())
-            .unwrap();
-
-        let mig = SceneStore::from_db(db);
-        let c1 = mig.get_scene_overrides(2, "canvas@1").unwrap();
-        assert_eq!(
-            c1["layout"].value["layers"][0]["plugin_id"],
-            json!("transparent-danmu")
-        );
-        assert!(mig.get_scene_overrides(2, "scene@1").unwrap().is_empty());
-        let td1 = mig.get_scene_overrides(2, "transparent-danmu@1").unwrap();
-        assert_eq!(td1["show_avatar"].value, json!(false));
-        assert!(mig.get_scene_overrides(2, "default@1").unwrap().is_empty());
     }
 }

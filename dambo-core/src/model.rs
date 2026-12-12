@@ -33,6 +33,8 @@ pub struct SnapshotItem {
     pub medal_room_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_admin: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contribution: Option<u64>,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub emoticon: Option<String>,
@@ -96,6 +98,8 @@ pub struct EventItem {
     pub price: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guard_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contribution: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_combo_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

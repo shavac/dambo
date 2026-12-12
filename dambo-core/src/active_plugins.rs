@@ -79,9 +79,7 @@ pub struct GlobalActivePluginsSnapshot {
 
 fn is_external_plugin(info: &PluginInfo) -> bool {
     !info.is_builtin
-        && !info.name.eq_ignore_ascii_case("scene")
         && !info.name.eq_ignore_ascii_case("canvas")
-        && !info.plugin_id.eq_ignore_ascii_case("scene")
         && !info.plugin_id.eq_ignore_ascii_case("canvas")
 }
 

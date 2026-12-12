@@ -1,0 +1,180 @@
+{
+  "plugin_id": "guest-radar",
+  "version": "1.0.0",
+  "name": "进房提示",
+  "title_i18n": {
+    "zh-CN": "进房提示",
+    "en": "Guest Radar",
+    "ja": "入室レーダー"
+  },
+  "description": "专为主播屏幕角落设计的桌面端进房关注挂件：上方紧凑关键提醒可倒计时/发弹幕/手动点击消隐并下沉至下方全量历史流，支持拉高或滚动回溯、协议价值分分级、瞬态呼吸微光提醒与多时间跨度进房热度折线图。",
+  "obs": {
+    "width": 320,
+    "height": 220
+  },
+  "defaults": {
+    "alert_duration_secs": {
+      "type": "number",
+      "value": 15,
+      "meta": {
+        "min": 3,
+        "max": 120,
+        "step": 1,
+        "format": "integer",
+        "label": "上方关键提醒停留倒计时 (秒)"
+      }
+    },
+    "dismiss_on_chat": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "观众发出首条弹幕时提前下沉"
+      }
+    },
+    "max_pinned_alerts": {
+      "type": "number",
+      "value": 4,
+      "meta": {
+        "min": 1,
+        "max": 12,
+        "step": 1,
+        "format": "integer",
+        "label": "上方最大同时展示条数"
+      }
+    },
+    "medal_level_min": {
+      "type": "number",
+      "value": 10,
+      "meta": {
+        "min": 1,
+        "max": 60,
+        "step": 1,
+        "format": "integer",
+        "label": "本房灯牌关注等级阈值"
+      }
+    },
+    "contribution_threshold": {
+      "type": "number",
+      "value": 100,
+      "meta": {
+        "min": 10,
+        "max": 100000,
+        "step": 10,
+        "format": "integer",
+        "label": "协议进房价值估算分阈值（高价值新客）"
+      }
+    },
+    "cooldown_secs": {
+      "type": "number",
+      "value": 0,
+      "meta": {
+        "min": 0,
+        "max": 3600,
+        "step": 10,
+        "format": "integer",
+        "label": "同观众强提醒冷却秒数（0 为单场仅提醒一次）"
+      }
+    },
+    "max_history": {
+      "type": "number",
+      "value": 240,
+      "meta": {
+        "min": 30,
+        "max": 1000,
+        "step": 10,
+        "format": "integer",
+        "label": "下方历史流最大保留条数"
+      }
+    },
+    "reduce_motion": {
+      "type": "bool",
+      "value": false,
+      "meta": {
+        "label": "减弱动态提示（关闭入场呼吸微光，仅保留静态颜色区分）"
+      }
+    },
+    "show_chart": {
+      "type": "bool",
+      "value": true,
+      "meta": {
+        "label": "显示进房热度折线图"
+      }
+    },
+    "default_chart_window": {
+      "type": "enum",
+      "value": "5m",
+      "meta": {
+        "label": "默认进房热度时间跨度",
+        "options": [
+          { "value": "5m", "label": "5 分钟" },
+          { "value": "10m", "label": "10 分钟" },
+          { "value": "1h", "label": "1 小时" },
+          { "value": "session", "label": "整场" },
+          { "value": "custom", "label": "自定义时长" }
+        ]
+      }
+    },
+    "enabled_chart_windows": {
+      "type": "string",
+      "value": "5m,10m,1h,session",
+      "meta": {
+        "max_length": 64,
+        "label": "启用的热度时间跨度（逗号分隔）"
+      }
+    },
+    "custom_chart_minutes": {
+      "type": "number",
+      "value": 30,
+      "meta": {
+        "min": 1,
+        "max": 720,
+        "step": 5,
+        "format": "integer",
+        "label": "自定义热度时间跨度 (分钟)"
+      }
+    },
+    "chart_cycle_secs": {
+      "type": "number",
+      "value": 0,
+      "meta": {
+        "min": 0,
+        "max": 120,
+        "step": 1,
+        "format": "integer",
+        "label": "热度跨度自动轮播间隔 (秒，0 为手动切换)"
+      }
+    },
+    "bg_opacity": {
+      "type": "number",
+      "value": 0.86,
+      "meta": {
+        "min": 0,
+        "max": 1,
+        "step": 0.02,
+        "label": "背景不透明度"
+      }
+    },
+    "locale": {
+      "type": "enum",
+      "value": "auto",
+      "meta": {
+        "label": "界面语言",
+        "options": [
+          { "value": "auto", "label": "自动跟随" },
+          { "value": "zh-CN", "label": "简体中文" },
+          { "value": "en", "label": "English" },
+          { "value": "ja", "label": "日本語" }
+        ]
+      }
+    }
+  },
+  "exports": {
+    "storage": [
+      {
+        "kind": "persist",
+        "name": "radar_rooms",
+        "description": "按真实 room_id 隔离保存的进房提示历史与老粉回归名册"
+      }
+    ]
+  }
+}

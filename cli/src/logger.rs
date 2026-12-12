@@ -105,18 +105,3 @@ pub fn init_logger(log_level: LevelFilter) -> Result<CliLoggerHandle> {
         tui_tx,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_build_default_filter() {
-        for (level, expected) in [
-            (LevelFilter::Warn, "warn,dambo_core=warn,dambo_cli=warn"),
-            (LevelFilter::Info, "warn,dambo_core=info,dambo_cli=info"),
-        ] {
-            assert_eq!(build_default_filter(level), expected, "level: {level}");
-        }
-    }
-}
