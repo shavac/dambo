@@ -21,7 +21,7 @@ pub const KEY_AUTH_SESSION: &str = "auth_session";
 /// Key in [`APP_META_TABLE`] holding the JSON-serialized [`AppPersistedState`](crate::state::AppPersistedState).
 pub const KEY_APP_STATE: &str = "app_state";
 
-/// Marker key in [`APP_META_TABLE`] recorded once initial preset scenes (`chat`, `game`, `sing`, `watch`, `dashboard`)
+/// Marker key in [`APP_META_TABLE`] recorded once initial preset scenes (`host`, `chat`, `game`, `sing`, `watch`)
 /// have been seeded on first startup so user deletions are never re-created.
 pub const KEY_SCENES_PRESETS_SEEDED: &str = "scenes_presets_seeded";
 

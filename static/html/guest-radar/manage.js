@@ -35,7 +35,7 @@ function showToast(msg) {
 function formatSceneLabel(s) {
     if (!s) return '-';
     const pk = String(s.preset_key || '').trim().toLowerCase();
-    const name = ['chat', 'game', 'sing', 'watch', 'dashboard'].includes(pk) ? t(`scene_preset_${pk}`) : (s.name || `#${s.id}`);
+    const name = ['host', 'chat', 'game', 'sing', 'watch'].includes(pk) ? t(`scene_preset_${pk}`) : (s.name || `#${s.id}`);
     const slug = String(s.slug || '').trim();
     if (slug && slug.toLowerCase() !== name.toLowerCase()) return `${name} (${slug})`;
     return name;

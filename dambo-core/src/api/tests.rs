@@ -1191,7 +1191,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     let ck = cookie_pair(&root);
     let root_html = root.text().await.unwrap();
     assert_has(&root_html, "id=\"dambo-admin-root\"|/canvas/m");
-    let redirs = "/admin/scene=/canvas/m|/admin/scene/=/canvas/m|/admin/scene/new=/canvas/m?action=new|/admin/scene/chat=/canvas/m?scene=chat|/admin/scene/1=/canvas/m?scene=chat|/admin/scene/CHAT/=/canvas/m?scene=chat";
+    let redirs = "/admin/scene=/canvas/m|/admin/scene/=/canvas/m|/admin/scene/new=/canvas/m?action=new|/admin/scene/host=/canvas/m?scene=host|/admin/scene/1=/canvas/m?scene=host|/admin/scene/HOST/=/canvas/m?scene=host";
     for pair in redirs.split('|') {
         let (p, loc) = pair.split_once('=').unwrap();
         srv.doc(p)
@@ -1209,7 +1209,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     let (hud, hud_ro) = (srv.manage("hud", &ck, "/hud/m"), srv.plugin("hud"));
     let (me, me1) = ("~/plugins/@self", "~/plugins/@self?scene=1");
     let (cfg, cfg1) = ("~/plugins/@self/config", "~/plugins/@self/config?scene=1");
-    let init_exp = r#"{"active_scene":0,"active_scene_slug":null,"scenes":[{"id":1,"preset_key":"chat","slug":"chat","url_key":"chat","plugin_count":0},{"id":2,"preset_key":"game","slug":"game"},{"id":3,"preset_key":"sing","slug":"sing"},{"id":4,"preset_key":"watch","slug":"watch"},{"id":5,"preset_key":"dashboard","slug":"dashboard"}]}"#;
+    let init_exp = r#"{"active_scene":0,"active_scene_slug":null,"scenes":[{"id":1,"preset_key":"host","slug":"host","url_key":"host","plugin_count":0},{"id":2,"preset_key":"chat","slug":"chat"},{"id":3,"preset_key":"game","slug":"game"},{"id":4,"preset_key":"sing","slug":"sing"},{"id":5,"preset_key":"watch","slug":"watch"}]}"#;
     srv.get_check("~/scenes", init_exp).await;
     let c6 = adm_new.post("~/scenes").j("{}").json_st(S::CREATED).await;
     check(&c6["scene"], r#"{"id":6,"name":"场景 6"}"#);
@@ -1224,17 +1224,17 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         adm.del(&p).st(S::NOT_FOUND).await;
     }
     let ed_b = r#"{"name":"游戏主场景","description":"Updated FPS"}"#;
-    let ed = adm.put_json("~/scenes/chat", ed_b).await;
+    let ed = adm.put_json("~/scenes/host", ed_b).await;
     check(
         &ed["scene"],
-        r#"{"name":"游戏主场景","description":"Updated FPS","slug":"chat"}"#,
+        r#"{"name":"游戏主场景","description":"Updated FPS","slug":"host"}"#,
     );
     assert!(ed["scene"].get("preset_key").is_none());
     let act_p = "~/system/active-scene";
     adm.put_st(act_p, r#"{"scene_id":99}"#, S::NOT_FOUND).await;
     check(
-        &adm.put_json(act_p, r#"{"scene":"CHAT"}"#).await,
-        r#"{"active_scene":1,"active_scene_slug":"chat"}"#,
+        &adm.put_json(act_p, r#"{"scene":"HOST"}"#).await,
+        r#"{"active_scene":1,"active_scene_slug":"host"}"#,
     );
     let wt = crate::scene::SCENE_CONFIG_WATCH_TOPIC;
     let (mut sse_r, _) = srv
@@ -1253,11 +1253,11 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
         &sse_r.ev("topic.message").await,
         json!({"topic": wt, "payload": {"scene": 1, "op": "mset", "keys": ["font_size"]}}),
     );
-    let c_chat = r#"{"scene":1,"scene_slug":"chat","route":"/hud/?scene=chat","manage_route":"/hud/m?scene=chat","config":{"theme":{"value":"ocean","is_overridden":false,"source":"general_scene"},"font_size":{"value":24,"is_overridden":true,"source":"scene_override"},"badge":{"value":true,"is_overridden":false,"source":"plugin_default"}}}"#;
+    let c_host = r#"{"scene":1,"scene_slug":"host","route":"/hud/?scene=host","manage_route":"/hud/m?scene=host","config":{"theme":{"value":"ocean","is_overridden":false,"source":"general_scene"},"font_size":{"value":24,"is_overridden":true,"source":"scene_override"},"badge":{"value":true,"is_overridden":false,"source":"plugin_default"}}}"#;
     let c_def = r#"{"scene":0,"route":"/hud/","config":{"theme":{"value":"ocean","is_overridden":true},"font_size":{"value":16,"is_overridden":false}}}"#;
     for (p, exp) in [
-        ("~/plugins/@self?scene=CHAT", c_chat),
-        (me1, r#"{"scene":1,"route":"/hud/?scene=chat"}"#),
+        ("~/plugins/@self?scene=HOST", c_host),
+        (me1, r#"{"scene":1,"route":"/hud/?scene=host"}"#),
         (me, c_def),
     ] {
         hud_ro.get_check(p, exp).await;
@@ -1272,7 +1272,7 @@ async fn test_scenes_crud_sparse_inheritance_cascade_delete_and_routes() {
     hud.put_ok(cfg1, re).await;
     let del_s1 = adm.del_json("~/scenes/1").await;
     let d_exp =
-        r#"{"deleted_scene_id":1,"deleted_entries":2,"active_scene":2,"active_scene_slug":"game"}"#;
+        r#"{"deleted_scene_id":1,"deleted_entries":2,"active_scene":2,"active_scene_slug":"chat"}"#;
     check(&del_s1, d_exp);
     assert_eq!(alen(&del_s1["affected_namedomains"]), 1);
     let fb = r#"{"scene":0,"config":{"theme":{"value":"ocean"},"font_size":{"value":16}}}"#;
@@ -1465,13 +1465,13 @@ async fn test_canvas_scene_layout_hot_update_and_active_scene_sse() {
     );
     let m2 = canvas.get_json("~/plugins/@self?scene=2").await;
     assert_eq!(m2["config"]["layout"]["source"], "plugin_default");
-    let lp = "/ws/hb?plugin=list&scene=chat&page_kind=display&instance_id=list-disp-1";
+    let lp = "/ws/hb?plugin=list&scene=host&page_kind=display&instance_id=list-disp-1";
     let mut ws_l = srv.ws(lp, None).await;
     let _ = ws_json(&mut ws_l).await;
-    let ap_exp = r#"{"active_scene":1,"active_scene_slug":"chat","active_scene_plugin_count":3}"#;
+    let ap_exp = r#"{"active_scene":1,"active_scene_slug":"host","active_scene_plugin_count":3}"#;
     srv.get_check(ap, ap_exp).await;
     for (q, exp) in [
-        ("chat", r#"{"scene_id":1,"active_plugin_count":3}"#),
+        ("host", r#"{"scene_id":1,"active_plugin_count":3}"#),
         ("0", r#"{"scene_id":0,"active_plugin_count":0}"#),
     ] {
         srv.get_check(&format!("{ap}?scene={q}"), exp).await;

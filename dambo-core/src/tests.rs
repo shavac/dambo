@@ -282,7 +282,7 @@ async fn test_runtime_lifecycle_connecting_and_shutdown() {
 }
 
 #[tokio::test]
-async fn test_runtime_defaults_active_scene_to_chat() {
+async fn test_runtime_defaults_active_scene_to_host() {
     let env = TestRuntimeEnv::new(
         "rt_default_scene",
         &["transparent-danmu"],
@@ -292,7 +292,7 @@ async fn test_runtime_defaults_active_scene_to_chat() {
     assert_eq!(rt.active_scene(), 1);
     assert_eq!(
         rt.scene_store.slug_for_id(rt.active_scene()).as_deref(),
-        Some("chat")
+        Some("host")
     );
     rt.shutdown_and_wait().await;
 }

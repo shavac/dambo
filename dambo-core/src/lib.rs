@@ -143,7 +143,7 @@ impl DamboRuntime {
         let saved_scene = state_store.active_scene();
         if saved_scene == scene::DEFAULT_SCENE_ID || !scene_store.contains(saved_scene) {
             let default_scene_id = scene_store
-                .resolve_scene_ref("chat")
+                .resolve_scene_ref("host")
                 .or_else(|| scene_store.list().into_iter().next())
                 .map_or(scene::DEFAULT_SCENE_ID, |s| s.id);
             if saved_scene != default_scene_id {

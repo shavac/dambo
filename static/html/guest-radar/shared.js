@@ -117,7 +117,7 @@ export const I18N = {
         scene_preset_game: '游戏',
         scene_preset_sing: '歌回',
         scene_preset_watch: '鉴赏',
-        scene_preset_dashboard: '仪表台',
+        scene_preset_host: '后台',
     },
     en: {
         plugin_title: 'Guest Radar',
@@ -199,7 +199,7 @@ export const I18N = {
         scene_preset_game: 'Game',
         scene_preset_sing: 'Sing',
         scene_preset_watch: 'Watch',
-        scene_preset_dashboard: 'Dashboard',
+        scene_preset_host: 'Host',
     },
     ja: {
         plugin_title: '入室レーダー',
@@ -281,7 +281,7 @@ export const I18N = {
         scene_preset_game: 'ゲーム',
         scene_preset_sing: '歌枠',
         scene_preset_watch: '同時視聴',
-        scene_preset_dashboard: '配信ダッシュボード',
+        scene_preset_host: 'バックステージ',
     },
 };
 

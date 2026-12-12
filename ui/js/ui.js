@@ -256,7 +256,7 @@ function titleCaseSlug(raw) {
 
 export function formatSceneDisplayName(scene) {
     if (!scene || Number(scene.id) <= 0) return t('scene.unselected');
-    if (['chat', 'game', 'sing', 'watch', 'dashboard'].includes(scene.preset_key)) {
+    if (['host', 'chat', 'game', 'sing', 'watch'].includes(scene.preset_key)) {
         return t(`scene.preset_${scene.preset_key}`);
     }
     if (String(state.locale || '').toLowerCase().startsWith('en') && typeof scene.slug === 'string' && scene.slug.trim()) {

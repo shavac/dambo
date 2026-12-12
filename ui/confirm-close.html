@@ -123,8 +123,12 @@
       if (window.__CONFIRM_DATA__) window.__applyConfirmCopy(window.__CONFIRM_DATA__);
 
       function cancelDialog() {
+        if (typeof invoke === 'function') {
+          invoke('close_close_confirm').catch(function () {});
+          return;
+        }
         try {
-          if (typeof getWin === 'function') getWin().close();
+          if (typeof getWin === 'function') getWin().hide();
           else window.close();
         } catch (_) {
           window.close();

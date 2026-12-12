@@ -123,6 +123,7 @@ pub fn run(config_path: &str) {
             commands::set_always_on_top,
             commands::show_toast,
             commands::open_close_confirm,
+            commands::close_close_confirm,
             qr::open_qr_login,
             qr::refresh_qr_code,
             tray::minimize_window,

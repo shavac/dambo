@@ -120,7 +120,7 @@ const I18N_TABLE = {
     scene_preset_game: ['游戏', 'Game', 'ゲーム'],
     scene_preset_sing: ['歌回', 'Sing', '歌枠'],
     scene_preset_watch: ['鉴赏', 'Watch', '同時視聴'],
-    scene_preset_dashboard: ['仪表台', 'Dashboard', '配信ダッシュボード'],
+    scene_preset_host: ['后台', 'Host', 'バックステージ'],
     drawer_open_tab: ['新标签页打开 ↗', 'Open in New Tab ↗', '新しいタブで開く ↗'],
     drawer_close: ['关闭', 'Close', '閉じる'],
     layer_default_tag: ['默认参数', 'Default params', 'デフォルト設定'],
@@ -303,7 +303,7 @@ const formatPluginTitle = (p) => {
 const formatSceneName = (s) => {
     if (!s) return '';
     const p = String(s.preset_key || '').trim().toLowerCase();
-    if (p === 'chat' || p === 'game' || p === 'sing' || p === 'watch' || p === 'dashboard') return t(`scene_preset_${p}`);
+    if (p === 'host' || p === 'chat' || p === 'game' || p === 'sing' || p === 'watch') return t(`scene_preset_${p}`);
     return s.name || `#${s.id}`;
 };
 

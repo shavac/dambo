@@ -53,11 +53,11 @@ pub const SCENE_COLOR_PALETTE: &[&str] = &[
 ];
 
 const PRESET_SCENE_COLORS: &[(&str, &str)] = &[
+    ("host", SCENE_COLOR_PALETTE[4]),
     ("chat", SCENE_COLOR_PALETTE[0]),
     ("game", SCENE_COLOR_PALETTE[1]),
     ("sing", SCENE_COLOR_PALETTE[2]),
     ("watch", SCENE_COLOR_PALETTE[3]),
-    ("dashboard", SCENE_COLOR_PALETTE[4]),
 ];
 
 /// Resolve the default signature hex color for a Scene based on its `preset_key` or numeric `id`.
@@ -214,7 +214,7 @@ pub struct SceneRecord {
     pub slug: Option<String>,
     #[serde(default)]
     pub is_builtin: bool,
-    /// Optional preset identifier (`"chat"`, `"game"`, `"sing"`, `"watch"`, `"dashboard"`) used for dynamic localization
+    /// Optional preset identifier (`"host"`, `"chat"`, `"game"`, `"sing"`, `"watch"`) used for dynamic localization
     /// until the user renames the scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset_key: Option<String>,
@@ -250,15 +250,15 @@ impl SceneRecord {
             .unwrap_or_else(|| default_scene_color(self.id, self.preset_key.as_deref()))
     }
 
-    /// Four editable/deletable starter business scenes seeded once on first initialization.
+    /// Five editable/deletable starter business scenes seeded once on first initialization.
     #[must_use]
     pub fn initial_presets(now: u64) -> Vec<Self> {
         [
-            (1, "杂谈", "chat"),
-            (2, "游戏", "game"),
-            (3, "歌回", "sing"),
-            (4, "鉴赏", "watch"),
-            (5, "仪表台", "dashboard"),
+            (1, "后台", "host"),
+            (2, "杂谈", "chat"),
+            (3, "游戏", "game"),
+            (4, "歌回", "sing"),
+            (5, "鉴赏", "watch"),
         ]
         .into_iter()
         .map(|(id, name, key)| Self {
@@ -569,7 +569,7 @@ pub struct SceneStore {
 
 impl SceneStore {
     /// Initialize [`SceneStore`] backed by a shared `redb::Database`, seeding the 5 editable
-    /// starter scenes (`chat`, `game`, `sing`, `watch`, `dashboard`) once on first initialization.
+    /// starter scenes (`host`, `chat`, `game`, `sing`, `watch`) once on first initialization.
     pub fn from_db(db: Arc<Database>) -> Self {
         Self::seed_initial_presets_if_needed(&db);
         let initial = Self::load_all_scenes(&db);
@@ -1463,11 +1463,11 @@ mod tests {
         let init = st.list();
         assert_eq!(init.len(), 5);
         for (i, (id, slug)) in [
-            (1, "chat"),
-            (2, "game"),
-            (3, "sing"),
-            (4, "watch"),
-            (5, "dashboard"),
+            (1, "host"),
+            (2, "chat"),
+            (3, "game"),
+            (4, "sing"),
+            (5, "watch"),
         ]
         .into_iter()
         .enumerate()
@@ -1482,13 +1482,13 @@ mod tests {
         }
         assert!(!st.contains(0) && st.resolve_scene_ref("0").is_none());
         assert!(st.resolve_scene_ref("general").is_none());
-        assert_eq!(st.resolve_scene_ref("CHAT").unwrap().id, 1);
+        assert_eq!(st.resolve_scene_ref("HOST").unwrap().id, 1);
         assert_eq!(st.resolve_scene_ref("1").unwrap().id, 1);
         assert!(st.update_scene_with_slug(0, "r", "", None).is_err());
         assert!(st.delete_scene_cascade(0).is_err());
 
         let ren = st
-            .update_scene_with_slug(2, "FPS专场", "高帧率", None)
+            .update_scene_with_slug(3, "FPS专场", "高帧率", None)
             .unwrap();
         assert!(
             ren.name == "FPS专场"
@@ -1496,7 +1496,7 @@ mod tests {
                 && ren.slug.as_deref() == Some("game")
         );
         let err = st
-            .create_scene_with_options("冲突", "", Some("CHAT"), None)
+            .create_scene_with_options("冲突", "", Some("HOST"), None)
             .unwrap_err();
         assert_eq!(err.code, "SLUG_CONFLICT");
         let s6 = st
@@ -1610,7 +1610,7 @@ mod tests {
         for sums in [&async_s, &sync_s] {
             assert!(sums.iter().all(|s| s.id > 0));
             let s1 = sums.iter().find(|s| s.id == 1).unwrap();
-            assert!(s1.url_key == "chat" && s1.plugin_count == 3 && s1.active_plugin_count == 3);
+            assert!(s1.url_key == "host" && s1.plugin_count == 3 && s1.active_plugin_count == 3);
             let u = |n: &str| {
                 s1.plugins
                     .iter()

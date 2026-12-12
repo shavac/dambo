@@ -298,6 +298,17 @@ pub(crate) async fn open_close_confirm(
 }
 
 #[tauri::command]
+pub(crate) async fn close_close_confirm(app: AppHandle) -> CmdResult<()> {
+    let app_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = app_ui.get_webview_window(CONFIRM_CLOSE_WINDOW_LABEL) {
+            let _ = w.hide();
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
 pub(crate) async fn show_toast(
     app: AppHandle,
     text: String,

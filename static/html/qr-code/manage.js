@@ -70,7 +70,7 @@ function formatSceneName(sc) {
     game: 'scene_preset_game',
     sing: 'scene_preset_sing',
     watch: 'scene_preset_watch',
-    dashboard: 'scene_preset_dashboard',
+    host: 'scene_preset_host',
   };
   return map[preset] ? t(map[preset]) : (sc.name || `#${sc.id}`);
 }

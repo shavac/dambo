@@ -390,16 +390,16 @@ mod tests {
             .unwrap();
         assert!(!sb.referenced_by_canvas && sb.has_active_display && sb.display_by_type.obs == 1);
 
-        // active_scene == 1 (`chat`) -> top-level matches Scene #1
-        let snap_chat = compute_global_active_plugins(1, &scene_store, &plugins, &instances);
-        assert_eq!(snap_chat.active_scene, 1);
-        assert_eq!(snap_chat.active_scene_slug.as_deref(), Some("chat"));
-        assert_eq!(snap_chat.active_scene_plugin_count, 3);
-        assert_eq!(snap_chat.active_scene_plugins, s1.active_plugins);
+        // active_scene == 1 (`host`) -> top-level matches Scene #1
+        let snap_host = compute_global_active_plugins(1, &scene_store, &plugins, &instances);
+        assert_eq!(snap_host.active_scene, 1);
+        assert_eq!(snap_host.active_scene_slug.as_deref(), Some("host"));
+        assert_eq!(snap_host.active_scene_plugin_count, 3);
+        assert_eq!(snap_host.active_scene_plugins, s1.active_plugins);
 
         // Single-scene query by case-insensitive slug
         let by_slug =
-            compute_scene_active_plugins("CHAT", 1, &scene_store, &plugins, &instances).unwrap();
+            compute_scene_active_plugins("HOST", 1, &scene_store, &plugins, &instances).unwrap();
         assert_eq!((by_slug.scene_id, by_slug.active_plugin_count), (1, 3));
         assert!(
             compute_scene_active_plugins("general", 1, &scene_store, &plugins, &instances)

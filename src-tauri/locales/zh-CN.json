@@ -49,11 +49,11 @@
 
   "plugin.trigger_label": "插件 ({count})",
   "scene.unselected": "未选场景",
+  "scene.preset_host": "后台",
   "scene.preset_chat": "杂谈",
   "scene.preset_game": "游戏",
   "scene.preset_sing": "歌回",
   "scene.preset_watch": "鉴赏",
-  "scene.preset_dashboard": "仪表台",
   "scene.trigger_title": "切换当前激活场景 (Scene)",
   "scene.manage_btn": "场景管理",
   "scene.plugins_count": "{count} 个插件",
