@@ -74,15 +74,23 @@ export function t(key, vars) {
 
 let toastTimer = null;
 export function showToast(text, durationMs = 1800) {
+    const msg = String(text || '').trim();
+    if (!msg) return;
+    const dur = Math.max(800, Math.min(6000, Number(durationMs) || 1800));
+    const tauriInvoke = window.__TAURI__?.core?.invoke;
+    if (typeof tauriInvoke === 'function') {
+        tauriInvoke('show_toast', { text: msg, durationMs: dur }).catch(() => {});
+        return;
+    }
     const node = $id('toast-banner');
-    if (!node || !text) return;
-    node.textContent = text;
+    if (!node) return;
+    node.textContent = msg;
     node.classList.remove('hidden');
     if (toastTimer !== null) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
         node.classList.add('hidden');
         toastTimer = null;
-    }, Math.max(800, Number(durationMs) || 1800));
+    }, dur);
 }
 
 export function applyI18nAttributes(payload) {
@@ -208,6 +216,7 @@ export function getSceneColorVars(hex) {
 }
 
 const SCENE_CSS_PROPS = [
+    ['--scene-color', 'bg'],
     ['--scene-bg', 'bg'],
     ['--scene-rgb', 'rgb'],
     ['--scene-fg', 'fg'],

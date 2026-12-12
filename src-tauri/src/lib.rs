@@ -121,6 +121,8 @@ pub fn run(config_path: &str) {
             commands::open_config_file,
             commands::open_folder,
             commands::set_always_on_top,
+            commands::show_toast,
+            commands::open_close_confirm,
             qr::open_qr_login,
             qr::refresh_qr_code,
             tray::minimize_window,

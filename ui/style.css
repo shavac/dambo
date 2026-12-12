@@ -358,7 +358,7 @@ body {
     transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 .plugin-trigger-btn.scene-themed {
-    border-color: color-mix(in srgb, var(--scene-color, #38bdf8) 62%, transparent);
+    border-color: color-mix(in srgb, var(--scene-color, #38bdf8) 75%, transparent);
 }
 .plugin-trigger-btn:hover,
 .plugin-trigger-btn.active,
@@ -689,11 +689,6 @@ body {
     background: var(--dot-color, #38bdf8);
     box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.78), 0 0 5px color-mix(in srgb, var(--dot-color, #38bdf8) 55%, transparent);
     transition: transform 0.14s ease, box-shadow 0.14s ease;
-}
-.plugin-scene-dot.is-display-only {
-    background: transparent;
-    border: 1.5px solid var(--dot-color, #38bdf8);
-    box-shadow: 0 0 4px color-mix(in srgb, var(--dot-color, #38bdf8) 45%, transparent);
 }
 .plugin-scene-dot:hover {
     transform: scale(1.28);
@@ -1231,14 +1226,6 @@ html[lang="ja"] .plugin-desktop-chip {
 }
 .hub-footer-icon-btn svg {
     pointer-events: none;
-}
-
-#close-btn.confirm-close,
-#close-btn.confirm-close:hover {
-    background: rgba(239, 68, 68, 0.34);
-    border-color: rgba(248, 113, 113, 0.9);
-    color: #fecaca;
-    box-shadow: 0 0 8px rgba(239, 68, 68, 0.45);
 }
 
 .toast-banner {

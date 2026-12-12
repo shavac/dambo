@@ -9,7 +9,12 @@ use dambo_core::api::AclStatus;
 use dambo_core::auth::SendDanmakuError;
 use dambo_core::model::{InitialUiState, RoomOptionsPayload};
 use dambo_core::state::RoomHistoryEntry;
-use tauri::{AppHandle, State, WebviewWindow};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, Position, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 
 #[tauri::command]
 pub(crate) async fn get_initial_state(ctx: State<'_, AppContext>) -> CmdResult<InitialUiState> {
@@ -211,4 +216,149 @@ pub(crate) async fn set_always_on_top(
 #[tauri::command]
 pub(crate) async fn close_window(app: AppHandle) {
     quit_app(&app);
+}
+
+const TOAST_WINDOW_LABEL: &str = "toast";
+const CONFIRM_CLOSE_WINDOW_LABEL: &str = "confirm-close";
+const TOAST_LOGICAL_W: f64 = 520.0;
+const TOAST_LOGICAL_H: f64 = 72.0;
+const CONFIRM_LOGICAL_W: f64 = 400.0;
+const CONFIRM_LOGICAL_H: f64 = 186.0;
+static TOAST_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn center_window_on_panel_monitor(
+    app: &AppHandle,
+    win: &WebviewWindow,
+    logical_w: f64,
+    logical_h: f64,
+) {
+    let monitor = app
+        .main_win()
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let Some(mon) = monitor else {
+        let _ = win.center();
+        return;
+    };
+    let scale = mon.scale_factor().max(0.5);
+    let win_w = (logical_w * scale).round() as i32;
+    let win_h = (logical_h * scale).round() as i32;
+    let mon_pos = mon.position();
+    let mon_size = mon.size();
+    let x = mon_pos.x + (mon_size.width as i32 - win_w) / 2;
+    let y = mon_pos.y + (mon_size.height as i32 - win_h) / 2;
+    let _ = win.set_position(Position::Physical(PhysicalPosition::new(x, y)));
+}
+
+#[tauri::command]
+pub(crate) async fn open_close_confirm(
+    app: AppHandle,
+    ctx: State<'_, AppContext>,
+) -> CmdResult<()> {
+    let locale = active_locale(&ctx.runtime);
+    let payload = serde_json::json!({
+        "title": i18n::t(locale, "confirm.close_title"),
+        "message": i18n::t(locale, "confirm.close_while_live"),
+        "cancel": i18n::t(locale, "confirm.cancel"),
+        "confirm": i18n::t(locale, "confirm.confirm_close"),
+    });
+    let payload_json = payload.to_string();
+    let app_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let win = if let Some(existing) = app_ui.get_webview_window(CONFIRM_CLOSE_WINDOW_LABEL) {
+            let _ = existing.eval(format!("window.__applyConfirmCopy?.({payload_json});"));
+            Some(existing)
+        } else {
+            let init_js = format!("window.__CONFIRM_DATA__ = {payload_json};");
+            WebviewWindowBuilder::new(
+                &app_ui,
+                CONFIRM_CLOSE_WINDOW_LABEL,
+                WebviewUrl::App("confirm-close.html".into()),
+            )
+            .title("Confirm Close")
+            .inner_size(CONFIRM_LOGICAL_W, CONFIRM_LOGICAL_H)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .visible(false)
+            .initialization_script(&init_js)
+            .build()
+            .ok()
+        };
+        if let Some(w) = win {
+            center_window_on_panel_monitor(&app_ui, &w, CONFIRM_LOGICAL_W, CONFIRM_LOGICAL_H);
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn show_toast(
+    app: AppHandle,
+    text: String,
+    duration_ms: Option<u64>,
+) -> CmdResult<()> {
+    let clean = text.trim().to_string();
+    if clean.is_empty() {
+        return Ok(());
+    }
+    let dur = duration_ms.unwrap_or(1800).clamp(800, 6000);
+    let seq = TOAST_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    let text_json = serde_json::to_string(&clean).unwrap_or_else(|_| "\"\"".to_string());
+
+    let app_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let win = if let Some(existing) = app_ui.get_webview_window(TOAST_WINDOW_LABEL) {
+            let _ = existing.eval(format!("window.__showToast?.({text_json});"));
+            Some(existing)
+        } else {
+            let init_js = format!("window.__INITIAL_TOAST__ = {text_json};");
+            WebviewWindowBuilder::new(
+                &app_ui,
+                TOAST_WINDOW_LABEL,
+                WebviewUrl::App("toast.html".into()),
+            )
+            .title("Dambo Toast")
+            .inner_size(TOAST_LOGICAL_W, TOAST_LOGICAL_H)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .shadow(false)
+            .visible(false)
+            .initialization_script(&init_js)
+            .build()
+            .ok()
+        };
+        if let Some(w) = win {
+            let _ = w.set_ignore_cursor_events(true);
+            center_window_on_panel_monitor(&app_ui, &w, TOAST_LOGICAL_W, TOAST_LOGICAL_H);
+            let _ = w.show();
+        }
+    });
+
+    let app_hide = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(dur)).await;
+        if TOAST_SEQ.load(Ordering::Relaxed) != seq {
+            return;
+        }
+        let app_main = app_hide.clone();
+        let _ = app_hide.run_on_main_thread(move || {
+            if TOAST_SEQ.load(Ordering::Relaxed) == seq
+                && let Some(w) = app_main.get_webview_window(TOAST_WINDOW_LABEL)
+            {
+                let _ = w.hide();
+            }
+        });
+    });
+
+    Ok(())
 }

@@ -87,7 +87,7 @@
   "hub.section_external_plugins": "External Plugins ({count})",
   "hub.scene_manage_short": "Manage Scenes",
   "hub.scene_action_canvas": "Canvas Editor",
-  "hub.scene_canvas_summary": "Canvas · {count} plugins",
+  "hub.scene_canvas_summary": "{name} ({count} plugins)",
   "hub.scene_canvas_empty": "Canvas · Empty",
   "hub.scene_action_settings": "Scene Settings",
   "hub.plugin_ref_scene_canvas": "In canvas layout: {scene}",
@@ -112,8 +112,8 @@
   "hub.scene_copy_url_title": "Copy Scene Browser Source (/canvas/?scene=…)",
   "hub.scene_settings_title": "Scene & Canvas Manager (/canvas/m)",
   "hub.scene_controls_disabled": "Select a business scene first",
-  "hub.plugin_desktop_on": "Opened",
-  "hub.plugin_desktop_off": "Open",
+  "hub.plugin_desktop_on": "Desktop",
+  "hub.plugin_desktop_off": "Desktop",
   "hub.plugin_more_title": "More actions",
   "hub.plugin_action_qr": "Scan QR",
   "hub.plugin_action_copy": "Copy Browser Source",
@@ -223,5 +223,8 @@
   "lan.path_admin": "Admin Console",
   "lan.path_portal": "Plugin Portal",
   "lan.qr_alt": "LAN Access QR Code",
-  "confirm.close_while_live": "Room is live — click × again within 4s to close"
+  "confirm.close_title": "Close Dambo?",
+  "confirm.close_while_live": "You are signed in and the connected room is currently live. Closing will stop danmaku and overlay services. Exit anyway?",
+  "confirm.cancel": "Cancel",
+  "confirm.confirm_close": "Close Dambo"
 }

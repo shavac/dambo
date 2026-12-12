@@ -14,28 +14,43 @@ import { closeAllMenus, scheduleSyncPanelMinWidth, setPluginMenuOpen, syncWindow
 import { renderScenes, updateTopbarTrigger } from './scene-hub.js';
 import { openPluginQrView, setQrDrawerOpen, syncQrViewControls } from './qr-drawer.js';
 
-function buildPluginSceneRefMap(orderedScenes) {
+function buildPluginSceneRefMap(orderedScenes, externalPlugins) {
     const sceneById = new Map(orderedScenes.map((s) => [Number(s.id), s]));
     const byPlugin = new Map();
     const ssotScenes = Array.isArray(state.activePlugins?.scenes) ? state.activePlugins.scenes : [];
     const ssotById = new Map(ssotScenes.map((entry) => [Number(entry.scene_id), entry]));
 
+    const addUsage = (pluginName, scene, count) => {
+        if (!pluginName || !scene || count <= 0) return;
+        let list = byPlugin.get(pluginName);
+        if (!list) {
+            list = [];
+            byPlugin.set(pluginName, list);
+        }
+        const existing = list.find((item) => Number(item.scene.id) === Number(scene.id));
+        if (existing) {
+            existing.count += count;
+        } else {
+            list.push({ scene, count });
+        }
+    };
+
     for (const scene of orderedScenes) {
         const entry = ssotById.get(Number(scene.id));
         if (!entry || !Array.isArray(entry.active_plugins)) continue;
         for (const ap of entry.active_plugins) {
-            if (!ap?.plugin_name) continue;
-            if (!ap.referenced_by_canvas && !ap.has_active_display) continue;
-            let list = byPlugin.get(ap.plugin_name);
-            if (!list) {
-                list = [];
-                byPlugin.set(ap.plugin_name, list);
+            if (!ap?.plugin_name || !ap.has_active_display) continue;
+            const cnt = Math.max(1, Math.floor(Number(ap.display_instance_count || 1)));
+            addUsage(ap.plugin_name, sceneById.get(Number(scene.id)) || scene, cnt);
+        }
+    }
+
+    const activeScene = sceneById.get(Number(state.activeSceneId)) || orderedScenes[0] || null;
+    if (activeScene && Array.isArray(externalPlugins)) {
+        for (const p of externalPlugins) {
+            if (p?.name && p.is_desktop_open) {
+                addUsage(p.name, activeScene, 1);
             }
-            list.push({
-                scene: sceneById.get(Number(scene.id)) || scene,
-                referencedByCanvas: Boolean(ap.referenced_by_canvas),
-                hasActiveDisplay: Boolean(ap.has_active_display),
-            });
         }
     }
     return byPlugin;
@@ -127,10 +142,7 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
     const isQrActive = state.qrDrawerOpen && state.qrTarget === rowKey;
     const canvasUrl = buildSceneCanvasUrl(scene);
     const canvasInfo = buildSceneCanvasSummaryInfo(sceneId);
-    const summaryText =
-        canvasInfo.count > 0
-            ? t('hub.scene_canvas_summary', { count: canvasInfo.count })
-            : t('hub.scene_canvas_empty');
+    const summaryText = t('hub.scene_canvas_summary', { name: displayName, count: canvasInfo.count });
     const summaryTooltip = [
         canvasInfo.names.length > 0 ? canvasInfo.names.join(' / ') : '',
         scene.description || '',
@@ -182,6 +194,7 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
                     },
                     onclick: async (e) => {
                         e.stopPropagation();
+                        state.suppressBlurCloseUntil = Date.now() + 650;
                         const ok = await toggleDesktopOverlay(canvasPluginName, isDesktopOpen, displayName, sceneId);
                         if (!ok || !invoke) return;
                         const [freshScenes, freshPlugins] = await Promise.all([
@@ -238,23 +251,25 @@ function buildSceneCanvasRow(scene, canvasPlugin) {
 
 function buildPluginSceneDots(refs) {
     if (!Array.isArray(refs) || refs.length === 0) return null;
-    const dots = refs.map(({ scene, referencedByCanvas, hasActiveDisplay }) => {
+    const dots = [];
+    for (const { scene, count } of refs) {
         const sceneName = formatSceneDisplayName(scene);
         const dotTitle =
-            referencedByCanvas && hasActiveDisplay
-                ? t('hub.plugin_ref_scene_both', { scene: sceneName })
-                : referencedByCanvas
-                  ? t('hub.plugin_ref_scene_canvas', { scene: sceneName })
-                  : t('hub.plugin_ref_scene_display', { scene: sceneName });
-        const dot = el('span', {
-            className: `plugin-scene-dot${referencedByCanvas ? '' : ' is-display-only'}`,
-            title: dotTitle,
-            attrs: { 'aria-label': dotTitle },
-        });
-        dot.style.setProperty('--dot-color', scene.color || '#38bdf8');
-        return dot;
-    });
-    return el('span', { className: 'plugin-scene-dots' }, dots);
+            count > 1
+                ? `${t('hub.plugin_ref_scene_display', { scene: sceneName })} ×${count}`
+                : t('hub.plugin_ref_scene_display', { scene: sceneName });
+        const renderCount = Math.min(Math.max(1, Number(count || 1)), 6);
+        for (let i = 0; i < renderCount; i++) {
+            const dot = el('span', {
+                className: 'plugin-scene-dot',
+                title: dotTitle,
+                attrs: { 'aria-label': dotTitle },
+            });
+            dot.style.setProperty('--dot-color', scene.color || '#38bdf8');
+            dots.push(dot);
+        }
+    }
+    return dots.length > 0 ? el('span', { className: 'plugin-scene-dots' }, dots) : null;
 }
 
 function buildPluginCard(p, sceneRefs) {
@@ -308,6 +323,7 @@ function buildPluginCard(p, sceneRefs) {
                     },
                     onclick: async (e) => {
                         e.stopPropagation();
+                        state.suppressBlurCloseUntil = Date.now() + 650;
                         const ok = await toggleDesktopOverlay(p.name, isDesktopOpen, displayName);
                         if (!ok) return;
                         const fresh = await safeInvoke('get_plugins');
@@ -420,7 +436,7 @@ export function renderPlugins(plugins) {
     if (externalPlugins.length === 0) {
         listEl.appendChild(el('div', { className: 'plugin-empty', text: t('plugin.empty') }));
     } else {
-        const pluginSceneRefs = buildPluginSceneRefMap(orderedScenes);
+        const pluginSceneRefs = buildPluginSceneRefMap(orderedScenes, externalPlugins);
         externalPlugins.forEach((p) => listEl.appendChild(buildPluginCard(p, pluginSceneRefs.get(p.name) || [])));
     }
 

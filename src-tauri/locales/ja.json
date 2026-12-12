@@ -87,7 +87,7 @@
   "hub.section_external_plugins": "外部プラグイン ({count})",
   "hub.scene_manage_short": "シーン管理",
   "hub.scene_action_canvas": "キャンバス編集",
-  "hub.scene_canvas_summary": "キャンバス · {count} プラグイン",
+  "hub.scene_canvas_summary": "{name}（{count}個使用中）",
   "hub.scene_canvas_empty": "キャンバス · 未配置",
   "hub.scene_action_settings": "シーン設定",
   "hub.plugin_ref_scene_canvas": "「{scene}」のキャンバスに配置中",
@@ -112,8 +112,8 @@
   "hub.scene_copy_url_title": "このシーンのブラウザソースをコピー (/canvas/?scene=…)",
   "hub.scene_settings_title": "シーン・キャンバス管理 (/canvas/m)",
   "hub.scene_controls_disabled": "先にシーンを選択してください",
-  "hub.plugin_desktop_on": "表示中",
-  "hub.plugin_desktop_off": "開く",
+  "hub.plugin_desktop_on": "デスクトップ",
+  "hub.plugin_desktop_off": "デスクトップ",
   "hub.plugin_more_title": "その他の操作",
   "hub.plugin_action_qr": "QRコード",
   "hub.plugin_action_copy": "ブラウザソースをコピー",
@@ -223,5 +223,8 @@
   "lan.path_admin": "管理コンソール",
   "lan.path_portal": "プラグインポータル",
   "lan.qr_alt": "LAN アクセス QR コード",
-  "confirm.close_while_live": "配信中です。4秒以内にもう一度 × を押すと終了します"
+  "confirm.close_title": "Dambo を終了しますか？",
+  "confirm.close_while_live": "ログイン中かつ配信ルームが生放送中です。終了するとコメント・オーバーレイ連携が停止します。終了しますか？",
+  "confirm.cancel": "キャンセル",
+  "confirm.confirm_close": "終了する"
 }

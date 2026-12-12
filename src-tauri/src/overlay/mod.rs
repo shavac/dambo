@@ -1,6 +1,6 @@
 pub(crate) mod hotzone;
 
-use crate::app_util::{AppExt, CmdResult, WindowSpec, build_webview_window, focus_window};
+use crate::app_util::{AppExt, CmdResult, WindowSpec, build_webview_window};
 use crate::bridge::{AppContext, active_locale, sync_scene_ui_state_excluding};
 use crate::i18n;
 use crate::os::open_in_os;
@@ -750,7 +750,8 @@ pub(crate) fn open_plugin_desktop_window(
         if win.url().ok().as_ref() != Some(&parsed_url) {
             let _ = win.navigate(parsed_url);
         }
-        focus_window(&win);
+        let _ = win.unminimize();
+        let _ = win.show();
     } else {
         if plugin.name.eq_ignore_ascii_case("canvas")
             && effective_scene == dambo_core::scene::DEFAULT_SCENE_ID
@@ -782,6 +783,7 @@ pub(crate) fn open_plugin_desktop_window(
                     .decorations(false)
                     .transparent(true)
                     .shadow(false)
+                    .focused(false)
                     .skip_taskbar(false)
                     .initialization_script(script)
             },
@@ -796,7 +798,7 @@ pub(crate) fn open_plugin_desktop_window(
             (width, height),
             (OVERLAY_MIN_WIDTH, OVERLAY_MIN_HEIGHT),
         );
-        focus_window(&win);
+        let _ = win.show();
         if let Some(ctx) = app.try_ctx() {
             ctx.overlays.register_window(&label);
         }

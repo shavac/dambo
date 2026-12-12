@@ -87,7 +87,7 @@
   "hub.section_external_plugins": "外置插件 ({count})",
   "hub.scene_manage_short": "场景管理",
   "hub.scene_action_canvas": "画布编排",
-  "hub.scene_canvas_summary": "画布 · {count} 插件",
+  "hub.scene_canvas_summary": "{name}（{count}插件引用中）",
   "hub.scene_canvas_empty": "画布 · 未挂载插件",
   "hub.scene_action_settings": "场景设置",
   "hub.plugin_ref_scene_canvas": "已编排于「{scene}」",
@@ -112,8 +112,8 @@
   "hub.scene_copy_url_title": "复制当前场景浏览器源 (/canvas/?scene=…)",
   "hub.scene_settings_title": "场景画布管理与编排 (/canvas/m)",
   "hub.scene_controls_disabled": "请先选择一个直播场景",
-  "hub.plugin_desktop_on": "已打开",
-  "hub.plugin_desktop_off": "打开",
+  "hub.plugin_desktop_on": "桌面窗",
+  "hub.plugin_desktop_off": "桌面窗",
   "hub.plugin_more_title": "更多操作",
   "hub.plugin_action_qr": "手机扫码",
   "hub.plugin_action_copy": "复制浏览器源",
@@ -223,5 +223,8 @@
   "lan.path_admin": "管理后台",
   "lan.path_portal": "插件门户",
   "lan.qr_alt": "局域网访问二维码",
-  "confirm.close_while_live": "当前直播中，4 秒内再次点击 × 确认关闭"
+  "confirm.close_title": "确认关闭 Dambo",
+  "confirm.close_while_live": "当前已登录且直播间正在直播，关闭后将中断弹幕与挂件服务，确定要退出吗？",
+  "confirm.cancel": "取消",
+  "confirm.confirm_close": "确认关闭"
 }
