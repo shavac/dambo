@@ -4,13 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="referrer" content="no-referrer" />
-  <title>进房提示 · Guest Radar</title>
+  <title>访客雷达 · Guest Radar</title>
   <link rel="stylesheet" href="./plugin.css" />
 </head>
 <body>
   <div id="app-shell" class="app-shell">
     <div id="radar-app" class="radar-app">
-      <section id="radar-chart-box" class="radar-chart-box">
+      <section id="pinned-zone" class="pinned-zone" aria-live="polite">
+        <div id="pinned-list" class="pinned-list"></div>
+      </section>
+
+      <section id="radar-chart-box" class="radar-chart-box hidden">
         <div class="chart-meta-row">
           <div id="chart-window-tabs" class="chart-tabs" role="tablist"></div>
           <div class="chart-metrics">
@@ -21,10 +25,6 @@
         <div id="chart-svg-host" class="chart-svg-host" aria-hidden="true"></div>
       </section>
 
-      <section id="pinned-zone" class="pinned-zone" aria-live="polite">
-        <div id="pinned-list" class="pinned-list"></div>
-      </section>
-
       <section id="history-zone" class="history-zone">
         <div class="history-divider">
           <span id="history-label" class="history-divider-label">进房历史</span>
@@ -33,7 +33,7 @@
         <div id="history-scroll" class="history-scroll">
           <div id="history-list" class="history-list"></div>
         </div>
-        <button id="jump-latest-btn" class="jump-latest-btn hidden" type="button">回到最新 ↑</button>
+        <button id="jump-latest-btn" class="jump-latest-btn hidden" type="button" aria-label="回到顶部最新"></button>
       </section>
     </div>
   </div>
