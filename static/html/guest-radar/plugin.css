@@ -40,7 +40,8 @@ html, body { background: transparent !important; user-select: none; }
 .bili-medal-lv { padding: 0.5px 3.5px; background: rgba(255, 255, 255, 0.94); color: var(--medal-border, #5c968e); font-weight: 700; font-variant-numeric: tabular-nums; }
 .history-row .guest-badge { font-size: calc(var(--history-fs) * 0.88); }
 .guest-badge.tail-icon-only { padding: 0 1px; background: transparent !important; border-color: transparent !important; }
-.tail-icon { width: 13px; height: 13px; object-fit: contain; flex-shrink: 0; border-radius: 2px; display: block; }
+.tail-icon { height: calc(var(--pinned-fs) * 1.35); width: auto; max-width: 72px; object-fit: contain; flex-shrink: 0; border-radius: 2px; display: block; }
+.history-row .tail-icon { height: calc(var(--history-fs) * 1.4); }
 .capsule-dismiss { position: relative; z-index: 2; flex: 0 0 auto; width: 14px; height: 14px; border: none; border-radius: 3px; background: transparent; color: rgba(248, 250, 252, 0.55); font-size: 11px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0.65; }
 .pinned-capsule:hover .capsule-dismiss { opacity: 1; color: #fff; background: rgba(255, 255, 255, 0.14); }
 .capsule-progress { position: absolute; z-index: 1; left: 3px; right: 0; bottom: 0; height: 2px; pointer-events: none; background: rgba(255, 255, 255, 0.08); }
