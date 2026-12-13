@@ -29,8 +29,9 @@ html, body {
 .cod-guard.guard-level-1 { background: linear-gradient(135deg, #ef4444, #f97316); }
 .cod-guard.guard-level-2 { background: linear-gradient(135deg, #8b5cf6, #ec4899); }
 .cod-guard.guard-level-3 { background: linear-gradient(135deg, #0ea5e9, #2563eb); }
-.cod-medal { gap: 3px; font-size: calc(var(--cod-meta-size)*0.84); font-weight: 700; padding: 1px 6px; background: rgba(15,23,42,0.76); color: #fde68a; text-shadow: 0 1px 2px rgba(0,0,0,0.85); }
-.cod-medal-lvl { font-size: 0.9em; font-variant-numeric: tabular-nums; color: #fff; opacity: 0.95; }
+.cod-medal { gap: 0; font-size: calc(var(--cod-meta-size)*0.84); font-weight: 700; padding: 0; overflow: hidden; border: 1px solid var(--medal-border, #5c968e); text-shadow: none; }
+.cod-medal-name { padding: 1px 5px; background: var(--medal-bg, #5c968e); color: #fff; }
+.cod-medal-lvl { padding: 1px 4px; font-size: 0.92em; font-variant-numeric: tabular-nums; background: rgba(255,255,255,0.94); color: var(--medal-border, #5c968e); }
 .cod-sc-tag { font-size: calc(var(--cod-meta-size)*0.85); font-weight: 800; padding: 1px 6px; background: linear-gradient(135deg, #f59e0b, #ef4444); color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.65); }
 .cod-uname { font-size: var(--cod-meta-size); font-weight: 700; color: var(--cod-meta-color); paint-order: stroke fill; -webkit-text-stroke: calc(var(--cod-stroke-width)*1.45) var(--cod-stroke-color); text-shadow: var(--cod-stroke-shadow); letter-spacing: 0.01em; max-width: 100%; word-break: break-word; overflow-wrap: anywhere; }
 .cod-body { font-size: var(--cod-font-size); font-weight: 800; line-height: var(--cod-line-height); color: var(--cod-text-color); paint-order: stroke fill; -webkit-text-stroke: calc(var(--cod-stroke-width)*2) var(--cod-stroke-color); text-shadow: var(--cod-stroke-shadow); word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap; max-width: 100%; }

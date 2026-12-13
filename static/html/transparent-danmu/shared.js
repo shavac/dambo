@@ -88,7 +88,12 @@ export function buildUserIdentity(item, cfg, opts = {}) {
         else { const av = createAvatar(item, 'avatar'); if (opts.avatarFallbackIcon) av.onerror = () => av.replaceWith(el('span', 'event-icon', opts.avatarFallbackIcon)); children.push(av); }
     }
     const mRid = Number(item.medal_room_id || 0), iRid = Number(item.room_id || 0);
-    if (opts.showMedal !== false && cfg.show_medal && item.medal_name && !(mRid > 0 && iRid > 0 && mRid !== iRid)) children.push(el('span', 'medal-badge', `${item.medal_name} ${item.medal_level || ''}`.trim()));
+    if (opts.showMedal !== false && cfg.show_medal && item.medal_name && !(mRid > 0 && iRid > 0 && mRid !== iRid)) {
+        const mc = Dambo.utils.getBiliMedalColors(item.medal_level);
+        children.push(el('span', { className: 'medal-badge', style: { '--medal-bg': mc.bg, '--medal-border': mc.border } },
+            el('span', 'medal-name', String(item.medal_name)),
+            Number(item.medal_level || 0) > 0 && el('span', 'medal-lv', String(item.medal_level))));
+    }
     if (opts.extraBadge?.text) children.push(el('span', opts.extraBadge.className, opts.extraBadge.text));
     children.push(el('span', 'sender-name', item.uname || item.username || 'Viewer'), createGuardAnchorSlot(opts.showGuard !== false ? item?.guard_level : 0), opts.showColon && el('span', 'name-colon', '：'));
     return el('span', opts.showColon ? 'user-identity has-colon' : 'user-identity', children);

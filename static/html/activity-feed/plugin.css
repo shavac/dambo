@@ -38,5 +38,7 @@
 .tag.g-2 { background: linear-gradient(135deg, #a855f7, #ec4899); color: #fff; }
 .tag.g-3 { background: linear-gradient(135deg, #0ea5e9, #3b82f6); color: #fff; }
 .tag.vip { background: rgba(250, 204, 21, 0.25); color: #fef08a; border: 1px solid rgba(250, 204, 21, 0.6); }
-.tag.medal-room { background: rgba(244, 63, 94, 0.3); color: #ffe4e6; border: 1px solid rgba(251, 113, 133, 0.6); }
+.tag.medal-room { padding: 0; overflow: hidden; border: 1px solid var(--medal-border, #5c968e); display: inline-flex; align-items: center; }
+.tag.medal-room .medal-name { padding: 1px 5px; background: var(--medal-bg, #5c968e); color: #fff; }
+.tag.medal-room .medal-lv { padding: 1px 4px; background: rgba(255,255,255,0.94); color: var(--medal-border, #5c968e); font-weight: 700; font-variant-numeric: tabular-nums; }
 .count-pill { font-size: 10.5px; font-weight: 800; padding: 0 6px; border-radius: 999px; background: rgba(56, 189, 248, 0.22); color: #bae6fd; font-variant-numeric: tabular-nums; }

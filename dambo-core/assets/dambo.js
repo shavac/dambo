@@ -181,6 +181,28 @@
         return { kind, msgType, guardLevel, guardName, actionText, summaryText: rawContent || actionText };
     }
 
+    const BILI_MEDAL_TIERS = [
+        [4, '#5c968e', '#5c968e'],
+        [8, '#5d7b9e', '#5d7b9e'],
+        [12, '#8d7ca6', '#8d7ca6'],
+        [16, '#be6686', '#be6686'],
+        [20, '#c79d24', '#c79d24'],
+        [24, '#1a544b', '#529d92'],
+        [28, '#06154c', '#6888f1'],
+        [32, '#2d0855', '#9d9bff'],
+        [36, '#7a0423', '#e986a3'],
+        [40, '#ff6212', '#ffbb00'],
+        [Infinity, '#c2185b', '#ff9800'],
+    ];
+    function getBiliMedalColors(level) {
+        const lv = Math.max(1, Math.floor(Number(level) || 1));
+        const [, start, end] = BILI_MEDAL_TIERS.find(([max]) => lv <= max) || BILI_MEDAL_TIERS[0];
+        return {
+            start, end, border: start, solid: start,
+            bg: start === end ? start : `linear-gradient(45deg, ${start}, ${end})`,
+        };
+    }
+
     function formatGuard(item) {
         const levelNum = Number(item?.guard_level) || 0;
         const resolvedName = guardLevelName(levelNum);
@@ -1172,7 +1194,7 @@
             DEFAULT_AVATAR_SVG, normalizeUrl, clamp, roundTo, normalizeHexColor, hexToRgba, fnv1aHex, sanitizeKvKey,
             el, resolveLocale, createTranslator, formatClockTime, formatMoney, computeContrastVars, encodeQr, bindRoomFeed,
             isSuperChat, formatPrice, formatGift, guardLevelName, formatGuard, formatInteract, superChatDurationMs,
-            remainingDurationMs, createAvatar, createGiftComboTracker, createAutoScroll, createTimerBag, renderContent,
+            getBiliMedalColors, remainingDurationMs, createAvatar, createGiftComboTracker, createAutoScroll, createTimerBag, renderContent,
             getQueryParam, getQueryBool,
         },
     };

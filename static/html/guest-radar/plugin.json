@@ -56,6 +56,11 @@
       "value": "#000000",
       "meta": { "format": "color", "label": "字体阴影颜色" }
     },
+    "show_pinned_zone": {
+      "type": "bool",
+      "value": false,
+      "meta": { "label": "显示上方高价值用户提示区" }
+    },
     "max_pinned_alerts": {
       "type": "number",
       "value": 4,

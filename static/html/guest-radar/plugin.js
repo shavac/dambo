@@ -28,9 +28,23 @@ function buildUpArrowIcon() {
 
 function buildBadgesList(rec, { isHistory = false, maxBadges = 2 } = {}) {
     const out = [];
-    if (rec.guardLevel >= 1 && rec.guardLevel <= 3) out.push(el('span', `guest-badge guard-${rec.guardLevel}`, t(`badge_guard_${rec.guardLevel}`)));
+    if (rec.guardLevel >= 1 && rec.guardLevel <= 3) {
+        const gLabel = t(`badge_guard_${rec.guardLevel}`);
+        const gColor = config[`color_guard_${rec.guardLevel}`];
+        out.push(el('span', {
+            className: `guest-badge guard-icon guard-${rec.guardLevel}`,
+            title: gLabel, 'aria-label': gLabel,
+            style: gColor ? { color: gColor } : undefined,
+        }, '⚓'));
+    }
     if (rec.isAdmin) out.push(el('span', 'guest-badge admin', t('badge_admin')));
-    if (rec.isRoomMedal && rec.medalName && rec.medalLevel > 0) out.push(el('span', 'guest-badge medal-room', `${rec.medalName} ${rec.medalLevel}`));
+    if (rec.isRoomMedal && rec.medalName && rec.medalLevel > 0) {
+        const mc = Dambo.utils.getBiliMedalColors(rec.medalLevel);
+        out.push(el('span', {
+            className: 'bili-medal',
+            style: { '--medal-bg': mc.bg, '--medal-border': mc.border },
+        }, el('span', 'bili-medal-name', rec.medalName), el('span', 'bili-medal-lv', String(rec.medalLevel))));
+    }
     if (rec.relationTail) {
         const rt = rec.relationTail, showIcon = Boolean(rt.icon && !isHistory);
         out.push(el('span', { className: `guest-badge tail-${rt.tone || 'warm'}${isHistory ? ' is-history-tail' : ''}`, title: rt.text || undefined },
@@ -62,6 +76,10 @@ function restartChartCycle() {
 }
 
 function refreshPinnedForConfig() {
+    if (!config.show_pinned_zone) {
+        while (pinnedAlerts.length) pushHistoryRecord({ ...pinnedAlerts.pop(), sunk: true });
+        return;
+    }
     for (let i = pinnedAlerts.length - 1; i >= 0; i -= 1) {
         const a = pinnedAlerts[i];
         const cat = resolveGuestCategory(a, config);
@@ -172,7 +190,7 @@ function sinkPinnedAlert(alertId) {
 
 function renderPinned() {
     const zone = $('pinned-zone');
-    if (!pinnedAlerts.length) {
+    if (!config.show_pinned_zone || !pinnedAlerts.length) {
         zone.classList.add('hidden');
         $('pinned-list').replaceChildren();
         return;
@@ -253,8 +271,8 @@ function tryMergeRecentEnter(uid, uname, info, nowMs) {
     const updated = { ...prev, ...merged, uname: uname || prev.uname };
     recent.ts = wallNow;
     if (!(prev.priority > 0) && merged.priority > 0) {
-        roomState.key_enters += 1; veteransSet.add(uid);
-        if (canTriggerTopAlert(uid, nowMs)) {
+        roomState.key_enters += 1; if (!veteransSet.has(uid)) { veteransSet.add(uid); veteransDirty = true; }
+        if (config.show_pinned_zone && canTriggerTopAlert(uid, nowMs)) {
             roomState.history.splice(idx, 1); cooldownByUid.set(uid, nowMs); pinAlert(updated);
             renderPinned(); renderHistory(); $('history-count').textContent = String(roomState.history.length); schedulePersistRoomState(); return true;
         }
@@ -276,7 +294,7 @@ function handleEnterEvent(ev) {
     }
     const isPriority = info.priority > 0;
     if (isPriority) { roomState.key_enters += 1; if (uid > 0 && !veteransSet.has(uid)) { veteransSet.add(uid); veteransDirty = true; } }
-    if (isPriority && canTriggerTopAlert(uid, nowMs)) { if (uid > 0) cooldownByUid.set(uid, nowMs); pinAlert(rec); renderPinned(); renderHistory(); }
+    if (config.show_pinned_zone && isPriority && canTriggerTopAlert(uid, nowMs)) { if (uid > 0) cooldownByUid.set(uid, nowMs); pinAlert(rec); renderPinned(); renderHistory(); }
     else { pushHistoryRecord({ ...rec, sunk: false }); renderHistory(); }
     $('history-count').textContent = String(roomState.history.length); renderChart(); schedulePersistRoomState();
 }

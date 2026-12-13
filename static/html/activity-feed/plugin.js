@@ -48,7 +48,11 @@ function renderFeed() {
                 el('div', 'act-head',
                     el('span', `tag t-${it.type}`, t(`type_${it.type}`)),
                     it.guard_level >= 1 && it.guard_level <= 3 && el('span', `tag g-${it.guard_level}`, t(`badge_guard_${it.guard_level}`)),
-                    it.is_room_medal && it.medal_name && el('span', 'tag medal-room', `${it.medal_name}${it.medal_level > 0 ? ` ${it.medal_level}` : ''}`),
+                    it.is_room_medal && it.medal_name && (() => {
+                        const mc = U.getBiliMedalColors(it.medal_level);
+                        return el('span', { className: 'tag medal-room', style: { '--medal-bg': mc.bg, '--medal-border': mc.border } },
+                            el('span', 'medal-name', it.medal_name), it.medal_level > 0 ? el('span', 'medal-lv', String(it.medal_level)) : null);
+                    })(),
                     it.is_returning_vip && el('span', 'tag vip', t('badge_vip')),
                     el('span', 'act-user', it.uname)),
                 el('span', 'act-time', formatClockTime(it.ts))),

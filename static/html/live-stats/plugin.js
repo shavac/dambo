@@ -41,7 +41,11 @@ function buildBadges(ev, { showFirst = false, showVip = true } = {}) {
     const out = [], gl = Number(ev?.guard_level || 0);
     if (gl >= 1 && gl <= 3) out.push(el('span', `id-badge guard-b-${gl}`, t(`badge_guard_${gl}`)));
     if (ev?.is_admin) out.push(el('span', 'id-badge admin-b', t('badge_admin')));
-    if (ev?.is_room_medal && ev?.medal_name) out.push(el('span', 'id-badge medal-b is-room', el('span', 'medal-name', ev.medal_name), ev.medal_level > 0 ? el('span', 'medal-lv', String(ev.medal_level)) : null));
+    if (ev?.is_room_medal && ev?.medal_name) {
+        const mc = Dambo.utils.getBiliMedalColors(ev.medal_level);
+        out.push(el('span', { className: 'id-badge medal-b is-room', style: { '--medal-bg': mc.bg, '--medal-border': mc.border } },
+            el('span', 'medal-name', ev.medal_name), ev.medal_level > 0 ? el('span', 'medal-lv', String(ev.medal_level)) : null));
+    }
     if (showFirst && ev?.is_first_danmu) out.push(el('span', 'id-badge first-b', t('badge_first_danmu')));
     if (showVip && ev?.is_returning_vip) out.push(el('span', 'id-badge vip-b', t('badge_returning_vip')));
     return out;

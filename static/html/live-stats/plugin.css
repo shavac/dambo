@@ -55,9 +55,9 @@ body { font-size: 13px; -webkit-font-smoothing: antialiased; color: #f8fafc; }
 .id-badge.admin-b { background: rgba(16,185,129,0.26); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.5); }
 .id-badge.medal-b { padding: 0; overflow: hidden; border: 1px solid transparent; }
 .id-badge.medal-b .medal-name, .id-badge.medal-b .medal-lv { padding: 1px 4px; font-variant-numeric: tabular-nums; }
-.id-badge.medal-b.is-room { border-color: rgba(251,113,133,0.65); }
-.id-badge.medal-b.is-room .medal-name { background: rgba(244,63,94,0.34); color: #ffe4e6; }
-.id-badge.medal-b.is-room .medal-lv { background: rgba(251,113,133,0.85); color: #0f172a; }
+.id-badge.medal-b.is-room { border-color: var(--medal-border, #5c968e); }
+.id-badge.medal-b.is-room .medal-name { background: var(--medal-bg, #5c968e); color: #fff; }
+.id-badge.medal-b.is-room .medal-lv { background: rgba(255,255,255,0.94); color: var(--medal-border, #5c968e); }
 .id-badge.first-b { background: rgba(56,189,248,0.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.4); }
 .id-badge.vip-b { background: linear-gradient(135deg, rgba(250,204,21,0.28), rgba(249,115,22,0.32)); color: #fef08a; border: 1px solid rgba(250,204,21,0.65); }
 .feed-user.guard-u-1 { color: #fde047; } .feed-user.guard-u-2 { color: #f0abfc; } .feed-user.guard-u-3 { color: #7dd3fc; }
