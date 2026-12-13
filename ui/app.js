@@ -1,42 +1,13 @@
 import { applyActivePluginsState, state } from './js/state.js';
 import { applyI18nAttributes } from './js/ui.js';
 import { bindBackendEvents, invoke } from './js/api.js';
-import {
-    bindPanelDragAndResize,
-    ensureBaseLogicalHeight,
-    registerMenuHooks,
-    scheduleSyncPanelMinWidth,
-} from './js/panel-window.js';
-import {
-    bindRoomEvents,
-    renderHistoryList,
-    renderRoomOptions,
-    setConnectingState,
-    updateAccountDisplay,
-    updateRecordRawDisplay,
-    updateRoomDisplay,
-} from './js/views/room.js';
+import { bindPanelDragAndResize, ensureBaseLogicalHeight, registerMenuHooks, scheduleSyncPanelMinWidth } from './js/panel-window.js';
+import { bindRoomEvents, renderHistoryList, renderRoomOptions, setConnectingState, updateAccountDisplay, updateRecordRawDisplay, updateRoomDisplay } from './js/views/room.js';
 import { bindSceneHubEvents, renderScenes } from './js/views/scene-hub.js';
-import {
-    bindPluginHubEvents,
-    fetchPendingAclCount,
-    renderPendingAclBadge,
-    renderPlugins,
-} from './js/views/plugins.js';
-import {
-    bindQrDrawerEvents,
-    fetchPluginQrUrls,
-    renderQrPayload,
-    setQrDrawerOpen,
-    syncQrViewControls,
-} from './js/views/qr-drawer.js';
+import { bindPluginHubEvents, fetchPendingAclCount, renderPendingAclBadge, renderPlugins } from './js/views/plugins.js';
+import { bindQrDrawerEvents, fetchPluginQrUrls, renderQrPayload, setQrDrawerOpen, syncQrViewControls } from './js/views/qr-drawer.js';
 import { bindMiniModeEvents, syncPinUiState } from './js/views/mini-mode.js';
-import {
-    bindDanmakuAndMoreEvents,
-    setLangSubmenuOpen,
-    syncDanmakuUiState,
-    updateLanguageButtons,
-} from './js/views/danmaku-more.js';
+import { bindDanmakuAndMoreEvents, setLangSubmenuOpen, syncDanmakuUiState, updateLanguageButtons } from './js/views/danmaku-more.js';
 
 function applyTranslations(payload) {
     applyI18nAttributes(payload);
@@ -49,19 +20,14 @@ function applyTranslations(payload) {
     if (state.lastQrPayload) renderQrPayload(state.lastQrPayload);
     updateLanguageButtons(state.locale);
     syncPinUiState();
-    if (state.lastRoomOptions) {
-        renderRoomOptions({ ...state.lastRoomOptions, history_rooms: state.historyRooms });
-    } else {
-        renderHistoryList(state.historyRooms);
-    }
+    state.lastRoomOptions
+        ? renderRoomOptions({ ...state.lastRoomOptions, history_rooms: state.historyRooms })
+        : renderHistoryList(state.historyRooms);
     scheduleSyncPanelMinWidth();
 }
 
 registerMenuHooks({
-    onClosePluginMenu: () => {
-        state.expandedRowKey = null;
-        setQrDrawerOpen(false);
-    },
+    onClosePluginMenu: () => setQrDrawerOpen(false),
     onCloseMoreMenu: () => setLangSubmenuOpen(false),
     onCloseDanmaku: () => syncDanmakuUiState(),
 });
@@ -71,17 +37,12 @@ async function hydrateInitialState() {
     try {
         await ensureBaseLogicalHeight();
         const [i18nPayload, init, plugins, scenesPayload, activePluginsPayload] = await Promise.all([
-            invoke('get_i18n'),
-            invoke('get_initial_state'),
-            invoke('get_plugins'),
-            invoke('get_scenes').catch(() => null),
-            invoke('get_active_plugins').catch(() => null),
+            invoke('get_i18n'), invoke('get_initial_state'), invoke('get_plugins'),
+            invoke('get_scenes').catch(() => null), invoke('get_active_plugins').catch(() => null),
         ]);
         if (i18nPayload) applyTranslations(i18nPayload);
         if (init) {
-            if (!state.room.connected || init.room_state?.connected) {
-                updateRoomDisplay(init.room_state, { fromBackendEvent: false });
-            }
+            if (!state.room.connected || init.room_state?.connected) updateRoomDisplay(init.room_state, { fromBackendEvent: false });
             setConnectingState(Boolean(init.connecting) && !state.room.connected);
             updateAccountDisplay(init.auth_state);
             renderHistoryList(init.history_rooms || []);
@@ -94,38 +55,35 @@ async function hydrateInitialState() {
         updateLanguageButtons(state.locale);
         await fetchPendingAclCount();
         scheduleSyncPanelMinWidth();
-    } catch (err) {
-        console.error('Failed to hydrate initial UI state:', err);
-    }
+    } catch (err) { console.error('Failed to hydrate initial UI state:', err); }
 }
 
-// Bind Tauri native IPC events (NO /ws subscription in dambo-ui!)
 bindBackendEvents({
-    room_state_changed: (payload) => payload && updateRoomDisplay(payload),
-    auth_state_changed: (payload) => payload && updateAccountDisplay(payload),
-    app_state_changed: (persisted) => {
-        if (!persisted) return;
-        if (Array.isArray(persisted.room_history)) {
-            if (state.lastRoomOptions) state.lastRoomOptions.history_rooms = persisted.room_history;
-            renderHistoryList(persisted.room_history);
+    room_state_changed: (p) => p && updateRoomDisplay(p),
+    auth_state_changed: (p) => p && updateAccountDisplay(p),
+    app_state_changed: (p) => {
+        if (!p) return;
+        if (Array.isArray(p.room_history)) {
+            if (state.lastRoomOptions) state.lastRoomOptions.history_rooms = p.room_history;
+            renderHistoryList(p.room_history);
         }
-        if (typeof persisted.record_raw === 'boolean') updateRecordRawDisplay(persisted.record_raw);
+        if (typeof p.record_raw === 'boolean') updateRecordRawDisplay(p.record_raw);
     },
-    'plugins-updated': (payload) => Array.isArray(payload) && renderPlugins(payload),
-    'scenes-updated': (payload) => {
-        if (!payload) return;
-        renderScenes(payload);
+    'plugins-updated': (p) => Array.isArray(p) && renderPlugins(p),
+    'scenes-updated': (p) => {
+        if (!p) return;
+        renderScenes(p);
         renderPlugins(state.plugins);
         if (state.qrDrawerOpen) fetchPluginQrUrls();
     },
-    'active-plugins-updated': (payload) => {
-        if (!payload) return;
-        applyActivePluginsState(payload);
+    'active-plugins-updated': (p) => {
+        if (!p) return;
+        applyActivePluginsState(p);
         renderScenes();
         renderPlugins(state.plugins);
     },
     'acl-updated': () => fetchPendingAclCount(),
-    'i18n-updated': (payload) => payload && applyTranslations(payload),
+    'i18n-updated': (p) => p && applyTranslations(p),
 });
 
 bindPanelDragAndResize();
@@ -135,5 +93,4 @@ bindPluginHubEvents();
 bindQrDrawerEvents();
 bindMiniModeEvents();
 bindDanmakuAndMoreEvents({ applyTranslations });
-
 document.addEventListener('DOMContentLoaded', hydrateInitialState);

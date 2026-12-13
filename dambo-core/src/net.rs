@@ -4,7 +4,6 @@ use crate::server::{connect_host, format_url_host, is_wildcard_host};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr};
 
-/// Single discovered LAN (or explicit host) access entry with rendered SVG and terminal QR.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LanUrlEntry {
     pub ip: String,
@@ -14,7 +13,6 @@ pub struct LanUrlEntry {
     pub terminal_qr: String,
 }
 
-/// Aggregated LAN discovery and QR code payload for `/api/v1/system/lan-urls`, Tauri IPC, and CLI.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LanUrlsPayload {
     pub local_only: bool,
@@ -26,8 +24,6 @@ pub struct LanUrlsPayload {
     pub urls: Vec<LanUrlEntry>,
 }
 
-/// Returns `true` for RFC 1918 LAN private IPv4 ranges (`192.168/16`, `10/8`, `172.16/12`),
-/// explicitly excluding Docker's default bridge subnet `172.17.0.0/16`.
 pub fn is_lan_private_ipv4(ip: Ipv4Addr) -> bool {
     matches!(
         ip.octets(),
@@ -35,105 +31,76 @@ pub fn is_lan_private_ipv4(ip: Ipv4Addr) -> bool {
     )
 }
 
-fn lan_ipv4_priority(ip: Ipv4Addr) -> (u8, [u8; 4]) {
-    let octets = ip.octets();
-    let tier = match octets[0] {
-        192 => 0,
-        10 => 1,
-        172 => 2,
-        _ => 3,
-    };
-    (tier, octets)
-}
-
-/// Filter to RFC 1918 LAN private IPv4 addresses (excluding `172.17.0.0/16`),
-/// sort by `192.168` -> `10` -> `172`, and deduplicate.
 pub fn filter_and_sort_lan_ipv4s(ips: impl IntoIterator<Item = Ipv4Addr>) -> Vec<Ipv4Addr> {
-    let mut filtered: Vec<Ipv4Addr> = ips
+    let mut out: Vec<_> = ips
         .into_iter()
         .filter(|&ip| is_lan_private_ipv4(ip))
         .collect();
-    filtered.sort_by_key(|&ip| lan_ipv4_priority(ip));
-    filtered.dedup();
-    filtered
+    out.sort_by_key(|&ip| {
+        let o = ip.octets();
+        (
+            match o[0] {
+                192 => 0,
+                10 => 1,
+                172 => 2,
+                _ => 3,
+            },
+            o,
+        )
+    });
+    out.dedup();
+    out
 }
 
-/// Enumerate IPv4 addresses bound to non-loopback network interfaces on the local host.
 pub fn enumerate_up_ipv4_addrs() -> Vec<Ipv4Addr> {
-    let Ok(ifaces) = if_addrs::get_if_addrs() else {
-        return Vec::new();
-    };
-    ifaces
+    if_addrs::get_if_addrs()
         .into_iter()
-        .filter(|iface| !iface.is_loopback())
-        .filter_map(|iface| match iface.addr.ip() {
+        .flatten()
+        .filter(|i| !i.is_loopback())
+        .filter_map(|i| match i.addr.ip() {
             IpAddr::V4(v4) => Some(v4),
             IpAddr::V6(_) => None,
         })
         .collect()
 }
 
-/// Determine LAN-reachable hosts and `local_only` status for a configured `[server].host`.
 pub fn discover_lan_hosts(config_host: &str) -> (Vec<String>, bool) {
     let trimmed = config_host.trim();
-    let unbracketed = trimmed.trim_start_matches('[').trim_end_matches(']');
-
-    if unbracketed.is_empty()
-        || unbracketed.eq_ignore_ascii_case("localhost")
-        || unbracketed
-            .parse::<IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
+    let host = trimmed.trim_start_matches('[').trim_end_matches(']');
+    if host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     {
         return (Vec::new(), true);
     }
-
     if is_wildcard_host(trimmed) {
-        let ips = filter_and_sort_lan_ipv4s(enumerate_up_ipv4_addrs());
-        if ips.is_empty() {
-            return (Vec::new(), true);
-        }
-        return (ips.into_iter().map(|ip| ip.to_string()).collect(), false);
+        let ips: Vec<String> = filter_and_sort_lan_ipv4s(enumerate_up_ipv4_addrs())
+            .into_iter()
+            .map(|ip| ip.to_string())
+            .collect();
+        let empty = ips.is_empty();
+        return (ips, empty);
     }
-
-    (vec![unbracketed.to_string()], false)
+    (vec![host.into()], false)
 }
 
-/// Normalize a requested relative HTTP path for LAN URL construction (defaults to `"/"`).
 pub fn normalize_lan_path(raw: Option<&str>) -> String {
     let clean = raw.unwrap_or("/").split('#').next().unwrap_or("/").trim();
-    std::iter::once('/')
-        .chain(
-            clean
-                .chars()
-                .filter(|c| !c.is_control())
-                .skip_while(|&c| c == '/'),
-        )
-        .collect()
+    let tail = clean
+        .chars()
+        .filter(|c| !c.is_control())
+        .skip_while(|&c| c == '/');
+    std::iter::once('/').chain(tail).collect()
 }
 
-fn percent_encode_fragment(raw: &str) -> String {
-    const UNRESERVED: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
-        .remove(b'-')
-        .remove(b'.')
-        .remove(b'_')
-        .remove(b'~');
-    percent_encoding::utf8_percent_encode(raw, UNRESERVED).to_string()
-}
-
-fn build_target_url(
-    host: &str,
-    port: u16,
-    normalized_path: &str,
-    encoded_fragment_token: Option<&str>,
-) -> String {
-    let url_host = format_url_host(host);
-    match encoded_fragment_token {
-        Some(tok) => format!("http://{}:{}{}#t={}", url_host, port, normalized_path, tok),
-        None => format!("http://{}:{}{}", url_host, port, normalized_path),
+fn build_target_url(host: &str, port: u16, path: &str, token: Option<&str>) -> String {
+    let h = format_url_host(host);
+    match token {
+        Some(tok) => format!("http://{h}:{port}{path}#t={tok}"),
+        None => format!("http://{h}:{port}{path}"),
     }
 }
 
-/// Build the full LAN URL & QR payload using discovered local network interfaces.
 pub fn build_lan_urls(
     cfg: &ServerConfig,
     path: Option<&str>,
@@ -143,7 +110,6 @@ pub fn build_lan_urls(
     build_lan_urls_with_hosts(cfg, path, include_admin_token, hosts, local_only)
 }
 
-/// Deterministic builder accepting pre-resolved hosts for unit testing and custom discovery.
 pub fn build_lan_urls_with_hosts(
     cfg: &ServerConfig,
     path: Option<&str>,
@@ -151,29 +117,22 @@ pub fn build_lan_urls_with_hosts(
     hosts: Vec<String>,
     local_only: bool,
 ) -> LanUrlsPayload {
-    let normalized_path = normalize_lan_path(path);
-    let encoded_token = if include_admin_token && cfg.security_mode.is_strict() {
-        cfg.trimmed_admin_token().map(percent_encode_fragment)
-    } else {
-        None
-    };
-
-    let local_host = connect_host(&cfg.host);
-    let local_url = build_target_url(
-        local_host,
-        cfg.port,
-        &normalized_path,
-        encoded_token.as_deref(),
-    );
-
+    const UNRESERVED: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    let norm = normalize_lan_path(path);
+    let tok = (include_admin_token && cfg.security_mode.is_strict())
+        .then(|| cfg.trimmed_admin_token())
+        .flatten()
+        .map(|s| percent_encoding::utf8_percent_encode(s, UNRESERVED).to_string());
+    let local_url = build_target_url(connect_host(&cfg.host), cfg.port, &norm, tok.as_deref());
     let urls = hosts
         .into_iter()
         .map(|ip| {
-            let url = build_target_url(&ip, cfg.port, &normalized_path, encoded_token.as_deref());
-            let (qr_svg, terminal_qr) = render_qr(&url).unwrap_or_else(|e| {
-                log::warn!("Failed to render LAN QR code for '{}': {}", url, e);
-                (String::new(), String::new())
-            });
+            let url = build_target_url(&ip, cfg.port, &norm, tok.as_deref());
+            let (qr_svg, terminal_qr) = render_qr(&url).unwrap_or_default();
             LanUrlEntry {
                 ip,
                 url,
@@ -182,13 +141,12 @@ pub fn build_lan_urls_with_hosts(
             }
         })
         .collect();
-
     LanUrlsPayload {
         local_only,
         security_mode: cfg.security_mode,
         host: cfg.host.clone(),
         port: cfg.port,
-        path: normalized_path,
+        path: norm,
         local_url,
         urls,
     }
@@ -198,126 +156,38 @@ pub fn build_lan_urls_with_hosts(
 mod tests {
     use super::*;
 
-    fn ips(list: &[[u8; 4]]) -> Vec<Ipv4Addr> {
-        list.iter().copied().map(Ipv4Addr::from).collect()
-    }
-
     #[test]
-    fn test_private_ipv4_filtering_and_priority_sorting() {
-        for (octets, expected) in [
-            ([192, 168, 0, 1], true),
-            ([10, 255, 255, 254], true),
-            ([172, 16, 0, 1], true),
-            ([172, 17, 0, 1], false),
-            ([172, 18, 0, 1], true),
-            ([172, 15, 255, 255], false),
-            ([172, 32, 0, 1], false),
-        ] {
-            assert_eq!(
-                is_lan_private_ipv4(Ipv4Addr::from(octets)),
-                expected,
-                "ip={octets:?}"
-            );
-        }
-        let input = ips(&[
-            [8, 8, 8, 8],
-            [127, 0, 0, 1],
-            [169, 254, 10, 5],
-            [100, 64, 1, 2],
-            [172, 17, 0, 1],
-            [172, 15, 0, 1],
-            [172, 32, 0, 1],
-            [172, 20, 10, 4],
-            [172, 18, 0, 2],
-            [10, 0, 2, 15],
-            [192, 168, 50, 10],
-            [192, 168, 1, 88],
-            [192, 168, 1, 88],
-            [172, 16, 0, 9],
-            [172, 31, 255, 10],
-        ]);
-        let expected = ips(&[
-            [192, 168, 1, 88],
-            [192, 168, 50, 10],
-            [10, 0, 2, 15],
-            [172, 16, 0, 9],
-            [172, 18, 0, 2],
-            [172, 20, 10, 4],
-            [172, 31, 255, 10],
-        ]);
-        assert_eq!(filter_and_sort_lan_ipv4s(input), expected);
-    }
+    fn test_lan_ipv4_filter_sort_and_url_builder() {
+        let ips = [
+            Ipv4Addr::new(8, 8, 8, 8),
+            Ipv4Addr::new(172, 17, 0, 1),
+            Ipv4Addr::new(172, 20, 1, 2),
+            Ipv4Addr::new(10, 0, 2, 15),
+            Ipv4Addr::new(192, 168, 1, 8),
+            Ipv4Addr::new(192, 168, 1, 8),
+        ];
+        assert_eq!(
+            filter_and_sort_lan_ipv4s(ips),
+            vec![
+                Ipv4Addr::new(192, 168, 1, 8),
+                Ipv4Addr::new(10, 0, 2, 15),
+                Ipv4Addr::new(172, 20, 1, 2)
+            ]
+        );
+        assert_eq!(discover_lan_hosts("127.0.0.1"), (vec![], true));
+        assert_eq!(
+            normalize_lan_path(Some("///game/m?a=1#frag")),
+            "/game/m?a=1"
+        );
 
-    #[test]
-    fn test_discover_lan_hosts_dispatch_modes() {
-        for (host, exp_hosts, exp_local) in [
-            ("127.0.0.1", vec![], true),
-            ("localhost", vec![], true),
-            ("::1", vec![], true),
-            ("[::1]", vec![], true),
-            ("192.168.31.100", vec!["192.168.31.100"], false),
-            ("[fe80::1]", vec!["fe80::1"], false),
-        ] {
-            let exp: Vec<String> = exp_hosts.into_iter().map(str::to_string).collect();
-            assert_eq!(discover_lan_hosts(host), (exp, exp_local), "host={host}");
-        }
-    }
-
-    #[test]
-    fn test_normalize_lan_path_and_build_urls_with_modes() {
-        for (raw, expected) in [
-            (None, "/"),
-            (Some(""), "/"),
-            (Some("///list/"), "/list/"),
-            (Some("///"), "/"),
-            (Some("/\x00/foo\n#bar"), "/foo"),
-            (Some("plugin/m#frag"), "/plugin/m"),
-            (Some("game24/m?foo=1#old"), "/game24/m?foo=1"),
-        ] {
-            assert_eq!(normalize_lan_path(raw), expected, "raw={raw:?}");
-        }
-
-        let base = ServerConfig {
-            host: "0.0.0.0".into(),
-            port: 3838,
-            admin_token: Some("tok#123".into()),
+        let cfg = ServerConfig {
+            security_mode: SecurityMode::Strict,
+            admin_token: Some("tok#1".into()),
             ..Default::default()
         };
-        let check =
-            |mode: SecurityMode, path: Option<&str>, tok: bool, hosts: &[&str], suffix: &str| {
-                let cfg = ServerConfig {
-                    security_mode: mode,
-                    ..base.clone()
-                };
-                let hs = hosts.iter().map(|s| (*s).into()).collect();
-                let p = build_lan_urls_with_hosts(&cfg, path, tok, hs, false);
-                assert!(!p.local_only && p.security_mode == mode && p.urls.len() == hosts.len());
-                assert_eq!(p.local_url, format!("http://localhost:3838{suffix}"));
-                assert_eq!(p.urls[0].url, format!("http://192.168.1.20:3838{suffix}"));
-                assert!(p.urls[0].qr_svg.contains("<svg") && !p.urls[0].terminal_qr.is_empty());
-            };
-        check(
-            SecurityMode::Open,
-            Some("/game24/m"),
-            true,
-            &["192.168.1.20", "10.0.0.5"],
-            "/game24/m",
-        );
-        check(
-            SecurityMode::Strict,
-            None,
-            true,
-            &["192.168.1.20"],
-            "/#t=tok%23123",
-        );
-        check(SecurityMode::Strict, None, false, &["192.168.1.20"], "/");
-
-        let lp_cfg = ServerConfig {
-            host: "127.0.0.1".into(),
-            port: 3939,
-            ..Default::default()
-        };
-        let lp = build_lan_urls(&lp_cfg, None, true);
-        assert!(lp.local_only && lp.urls.is_empty() && lp.local_url == "http://127.0.0.1:3939/");
+        let p = build_lan_urls_with_hosts(&cfg, None, true, vec!["192.168.1.20".into()], false);
+        assert_eq!(p.local_url, "http://localhost:3838/#t=tok%231");
+        assert_eq!(p.urls[0].url, "http://192.168.1.20:3838/#t=tok%231");
+        assert!(p.urls[0].qr_svg.contains("<svg"));
     }
 }

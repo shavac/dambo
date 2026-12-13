@@ -1,1295 +1,386 @@
-/**
- * Scoreboard 展示页与管理页共享核心引擎（原生 ES Module）
- * 支持多维度分类（category）、直播场景（scene）、场次/时间周期（session/day/week/month/all）切片与聚合，
- * 并完全向后兼容旧版无分类数据。
- */
-const MAX_KV_KEY_BYTES = 128;
+/** Scoreboard 展示页与管理页共享核心引擎（原生 ES Module） */
+const MAX_KV_KEY_BYTES = 128, U = () => window.Dambo.utils;
 
 export const DEFAULT_CATEGORIES = [
-    { id: 'default', name: '综合积分', color: '#38bdf8', enabled: true },
-    { id: 'game-24', name: '24点挑战', color: '#a855f7', enabled: true },
-    { id: 'quiz', name: '问答互动', color: '#22c55e', enabled: true },
-    { id: 'gift', name: '礼物答谢', color: '#f43f5e', enabled: true },
-    { id: 'check-in', name: '签到打卡', color: '#14b8a6', enabled: true },
-    { id: 'manual', name: '手动调整', color: '#f59e0b', enabled: true },
+    { id: 'default', name: '综合积分', color: '#38bdf8', enabled: true }, { id: 'game-24', name: '24点挑战', color: '#a855f7', enabled: true },
+    { id: 'quiz', name: '问答互动', color: '#22c55e', enabled: true }, { id: 'gift', name: '礼物答谢', color: '#f43f5e', enabled: true },
+    { id: 'check-in', name: '签到打卡', color: '#14b8a6', enabled: true }, { id: 'manual', name: '手动调整', color: '#f59e0b', enabled: true },
 ];
-
 export const PERIOD_DEFINITIONS = [
-    { id: 'all', label: '总榜' },
-    { id: 'session', label: '本场' },
-    { id: 'day', label: '今日' },
-    { id: 'week', label: '本周' },
-    { id: 'month', label: '本月' },
+    { id: 'all', label: '总榜' }, { id: 'session', label: '本场' },
+    { id: 'day', label: '今日' }, { id: 'week', label: '本周' }, { id: 'month', label: '本月' },
 ];
-
 export const VALID_PERIOD_IDS = new Set(PERIOD_DEFINITIONS.map((p) => p.id));
 
-function utf8ByteLength(str) {
-    if (typeof TextEncoder === 'function') return new TextEncoder().encode(str).length;
-    return unescape(encodeURIComponent(str)).length;
-}
-
+const utf8Bytes = (s) => (typeof TextEncoder === 'function' ? new TextEncoder().encode(s).length : unescape(encodeURIComponent(s)).length);
 export function sanitizeKvKey(raw, prefixFallback = 'k') {
-    const hash = Dambo.utils.fnv1aHex;
+    const hash = U().fnv1aHex;
     let s = String(raw || '').replace(/[\u0000-\u001f\u007f/\\]/g, '_').trim();
     if (!s || s === '.' || s === '..') s = `${prefixFallback}_${hash(String(raw || 'empty'))}`;
-    if (utf8ByteLength(s) <= MAX_KV_KEY_BYTES) return s;
-    const suffix = '_' + hash(s);
-    let cut = s.slice(0, 64);
-    while (cut.length > 1 && utf8ByteLength(cut + suffix) > MAX_KV_KEY_BYTES) cut = cut.slice(0, -1);
+    if (utf8Bytes(s) <= MAX_KV_KEY_BYTES) return s;
+    const suffix = '_' + hash(s); let cut = s.slice(0, 64);
+    while (cut.length > 1 && utf8Bytes(cut + suffix) > MAX_KV_KEY_BYTES) cut = cut.slice(0, -1);
     return cut + suffix;
 }
+export const roundClean = (num) => U().roundTo(num, 6);
+export const safeAvatarFace = (raw) => { const n = typeof raw === 'string' ? U().normalizeUrl(raw.trim()) : ''; return n && /^https?:\/\//i.test(n) ? n : ''; };
+export const pickFirstNumber = (list) => { for (const v of list) if (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) return Number(v); return null; };
+export const pickFirstText = (list) => { for (const v of list) if (typeof v === 'string' && v.trim()) return v.trim(); return ''; };
+export const normalizeCategoryId = (raw, fb = 'default') => String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || fb;
+export const normalizeSceneKey = (raw) => String(raw || '').trim().toLowerCase().slice(0, 48);
+export const normalizeHexColorSafe = (hex, fb = '#38bdf8') => (typeof hex === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(hex.trim()) ? U().normalizeHexColor(hex, fb) : fb);
+export const periodLabelOf = (id) => (PERIOD_DEFINITIONS.find((p) => p.id === id) || PERIOD_DEFINITIONS[0]).label;
 
-export function roundClean(num) {
-    return Number.isFinite(num) ? Math.round(num * 1000000) / 1000000 : 0;
-}
-
-export function safeAvatarFace(rawFace) {
-    if (typeof rawFace !== 'string') return '';
-    const normalized = Dambo.utils.normalizeUrl(rawFace.trim());
-    return normalized && /^https?:\/\//i.test(normalized) ? normalized : '';
-}
-
-export function pickFirstNumber(candidates) {
-    for (const v of candidates) {
-        if (v !== undefined && v !== null && v !== '') {
-            const n = Number(v);
-            if (Number.isFinite(n)) return n;
-        }
-    }
-    return null;
-}
-
-export function pickFirstText(candidates) {
-    for (const v of candidates) {
-        if (typeof v === 'string' && v.trim()) return v.trim();
-    }
-    return '';
-}
-
-export function normalizeCategoryId(raw, fallback = 'default') {
-    const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
-    return s || fallback;
-}
-
-export function normalizeSceneKey(raw) {
-    return String(raw || '').trim().toLowerCase().slice(0, 48);
-}
-
-export function normalizeHexColorSafe(hex, fallback = '#38bdf8') {
-    if (typeof hex !== 'string') return fallback;
-    const s = hex.trim();
-    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
-    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
-        const d = s.slice(1).toLowerCase();
-        return `#${d[0]}${d[0]}${d[1]}${d[1]}${d[2]}${d[2]}`;
-    }
-    return fallback;
-}
-
-/**
- * 与主控 Panel 一致的 WCAG 2.1 场景主题色自适应对比度计算
- */
 export function computeSceneContrastVars(hex) {
-    if (typeof hex !== 'string') return null;
-    const norm = normalizeHexColorSafe(hex, '');
-    if (!norm) return null;
-    const r = parseInt(norm.slice(1, 3), 16);
-    const g = parseInt(norm.slice(3, 5), 16);
-    const b = parseInt(norm.slice(5, 7), 16);
-    const toLin = (c) => {
-        const s = c / 255;
-        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-    };
-    const lum = 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
-    const contrastDark = (lum + 0.05) / (0.00802 + 0.05);
-    const contrastLight = (1.0 + 0.05) / (lum + 0.05);
-    const isLight = contrastDark >= contrastLight;
+    const norm = normalizeHexColorSafe(hex, ''); if (!norm) return null;
+    const c = U().computeContrastVars(norm), lt = c.isLight;
     return {
-        bg: norm,
-        rgb: `${r}, ${g}, ${b}`,
-        fg: isLight ? '#0f172a' : '#ffffff',
-        fgMuted: isLight ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.82)',
-        border: isLight ? 'rgba(15, 23, 42, 0.24)' : 'rgba(255, 255, 255, 0.3)',
-        controlBg: isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.18)',
-        isLight,
+        bg: c.hex, rgb: c.rgb, isLight: lt, fg: lt ? '#0f172a' : '#ffffff',
+        fgMuted: lt ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.82)',
+        border: lt ? 'rgba(15, 23, 42, 0.24)' : 'rgba(255, 255, 255, 0.3)',
+        controlBg: lt ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.18)',
     };
 }
-
 export function formatScoreValue(score, cfg) {
-    const decimals = Math.round(Dambo.utils.clamp(cfg && cfg.score_decimals, 0, 4, 0));
-    const fixed = Number(score || 0).toFixed(decimals);
-    const body = decimals === 0 ? fixed : fixed.replace(/\.?0+$/, '');
-    return `${cfg?.score_prefix || ''}${body}${cfg?.score_unit || ''}`;
+    const dec = Math.round(U().clamp(cfg?.score_decimals, 0, 4, 0)), fixed = Number(score || 0).toFixed(dec);
+    return `${cfg?.score_prefix || ''}${dec === 0 ? fixed : fixed.replace(/\.?0+$/, '')}${cfg?.score_unit || ''}`;
 }
-
-export function periodLabelOf(periodId) {
-    const found = PERIOD_DEFINITIONS.find((p) => p.id === periodId);
-    return found ? found.label : '总榜';
-}
-
 export function resolveCategoriesCatalog(cfg, extraIds = []) {
-    const rawList = Array.isArray(cfg?.categories) && cfg.categories.length > 0 ? cfg.categories : DEFAULT_CATEGORIES;
-    const seen = new Map();
-    const list = [];
-    for (const item of rawList) {
-        if (!item || typeof item !== 'object') continue;
-        const id = normalizeCategoryId(item.id, '');
-        if (!id || seen.has(id)) continue;
-        const entry = {
-            id,
-            name: String(item.name || '').trim() || id,
-            color: normalizeHexColorSafe(item.color, '#38bdf8'),
-            enabled: item.enabled !== false,
-        };
-        seen.set(id, entry);
-        list.push(entry);
+    const rawList = Array.isArray(cfg?.categories) && cfg.categories.length ? cfg.categories : DEFAULT_CATEGORIES;
+    const byId = new Map(), list = [], add = (e) => { byId.set(e.id, e); list.push(e); };
+    for (const it of rawList) {
+        if (!it || typeof it !== 'object') continue;
+        const id = normalizeCategoryId(it.id, '');
+        if (id && !byId.has(id)) add({ id, name: String(it.name || '').trim() || id, color: normalizeHexColorSafe(it.color, '#38bdf8'), enabled: it.enabled !== false });
     }
-    if (!seen.has('default')) {
-        const def = { id: 'default', name: '综合积分', color: '#38bdf8', enabled: true };
-        seen.set('default', def);
-        list.unshift(def);
+    if (!byId.has('default')) { const d = { id: 'default', name: '综合积分', color: '#38bdf8', enabled: true }; byId.set('default', d); list.unshift(d); }
+    for (const raw of extraIds) {
+        const id = normalizeCategoryId(raw, ''); if (!id || byId.has(id)) continue;
+        const p = DEFAULT_CATEGORIES.find((d) => d.id === id);
+        add({ id, name: p?.name || id, color: p?.color || '#64748b', enabled: true, discovered: true });
     }
-    for (const rawExtra of extraIds) {
-        const id = normalizeCategoryId(rawExtra, '');
-        if (!id || seen.has(id)) continue;
-        const preset = DEFAULT_CATEGORIES.find((d) => d.id === id);
-        const entry = {
-            id,
-            name: preset ? preset.name : id,
-            color: preset ? preset.color : '#64748b',
-            enabled: true,
-            discovered: true,
-        };
-        seen.set(id, entry);
-        list.push(entry);
-    }
-    return { list, byId: seen };
+    return { list, byId };
 }
-
 export function resolveVisiblePeriods(cfg) {
     const raw = Array.isArray(cfg?.visible_periods) ? cfg.visible_periods : ['all', 'session', 'day', 'week'];
-    const out = [];
-    const seen = new Set();
-    for (const p of raw) {
-        const id = String(p || '').trim().toLowerCase();
-        if (VALID_PERIOD_IDS.has(id) && !seen.has(id)) {
-            seen.add(id);
-            out.push(id);
-        }
-    }
-    return out.length > 0 ? out : ['all'];
+    const out = Array.from(new Set(raw.map((p) => String(p || '').trim().toLowerCase()).filter((id) => VALID_PERIOD_IDS.has(id))));
+    return out.length ? out : ['all'];
 }
-
-/**
- * 构建展示页当前允许显示并参与自动轮播的维度队列（被隐藏的维度绝不出现）。
- */
-export function buildEnabledDimensions(cfg, extraCategoryIds = []) {
-    const { list: categories, byId } = resolveCategoriesCatalog(cfg, extraCategoryIds);
-    const visiblePeriods = resolveVisiblePeriods(cfg);
-    const showTotal = cfg?.show_total_board !== false;
-    const enabledCats = categories.filter((c) => c.enabled);
-
-    const defCatRaw = String(cfg?.default_category || 'all').trim().toLowerCase();
-    const defCat = defCatRaw === 'all' ? 'all' : normalizeCategoryId(defCatRaw, 'all');
-    const defPeriodRaw = String(cfg?.default_period || 'all').trim().toLowerCase();
-    const defPeriod = visiblePeriods.includes(defPeriodRaw) ? defPeriodRaw : visiblePeriods[0];
-
-    const dims = [];
-    const seenKeys = new Set();
-    const pushDim = (category, period) => {
-        if (category === 'all' && !showTotal) return;
-        if (category !== 'all') {
-            const c = byId.get(category);
-            if (!c || !c.enabled) return;
-        }
-        if (!visiblePeriods.includes(period)) return;
-        const key = `${category}::${period}`;
-        if (seenKeys.has(key)) return;
-        seenKeys.add(key);
-        const catObj = category === 'all' ? null : byId.get(category);
-        dims.push({
-            key,
-            category,
-            period,
-            categoryLabel: category === 'all' ? '总分榜' : (catObj?.name || category),
-            categoryColor: catObj?.color || '',
-            periodLabel: periodLabelOf(period),
-        });
+export function buildEnabledDimensions(cfg, extraIds = []) {
+    const { list: cats, byId } = resolveCategoriesCatalog(cfg, extraIds), visP = resolveVisiblePeriods(cfg);
+    const showTotal = cfg?.show_total_board !== false, enabledCats = cats.filter((c) => c.enabled);
+    const dcRaw = String(cfg?.default_category || 'all').trim().toLowerCase(), defCat = dcRaw === 'all' ? 'all' : normalizeCategoryId(dcRaw, 'all');
+    const dpRaw = String(cfg?.default_period || 'all').trim().toLowerCase(), defP = visP.includes(dpRaw) ? dpRaw : visP[0];
+    const dims = [], seen = new Set();
+    const pushDim = (cat, period) => {
+        const co = cat === 'all' ? null : byId.get(cat);
+        if ((cat === 'all' && !showTotal) || !visP.includes(period) || (cat !== 'all' && !co?.enabled)) return;
+        const key = `${cat}::${period}`; if (seen.has(key)) return; seen.add(key);
+        dims.push({ key, category: cat, period, categoryLabel: cat === 'all' ? '总分榜' : (co?.name || cat), categoryColor: co?.color || '', periodLabel: periodLabelOf(period) });
     };
-
-    // 1. 优先放入本场景绑定的默认维度
-    pushDim(defCat, defPeriod);
-    // 2. 总分榜 + 默认周期
-    pushDim('all', defPeriod);
-    // 3. 所有已启用的分类榜（使用默认周期）
-    for (const c of enabledCats) pushDim(c.id, defPeriod);
-    // 4. 其他已启用的时间周期（挂在默认分类或总分榜上）
-    const anchorCat = (defCat === 'all' && showTotal) || (defCat !== 'all' && byId.get(defCat)?.enabled)
-        ? defCat
-        : (showTotal ? 'all' : (enabledCats[0]?.id || 'default'));
-    for (const p of visiblePeriods) pushDim(anchorCat, p);
-
-    if (dims.length === 0) {
-        dims.push({
-            key: 'all::all',
-            category: 'all',
-            period: 'all',
-            categoryLabel: '总分榜',
-            categoryColor: '',
-            periodLabel: '总榜',
-        });
-    }
-    return dims;
+    pushDim(defCat, defP); pushDim('all', defP); enabledCats.forEach((c) => pushDim(c.id, defP));
+    const anchor = (defCat === 'all' && showTotal) || (defCat !== 'all' && byId.get(defCat)?.enabled) ? defCat : (showTotal ? 'all' : (enabledCats[0]?.id || 'default'));
+    visP.forEach((p) => pushDim(anchor, p));
+    return dims.length ? dims : [{ key: 'all::all', category: 'all', period: 'all', categoryLabel: '总分榜', categoryColor: '', periodLabel: '总榜' }];
 }
-
 export function getPeriodStartMs(period, nowMs = Date.now(), sessionInfo = null) {
-    if (period === 'all') return 0;
     if (period === 'session') return Number(sessionInfo?.started_at || 0);
     const d = new Date(nowMs);
-    if (period === 'day') {
-        return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    }
-    if (period === 'week') {
-        const day = d.getDay(); // 0=Sun..6=Sat
-        const diffToMon = (day + 6) % 7;
-        return new Date(d.getFullYear(), d.getMonth(), d.getDate() - diffToMon).getTime();
-    }
-    if (period === 'month') {
-        return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-    }
-    return 0;
+    if (period === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    if (period === 'week') return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)).getTime();
+    return period === 'month' ? new Date(d.getFullYear(), d.getMonth(), 1).getTime() : 0;
 }
-
-function defaultSessionInfo() {
-    const now = new Date();
-    const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    return { id: `session_${ymd}`, started_at: startOfDay };
-}
-
+const defaultSessionInfo = () => {
+    const d = new Date(), ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    return { id: `session_${ymd}`, started_at: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() };
+};
 export function parseCanonicalIdentity(rawObj, fallbackKey, nameField) {
-    const obj = rawObj && typeof rawObj === 'object' ? rawObj : {};
-    const uidNum = Number(obj.uid);
+    const obj = rawObj && typeof rawObj === 'object' ? rawObj : {}, uidNum = Number(obj.uid);
     const uid = Number.isFinite(uidNum) && uidNum > 0 ? Math.floor(uidNum) : 0;
-    const unameCandidates = [];
-    if (nameField && typeof obj[nameField] === 'string') unameCandidates.push(obj[nameField]);
-    unameCandidates.push(obj.uname, obj.name, obj.username, obj.nickname, obj.player);
-    let uname = pickFirstText(unameCandidates);
-    if (!uname && typeof fallbackKey === 'string') {
-        if (fallbackKey.startsWith('name:')) uname = fallbackKey.slice(5);
-        else if (fallbackKey.startsWith('uid:')) uname = 'UID ' + fallbackKey.slice(4);
-        else uname = fallbackKey;
-    }
+    let uname = pickFirstText([nameField ? obj[nameField] : '', obj.uname, obj.name, obj.username, obj.nickname, obj.player]);
+    if (!uname && typeof fallbackKey === 'string') uname = fallbackKey.startsWith('name:') ? fallbackKey.slice(5) : (fallbackKey.startsWith('uid:') ? `UID ${fallbackKey.slice(4)}` : fallbackKey);
     if (!uname) uname = uid > 0 ? `UID ${uid}` : '匿名玩家';
-
-    let playerKey;
-    if (typeof obj.player_key === 'string' && obj.player_key.trim()) playerKey = sanitizeKvKey(obj.player_key.trim(), 'pk');
-    else if (uid > 0) playerKey = `uid:${uid}`;
-    else playerKey = sanitizeKvKey(`name:${uname}`, 'name');
-
+    const playerKey = typeof obj.player_key === 'string' && obj.player_key.trim() ? sanitizeKvKey(obj.player_key.trim(), 'pk') : (uid > 0 ? `uid:${uid}` : sanitizeKvKey(`name:${uname}`, 'name'));
     return { playerKey, uid, uname, face: safeAvatarFace(obj.face || obj.avatar || '') };
 }
-
 export function buildSourceCatalog(cfg, installedPlugins) {
-    const explicit = [];
-    const disabledIds = new Set();
-    const declaredTopicKeys = new Set();
-
-    for (const item of (Array.isArray(cfg.sources) ? cfg.sources : [])) {
-        if (!item || typeof item !== 'object') continue;
-        const plugin = String(item.plugin || '').trim();
-        const mode = String(item.mode || 'topic').trim();
-        const target = String(item.target || '').trim();
+    const explicit = [], disabledIds = new Set(), declaredTopics = new Set();
+    for (const it of (Array.isArray(cfg.sources) ? cfg.sources : [])) {
+        if (!it || typeof it !== 'object') continue;
+        const plugin = String(it.plugin || '').trim(), mode = String(it.mode || 'topic').trim(), target = String(it.target || '').trim();
         if (!plugin || !target) continue;
-        const sid = String(item.id || `${mode}:${plugin}:${target}`).trim();
-        const defaultCat = plugin === 'game24' ? 'game-24' : 'default';
+        const id = String(it.id || `${mode}:${plugin}:${target}`).trim();
         const rule = {
-            id: sid,
-            enabled: item.enabled !== false,
-            plugin,
-            mode,
-            target,
-            weight: Number.isFinite(Number(item.weight)) ? Number(item.weight) : 1,
-            label: String(item.label || '').trim(),
-            category: normalizeCategoryId(item.category, defaultCat),
-            score_field: String(item.score_field || 'score').trim() || 'score',
-            name_field: String(item.name_field || 'uname').trim() || 'uname',
+            id, enabled: it.enabled !== false, plugin, mode, target, weight: Number.isFinite(Number(it.weight)) ? Number(it.weight) : 1,
+            label: String(it.label || '').trim(), category: normalizeCategoryId(it.category, plugin === 'game24' ? 'game-24' : 'default'),
+            score_field: String(it.score_field || 'score').trim() || 'score', name_field: String(it.name_field || 'uname').trim() || 'uname',
         };
-        if (rule.enabled) {
-            explicit.push(rule);
-            if (rule.mode === 'topic') declaredTopicKeys.add(`${rule.plugin}\0${rule.target}`);
-        } else {
-            disabledIds.add(sid);
-        }
+        if (rule.enabled) { explicit.push(rule); if (rule.mode === 'topic') declaredTopics.add(`${plugin}\0${target}`); } else disabledIds.add(id);
     }
-
     const autoTopics = [];
     if (cfg.auto_discover_topics) {
-        const wantNames = new Set((Array.isArray(cfg.auto_topic_names) ? cfg.auto_topic_names : []).map((s) => String(s || '').trim()).filter(Boolean));
+        const want = new Set((Array.isArray(cfg.auto_topic_names) ? cfg.auto_topic_names : []).map((s) => String(s || '').trim()).filter(Boolean));
         for (const p of (installedPlugins || [])) {
             if (!p || p.plugin_name === Dambo.plugin.name || p.plugin_id === Dambo.plugin.name) continue;
             for (const t of (Array.isArray(p.topics) ? p.topics : [])) {
-                if (!t || !t.public || !wantNames.has(t.name)) continue;
-                const byName = `${p.plugin_name}\0${t.name}`;
-                const byId = `${p.plugin_id}\0${t.name}`;
-                if (declaredTopicKeys.has(byName) || declaredTopicKeys.has(byId)) continue;
-                declaredTopicKeys.add(byName);
-                autoTopics.push({
-                    id: `auto:${p.plugin_name}:${t.name}`,
-                    enabled: true,
-                    plugin: p.plugin_name,
-                    mode: 'topic',
-                    target: t.name,
-                    weight: 1,
-                    label: p.name || p.plugin_name,
-                    category: normalizeCategoryId(p.plugin_id || p.plugin_name, 'default'),
-                    score_field: 'score',
-                    name_field: 'uname',
-                    isAuto: true,
-                });
+                if (!t?.public || !want.has(t.name)) continue;
+                const kName = `${p.plugin_name}\0${t.name}`, kId = `${p.plugin_id}\0${t.name}`;
+                if (declaredTopics.has(kName) || declaredTopics.has(kId)) continue;
+                declaredTopics.add(kName);
+                autoTopics.push({ id: `auto:${p.plugin_name}:${t.name}`, enabled: true, plugin: p.plugin_name, mode: 'topic', target: t.name, weight: 1, label: p.name || p.plugin_name, category: normalizeCategoryId(p.plugin_id || p.plugin_name, 'default'), score_field: 'score', name_field: 'uname', isAuto: true });
             }
         }
     }
-
     const active = explicit.concat(autoTopics);
-    const ruleById = new Map(active.map((r) => [r.id, r]));
-    return { explicit, autoTopics, active, ruleById, disabledIds };
+    return { explicit, autoTopics, active, ruleById: new Map(active.map((r) => [r.id, r])), disabledIds };
 }
-
 export function applyMapMutation(map, ev) {
     if (!ev) return false;
     if (ev.op === 'clear') { map.clear(); return true; }
-    if (ev.op === 'delete') {
-        for (const k of (Array.isArray(ev.keys) ? ev.keys : [])) map.delete(k);
-        return true;
-    }
-    if (ev.values && typeof ev.values === 'object') {
-        for (const [k, v] of Object.entries(ev.values)) map.set(k, v);
-        return true;
-    }
+    if (ev.op === 'delete') { (Array.isArray(ev.keys) ? ev.keys : []).forEach((k) => map.delete(k)); return true; }
+    if (ev.values && typeof ev.values === 'object') { Object.entries(ev.values).forEach(([k, v]) => map.set(k, v)); return true; }
     return false;
 }
-
-export function normalizeSingleTopicRecord(rawItem, payloadRoot, rule, msg) {
-    if (!rawItem || typeof rawItem !== 'object') return null;
-    const actionRaw = String(rawItem.action || payloadRoot.action || '').trim().toLowerCase();
-    const playerObj = rawItem.player && typeof rawItem.player === 'object' ? rawItem.player : rawItem;
-    const identity = parseCanonicalIdentity(playerObj, '', rule.name_field);
-    const tag = pickFirstText([rawItem.tag, playerObj.tag, payloadRoot.tag, rule.label, rule.plugin]);
-    const category = normalizeCategoryId(
-        pickFirstText([rawItem.category, playerObj.category, payloadRoot.category, rule.category]),
-        'default',
-    );
-    const scene = normalizeSceneKey(pickFirstText([rawItem.scene, playerObj.scene, payloadRoot.scene]));
-    const sessionId = pickFirstText([rawItem.session_id, playerObj.session_id, payloadRoot.session_id]);
-
-    if (actionRaw === 'delete' || actionRaw === 'remove') return { op: 'delete_player', identity };
-
-    const customFieldVal = rule.score_field ? rawItem[rule.score_field] : undefined;
-    let numericVal = null;
-    let op = 'add_delta';
-
-    if (actionRaw === 'set') {
-        op = 'set_player';
-        numericVal = pickFirstNumber([customFieldVal, rawItem.score, rawItem.value, rawItem.points, rawItem.delta]);
-    } else if (actionRaw === 'sub') {
-        const absVal = pickFirstNumber([rawItem.delta, rawItem.sub, customFieldVal, rawItem.points, rawItem.value, rawItem.score]);
-        numericVal = absVal === null ? null : -Math.abs(absVal);
-    } else if (rawItem.delta !== undefined || rawItem.add !== undefined) {
-        numericVal = pickFirstNumber([rawItem.delta, rawItem.add]);
-    } else if (actionRaw === 'add' || String(rawItem.mode || '').toLowerCase() === 'add') {
-        numericVal = pickFirstNumber([customFieldVal, rawItem.points, rawItem.value, rawItem.score, 1]);
-    } else if (rule.score_field && rule.score_field !== 'score' && customFieldVal !== undefined) {
-        numericVal = pickFirstNumber([customFieldVal]);
-    } else if (rawItem.points !== undefined) {
-        numericVal = pickFirstNumber([rawItem.points]);
-    } else if (rawItem.score !== undefined || rawItem.value !== undefined) {
-        op = 'set_player';
-        numericVal = pickFirstNumber([rawItem.score, rawItem.value]);
-    }
-
-    if (numericVal === null || !Number.isFinite(numericVal)) return null;
+export function normalizeSingleTopicRecord(raw, root, rule, msg) {
+    if (!raw || typeof raw !== 'object') return null;
+    const action = String(raw.action || root.action || '').trim().toLowerCase();
+    const pObj = raw.player && typeof raw.player === 'object' ? raw.player : raw, identity = parseCanonicalIdentity(pObj, '', rule.name_field);
+    if (action === 'delete' || action === 'remove') return { op: 'delete_player', identity };
+    const custom = rule.score_field ? raw[rule.score_field] : undefined;
+    let op = 'add_delta', val = null;
+    if (action === 'set') { op = 'set_player'; val = pickFirstNumber([custom, raw.score, raw.value, raw.points, raw.delta]); }
+    else if (action === 'sub') { const a = pickFirstNumber([raw.delta, raw.sub, custom, raw.points, raw.value, raw.score]); val = a === null ? null : -Math.abs(a); }
+    else if (raw.delta !== undefined || raw.add !== undefined) val = pickFirstNumber([raw.delta, raw.add]);
+    else if (action === 'add' || String(raw.mode || '').toLowerCase() === 'add') val = pickFirstNumber([custom, raw.points, raw.value, raw.score, 1]);
+    else if (rule.score_field && rule.score_field !== 'score' && custom !== undefined) val = pickFirstNumber([custom]);
+    else if (raw.points !== undefined) val = pickFirstNumber([raw.points]);
+    else if (raw.score !== undefined || raw.value !== undefined) { op = 'set_player'; val = pickFirstNumber([raw.score, raw.value]); }
+    if (val === null || !Number.isFinite(val)) return null;
     return {
-        op,
-        identity,
-        value: numericVal,
-        tag,
-        category,
-        scene,
-        sessionId,
-        eventId: pickFirstText([
-            rawItem.event_id !== undefined ? String(rawItem.event_id) : '',
-            rawItem.id !== undefined ? String(rawItem.id) : '',
-            payloadRoot.event_id !== undefined ? String(payloadRoot.event_id) : '',
-            String(msg.ts || Date.now()),
-        ]),
-        ts: Number(rawItem.timestamp || rawItem.ts || rawItem.updated_at || msg.ts || Date.now()),
+        op, identity, value: val, tag: pickFirstText([raw.tag, pObj.tag, root.tag, rule.label, rule.plugin]),
+        category: normalizeCategoryId(pickFirstText([raw.category, pObj.category, root.category, rule.category]), 'default'),
+        scene: normalizeSceneKey(pickFirstText([raw.scene, pObj.scene, root.scene])), sessionId: pickFirstText([raw.session_id, pObj.session_id, root.session_id]),
+        eventId: pickFirstText([raw.event_id, raw.id, root.event_id, msg.ts || Date.now()].map((x) => (x !== undefined ? String(x) : ''))),
+        ts: Number(raw.timestamp || raw.ts || raw.updated_at || msg.ts || Date.now()),
     };
 }
-
 export function normalizeTopicOps(msg, rule) {
-    const payload = msg && msg.payload;
-    if (payload === undefined || payload === null) return [];
-
-    if (rule.target === 'round' && typeof payload === 'object' && typeof payload.event === 'string') {
-        if (payload.event !== 'solved' || !payload.winner) return [];
-        const winnerObj = typeof payload.winner === 'string' ? { uname: payload.winner } : payload.winner;
-        const identity = parseCanonicalIdentity(winnerObj, '', rule.name_field);
-        const value = pickFirstNumber([
-            rule.score_field ? payload[rule.score_field] : undefined,
-            rule.score_field && winnerObj ? winnerObj[rule.score_field] : undefined,
-            1,
-        ]);
-        return [{
-            op: 'add_delta',
-            identity,
-            value,
-            tag: rule.label || '24点',
-            category: normalizeCategoryId(pickFirstText([payload.category, rule.category, 'game-24']), 'game-24'),
-            scene: normalizeSceneKey(pickFirstText([payload.scene])),
-            sessionId: pickFirstText([payload.session_id]),
-            eventId: `round_${payload.round !== undefined ? payload.round : 0}_${msg.ts || Date.now()}`,
-            ts: Number(payload.timestamp || msg.ts || Date.now()),
-        }];
+    const p = msg?.payload; if (p == null) return [];
+    if (rule.target === 'round' && typeof p === 'object' && typeof p.event === 'string') {
+        if (p.event !== 'solved' || !p.winner) return [];
+        const w = typeof p.winner === 'string' ? { uname: p.winner } : p.winner;
+        return [{ op: 'add_delta', identity: parseCanonicalIdentity(w, '', rule.name_field), value: pickFirstNumber([rule.score_field ? p[rule.score_field] : undefined, rule.score_field && w ? w[rule.score_field] : undefined, 1]), tag: rule.label || '24点', category: normalizeCategoryId(pickFirstText([p.category, rule.category, 'game-24']), 'game-24'), scene: normalizeSceneKey(pickFirstText([p.scene])), sessionId: pickFirstText([p.session_id]), eventId: `round_${p.round ?? 0}_${msg.ts || Date.now()}`, ts: Number(p.timestamp || msg.ts || Date.now()) }];
     }
-
-    if (Array.isArray(payload)) {
-        return payload.map((it, i) => {
-            const norm = normalizeSingleTopicRecord(it, {}, rule, msg);
-            if (norm) norm.eventId += `#${i}`;
-            return norm;
-        }).filter(Boolean);
-    }
-
-    if (typeof payload !== 'object') return [];
-    const action = String(payload.action || '').trim().toLowerCase();
+    const mapBatch = (arr, root) => arr.map((it, i) => { const n = normalizeSingleTopicRecord(it, root, rule, msg); if (n) n.eventId += `#${i}`; return n; }).filter(Boolean);
+    if (Array.isArray(p)) return mapBatch(p, {}); if (typeof p !== 'object') return [];
+    const action = String(p.action || '').trim().toLowerCase();
     if (action === 'reset' || action === 'clear') return [{ op: 'reset_source' }];
-    if (action === 'snapshot' || action === 'replace') {
-        return [{
-            op: 'snapshot',
-            items: payload.items || {},
-            label: pickFirstText([payload.label, rule.label, rule.plugin]),
-            category: normalizeCategoryId(pickFirstText([payload.category, rule.category]), 'default'),
-            scene: normalizeSceneKey(pickFirstText([payload.scene])),
-            sessionId: pickFirstText([payload.session_id]),
-            ts: Number(payload.timestamp || payload.ts || msg.ts || Date.now()),
-        }];
-    }
-    if (action === 'batch' || (Array.isArray(payload.items) && !action)) {
-        return (Array.isArray(payload.items) ? payload.items : []).map((it, j) => {
-            const norm = normalizeSingleTopicRecord(it, payload, rule, msg);
-            if (norm) norm.eventId += `#${j}`;
-            return norm;
-        }).filter(Boolean);
-    }
-    const single = normalizeSingleTopicRecord(payload, payload, rule, msg);
-    return single ? [single] : [];
+    if (action === 'snapshot' || action === 'replace') return [{ op: 'snapshot', items: p.items || {}, label: pickFirstText([p.label, rule.label, rule.plugin]), category: normalizeCategoryId(pickFirstText([p.category, rule.category]), 'default'), scene: normalizeSceneKey(pickFirstText([p.scene])), sessionId: pickFirstText([p.session_id]), ts: Number(p.timestamp || p.ts || msg.ts || Date.now()) }];
+    if (action === 'batch' || (Array.isArray(p.items) && !action)) return mapBatch(Array.isArray(p.items) ? p.items : [], p);
+    const single = normalizeSingleTopicRecord(p, p, rule, msg); return single ? [single] : [];
 }
 
-export function createScoreboardEngine({
-    getConfig,
-    getInstalledPlugins,
-    getActiveSceneRef,
-    onUpdate,
-    eventWriteDelayMin = 25,
-    eventWriteDelaySpan = 65,
-    trackBreakdown = false,
-    cleanStaleBaselines = false,
-}) {
-    let currentStoreMode = '';
-    let activeStore = Dambo.storage;
-    const selfScoresMap = new Map();
-    const topicEventsMap = new Map();
-    let kvBaselines = Object.create(null);
-    let currentSession = defaultSessionInfo();
-    const externalKvMap = new Map();
-    const activeTopicSubs = new Map();
-    const pendingEventWrites = new Map();
-    const pendingKvBaselineCleanups = new Set();
+export function createScoreboardEngine({ getConfig, getInstalledPlugins, getActiveSceneRef, onUpdate, eventWriteDelayMin = 25, eventWriteDelaySpan = 65, trackBreakdown = false, cleanStaleBaselines = false }) {
+    let currentStoreMode = '', activeStore = Dambo.storage, kvBaselines = Object.create(null), currentSession = defaultSessionInfo();
+    const selfScoresMap = new Map(), topicEventsMap = new Map(), externalKvMap = new Map(), activeTopicSubs = new Map(), pendingEventWrites = new Map(), pendingKvBaselineCleanups = new Set();
     let offScores = null, offEvents = null, offMeta = null;
 
     const notify = () => { if (typeof onUpdate === 'function') onUpdate(); };
-    const resolveSceneForWrite = (explicitScene) => {
-        const s = normalizeSceneKey(explicitScene);
-        if (s) return s;
-        return typeof getActiveSceneRef === 'function' ? normalizeSceneKey(getActiveSceneRef()) : '';
+    const resolveSceneForWrite = (s) => normalizeSceneKey(s) || (typeof getActiveSceneRef === 'function' ? normalizeSceneKey(getActiveSceneRef()) : '');
+    const fillMap = (m, obj) => { m.clear(); Object.entries(obj || {}).forEach(([k, v]) => m.set(k, v)); };
+    const kvHandle = (r) => (r.mode === 'persist_kv' ? Dambo.storage.of(r.plugin) : Dambo.memory.of(r.plugin));
+    const recMetaOf = (v, defCat = 'default') => ({ category: normalizeCategoryId(v?.category, defCat), scene: normalizeSceneKey(v?.scene), sessionId: String(v?.session_id || '').trim(), timestamp: Number(v?.timestamp || v?.updated_at || 0) });
+    const cancelPendingWrites = (pred = () => true) => { for (const [k, tid] of Array.from(pendingEventWrites.entries())) if (pred(k)) { clearTimeout(tid); pendingEventWrites.delete(k); } };
+    const deleteFromMapAndStore = (m, ns, pred, syncAwait = false) => {
+        const keys = Array.from(m.entries()).filter(([k, v]) => pred(k, v)).map(([k]) => k);
+        const del = (k) => { m.delete(k); return activeStore.delete(ns, k).catch(() => {}); };
+        return syncAwait ? Promise.all(keys.map(del)).then(() => keys.length) : (keys.forEach(del), keys.length);
     };
-    const fillMap = (map, obj) => {
-        map.clear();
-        for (const [k, v] of Object.entries(obj || {})) map.set(k, v);
-    };
-
-    function cancelPendingWritesForSource(sourceId) {
-        const prefix = sanitizeKvKey(`evt_${sourceId}_`, 'evt');
-        for (const [k, tid] of Array.from(pendingEventWrites.entries())) {
-            if (k.startsWith(prefix) || (sourceId && k.includes(sourceId))) {
-                clearTimeout(tid);
-                pendingEventWrites.delete(k);
-            }
-        }
-    }
-
-    function cancelAllPendingWrites() {
-        for (const tid of pendingEventWrites.values()) clearTimeout(tid);
-        pendingEventWrites.clear();
-    }
-
-    function scheduleIdempotentEventWrite(evtKey, record) {
-        topicEventsMap.set(evtKey, record);
-        if (pendingEventWrites.has(evtKey)) {
-            clearTimeout(pendingEventWrites.get(evtKey));
-            pendingEventWrites.delete(evtKey);
-        }
-        const targetStore = activeStore;
-        const delayMs = eventWriteDelayMin + Math.floor(Math.random() * eventWriteDelaySpan);
-        const tid = setTimeout(() => {
-            pendingEventWrites.delete(evtKey);
-            if (activeStore !== targetStore) return;
-            targetStore.set('topic_events', evtKey, record).catch(() => {});
-        }, delayMs);
-        pendingEventWrites.set(evtKey, tid);
-    }
-
-    function clearSourceData(sourceId) {
-        cancelPendingWritesForSource(sourceId);
-        const store = activeStore;
-        const snapKey = sanitizeKvKey(`snap:${sourceId}`, 'snap');
-        for (const [k, val] of Array.from(selfScoresMap.entries())) {
-            if (k === snapKey || (val && typeof val === 'object' && val.source_id === sourceId)) {
-                selfScoresMap.delete(k);
-                store.delete('scores', k).catch(() => {});
-            }
-        }
-        for (const [k, val] of Array.from(topicEventsMap.entries())) {
-            if (val && typeof val === 'object' && val.source_id === sourceId) {
-                topicEventsMap.delete(k);
-                store.delete('topic_events', k).catch(() => {});
-            }
-        }
-        notify();
-    }
-
-    function deletePlayerInSource(sourceId, playerKey) {
-        const store = activeStore;
-        const srcKey = sanitizeKvKey(`src:${sourceId}:${playerKey}`, 'src');
-        if (selfScoresMap.has(srcKey)) {
-            selfScoresMap.delete(srcKey);
-            store.delete('scores', srcKey).catch(() => {});
-        }
-        for (const [k, val] of Array.from(topicEventsMap.entries())) {
-            if (val && val.source_id === sourceId && val.player_key === playerKey) {
-                topicEventsMap.delete(k);
-                store.delete('topic_events', k).catch(() => {});
-            }
-        }
-    }
 
     function handleIncomingTopicMessage(msg, rule) {
-        if (!rule) return;
-        const ops = normalizeTopicOps(msg, rule);
-        if (ops.length === 0) return;
-
+        const ops = rule ? normalizeTopicOps(msg, rule) : []; if (!ops.length) return;
         let changed = false;
         for (const op of ops) {
-            if (op.op === 'reset_source') { clearSourceData(rule.id); return; }
-            if (op.op === 'delete_player') { deletePlayerInSource(rule.id, op.identity.playerKey); changed = true; continue; }
-            const recScene = resolveSceneForWrite(op.scene);
-            const recSession = op.sessionId || currentSession.id;
-            const recTs = Number(op.ts || Date.now());
-            if (op.op === 'snapshot') {
-                const snapKey = sanitizeKvKey(`snap:${rule.id}`, 'snap');
-                const snapVal = {
-                    source_id: rule.id,
-                    label: op.label || rule.label || rule.plugin,
-                    category: op.category || rule.category || 'default',
-                    scene: recScene,
-                    session_id: recSession,
-                    timestamp: recTs,
-                    items: op.items,
-                    updated_at: recTs,
-                };
-                selfScoresMap.set(snapKey, snapVal);
-                activeStore.set('scores', snapKey, snapVal).catch(() => {});
-                changed = true;
-                continue;
+            if (op.op === 'reset_source') {
+                const pfx = sanitizeKvKey(`evt_${rule.id}_`, 'evt'), sk = sanitizeKvKey(`snap:${rule.id}`, 'snap');
+                cancelPendingWrites((k) => k.startsWith(pfx) || (rule.id && k.includes(rule.id)));
+                deleteFromMapAndStore(selfScoresMap, 'scores', (k, v) => k === sk || v?.source_id === rule.id);
+                deleteFromMapAndStore(topicEventsMap, 'topic_events', (_, v) => v?.source_id === rule.id);
+                return notify();
             }
-            if (op.op === 'set_player') {
-                const srcKey = sanitizeKvKey(`src:${rule.id}:${op.identity.playerKey}`, 'src');
-                const srcVal = {
-                    source_id: rule.id,
-                    player_key: op.identity.playerKey,
-                    uid: op.identity.uid,
-                    uname: op.identity.uname,
-                    face: op.identity.face,
-                    score: op.value,
-                    tag: op.tag,
-                    category: op.category || rule.category || 'default',
-                    scene: recScene,
-                    session_id: recSession,
-                    timestamp: recTs,
-                    updated_at: recTs,
-                };
-                selfScoresMap.set(srcKey, srcVal);
-                activeStore.set('scores', srcKey, srcVal).catch(() => {});
-                changed = true;
-                continue;
+            if (op.op === 'delete_player') {
+                const sk = sanitizeKvKey(`src:${rule.id}:${op.identity.playerKey}`, 'src');
+                deleteFromMapAndStore(selfScoresMap, 'scores', (k) => k === sk);
+                deleteFromMapAndStore(topicEventsMap, 'topic_events', (_, v) => v?.source_id === rule.id && v.player_key === op.identity.playerKey);
+                changed = true; continue;
             }
-            if (op.op === 'add_delta') {
-                const evtKey = sanitizeKvKey(`evt_${rule.id}_${op.eventId}_${op.identity.playerKey}`, 'evt');
-                scheduleIdempotentEventWrite(evtKey, {
-                    source_id: rule.id,
-                    player_key: op.identity.playerKey,
-                    uid: op.identity.uid,
-                    uname: op.identity.uname,
-                    face: op.identity.face,
-                    delta: op.value,
-                    tag: op.tag,
-                    category: op.category || rule.category || 'default',
-                    scene: recScene,
-                    session_id: recSession,
-                    timestamp: recTs,
-                    updated_at: recTs,
-                });
-                changed = true;
+            const ts = Number(op.ts || Date.now()), base = { source_id: rule.id, category: op.category || rule.category || 'default', scene: resolveSceneForWrite(op.scene), session_id: op.sessionId || currentSession.id, timestamp: ts, updated_at: ts };
+            if (op.op === 'snapshot') { const k = sanitizeKvKey(`snap:${rule.id}`, 'snap'), val = { ...base, label: op.label || rule.label || rule.plugin, items: op.items }; selfScoresMap.set(k, val); activeStore.set('scores', k, val).catch(() => {}); }
+            else {
+                const pf = { ...base, player_key: op.identity.playerKey, uid: op.identity.uid, uname: op.identity.uname, face: op.identity.face, tag: op.tag };
+                if (op.op === 'set_player') { const k = sanitizeKvKey(`src:${rule.id}:${op.identity.playerKey}`, 'src'), v = { ...pf, score: op.value }; selfScoresMap.set(k, v); activeStore.set('scores', k, v).catch(() => {}); }
+                else if (op.op === 'add_delta') {
+                    const ek = sanitizeKvKey(`evt_${rule.id}_${op.eventId}_${op.identity.playerKey}`, 'evt'), rec = { ...pf, delta: op.value }, st = activeStore;
+                    topicEventsMap.set(ek, rec); cancelPendingWrites((k) => k === ek);
+                    pendingEventWrites.set(ek, setTimeout(() => { pendingEventWrites.delete(ek); if (activeStore === st) st.set('topic_events', ek, rec).catch(() => {}); }, eventWriteDelayMin + Math.floor(Math.random() * eventWriteDelaySpan)));
+                }
             }
+            changed = true;
         }
         if (changed) notify();
     }
 
-    function syncTopicSubscriptions(topicRules) {
-        const desired = new Map(topicRules.map((r) => [`${r.plugin}\0${r.target}`, r]));
-        for (const [k, entry] of Array.from(activeTopicSubs.entries())) {
-            if (!desired.has(k)) { entry?.off?.(); activeTopicSubs.delete(k); }
-        }
-        desired.forEach((rule, subKey) => {
-            if (activeTopicSubs.has(subKey)) { activeTopicSubs.get(subKey).rule = rule; return; }
-            const off = Dambo.topics.subscribe(rule.plugin, rule.target, (msg) => {
-                const cur = activeTopicSubs.get(subKey);
-                handleIncomingTopicMessage(msg, cur ? cur.rule : rule);
-            });
-            activeTopicSubs.set(subKey, { off, rule, sourceId: rule.id });
-        });
-    }
-
-    function syncKvSources(kvRules) {
-        const desired = new Map(kvRules.map((r) => [r.id, r]));
-        for (const [k, old] of Array.from(externalKvMap.entries())) {
-            if (!desired.has(k)) { old?.off?.(); externalKvMap.delete(k); }
-        }
-        desired.forEach((rule, kvKey) => {
-            const existing = externalKvMap.get(kvKey);
-            const needsRebind = !existing || existing.spec.mode !== rule.mode || existing.spec.plugin !== rule.plugin || existing.spec.target !== rule.target;
-            if (!needsRebind) { existing.spec = rule; return; }
-            existing?.off?.();
-
-            const handle = rule.mode === 'persist_kv' ? Dambo.storage.of(rule.plugin) : Dambo.memory.of(rule.plugin);
-            const rec = { spec: rule, entries: new Map(), off: null, errorCode: null };
-            externalKvMap.set(kvKey, rec);
-
-            const reload = () => handle.list(rule.target).then((obj) => {
-                if (externalKvMap.get(kvKey) !== rec) return;
-                rec.errorCode = null;
-                fillMap(rec.entries, obj);
-                notify();
-            }).catch((err) => {
-                if (externalKvMap.get(kvKey) !== rec) return;
-                rec.errorCode = (err && err.code) || 'ERROR';
-                rec.entries.clear();
-                notify();
-            });
-
-            reload();
-            rec.off = handle.watch(rule.target, (ev) => {
-                if (externalKvMap.get(kvKey) !== rec) return;
-                rec.errorCode = null;
-                if (!applyMapMutation(rec.entries, ev)) { reload(); return; }
-                notify();
-            });
-        });
-    }
-
-    function refreshExternalKvAfterAclChange() {
-        externalKvMap.forEach((rec) => {
-            if (rec.errorCode !== 'ACL_DENIED') return;
-            const r = rec.spec;
-            const handle = r.mode === 'persist_kv' ? Dambo.storage.of(r.plugin) : Dambo.memory.of(r.plugin);
-            handle.list(r.target).then((obj) => {
-                rec.errorCode = null;
-                fillMap(rec.entries, obj);
-                notify();
-            }).catch(() => {});
-        });
-    }
-
-    async function ensureStoreModeSynced(onAfterLoad) {
-        const mode = getConfig().storage_mode === 'memory' ? 'memory' : 'persist';
-        if (mode === currentStoreMode) return false;
-        cancelAllPendingWrites();
-        offScores?.(); offEvents?.(); offMeta?.();
-        offScores = offEvents = offMeta = null;
-
-        currentStoreMode = mode;
-        activeStore = mode === 'memory' ? Dambo.memory : Dambo.storage;
-        const bound = activeStore;
-
-        offScores = bound.watch('scores', (ev) => {
-            if (activeStore !== bound) return;
-            if (!applyMapMutation(selfScoresMap, ev)) {
-                bound.list('scores').then((all) => { if (activeStore === bound) { fillMap(selfScoresMap, all); notify(); } }).catch(() => {});
-                return;
-            }
-            notify();
-        });
-
-        offEvents = bound.watch('topic_events', (ev) => {
-            if (activeStore !== bound) return;
-            if (ev?.op === 'clear') cancelAllPendingWrites();
-            else if (Array.isArray(ev?.keys)) {
-                for (const k of ev.keys) {
-                    if (pendingEventWrites.has(k)) { clearTimeout(pendingEventWrites.get(k)); pendingEventWrites.delete(k); }
-                }
-            }
-            if (!applyMapMutation(topicEventsMap, ev)) {
-                bound.list('topic_events').then((all) => { if (activeStore === bound) { fillMap(topicEventsMap, all); notify(); } }).catch(() => {});
-                return;
-            }
-            notify();
-        });
-
-        offMeta = bound.watch('meta', (ev) => {
-            if (activeStore !== bound) return;
-            if (ev?.op === 'clear') {
-                kvBaselines = Object.create(null);
-                currentSession = defaultSessionInfo();
-                notify();
-                return;
-            }
-            if (ev?.op === 'delete' && Array.isArray(ev.keys)) {
-                if (ev.keys.includes('kv_baselines')) kvBaselines = Object.create(null);
-                if (ev.keys.includes('current_session')) currentSession = defaultSessionInfo();
-                notify();
-                return;
-            }
-            if (ev?.values && typeof ev.values === 'object') {
-                if (Object.prototype.hasOwnProperty.call(ev.values, 'kv_baselines')) {
-                    const nextBase = ev.values.kv_baselines;
-                    kvBaselines = nextBase && typeof nextBase === 'object' ? nextBase : Object.create(null);
-                }
-                if (Object.prototype.hasOwnProperty.call(ev.values, 'current_session')) {
-                    const nextSess = ev.values.current_session;
-                    if (nextSess && typeof nextSess === 'object' && nextSess.id) {
-                        currentSession = { id: String(nextSess.id), started_at: Number(nextSess.started_at || Date.now()) };
-                    }
-                }
-                notify();
-                return;
-            }
-            Promise.all([
-                bound.get('meta', 'kv_baselines').catch(() => null),
-                bound.get('meta', 'current_session').catch(() => null),
-            ]).then(([baseVal, sessVal]) => {
-                if (activeStore !== bound) return;
-                kvBaselines = baseVal && typeof baseVal === 'object' ? baseVal : Object.create(null);
-                if (sessVal && typeof sessVal === 'object' && sessVal.id) {
-                    currentSession = { id: String(sessVal.id), started_at: Number(sessVal.started_at || Date.now()) };
-                }
-                notify();
-            }).catch(() => {});
-        });
-
-        const [scObj, evObj, baseObj, sessObj] = await Promise.all([
-            bound.list('scores').catch(() => ({})),
-            bound.list('topic_events').catch(() => ({})),
-            bound.get('meta', 'kv_baselines').catch(() => null),
-            bound.get('meta', 'current_session').catch(() => null),
-        ]);
-        if (activeStore !== bound) return false;
-        fillMap(selfScoresMap, scObj);
-        fillMap(topicEventsMap, evObj);
-        kvBaselines = baseObj && typeof baseObj === 'object' ? baseObj : Object.create(null);
-        currentSession = sessObj && typeof sessObj === 'object' && sessObj.id
-            ? { id: String(sessObj.id), started_at: Number(sessObj.started_at || Date.now()) }
-            : defaultSessionInfo();
-        if (typeof onAfterLoad === 'function') onAfterLoad();
-        return true;
-    }
-
     function syncSources() {
         const catalog = buildSourceCatalog(getConfig(), getInstalledPlugins());
-        syncTopicSubscriptions(catalog.active.filter((r) => r.mode === 'topic'));
-        syncKvSources(catalog.active.filter((r) => r.mode === 'memory_kv' || r.mode === 'persist_kv'));
+        const tDes = new Map(catalog.active.filter((r) => r.mode === 'topic').map((r) => [`${r.plugin}\0${r.target}`, r]));
+        for (const [k, e] of Array.from(activeTopicSubs.entries())) if (!tDes.has(k)) { e?.off?.(); activeTopicSubs.delete(k); }
+        tDes.forEach((rule, k) => {
+            if (activeTopicSubs.has(k)) { activeTopicSubs.get(k).rule = rule; return; }
+            activeTopicSubs.set(k, { off: Dambo.topics.subscribe(rule.plugin, rule.target, (m) => handleIncomingTopicMessage(m, activeTopicSubs.get(k)?.rule || rule)), rule, sourceId: rule.id });
+        });
+        const kvDes = new Map(catalog.active.filter((r) => r.mode === 'memory_kv' || r.mode === 'persist_kv').map((r) => [r.id, r]));
+        for (const [k, old] of Array.from(externalKvMap.entries())) if (!kvDes.has(k)) { old?.off?.(); externalKvMap.delete(k); }
+        kvDes.forEach((rule, k) => {
+            const cur = externalKvMap.get(k);
+            if (cur && cur.spec.mode === rule.mode && cur.spec.plugin === rule.plugin && cur.spec.target === rule.target) { cur.spec = rule; return; }
+            cur?.off?.();
+            const handle = kvHandle(rule), rec = { spec: rule, entries: new Map(), off: null, errorCode: null }; externalKvMap.set(k, rec);
+            const reload = () => handle.list(rule.target).then((o) => { if (externalKvMap.get(k) === rec) { rec.errorCode = null; fillMap(rec.entries, o); notify(); } })
+                .catch((e) => { if (externalKvMap.get(k) === rec) { rec.errorCode = e?.code || 'ERROR'; rec.entries.clear(); notify(); } });
+            reload();
+            rec.off = handle.watch(rule.target, (ev) => { if (externalKvMap.get(k) !== rec) return; rec.errorCode = null; if (!applyMapMutation(rec.entries, ev)) return reload(); notify(); });
+        });
         return catalog;
     }
 
-    async function startNewSession() {
-        const now = Date.now();
-        const next = { id: `session_${now}`, started_at: now };
-        await activeStore.set('meta', 'current_session', next);
-        currentSession = next;
-        notify();
-        return next;
+    async function ensureStoreModeSynced(onAfterLoad) {
+        const mode = getConfig().storage_mode === 'memory' ? 'memory' : 'persist'; if (mode === currentStoreMode) return false;
+        cancelPendingWrites(); offScores?.(); offEvents?.(); offMeta?.(); offScores = offEvents = offMeta = null;
+        currentStoreMode = mode; activeStore = mode === 'memory' ? Dambo.memory : Dambo.storage; const bound = activeStore;
+        const watchNs = (ns, map, pre) => bound.watch(ns, (ev) => { if (activeStore !== bound) return; pre?.(ev); if (!applyMapMutation(map, ev)) bound.list(ns).then((all) => { if (activeStore === bound) { fillMap(map, all); notify(); } }).catch(() => {}); else notify(); });
+        offScores = watchNs('scores', selfScoresMap);
+        offEvents = watchNs('topic_events', topicEventsMap, (ev) => { if (ev?.op === 'clear') cancelPendingWrites(); else if (Array.isArray(ev?.keys)) { const ks = new Set(ev.keys); cancelPendingWrites((k) => ks.has(k)); } });
+        const applyMeta = (b, s, hb = true, hs = true) => { if (hb) kvBaselines = b && typeof b === 'object' ? b : Object.create(null); if (hs) currentSession = s?.id ? { id: String(s.id), started_at: Number(s.started_at || Date.now()) } : defaultSessionInfo(); };
+        offMeta = bound.watch('meta', (ev) => {
+            if (activeStore !== bound) return;
+            if (ev?.op === 'clear') { applyMeta(null, null); return notify(); }
+            if (ev?.op === 'delete' && Array.isArray(ev.keys)) { applyMeta(null, null, ev.keys.includes('kv_baselines'), ev.keys.includes('current_session')); return notify(); }
+            if (ev?.values && typeof ev.values === 'object') { applyMeta(ev.values.kv_baselines, ev.values.current_session, 'kv_baselines' in ev.values, 'current_session' in ev.values); return notify(); }
+            Promise.all([bound.get('meta', 'kv_baselines').catch(() => null), bound.get('meta', 'current_session').catch(() => null)]).then(([b, s]) => { if (activeStore === bound) { applyMeta(b, s); notify(); } });
+        });
+        const [scObj, evObj, baseObj, sessObj] = await Promise.all([bound.list('scores').catch(() => ({})), bound.list('topic_events').catch(() => ({})), bound.get('meta', 'kv_baselines').catch(() => null), bound.get('meta', 'current_session').catch(() => null)]);
+        if (activeStore !== bound) return false;
+        fillMap(selfScoresMap, scObj); fillMap(topicEventsMap, evObj); applyMeta(baseObj, sessObj); onAfterLoad?.(); return true;
     }
 
-    async function recordManualDelta({ identity, delta, category = 'manual', scene = '', tag = '' }) {
-        const now = Date.now();
-        const cat = normalizeCategoryId(category, 'manual');
-        const sc = resolveSceneForWrite(scene);
-        const evtKey = sanitizeKvKey(`evt_manual_${now}_${Math.random().toString(36).slice(2, 8)}_${identity.playerKey}`, 'evt');
-        const record = {
-            source_id: 'manual',
-            player_key: identity.playerKey,
-            uid: identity.uid || 0,
-            uname: identity.uname,
-            face: identity.face || '',
-            delta: roundClean(Number(delta)),
-            tag: tag || '',
-            category: cat,
-            scene: sc,
-            session_id: currentSession.id,
-            timestamp: now,
-            updated_at: now,
-        };
-        await activeStore.set('topic_events', evtKey, record);
-        topicEventsMap.set(evtKey, record);
-        notify();
-        return record;
+    async function startNewSession() { const now = Date.now(), next = { id: `session_${now}`, started_at: now }; await activeStore.set('meta', 'current_session', next); currentSession = next; notify(); return next; }
+    async function writeManualRecord(ns, key, map, extra, { identity, category = 'manual', scene = '', tag = '' }) {
+        const now = Date.now(), rec = { player_key: identity.playerKey, uid: identity.uid || 0, uname: identity.uname, face: identity.face || '', tag: tag || '', category: normalizeCategoryId(category, 'manual'), scene: resolveSceneForWrite(scene), session_id: currentSession.id, timestamp: now, updated_at: now, ...extra };
+        await activeStore.set(ns, key, rec); map.set(key, rec); notify(); return rec;
     }
+    const recordManualDelta = (o) => writeManualRecord('topic_events', sanitizeKvKey(`evt_manual_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${o.identity.playerKey}`, 'evt'), topicEventsMap, { source_id: 'manual', delta: roundClean(Number(o.delta)) }, o);
+    const setManualCategoryScore = (o) => writeManualRecord('scores', sanitizeKvKey(`cat:${normalizeCategoryId(o.category, 'manual')}:${o.identity.playerKey}`, 'cat'), selfScoresMap, { score: roundClean(Number(o.targetScore) - Number(o.currentOtherScore || 0)) }, o);
 
-    async function setManualCategoryScore({ identity, targetScore, currentOtherScore = 0, category = 'manual', scene = '', tag = '' }) {
-        const now = Date.now();
-        const cat = normalizeCategoryId(category, 'manual');
-        const sc = resolveSceneForWrite(scene);
-        const key = sanitizeKvKey(`cat:${cat}:${identity.playerKey}`, 'cat');
-        const nextDirect = roundClean(Number(targetScore) - Number(currentOtherScore || 0));
-        const payload = {
-            player_key: identity.playerKey,
-            uid: identity.uid || 0,
-            uname: identity.uname,
-            face: identity.face || '',
-            score: nextDirect,
-            tag: tag || '',
-            category: cat,
-            scene: sc,
-            session_id: currentSession.id,
-            timestamp: now,
-            updated_at: now,
-        };
-        await activeStore.set('scores', key, payload);
-        selfScoresMap.set(key, payload);
-        notify();
-        return payload;
+    function makeFilter(category, scene, period, sceneAliases, nowMs = Date.now()) {
+        const normScene = scene && scene !== 'all' ? normalizeSceneKey(scene) : 'all', aliases = new Set((sceneAliases || []).map(normalizeSceneKey).filter(Boolean));
+        if (normScene !== 'all') aliases.add(normScene);
+        const p = VALID_PERIOD_IDS.has(period) ? period : 'all';
+        return { category: category && category !== 'all' ? normalizeCategoryId(category, 'default') : 'all', scene: normScene, sceneAliases: aliases, period: p, periodStartMs: getPeriodStartMs(p, nowMs, currentSession) };
     }
+    const matchesDim = (m, f) => (f.category === 'all' || m.category === f.category) && (f.scene === 'all' || (m.scene && f.sceneAliases.has(m.scene))) && (f.period === 'all' || (f.period === 'session' ? Boolean((m.sessionId && m.sessionId === currentSession.id) || (!m.sessionId && m.timestamp > 0 && m.timestamp >= currentSession.started_at)) : (m.timestamp > 0 && m.timestamp >= f.periodStartMs)));
 
-    function matchesDimensionFilter(recMeta, filter) {
-        const wantCat = filter.category && filter.category !== 'all' ? normalizeCategoryId(filter.category, 'default') : 'all';
-        if (wantCat !== 'all' && recMeta.category !== wantCat) return false;
-
-        if (filter.scene && filter.scene !== 'all') {
-            const aliases = filter.sceneAliases && filter.sceneAliases.size > 0
-                ? filter.sceneAliases
-                : new Set([normalizeSceneKey(filter.scene)]);
-            if (!recMeta.scene || !aliases.has(recMeta.scene)) return false;
-        }
-
-        const period = filter.period || 'all';
-        if (period !== 'all') {
-            if (period === 'session') {
-                const sameSession = recMeta.sessionId && recMeta.sessionId === currentSession.id;
-                const afterStart = !recMeta.sessionId && recMeta.timestamp > 0 && recMeta.timestamp >= currentSession.started_at;
-                if (!sameSession && !afterStart) return false;
-            } else {
-                const startMs = filter.periodStartMs || 0;
-                if (!recMeta.timestamp || recMeta.timestamp < startMs) return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * 按指定 category / scene / period 精准清空或归档积分，不误伤其他分类或场景。
-     */
     async function clearByFilter({ category = 'all', scene = 'all', period = 'all', sceneAliases = [] } = {}) {
-        const filter = {
-            category,
-            scene,
-            period,
-            sceneAliases: new Set(sceneAliases.map(normalizeSceneKey).filter(Boolean)),
-            periodStartMs: getPeriodStartMs(period, Date.now(), currentSession),
-        };
-        if (scene !== 'all') filter.sceneAliases.add(normalizeSceneKey(scene));
-
-        const delScores = [];
-        for (const [k, val] of Array.from(selfScoresMap.entries())) {
-            if (!val || typeof val !== 'object') {
-                if (category === 'all' && scene === 'all' && period === 'all') delScores.push(k);
-                continue;
-            }
-            const meta = {
-                category: normalizeCategoryId(val.category, 'default'),
-                scene: normalizeSceneKey(val.scene),
-                sessionId: String(val.session_id || '').trim(),
-                timestamp: Number(val.timestamp || val.updated_at || 0),
-            };
-            if (matchesDimensionFilter(meta, filter)) delScores.push(k);
-        }
-
-        const delEvents = [];
-        for (const [k, ev] of Array.from(topicEventsMap.entries())) {
-            if (!ev || typeof ev !== 'object') continue;
-            const meta = {
-                category: normalizeCategoryId(ev.category, 'default'),
-                scene: normalizeSceneKey(ev.scene),
-                sessionId: String(ev.session_id || '').trim(),
-                timestamp: Number(ev.timestamp || ev.updated_at || 0),
-            };
-            if (matchesDimensionFilter(meta, filter)) delEvents.push(k);
-        }
-
-        for (const k of delScores) {
-            selfScoresMap.delete(k);
-            await activeStore.delete('scores', k).catch(() => {});
-        }
-        for (const k of delEvents) {
-            topicEventsMap.delete(k);
-            await activeStore.delete('topic_events', k).catch(() => {});
-        }
-
-        if (period === 'session' && category === 'all' && scene === 'all') {
-            await startNewSession();
-        } else {
-            notify();
-        }
-        return { deletedScores: delScores.length, deletedEvents: delEvents.length };
+        const f = makeFilter(category, scene, period, sceneAliases);
+        const deletedScores = await deleteFromMapAndStore(selfScoresMap, 'scores', (_, v) => (v && typeof v === 'object' ? matchesDim(recMetaOf(v), f) : (category === 'all' && scene === 'all' && period === 'all')), true);
+        const deletedEvents = await deleteFromMapAndStore(topicEventsMap, 'topic_events', (_, v) => Boolean(v && typeof v === 'object' && matchesDim(recMetaOf(v), f)), true);
+        if (period === 'session' && category === 'all' && scene === 'all') await startNewSession(); else notify();
+        return { deletedScores, deletedEvents };
     }
 
-    /**
-     * 多维度聚合查询接口：支持按 category / scene / period 组合过滤与聚合，
-     * 返回合并总分榜及每位玩家的各分类明细得分拆分（categoryTotals）。
-     */
-    function queryLeaderboard({
-        category = 'all',
-        scene = 'all',
-        sceneAliases = [],
-        period = 'all',
-        applyFilters = true,
-    } = {}) {
-        const cfg = getConfig();
-        const catalog = buildSourceCatalog(cfg, getInstalledPlugins());
-        const nowMs = Date.now();
-        const filter = {
-            category: category && category !== 'all' ? normalizeCategoryId(category, 'default') : 'all',
-            scene: scene && scene !== 'all' ? normalizeSceneKey(scene) : 'all',
-            sceneAliases: new Set(sceneAliases.map(normalizeSceneKey).filter(Boolean)),
-            period: VALID_PERIOD_IDS.has(period) ? period : 'all',
-            periodStartMs: getPeriodStartMs(period, nowMs, currentSession),
-        };
-        if (filter.scene !== 'all') filter.sceneAliases.add(filter.scene);
+    function queryLeaderboard({ category = 'all', scene = 'all', sceneAliases = [], period = 'all', applyFilters = true } = {}) {
+        const cfg = getConfig(), catalog = buildSourceCatalog(cfg, getInstalledPlugins()), f = makeFilter(category, scene, period, sceneAliases);
+        const discCats = new Set(), discScenes = new Set(), playersMap = new Map();
 
-        const discoveredCategories = new Set();
-        const discoveredScenes = new Set();
-        const playersMap = new Map();
-
-        function addContribution(idInfo, weightedScore, tagLabel, recMeta, isDirect = false, directKeyName = '') {
-            if (!idInfo || !idInfo.playerKey) return;
-            const catId = normalizeCategoryId(recMeta?.category, 'default');
-            const scKey = normalizeSceneKey(recMeta?.scene);
-            discoveredCategories.add(catId);
-            if (scKey) discoveredScenes.add(scKey);
-
-            const normalizedMeta = {
-                category: catId,
-                scene: scKey,
-                sessionId: String(recMeta?.sessionId || '').trim(),
-                timestamp: Number(recMeta?.timestamp || 0),
-            };
-            if (!matchesDimensionFilter(normalizedMeta, filter)) return;
+        function ingestEntry(val, fallbackKey, { rule, weight = 1, label = '', baseMeta = {}, isDirect = false, directKey = '', scoreOverride = null }) {
+            const isObj = val && typeof val === 'object'; if (typeof val !== 'number' && !isObj) return;
+            const raw = scoreOverride !== null ? scoreOverride : (typeof val === 'number' ? val : pickFirstNumber([rule ? val[rule.score_field] : undefined, val.score, val.value]));
+            if (raw === null || !Number.isFinite(raw)) return;
+            const idInfo = parseCanonicalIdentity(isObj ? val : {}, fallbackKey, rule?.name_field); if (!idInfo.playerKey) return;
+            const catId = normalizeCategoryId((isObj && val.category) || baseMeta.category || rule?.category, 'default'), scKey = normalizeSceneKey((isObj && val.scene) || baseMeta.scene || '');
+            discCats.add(catId); if (scKey) discScenes.add(scKey);
+            const meta = { category: catId, scene: scKey, sessionId: String((isObj && val.session_id) || baseMeta.sessionId || '').trim(), timestamp: Number((isObj && (val.timestamp || val.updated_at)) || baseMeta.timestamp || 0) };
+            if (!matchesDim(meta, f)) return;
 
             let row = playersMap.get(idInfo.playerKey);
-            if (!row) {
-                row = {
-                    playerKey: idInfo.playerKey,
-                    uid: idInfo.uid,
-                    uname: idInfo.uname,
-                    face: idInfo.face,
-                    score: 0,
-                    tags: new Set(),
-                    categories: new Set(),
-                    categoryTotals: Object.create(null),
-                    updatedAt: 0,
-                    ...(trackBreakdown ? { directScore: 0, externalScore: 0, directKeys: [], sourceTotals: Object.create(null) } : {}),
-                };
-                playersMap.set(idInfo.playerKey, row);
-            }
+            if (!row) { row = { ...idInfo, score: 0, tags: new Set(), categories: new Set(), categoryTotals: Object.create(null), updatedAt: 0, ...(trackBreakdown ? { directScore: 0, externalScore: 0, directKeys: [], sourceTotals: Object.create(null) } : {}) }; playersMap.set(idInfo.playerKey, row); }
             if (idInfo.uid > 0 && row.uid <= 0) row.uid = idInfo.uid;
-            if (idInfo.uname && (!row.uname || row.uname.startsWith('UID ') || (!idInfo.uname.startsWith('UID ') && normalizedMeta.timestamp >= row.updatedAt))) {
-                row.uname = idInfo.uname;
-            }
-            if (idInfo.face && (!row.face || normalizedMeta.timestamp >= row.updatedAt)) row.face = idInfo.face;
-
-            row.score = roundClean(row.score + weightedScore);
-            row.categories.add(catId);
-            row.categoryTotals[catId] = roundClean((row.categoryTotals[catId] || 0) + weightedScore);
-            if (tagLabel) row.tags.add(tagLabel);
-            if (normalizedMeta.timestamp > row.updatedAt) row.updatedAt = normalizedMeta.timestamp;
-
+            if (idInfo.uname && (!row.uname || row.uname.startsWith('UID ') || (!idInfo.uname.startsWith('UID ') && meta.timestamp >= row.updatedAt))) row.uname = idInfo.uname;
+            if (idInfo.face && (!row.face || meta.timestamp >= row.updatedAt)) row.face = idInfo.face;
+            const ws = raw * weight, tag = (isObj && val.tag) || label;
+            row.score = roundClean(row.score + ws); row.categories.add(catId); row.categoryTotals[catId] = roundClean((row.categoryTotals[catId] || 0) + ws);
+            if (tag) row.tags.add(tag); if (meta.timestamp > row.updatedAt) row.updatedAt = meta.timestamp;
             if (trackBreakdown) {
-                if (isDirect) {
-                    row.directScore = roundClean(row.directScore + weightedScore);
-                    if (directKeyName && !row.directKeys.includes(directKeyName)) row.directKeys.push(directKeyName);
-                } else {
-                    row.externalScore = roundClean(row.externalScore + weightedScore);
-                }
-                const bucketTag = tagLabel || catId || '其他';
-                row.sourceTotals[bucketTag] = roundClean((row.sourceTotals[bucketTag] || 0) + weightedScore);
+                if (isDirect) { row.directScore = roundClean(row.directScore + ws); if (directKey && !row.directKeys.includes(directKey)) row.directKeys.push(directKey); } else row.externalScore = roundClean(row.externalScore + ws);
+                const bt = tag || catId || '其他'; row.sourceTotals[bt] = roundClean((row.sourceTotals[bt] || 0) + ws);
             }
         }
 
-        // Layer 1: self scores (direct writes, manual set scores, snapshots, external src:* pushes)
         selfScoresMap.forEach((val, key) => {
-            if (val === undefined || val === null) return;
+            if (val == null) return;
             if (key.startsWith('snap:') && typeof val === 'object') {
-                const sid = String(val.source_id || key.slice(5)).trim();
-                if (catalog.disabledIds.has(sid)) return;
-                const rule = catalog.ruleById.get(sid);
-                const weight = rule ? rule.weight : 1;
-                const label = val.label || rule?.label || sid;
-                const baseCat = normalizeCategoryId(val.category || rule?.category, 'default');
-                const baseScene = normalizeSceneKey(val.scene);
-                const baseSession = String(val.session_id || '').trim();
-                const snapUpdated = Number(val.timestamp || val.updated_at || 0);
-                const items = val.items;
-                if (Array.isArray(items)) {
-                    for (const it of items) {
-                        if (!it || typeof it !== 'object') continue;
-                        const sc = pickFirstNumber([rule ? it[rule.score_field] : undefined, it.score, it.value]);
-                        if (sc !== null) {
-                            addContribution(
-                                parseCanonicalIdentity(it, '', rule?.name_field),
-                                sc * weight,
-                                it.tag || label,
-                                {
-                                    category: it.category || baseCat,
-                                    scene: it.scene || baseScene,
-                                    sessionId: it.session_id || baseSession,
-                                    timestamp: Number(it.timestamp || it.updated_at || snapUpdated),
-                                },
-                            );
-                        }
-                    }
-                } else if (items && typeof items === 'object') {
-                    for (const [subK, subV] of Object.entries(items)) {
-                        if (typeof subV === 'number') {
-                            addContribution(parseCanonicalIdentity({}, subK), subV * weight, label, {
-                                category: baseCat, scene: baseScene, sessionId: baseSession, timestamp: snapUpdated,
-                            });
-                        } else if (subV && typeof subV === 'object') {
-                            const sc = pickFirstNumber([rule ? subV[rule.score_field] : undefined, subV.score, subV.value]);
-                            if (sc !== null) {
-                                addContribution(
-                                    parseCanonicalIdentity(subV, subK, rule?.name_field),
-                                    sc * weight,
-                                    subV.tag || label,
-                                    {
-                                        category: subV.category || baseCat,
-                                        scene: subV.scene || baseScene,
-                                        sessionId: subV.session_id || baseSession,
-                                        timestamp: Number(subV.timestamp || subV.updated_at || snapUpdated),
-                                    },
-                                );
-                            }
-                        }
-                    }
-                }
-                return;
-            }
-            if (key.startsWith('src:')) {
-                let sourceId = '', fallbackPk = '';
-                if (typeof val === 'object' && val.source_id) {
-                    sourceId = String(val.source_id);
-                    fallbackPk = String(val.player_key || '');
-                } else {
-                    const rest = key.slice(4);
-                    const sep = rest.indexOf(':');
-                    if (sep > 0) { sourceId = rest.slice(0, sep); fallbackPk = rest.slice(sep + 1); }
-                }
-                if (sourceId && catalog.disabledIds.has(sourceId)) return;
-                const rule = sourceId ? catalog.ruleById.get(sourceId) : null;
-                const weight = rule ? rule.weight : 1;
-                const rawScore = typeof val === 'number' ? val : pickFirstNumber([rule ? val[rule.score_field] : undefined, val.score, val.value]);
-                if (rawScore === null) return;
-                const label = (val && val.tag) || (rule && (rule.label || rule.plugin)) || sourceId || '外接';
-                addContribution(
-                    parseCanonicalIdentity(typeof val === 'object' ? val : {}, fallbackPk, rule?.name_field),
-                    rawScore * weight,
-                    label,
-                    {
-                        category: (typeof val === 'object' && val.category) || rule?.category || 'default',
-                        scene: typeof val === 'object' ? val.scene : '',
-                        sessionId: typeof val === 'object' ? val.session_id : '',
-                        timestamp: Number(val?.timestamp || val?.updated_at || 0),
-                    },
-                );
-                return;
-            }
-            if (typeof val === 'number') {
-                addContribution(parseCanonicalIdentity({}, key), val, '手动', { category: 'default', timestamp: 0 }, true, key);
-            } else if (typeof val === 'object') {
-                const rawScore = pickFirstNumber([val.score, val.value]);
-                if (rawScore !== null) {
-                    addContribution(
-                        parseCanonicalIdentity(val, key),
-                        rawScore,
-                        val.tag || '',
-                        {
-                            category: val.category || 'default',
-                            scene: val.scene || '',
-                            sessionId: val.session_id || '',
-                            timestamp: Number(val.timestamp || val.updated_at || 0),
-                        },
-                        true,
-                        key,
-                    );
-                }
-            }
+                const sid = String(val.source_id || key.slice(5)).trim(); if (catalog.disabledIds.has(sid)) return;
+                const rule = catalog.ruleById.get(sid), ctx = { rule, weight: rule ? rule.weight : 1, label: val.label || rule?.label || sid, baseMeta: recMetaOf(val, rule?.category || 'default') };
+                if (Array.isArray(val.items)) val.items.forEach((it) => ingestEntry(it, '', ctx));
+                else if (val.items && typeof val.items === 'object') Object.entries(val.items).forEach(([k, v]) => ingestEntry(v, k, ctx));
+            } else if (key.startsWith('src:')) {
+                const rest = key.slice(4), sep = rest.indexOf(':'), sid = (typeof val === 'object' && val.source_id) ? String(val.source_id) : (sep > 0 ? rest.slice(0, sep) : '');
+                if (sid && catalog.disabledIds.has(sid)) return;
+                const rule = sid ? catalog.ruleById.get(sid) : null, fpk = (typeof val === 'object' && val.player_key) ? String(val.player_key) : (sep > 0 ? rest.slice(sep + 1) : '');
+                ingestEntry(val, fpk, { rule, weight: rule ? rule.weight : 1, label: (rule && (rule.label || rule.plugin)) || sid || '外接' });
+            } else ingestEntry(val, key, { label: typeof val === 'number' ? '手动' : '', isDirect: true, directKey: key });
         });
-
-        // Layer 2: topic_events (including manual delta ledger)
         topicEventsMap.forEach((ev) => {
             if (!ev || typeof ev !== 'object') return;
-            const sid = String(ev.source_id || '').trim();
-            if (sid && sid !== 'manual' && catalog.disabledIds.has(sid)) return;
+            const sid = String(ev.source_id || '').trim(), isManual = sid === 'manual', delta = Number(ev.delta);
+            if ((sid && !isManual && catalog.disabledIds.has(sid)) || !Number.isFinite(delta) || delta === 0) return;
             const rule = sid ? catalog.ruleById.get(sid) : null;
-            const weight = rule ? rule.weight : 1;
-            const delta = Number(ev.delta);
-            if (!Number.isFinite(delta) || delta === 0) return;
-            const isManual = sid === 'manual';
-            addContribution(
-                parseCanonicalIdentity(ev, ev.player_key || ''),
-                delta * weight,
-                ev.tag || (rule && (rule.label || rule.plugin)) || (isManual ? '手动' : ''),
-                {
-                    category: ev.category || rule?.category || (isManual ? 'manual' : 'default'),
-                    scene: ev.scene || '',
-                    sessionId: ev.session_id || '',
-                    timestamp: Number(ev.timestamp || ev.updated_at || 0),
-                },
-                isManual,
-            );
+            ingestEntry(ev, ev.player_key || '', { rule, weight: rule ? rule.weight : 1, scoreOverride: delta, label: (rule && (rule.label || rule.plugin)) || (isManual ? '手动' : ''), baseMeta: { category: isManual ? 'manual' : 'default' }, isDirect: isManual });
         });
-
-        // Layer 3: external KV with baseline deduction
-        let baselineStaleCleaned = false;
+        let staleCleaned = false;
         externalKvMap.forEach((rec) => {
-            const rule = rec.spec;
-            if (!rule || rule.enabled === false) return;
-            const weight = Number.isFinite(rule.weight) ? rule.weight : 1;
-            const baseBucket = kvBaselines[rule.id];
-            rec.entries.forEach((entryVal, k) => {
-                let rawScore = null, id = null, updatedAt = 0, recCat = rule.category || 'default', recScene = '', recSess = '';
-                if (typeof entryVal === 'number') {
-                    rawScore = entryVal;
-                    id = parseCanonicalIdentity({}, k);
-                } else if (entryVal && typeof entryVal === 'object') {
-                    rawScore = pickFirstNumber([entryVal[rule.score_field], entryVal.score, entryVal.value]);
-                    if (rawScore === null) return;
-                    id = parseCanonicalIdentity(entryVal, k, rule.name_field);
-                    updatedAt = Number(entryVal.timestamp || entryVal.updated_at || 0);
-                    if (entryVal.category) recCat = entryVal.category;
-                    if (entryVal.scene) recScene = entryVal.scene;
-                    if (entryVal.session_id) recSess = entryVal.session_id;
-                } else return;
-
-                let effectiveRaw = rawScore;
-                if (baseBucket?.[k] && Number.isFinite(Number(baseBucket[k].rawScore))) {
-                    const base = Number(baseBucket[k].rawScore);
-                    if (rawScore >= base) {
-                        effectiveRaw = rawScore - base;
-                        if (effectiveRaw === 0) return;
-                    } else if (cleanStaleBaselines) {
-                        delete baseBucket[k];
-                        baselineStaleCleaned = true;
-                    }
+            const rule = rec.spec; if (!rule || rule.enabled === false) return;
+            const weight = Number.isFinite(rule.weight) ? rule.weight : 1, bucket = kvBaselines[rule.id];
+            rec.entries.forEach((v, k) => {
+                const raw = typeof v === 'number' ? v : (v && typeof v === 'object' ? pickFirstNumber([v[rule.score_field], v.score, v.value]) : null);
+                if (raw === null) return;
+                let eff = raw;
+                if (bucket?.[k] && Number.isFinite(Number(bucket[k].rawScore))) {
+                    const base = Number(bucket[k].rawScore);
+                    if (raw >= base) { eff = raw - base; if (eff === 0) return; } else if (cleanStaleBaselines) { delete bucket[k]; staleCleaned = true; }
                 }
-                addContribution(id, effectiveRaw * weight, rule.label || rule.plugin, {
-                    category: recCat, scene: recScene, sessionId: recSess, timestamp: updatedAt,
-                });
+                ingestEntry(v, k, { rule, weight, scoreOverride: eff, label: rule.label || rule.plugin, baseMeta: { category: rule.category || 'default' } });
             });
         });
-
-        if (cleanStaleBaselines && baselineStaleCleaned && !pendingKvBaselineCleanups.has(currentStoreMode)) {
-            pendingKvBaselineCleanups.add(currentStoreMode);
-            const saveStore = activeStore;
-            const saveMode = currentStoreMode;
-            setTimeout(() => {
-                pendingKvBaselineCleanups.delete(saveMode);
-                saveStore.set('meta', 'kv_baselines', kvBaselines).catch(() => {});
-            }, 300);
+        if (cleanStaleBaselines && staleCleaned && !pendingKvBaselineCleanups.has(currentStoreMode)) {
+            pendingKvBaselineCleanups.add(currentStoreMode); const st = activeStore, m = currentStoreMode;
+            setTimeout(() => { pendingKvBaselineCleanups.delete(m); st.set('meta', 'kv_baselines', kvBaselines).catch(() => {}); }, 300);
         }
 
         const minScore = Number.isFinite(Number(cfg.min_score)) ? Number(cfg.min_score) : -Infinity;
-        const hideZero = Boolean(cfg.hide_zero_scores);
-        const list = [];
-        playersMap.forEach((row) => {
-            if (applyFilters && (row.score < minScore || (hideZero && row.score <= 0))) return;
-            list.push(row);
-        });
-
-        const sortDir = cfg.sort_order === 'asc' ? 1 : -1;
-        const tieBreaker = cfg.tie_breaker || 'recent';
-        list.sort((a, b) => {
-            if (a.score !== b.score) return (a.score - b.score) * sortDir;
-            if (tieBreaker === 'earliest' && a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
-            if (tieBreaker === 'recent' && a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt;
-            return a.uname.localeCompare(b.uname, 'zh-Hans-CN');
-        });
-
-        const rankMode = applyFilters ? (cfg.rank_mode || 'sequential') : 'sequential';
-        let lastScore = null, lastRank = 0, distinctRank = 0;
-        list.forEach((item, i) => {
-            if (rankMode === 'competition') {
-                if (i === 0 || item.score !== lastScore) { lastRank = i + 1; lastScore = item.score; }
-                item.rank = lastRank;
-            } else if (rankMode === 'dense') {
-                if (i === 0 || item.score !== lastScore) { lastRank = ++distinctRank; lastScore = item.score; }
-                item.rank = lastRank;
-            } else {
-                item.rank = i + 1;
-            }
-        });
-
-        return {
-            ranked: list,
-            activeSourceCount: catalog.active.length,
-            catalog,
-            discoveredCategories: Array.from(discoveredCategories),
-            discoveredScenes: Array.from(discoveredScenes),
-            query: { category: filter.category, scene: filter.scene, period: filter.period },
-        };
-    }
-
-    function aggregatePlayers(opts = {}) {
-        return queryLeaderboard(opts);
+        const list = Array.from(playersMap.values()).filter((r) => !applyFilters || (r.score >= minScore && (!cfg.hide_zero_scores || r.score > 0)));
+        const dir = cfg.sort_order === 'asc' ? 1 : -1, tie = cfg.tie_breaker || 'recent';
+        list.sort((a, b) => (a.score !== b.score ? (a.score - b.score) * dir : (tie === 'earliest' && a.updatedAt !== b.updatedAt ? a.updatedAt - b.updatedAt : (tie === 'recent' && a.updatedAt !== b.updatedAt ? b.updatedAt - a.updatedAt : a.uname.localeCompare(b.uname, 'zh-Hans-CN')))));
+        const rm = applyFilters ? (cfg.rank_mode || 'sequential') : 'sequential';
+        let lastScore = null, lastRank = 0, distinct = 0;
+        list.forEach((it, i) => { if (rm === 'competition' || rm === 'dense') { if (i === 0 || it.score !== lastScore) { lastRank = rm === 'dense' ? ++distinct : i + 1; lastScore = it.score; } it.rank = lastRank; } else it.rank = i + 1; });
+        return { ranked: list, activeSourceCount: catalog.active.length, catalog, discoveredCategories: Array.from(discCats), discoveredScenes: Array.from(discScenes), query: { category: f.category, scene: f.scene, period: f.period } };
     }
 
     return {
-        selfScoresMap,
-        topicEventsMap,
-        externalKvMap,
-        getActiveStore: () => activeStore,
-        getKvBaselines: () => kvBaselines,
-        setKvBaselines: (next) => { kvBaselines = next; },
-        getCurrentSession: () => ({ ...currentSession }),
-        startNewSession,
-        recordManualDelta,
-        setManualCategoryScore,
-        clearByFilter,
-        cancelAllPendingWrites,
-        ensureStoreModeSynced,
-        syncSources,
-        refreshExternalKvAfterAclChange,
-        queryLeaderboard,
-        aggregatePlayers,
-        buildCatalog: () => buildSourceCatalog(getConfig(), getInstalledPlugins()),
+        selfScoresMap, topicEventsMap, externalKvMap, getActiveStore: () => activeStore, getKvBaselines: () => kvBaselines, setKvBaselines: (n) => { kvBaselines = n; },
+        getCurrentSession: () => ({ ...currentSession }), startNewSession, recordManualDelta, setManualCategoryScore, clearByFilter,
+        cancelAllPendingWrites: () => cancelPendingWrites(), ensureStoreModeSynced, syncSources,
+        refreshExternalKvAfterAclChange: () => externalKvMap.forEach((r) => { if (r.errorCode === 'ACL_DENIED') kvHandle(r.spec).list(r.spec.target).then((o) => { r.errorCode = null; fillMap(r.entries, o); notify(); }).catch(() => {}); }),
+        queryLeaderboard, aggregatePlayers: (o = {}) => queryLeaderboard(o), buildCatalog: () => buildSourceCatalog(getConfig(), getInstalledPlugins()),
     };
 }

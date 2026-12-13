@@ -10,24 +10,22 @@ fn is_zero_u64(v: &u64) -> bool {
     *v == 0
 }
 
-/// Compact viewer relationship tail badge from `INTERACT_WORD` / `INTERACT_WORD_V2`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct RelationTail {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub text: String,
-    #[serde(default)]
     pub tail_type: u32,
 }
 
-/// Channel A Snapshot item (/ws)
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct SnapshotItem {
     pub id: u64,
-    #[serde(default)]
     pub seq: u64,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    #[serde(skip_serializing_if = "is_zero_u64")]
     pub room_id: u64,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -40,13 +38,13 @@ pub struct SnapshotItem {
     pub medal_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub medal_level: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub medal_room_id: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub is_admin: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub contribution: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub relation_tail: Option<RelationTail>,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,12 +60,11 @@ pub struct SnapshotItem {
     pub ids: Option<Vec<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_combo_id: Option<String>,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    #[serde(skip_serializing_if = "is_zero_u64")]
     pub combo_stay_time: u64,
     pub timestamp: u64,
 }
 
-/// Channel A Initial snapshot payload (/ws)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SnapshotData {
     pub room_id: u64,
@@ -83,7 +80,6 @@ pub struct SnapshotData {
     pub items: Vec<SnapshotItem>,
 }
 
-/// Channel A Envelope message (/ws)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", content = "data")]
 pub enum ChannelAMessage {
@@ -92,10 +88,9 @@ pub enum ChannelAMessage {
     RoomState(RoomStateSnapshot),
 }
 
-/// Channel B Aggregated, combo-settled, or passthrough event (/ws/ev)
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct EventItem {
-    #[serde(default)]
     pub seq: u64,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,9 +106,9 @@ pub struct EventItem {
     pub price: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guard_level: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub contribution: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub relation_tail: Option<RelationTail>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_combo_id: Option<String>,
@@ -121,19 +116,16 @@ pub struct EventItem {
     pub ids: Option<Vec<u64>>,
 }
 
-/// Channel B Batch payload (/ws/ev)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EventBatchData {
     pub batch_id: u64,
     pub room_id: u64,
     pub room_uname: String,
-    /// 0 = Reservoir periodic batch, 1 = Immediate signal / quality chat / gift / combo flush, 2 = Critical status / SC / Guard
     pub priority: u8,
     pub timestamp: u64,
     pub events: Vec<EventItem>,
 }
 
-/// Channel B Envelope message (/ws/ev)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", content = "data")]
 pub enum ChannelBMessage {
@@ -141,24 +133,20 @@ pub enum ChannelBMessage {
     EventBatch(EventBatchData),
 }
 
-/// Dedicated lightweight room state snapshot for Tauri IPC (`dambo-ui`)
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct RoomStateSnapshot {
     pub room_id: u64,
     pub room_uname: String,
-    #[serde(default)]
     pub room_title: String,
     pub is_live: bool,
     pub connected: bool,
-    /// Unix timestamp in seconds when the current live stream started (`Some` only while `is_live`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live_start_time: Option<u64>,
-    /// Cumulative room total likes from initial room snapshot or `LIKE_INFO_V3_UPDATE`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub room_like_count: Option<u64>,
 }
 
-/// Payload for room quick switcher options fetched via Tauri IPC
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct RoomOptionsPayload {
     pub my_room: Option<RoomQuickItem>,
@@ -166,7 +154,6 @@ pub struct RoomOptionsPayload {
     pub history_rooms: Vec<RoomHistoryEntry>,
 }
 
-/// Initial hydrated UI state for Tauri capsule
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InitialUiState {
     pub room_state: RoomStateSnapshot,
@@ -181,12 +168,4 @@ pub struct InitialUiState {
     pub connecting: bool,
     #[serde(default)]
     pub active_scene: u32,
-}
-
-pub(crate) fn room_info_snapshot_from_event(
-    ev: &RawBiliEvent,
-    fallback_room_id: u64,
-    fallback_uname: &str,
-) -> RoomInfoSnapshot {
-    RoomInfoSnapshot::from_raw_event(ev, fallback_room_id, fallback_uname)
 }

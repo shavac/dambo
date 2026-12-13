@@ -1,229 +1,60 @@
-import {
-    FALLBACK_CONFIG,
-    STORAGE_NS,
-    createEmptyHubState,
-    createTranslator,
-    resolveLocale,
-    roomHubKey,
-} from './shared.js';
-import {
-    copyToClipboard,
-    createAuthModalController,
-    createToast,
-    delegateActions,
-    findSceneByRef,
-    runWithAuthRetry,
-    sceneUrlKey,
-    updateUrlSceneParam,
-} from '/sdk/shared/manage-kit.js';
+import { FALLBACK_CONFIG, STORAGE_NS, createEmptyHubState, createTranslator, resolveLocale, roomHubKey } from './shared.js';
+import { copyToClipboard, mountSchemaManagePage } from '/sdk/shared/manage-kit.js';
 
 const { el, clamp } = Dambo.utils;
-const $ = (id) => document.getElementById(id);
-const showToast = createToast($('toast'));
+let activeRoomId = 0, activeRoomName = '';
+const t = createTranslator(resolveLocale('auto'));
 
-const dom = {
-    root: $('dambo-manage-root'),
-    sceneSelect: $('scene-select'),
-    roomMeta: $('room-meta-label'),
-    viewMode: $('cfg-view-mode'),
-    currencyMode: $('cfg-currency-mode'),
-    viewerMinBat: $('cfg-viewer-min-bat'),
-    hideAmounts: $('cfg-hide-amounts'),
-    goalEnabled: $('cfg-goal-enabled'),
-    goalType: $('cfg-goal-type'),
-    goalTitle: $('cfg-goal-title'),
-    goalGiftName: $('cfg-goal-gift-name'),
-    goalTarget: $('cfg-goal-target'),
-    goalAutoNext: $('cfg-goal-auto-next'),
-    goalNextStep: $('cfg-goal-next-step'),
-    linkScoreboard: $('cfg-link-scoreboard'),
-    scoreboardBonus: $('cfg-scoreboard-bonus'),
-    bgStyle: $('cfg-bg-style'),
-    bgOpacity: $('cfg-bg-opacity'),
-    valBgOpacity: $('val-bg-opacity'),
-    locale: $('cfg-locale'),
-};
+const FIELDS = [
+    { key: 'view_mode', type: 'enum', label: '默认展示模式', options: [{ value: 'host', label: '主播端（明细核销）' }, { value: 'viewer', label: '观众端（OBS 透明目标与高价值播报）' }] },
+    { key: 'currency_mode', type: 'enum', label: '收益显示单位', options: [{ value: 'cny', label: '人民币 (¥)' }, { value: 'battery', label: '电池' }] },
+    { key: 'viewer_min_battery', type: 'number', widget: 'number', min: 0, max: 10000, step: 10, label: '观众端最低播报门槛 (电池)' },
+    { key: 'hide_amounts', type: 'bool', label: '隐藏具体金额数字' },
+    { key: 'goal_enabled', type: 'bool', label: '启用直播目标进度条' },
+    { key: 'goal_type', type: 'enum', label: '目标统计类型', options: [{ value: 'guard', label: '大航海人数/月数' }, { value: 'gift_count', label: '指定礼物数量' }, { value: 'battery', label: '礼物电池价值' }] },
+    { key: 'goal_title', type: 'string', label: '目标标题' },
+    { key: 'goal_gift_name', type: 'string', label: '指定礼物名称（留空计全部）', placeholder: '如：小花花' },
+    { key: 'goal_target', type: 'number', widget: 'number', min: 1, max: 1000000, step: 1, label: '单阶段目标值' },
+    { key: 'goal_auto_next', type: 'bool', label: '达成后自动开启下一阶段' },
+    { key: 'goal_next_step', type: 'number', widget: 'number', min: 0, max: 100000, step: 1, label: '下一阶段目标增量' },
+    { key: 'link_scoreboard', type: 'bool', label: '目标达成联动 scoreboard 自动加分' },
+    { key: 'scoreboard_bonus', type: 'number', widget: 'number', min: 1, max: 100000, step: 10, label: '联动积分榜加分值' },
+    { key: 'bg_style', type: 'enum', label: '背景风格', options: [{ value: 'glass', label: '深色毛玻璃' }, { value: 'transparent', label: '透明融合' }] },
+    { key: 'bg_opacity', type: 'range', min: 0, max: 1, step: 0.05, label: '背景不透明度' },
+    { key: 'locale', type: 'enum', label: '界面语言', options: [{ value: 'auto', label: '跟随系统 / 浏览器' }, { value: 'zh-CN', label: '简体中文' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }] },
+];
 
-let scenes = [];
-let editingSceneId = 0;
-let activeRoomId = 0;
-let activeRoomName = '';
-let cfg = { ...FALLBACK_CONFIG };
-let t = createTranslator(resolveLocale(cfg.locale));
-
-const authModal = createAuthModalController({
-    modalEl: $('auth-modal'),
-    inputEl: $('auth-token-input'),
-    submitBtn: $('btn-auth-submit'),
-    cancelBtn: $('btn-auth-cancel'),
-    errorEl: $('auth-error-text'),
-    onUnlock: async (token) => Dambo.plugin.unlockManage(token),
+const normalize = (c) => ({
+    ...FALLBACK_CONFIG, ...(c || {}),
+    view_mode: c?.view_mode === 'viewer' ? 'viewer' : 'host',
+    currency_mode: c?.currency_mode === 'battery' ? 'battery' : 'cny',
+    viewer_min_battery: Math.round(clamp(c?.viewer_min_battery, 0, 10000, 10)),
+    goal_type: ['guard', 'gift_count', 'battery'].includes(c?.goal_type) ? c.goal_type : 'guard',
+    goal_title: String(c?.goal_title || '本场舰长目标').slice(0, 40),
+    goal_gift_name: String(c?.goal_gift_name || '').slice(0, 32),
+    goal_target: Math.round(clamp(c?.goal_target, 1, 1000000, 5)),
+    goal_next_step: Math.round(clamp(c?.goal_next_step, 0, 100000, 5)),
+    scoreboard_bonus: Math.round(clamp(c?.scoreboard_bonus, 1, 100000, 100)),
+    bg_style: c?.bg_style === 'transparent' ? 'transparent' : 'glass',
+    bg_opacity: clamp(c?.bg_opacity, 0, 1, 0.86),
+    locale: c?.locale || 'auto',
 });
 
-function renderSceneSelect() {
-    dom.sceneSelect.replaceChildren();
-    if (scenes.length === 0) {
-        dom.sceneSelect.disabled = true;
-        dom.sceneSelect.appendChild(el('option', { value: '' }, '默认场景'));
-        return;
-    }
-    dom.sceneSelect.disabled = false;
-    scenes.forEach((sc) => {
-        const label = sc.slug ? `${sc.name} (${sc.slug})` : `${sc.name} (#${sc.id})`;
-        dom.sceneSelect.appendChild(el('option', {
-            value: String(sc.id),
-            selected: Number(sc.id) === Number(editingSceneId),
-        }, label));
-    });
-}
+const roomBadge = el('span', 'badge mono', t('room_none'));
+const syncRoom = () => { roomBadge.textContent = activeRoomId > 0 ? (activeRoomName ? `${activeRoomName} (${activeRoomId})` : `#${activeRoomId}`) : t('room_none'); };
 
-function renderRoomLabel() {
-    dom.roomMeta.textContent = activeRoomId > 0
-        ? (activeRoomName ? `${activeRoomName} (${activeRoomId})` : `#${activeRoomId}`)
-        : t('room_none');
-}
-
-function renderForm() {
-    const loc = resolveLocale(cfg.locale);
-    document.documentElement.lang = loc;
-    t = createTranslator(loc);
-    document.title = t('manage_title');
-    $('ui-manage-title').textContent = t('manage_title');
-    $('btn-save-cfg').textContent = t('btn_save');
-    $('btn-reset-cfg').textContent = t('btn_reset');
-    $('btn-clear-room').textContent = t('btn_clear_room');
-    $('btn-copy-host').textContent = t('btn_copy_host');
-    $('btn-copy-viewer').textContent = t('btn_copy_viewer');
-    renderRoomLabel();
-
-    dom.viewMode.value = cfg.view_mode === 'viewer' ? 'viewer' : 'host';
-    dom.currencyMode.value = cfg.currency_mode === 'battery' ? 'battery' : 'cny';
-    dom.viewerMinBat.value = String(Math.round(clamp(cfg.viewer_min_battery, 0, 10000, 10)));
-    dom.hideAmounts.checked = Boolean(cfg.hide_amounts);
-    dom.goalEnabled.checked = cfg.goal_enabled !== false;
-    dom.goalType.value = ['guard', 'gift_count', 'battery'].includes(cfg.goal_type) ? cfg.goal_type : 'guard';
-    dom.goalTitle.value = String(cfg.goal_title || '');
-    dom.goalGiftName.value = String(cfg.goal_gift_name || '');
-    dom.goalTarget.value = String(Math.round(clamp(cfg.goal_target, 1, 1000000, 5)));
-    dom.goalAutoNext.checked = cfg.goal_auto_next !== false;
-    dom.goalNextStep.value = String(Math.round(clamp(cfg.goal_next_step, 0, 100000, 5)));
-    dom.linkScoreboard.checked = Boolean(cfg.link_scoreboard);
-    dom.scoreboardBonus.value = String(Math.round(clamp(cfg.scoreboard_bonus, 1, 100000, 100)));
-    dom.bgStyle.value = cfg.bg_style === 'transparent' ? 'transparent' : 'glass';
-    const op = clamp(cfg.bg_opacity, 0, 1, 0.86);
-    dom.bgOpacity.value = String(op);
-    dom.valBgOpacity.textContent = `${Math.round(op * 100)}%`;
-    dom.locale.value = cfg.locale || 'auto';
-}
-
-async function loadSceneConfig(sceneId) {
-    editingSceneId = Math.max(0, Math.floor(Number(sceneId || 0)));
-    const matched = findSceneByRef(scenes, editingSceneId);
-    if (matched) updateUrlSceneParam(String(matched.url_key || '').trim() || sceneUrlKey(matched));
-    renderSceneSelect();
-    const raw = editingSceneId > 0
-        ? await Dambo.config.getForScene(editingSceneId).catch(() => FALLBACK_CONFIG)
-        : await Dambo.config.get().catch(() => FALLBACK_CONFIG);
-    cfg = { ...FALLBACK_CONFIG, ...(raw && typeof raw === 'object' ? raw : {}) };
-    renderForm();
-}
-
-delegateActions(dom.root, {
-    'copy-host': () => {
-        const url = `${window.location.origin}/gift-guard-hub/?mode=host`;
-        copyToClipboard(url).then(() => showToast(t('toast_copied'), 'ok')).catch(() => showToast(url, 'warn'));
-    },
-    'copy-viewer': () => {
-        const url = `${window.location.origin}/gift-guard-hub/?mode=viewer&safe_top=0`;
-        copyToClipboard(url).then(() => showToast(t('toast_copied'), 'ok')).catch(() => showToast(url, 'warn'));
-    },
-    'clear-room': async () => {
-        try {
-            await runWithAuthRetry(async () => {
-                await Dambo.storage.set(STORAGE_NS, roomHubKey(activeRoomId), createEmptyHubState(activeRoomId));
-                showToast(t('toast_cleared'), 'ok');
-            }, authModal);
-        } catch (err) {
-            showToast(err?.message || String(err), 'danger');
-        }
-    },
-    'save-cfg': async () => {
-        const patch = {
-            view_mode: dom.viewMode.value === 'viewer' ? 'viewer' : 'host',
-            currency_mode: dom.currencyMode.value === 'battery' ? 'battery' : 'cny',
-            viewer_min_battery: Math.round(clamp(dom.viewerMinBat.value, 0, 10000, 10)),
-            hide_amounts: Boolean(dom.hideAmounts.checked),
-            goal_enabled: Boolean(dom.goalEnabled.checked),
-            goal_type: ['guard', 'gift_count', 'battery'].includes(dom.goalType.value) ? dom.goalType.value : 'guard',
-            goal_title: String(dom.goalTitle.value || '').trim().slice(0, 40),
-            goal_gift_name: String(dom.goalGiftName.value || '').trim().slice(0, 32),
-            goal_target: Math.round(clamp(dom.goalTarget.value, 1, 1000000, 5)),
-            goal_auto_next: Boolean(dom.goalAutoNext.checked),
-            goal_next_step: Math.round(clamp(dom.goalNextStep.value, 0, 100000, 5)),
-            link_scoreboard: Boolean(dom.linkScoreboard.checked),
-            scoreboard_bonus: Math.round(clamp(dom.scoreboardBonus.value, 1, 100000, 100)),
-            bg_style: dom.bgStyle.value === 'transparent' ? 'transparent' : 'glass',
-            bg_opacity: clamp(dom.bgOpacity.value, 0, 1, 0.86),
-            locale: dom.locale.value || 'auto',
-        };
-        try {
-            await runWithAuthRetry(async () => {
-                if (editingSceneId > 0) await Dambo.config.setForScene(editingSceneId, patch);
-                else await Dambo.config.set(patch);
-                cfg = { ...cfg, ...patch };
-                renderForm();
-                showToast(t('toast_saved'), 'ok');
-            }, authModal);
-        } catch (err) {
-            showToast(err?.message || String(err), 'danger');
-        }
-    },
-    'reset-cfg': async () => {
-        try {
-            await runWithAuthRetry(async () => {
-                await Dambo.config.reset();
-                await loadSceneConfig(editingSceneId);
-                showToast(t('toast_reset'), 'ok');
-            }, authModal);
-        } catch (err) {
-            showToast(err?.message || String(err), 'danger');
-        }
+await mountSchemaManagePage({
+    title: t('manage_title'), fields: FIELDS, defaults: FALLBACK_CONFIG, normalize,
+    extraActions: [
+        { id: 'btn-copy-viewer', cls: 'embed-hide', label: t('btn_copy_viewer'), onClick: async ({ showToast }) => { await copyToClipboard(`${location.origin}/gift-guard-hub/?mode=viewer&safe_top=0`); showToast(t('toast_copied'), 'ok'); } },
+        { id: 'btn-clear-room', cls: 'tb-btn-danger', label: t('btn_clear_room'), armedText: '再次点击确认重置', onClick: async ({ showToast }) => { await Dambo.storage.set(STORAGE_NS, roomHubKey(activeRoomId), createEmptyHubState(activeRoomId)); showToast(t('toast_cleared'), 'ok'); } },
+    ],
+    extraMount: async (box) => {
+        box.appendChild(el('div', 'card between', el('span', 'muted', '当前监听房间'), roomBadge));
+        const srv = await Dambo.system?.currentSession?.().catch(() => null);
+        if (srv?.room_id > 0) { activeRoomId = Number(srv.room_id); activeRoomName = srv.room_uname || ''; syncRoom(); }
+        Dambo.connect({ channel: 'feed', replaySnapshot: false }).on('room_state', (rs) => {
+            activeRoomId = Math.floor(Number(rs?.room_id || 0)); activeRoomName = rs?.room_uname || ''; syncRoom();
+        });
     },
 });
-
-dom.sceneSelect.addEventListener('change', (ev) => {
-    const nextId = Number(ev.target.value || 0);
-    if (nextId !== editingSceneId) loadSceneConfig(nextId);
-});
-dom.bgOpacity.addEventListener('input', () => {
-    dom.valBgOpacity.textContent = `${Math.round(Number(dom.bgOpacity.value || 0) * 100)}%`;
-});
-
-async function boot() {
-    try {
-        const resp = await Dambo.scene.list();
-        scenes = (Array.isArray(resp?.scenes) ? resp.scenes : []).filter((s) => s && Number(s.id) > 0);
-        const urlRef = String(Dambo.scene?.key || '').trim() || (Dambo.scene?.id > 0 ? String(Dambo.scene.id) : '');
-        const matched = findSceneByRef(scenes, urlRef);
-        const activeId = Number(resp?.active_scene || 0);
-        editingSceneId = matched ? Number(matched.id) : (activeId > 0 && scenes.some((s) => Number(s.id) === activeId) ? activeId : (scenes[0] ? Number(scenes[0].id) : 0));
-    } catch (_) {
-        scenes = [];
-        editingSceneId = 0;
-    }
-    const srv = Dambo?.system?.currentSession ? await Dambo.system.currentSession().catch(() => null) : null;
-    if (srv?.room_id > 0) {
-        activeRoomId = Number(srv.room_id);
-        activeRoomName = srv.room_uname || '';
-    }
-    await loadSceneConfig(editingSceneId);
-
-    const client = Dambo.connect({ channel: 'feed', replaySnapshot: false });
-    client.on('room_state', (rs) => {
-        activeRoomId = Math.floor(Number(rs?.room_id || 0));
-        activeRoomName = rs?.room_uname || '';
-        renderRoomLabel();
-    });
-}
-
-boot();

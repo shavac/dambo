@@ -1,175 +1,120 @@
-/**
- * Dambo 跨插件管理页共享工具集（原生 ES Module，无构建工具）
- */
+/** Dambo 跨插件管理页共享工具集（原生 ES Module，无构建工具） */
 
-export function sceneUrlKey(scene) {
-    if (!scene || typeof scene !== 'object') return '0';
-    const id = Number(scene.id || 0);
-    const slug = typeof scene.slug === 'string' ? scene.slug.trim() : '';
-    return slug || String(id || 0);
+export const SCENE_PRESET_LABELS = {
+    'zh-CN': { chat: '杂谈', game: '游戏', sing: '歌回', watch: '观影', host: '默认' },
+    en: { chat: 'Chat', game: 'Game', sing: 'Singing', watch: 'Watch', host: 'Default' },
+    ja: { chat: '雑談', game: 'ゲーム', sing: '歌枠', watch: '同時視聴', host: 'デフォルト' },
+};
+
+export function sceneUrlKey(sc) {
+    if (!sc || typeof sc !== 'object') return '0';
+    return (typeof sc.slug === 'string' && sc.slug.trim()) || String(Number(sc.id || 0) || 0);
 }
 
-export function formatSceneName(scene, defaultLabel = '默认场景') {
-    if (!scene || typeof scene !== 'object') return `${defaultLabel} (0)`;
-    const id = Number(scene.id || 0);
-    const name = String(scene.name || '').trim();
-    if (id === 0) return name || defaultLabel;
-    return name || `场景 #${id}`;
+export function formatSceneName(sc, defaultLabel = '默认场景') {
+    if (!sc || typeof sc !== 'object') return `${defaultLabel} (0)`;
+    const id = Number(sc.id || 0), name = String(sc.name || '').trim();
+    return id === 0 ? (name || defaultLabel) : (name || `场景 #${id}`);
 }
 
-export function formatSceneLabelWithKey(scene, defaultLabel = '默认场景') {
-    const id = Number((scene && scene.id) || 0);
-    const name = formatSceneName(scene, defaultLabel);
-    const key = sceneUrlKey(scene);
-    return id === 0 ? `${name} (0)` : `${name} [${key}]`;
+export function formatSceneLabelWithKey(sc, defaultLabel = '默认场景') {
+    const id = Number(sc?.id || 0), name = formatSceneName(sc, defaultLabel);
+    return id === 0 ? `${name} (0)` : `${name} [${sceneUrlKey(sc)}]`;
 }
 
 export function findSceneByRef(scenes, ref) {
     const list = Array.isArray(scenes) ? scenes : [];
-    const target = String(ref == null ? '' : ref).trim().toLowerCase();
-    if (!target || target === '0' || target === 'default') {
-        return list.find((s) => Number(s && s.id) === 0) || null;
-    }
-    return list.find((s) => {
-        if (!s) return false;
-        const idMatch = String(s.id) === target;
-        const slugMatch = typeof s.slug === 'string' && s.slug.trim().toLowerCase() === target;
-        return idMatch || slugMatch;
-    }) || null;
+    const target = String(ref ?? '').trim().toLowerCase();
+    if (!target || target === '0' || target === 'default') return list.find((s) => Number(s?.id) === 0) || null;
+    return list.find((s) => s && (String(s.id) === target || (typeof s.slug === 'string' && s.slug.trim().toLowerCase() === target))) || null;
 }
 
 export function updateUrlSceneParam(sceneKey) {
     try {
         const url = new URL(window.location.href);
-        if (!sceneKey || sceneKey === '0') url.searchParams.delete('scene');
-        else url.searchParams.set('scene', String(sceneKey));
+        (!sceneKey || sceneKey === '0') ? url.searchParams.delete('scene') : url.searchParams.set('scene', String(sceneKey));
         window.history.replaceState({}, '', url.toString());
     } catch (_) {}
 }
 
 export function renderSceneOptions(selectEl, scenes, currentRef, opts = {}) {
     if (!selectEl) return;
-    const list = Array.isArray(scenes) ? scenes : [];
-    const formatLabel = opts.formatLabel || formatSceneLabelWithKey;
-    selectEl.replaceChildren();
-    list.forEach((sc) => {
+    const list = Array.isArray(scenes) ? scenes : [], fmt = opts.formatLabel || formatSceneLabelWithKey;
+    selectEl.replaceChildren(...list.map((sc) => {
         const opt = document.createElement('option');
-        opt.value = sceneUrlKey(sc);
-        opt.textContent = formatLabel(sc);
-        selectEl.appendChild(opt);
-    });
+        opt.value = sceneUrlKey(sc); opt.textContent = fmt(sc);
+        return opt;
+    }));
     const matched = findSceneByRef(list, currentRef);
     if (matched) selectEl.value = sceneUrlKey(matched);
 }
 
 export function createToast(el) {
     let timer = null;
-    return function showToast(message, tone = 'ok', durationMs = 2400) {
+    return (message, tone = 'ok', durationMs = 2400) => {
         if (!el) return;
         el.textContent = String(message || '');
         el.className = `toast show ${tone || ''}`.trim();
-        if (timer) clearTimeout(timer);
+        clearTimeout(timer);
         timer = setTimeout(() => el.classList.remove('show'), durationMs);
     };
 }
 
 export async function copyToClipboard(text) {
     const str = String(text || '');
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(str);
-        return true;
-    }
-    const ta = document.createElement('textarea');
-    ta.value = str;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(str); return true; }
+    const ta = Object.assign(document.createElement('textarea'), { value: str });
+    Object.assign(ta.style, { position: 'fixed', opacity: '0' });
+    document.body.appendChild(ta); ta.select();
     const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
+    ta.remove();
     return ok;
 }
 
+export function resolveLocale(raw, fallback = 'zh-CN') {
+    const src = raw && raw !== 'auto' ? raw : (document.documentElement.dataset.damboLocale || localStorage.getItem('dambo.locale') || navigator.language || fallback);
+    const s = String(src || '').trim().toLowerCase();
+    return s.startsWith('en') ? 'en' : s.startsWith('ja') ? 'ja' : s.startsWith('zh') ? 'zh-CN' : fallback;
+}
+
 export function createI18n({ dict, storageKey = 'dambo.locale', selectEl = null, defaultLocale = 'zh-CN', onChange = null }) {
-    function normalizeLocale(raw) {
-        const s = String(raw || '').trim().toLowerCase();
-        if (s.startsWith('en')) return 'en';
-        if (s.startsWith('ja')) return 'ja';
-        if (s.startsWith('zh')) return 'zh-CN';
-        return defaultLocale;
-    }
-    let current = normalizeLocale(localStorage.getItem(storageKey) || navigator.language || defaultLocale);
-
-    function t(key, vars) {
-        const table = (dict && (dict[current] || dict[defaultLocale])) || {};
+    let current = resolveLocale(localStorage.getItem(storageKey) || navigator.language || defaultLocale, defaultLocale);
+    const t = (key, vars) => {
+        const table = dict?.[current] || dict?.[defaultLocale] || {};
         let text = table[key] !== undefined ? String(table[key]) : String(key);
-        if (vars && typeof vars === 'object') {
-            Object.keys(vars).forEach((k) => {
-                text = text.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), String(vars[k]));
-            });
-        }
+        if (vars && typeof vars === 'object') Object.keys(vars).forEach((k) => { text = text.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), String(vars[k])); });
         return text;
-    }
-
-    function applyLocale(root = document) {
-        root.querySelectorAll('[data-i18n]').forEach((node) => {
-            const key = node.getAttribute('data-i18n');
-            if (key) node.textContent = t(key);
-        });
-        root.querySelectorAll('[data-i18n-placeholder]').forEach((node) => {
-            const key = node.getAttribute('data-i18n-placeholder');
-            if (key) node.setAttribute('placeholder', t(key));
-        });
-        root.querySelectorAll('[data-i18n-title]').forEach((node) => {
-            const key = node.getAttribute('data-i18n-title');
-            if (key) node.setAttribute('title', t(key));
-        });
+    };
+    const applyLocale = (root = document) => {
+        root.querySelectorAll('[data-i18n]').forEach((n) => { if (n.dataset.i18n) n.textContent = t(n.dataset.i18n); });
+        root.querySelectorAll('[data-i18n-placeholder]').forEach((n) => { const k = n.getAttribute('data-i18n-placeholder'); if (k) n.setAttribute('placeholder', t(k)); });
+        root.querySelectorAll('[data-i18n-title]').forEach((n) => { const k = n.getAttribute('data-i18n-title'); if (k) n.setAttribute('title', t(k)); });
         if (selectEl) selectEl.value = current;
-    }
-
-    function setLocale(next) {
-        current = normalizeLocale(next);
+    };
+    const setLocale = (next) => {
+        current = resolveLocale(next, defaultLocale);
         try { localStorage.setItem(storageKey, current); } catch (_) {}
         applyLocale();
-        if (typeof onChange === 'function') onChange(current);
+        onChange?.(current);
         return current;
-    }
-
-    if (selectEl) {
-        selectEl.value = current;
-        selectEl.addEventListener('change', () => setLocale(selectEl.value));
-    }
+    };
+    if (selectEl) { selectEl.value = current; selectEl.addEventListener('change', () => setLocale(selectEl.value)); }
     return { getLocale: () => current, setLocale, t, applyLocale };
 }
 
 export function createDirtyTracker() {
-    let initialSnapshot = {};
-    let currentValues = {};
+    let initSnap = {}, curVals = {};
     const listeners = new Set();
-
-    function setInitial(snapshot) {
-        initialSnapshot = Object.assign({}, snapshot || {});
-        currentValues = Object.assign({}, snapshot || {});
-        notify();
-    }
-    function update(key, value) {
-        currentValues[key] = value;
-        notify();
-    }
-    function isDirty() {
-        const keys = new Set([...Object.keys(initialSnapshot), ...Object.keys(currentValues)]);
-        for (const k of keys) {
-            if (JSON.stringify(initialSnapshot[k]) !== JSON.stringify(currentValues[k])) return true;
+    const isDirty = () => {
+        for (const k of new Set([...Object.keys(initSnap), ...Object.keys(curVals)])) {
+            if (JSON.stringify(initSnap[k]) !== JSON.stringify(curVals[k])) return true;
         }
         return false;
-    }
-    function notify() {
-        const dirty = isDirty();
-        listeners.forEach((fn) => fn(dirty));
-    }
+    };
+    const notify = () => { const d = isDirty(); listeners.forEach((fn) => fn(d)); };
     return {
-        setInitial,
-        update,
+        setInitial(snap) { initSnap = { ...(snap || {}) }; curVals = { ...(snap || {}) }; notify(); },
+        update(k, v) { curVals[k] = v; notify(); },
         isDirty,
         onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     };
@@ -177,156 +122,329 @@ export function createDirtyTracker() {
 
 export function createAuthModalController({ modalEl, inputEl, submitBtn, cancelBtn, errorEl, onUnlock }) {
     let pendingResolve = null;
-    function close(ok = false) {
-        if (modalEl) modalEl.classList.remove('open', 'show');
+    const close = (ok = false) => {
+        modalEl?.classList.remove('open', 'show');
         if (errorEl) errorEl.textContent = '';
-        if (pendingResolve) {
-            const r = pendingResolve;
-            pendingResolve = null;
-            r(ok);
-        }
-    }
-    function open(msg = '') {
+        if (pendingResolve) { const r = pendingResolve; pendingResolve = null; r(ok); }
+    };
+    const open = (msg = '') => {
         if (!modalEl) return Promise.resolve(false);
         if (errorEl) errorEl.textContent = msg;
         if (inputEl) inputEl.value = '';
         modalEl.classList.add('open', 'show');
-        setTimeout(() => inputEl && inputEl.focus(), 30);
-        return new Promise((resolve) => { pendingResolve = resolve; });
-    }
-    async function submit() {
-        const token = inputEl ? inputEl.value.trim() : '';
+        setTimeout(() => inputEl?.focus(), 30);
+        return new Promise((r) => { pendingResolve = r; });
+    };
+    const submit = async () => {
+        const token = inputEl?.value.trim() || '';
         if (!token) return;
-        try {
-            if (typeof onUnlock === 'function') await onUnlock(token);
-            close(true);
-        } catch (err) {
-            if (errorEl) errorEl.textContent = (err && err.message) || String(err);
-        }
-    }
-    if (submitBtn) submitBtn.addEventListener('click', submit);
-    if (cancelBtn) cancelBtn.addEventListener('click', () => close(false));
-    if (inputEl) inputEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+        try { await onUnlock?.(token); close(true); }
+        catch (err) { if (errorEl) errorEl.textContent = err?.message || String(err); }
+    };
+    submitBtn?.addEventListener('click', submit);
+    cancelBtn?.addEventListener('click', () => close(false));
+    inputEl?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
     return { open, close };
 }
 
 export function delegateActions(root, handlers, eventName = 'click') {
     if (!root) return () => {};
-    const listener = (ev) => {
-        const target = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
-        if (!target || !root.contains(target)) return;
-        const action = target.dataset.action;
-        const fn = handlers && handlers[action];
-        if (typeof fn === 'function') fn(target, ev);
+    const fn = (ev) => {
+        const target = ev.target?.closest?.('[data-action]');
+        if (target && root.contains(target)) handlers?.[target.dataset.action]?.(target, ev);
     };
-    root.addEventListener(eventName, listener);
-    return () => root.removeEventListener(eventName, listener);
+    root.addEventListener(eventName, fn);
+    return () => root.removeEventListener(eventName, fn);
 }
 
-/** Prevent concurrent execution of an async action (anti double-click lock). */
 export function createActionLock() {
     const active = new Set();
-    return async function withLock(key, fn) {
+    return async (key, fn) => {
         if (active.has(key)) return undefined;
         active.add(key);
-        try {
-            return await fn();
-        } finally {
-            active.delete(key);
-        }
+        try { return await fn(); } finally { active.delete(key); }
     };
 }
 
-/** Execute an async operation, opening `authModal` on 401/UNAUTHORIZED and retrying once on unlock. */
 export async function runWithAuthRetry(fn, authModal) {
-    try {
-        return await fn();
-    } catch (err) {
+    try { return await fn(); }
+    catch (err) {
         if (authModal && (err?.status === 401 || err?.code === 'UNAUTHORIZED')) {
-            const unlocked = await authModal.open('');
-            if (unlocked) return await fn();
-            return null;
+            return (await authModal.open('')) ? await fn() : null;
         }
         throw err;
     }
 }
 
-/** Bind click, keyboard (Enter/Space), and drag-and-drop file upload on a dropzone + file input. */
 export function bindDropzone(dropzoneEl, fileInputEl, onFiles) {
     if (!dropzoneEl || !fileInputEl || typeof onFiles !== 'function') return;
     dropzoneEl.addEventListener('click', () => fileInputEl.click());
-    dropzoneEl.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' || ev.key === ' ') {
-            ev.preventDefault();
-            fileInputEl.click();
-        }
-    });
-    fileInputEl.addEventListener('change', () => {
-        if (fileInputEl.files?.length) {
-            onFiles(fileInputEl.files);
-            fileInputEl.value = '';
-        }
-    });
-    dropzoneEl.addEventListener('dragover', (ev) => {
-        ev.preventDefault();
-        dropzoneEl.classList.add('drag-over');
-    });
+    dropzoneEl.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fileInputEl.click(); } });
+    fileInputEl.addEventListener('change', () => { if (fileInputEl.files?.length) { onFiles(fileInputEl.files); fileInputEl.value = ''; } });
+    dropzoneEl.addEventListener('dragover', (ev) => { ev.preventDefault(); dropzoneEl.classList.add('drag-over'); });
     dropzoneEl.addEventListener('dragleave', () => dropzoneEl.classList.remove('drag-over'));
-    dropzoneEl.addEventListener('drop', (ev) => {
-        ev.preventDefault();
-        dropzoneEl.classList.remove('drag-over');
-        if (ev.dataTransfer?.files?.length) onFiles(ev.dataTransfer.files);
-    });
+    dropzoneEl.addEventListener('drop', (ev) => { ev.preventDefault(); dropzoneEl.classList.remove('drag-over'); if (ev.dataTransfer?.files?.length) onFiles(ev.dataTransfer.files); });
 }
 
-/** Bind a synchronized `<input type="color">` and `<input type="text">` hex pair. */
 export function bindColorPair(pickerEl, hexEl, normalize, onChange) {
     if (!pickerEl || !hexEl) return;
-    pickerEl.addEventListener('input', (ev) => {
-        const val = normalize(ev.target.value);
-        hexEl.value = val;
-        onChange(val);
-    });
-    hexEl.addEventListener('change', (ev) => {
-        const val = normalize(ev.target.value);
-        hexEl.value = val;
-        pickerEl.value = val;
-        onChange(val);
-    });
+    pickerEl.addEventListener('input', (ev) => { const v = normalize(ev.target.value); hexEl.value = v; onChange(v); });
+    hexEl.addEventListener('change', (ev) => { const v = normalize(ev.target.value); hexEl.value = pickerEl.value = v; onChange(v); });
 }
 
-/** Bind a `<input type="range">` to an optional readout element and numeric callback. */
 export function bindRange(rangeEl, valueEl, { parse = Number, format = String, onChange } = {}) {
-    if (!rangeEl) return;
-    rangeEl.addEventListener('input', (ev) => {
+    rangeEl?.addEventListener('input', (ev) => {
         const val = parse(ev.target.value);
         if (valueEl) valueEl.textContent = format(val);
-        if (typeof onChange === 'function') onChange(val);
+        onChange?.(val);
     });
 }
 
-/** Sync `[data-bind]` form elements from a plain state object. */
-export function syncFields(root, data) {
-    if (!root || !data) return;
-    root.querySelectorAll('[data-bind]').forEach((node) => {
-        const key = node.dataset.bind;
-        if (!key || !(key in data)) return;
-        const val = data[key];
-        if (node.type === 'checkbox') node.checked = Boolean(val);
-        else if (val !== undefined && val !== null) node.value = String(val);
+export function createArmedConfirmButton(btn, { armedText, onConfirm, timeoutMs = 3500 }) {
+    if (!btn) return () => {};
+    let armed = false, timer = null, origText = '';
+    const reset = () => { armed = false; clearTimeout(timer); timer = null; btn.classList.remove('armed'); if (origText) btn.textContent = origText; };
+    btn.addEventListener('click', async (ev) => {
+        if (!armed) {
+            armed = true; origText = btn.textContent;
+            btn.textContent = typeof armedText === 'function' ? armedText() : (armedText || 'Confirm?');
+            btn.classList.add('armed');
+            timer = setTimeout(reset, timeoutMs);
+            return;
+        }
+        reset();
+        await onConfirm?.(ev);
     });
+    return reset;
 }
 
-/** Collect values from `[data-bind]` form elements into a plain object. */
-export function collectForm(root) {
-    const out = {};
-    if (!root) return out;
-    root.querySelectorAll('[data-bind]').forEach((node) => {
-        const key = node.dataset.bind;
-        if (!key) return;
-        if (node.type === 'checkbox') out[key] = Boolean(node.checked);
-        else if (node.type === 'number' || node.type === 'range') out[key] = Number(node.value);
-        else out[key] = node.value;
+export function createTypedInput(key, value, meta = {}, onChange) {
+    const el = window.Dambo.utils.el;
+    const type = meta.type || (typeof value === 'boolean' ? 'bool' : typeof value === 'number' ? 'number' : (Array.isArray(value) || (value && typeof value === 'object')) ? 'json' : 'string');
+    const fire = (v) => onChange?.(v);
+
+    if (type === 'bool' || type === 'boolean') {
+        const cb = el('input', { type: 'checkbox', checked: Boolean(value), onChange: () => fire(cb.checked) });
+        return { node: cb, get: () => cb.checked, set: (v) => { cb.checked = Boolean(v); } };
+    }
+    if (Array.isArray(meta.options) && meta.options.length) {
+        const sel = el('select', { onChange: () => fire(type === 'number' ? Number(sel.value) : sel.value) },
+            meta.options.map((opt) => el('option', { value: String(typeof opt === 'object' ? opt.value : opt) }, String(typeof opt === 'object' ? (opt.label ?? opt.value) : opt)))
+        );
+        sel.value = String(value ?? '');
+        return { node: sel, get: () => (type === 'number' ? Number(sel.value) : sel.value), set: (v) => { sel.value = String(v ?? ''); } };
+    }
+    if (type === 'color' || meta.widget === 'color' || (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) && /color/i.test(key))) {
+        const norm = (v) => window.Dambo.utils.normalizeHexColor(v, '#38bdf8');
+        const picker = el('input', { type: 'color', value: norm(value) }), hex = el('input', { type: 'text', value: norm(value) });
+        bindColorPair(picker, hex, norm, fire);
+        return { node: el('div', 'color-pair', picker, hex), get: () => norm(hex.value), set: (v) => { picker.value = hex.value = norm(v); } };
+    }
+    if (type === 'range' || (type === 'number' && meta.min !== undefined && meta.max !== undefined && meta.widget !== 'number')) {
+        const min = meta.min, max = meta.max, unit = meta.unit || '';
+        const step = meta.step ?? ((max - min) <= 2 ? 0.02 : (Number.isInteger(min) && Number.isInteger(max) ? 1 : 0.1));
+        const pill = el('span', 'val-pill', `${value ?? min}${unit}`), inp = el('input', { type: 'range', min, max, step, value: value ?? min });
+        bindRange(inp, pill, { parse: Number, format: (v) => `${v}${unit}`, onChange: fire });
+        return { node: el('div', 'row', inp, pill), get: () => Number(inp.value), set: (v) => { inp.value = String(v ?? min); pill.textContent = `${v ?? min}${unit}`; } };
+    }
+    if (type === 'number' || type === 'int' || type === 'float') {
+        const inp = el('input', { type: 'number', value: value ?? 0, min: meta.min, max: meta.max, step: meta.step ?? 'any', onInput: () => { const n = Number(inp.value); if (Number.isFinite(n)) fire(n); } });
+        return { node: inp, get: () => Number(inp.value), set: (v) => { inp.value = String(v ?? 0); } };
+    }
+    if (type === 'json' || type === 'object' || type === 'array' || meta.multiline) {
+        const isJson = type !== 'string', fmt = (v) => isJson ? JSON.stringify(v ?? (type === 'array' ? [] : {}), null, 2) : String(v ?? '');
+        const ta = el('textarea', { rows: meta.rows || 3, value: fmt(value), onInput: () => { if (!isJson) return fire(ta.value); try { fire(JSON.parse(ta.value)); } catch (_) {} } });
+        return { node: ta, get: () => (isJson ? JSON.parse(ta.value) : ta.value), set: (v) => { ta.value = fmt(v); } };
+    }
+    const inp = el('input', { type: meta.secret ? 'password' : 'text', value: String(value ?? ''), placeholder: meta.placeholder || '', onInput: () => fire(inp.value) });
+    return { node: inp, get: () => inp.value, set: (v) => { inp.value = String(v ?? ''); } };
+}
+
+export function renderSchemaFields(container, fields, draft, { overrides = new Set(), onFieldChange, translate = (s) => s } = {}) {
+    const el = window.Dambo.utils.el, controls = new Map(), badges = new Map(), groups = new Map();
+    fields.forEach((f) => { const g = f.group || ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f); });
+    container.replaceChildren();
+    groups.forEach((list, groupName) => {
+        const grid = el('div', list.length > 3 && !groupName ? 'schema-grid' : 'stack');
+        list.forEach((f) => {
+            const ctrl = createTypedInput(f.key, draft[f.key], f, (val) => { draft[f.key] = val; onFieldChange?.(f.key, val); });
+            controls.set(f.key, ctrl);
+            const ov = el('span', `override-badge${overrides.has(f.key) ? '' : ' hidden'}`, translate('override_badge') === 'override_badge' ? 'Scene' : translate('override_badge'));
+            badges.set(f.key, ov);
+            const isBool = f.type === 'bool' || f.type === 'boolean' || typeof draft[f.key] === 'boolean';
+            grid.appendChild(isBool
+                ? el('label', 'toggle-row', el('span', 'row', translate(f.label || f.key), ov), ctrl.node)
+                : el('div', 'field', el('div', 'field-head', el('span', 'field-label', translate(f.label || f.key)), ov), ctrl.node, f.hint ? el('div', 'hint', translate(f.hint)) : null)
+            );
+        });
+        container.appendChild(el('div', 'cfg-section', groupName ? el('div', 'cfg-section-title', translate(groupName)) : null, grid));
     });
-    return out;
+    return {
+        controls,
+        sync(nextDraft, nextOverrides) {
+            controls.forEach((c, k) => { if (k in nextDraft) c.set(nextDraft[k]); });
+            if (nextOverrides) badges.forEach((b, k) => b.classList.toggle('hidden', !nextOverrides.has(k)));
+        },
+        read() { const out = {}; controls.forEach((c, k) => { out[k] = c.get(); }); return out; },
+    };
+}
+
+export async function mountSchemaManagePage({
+    root = document.getElementById('dambo-manage-root') || document.body,
+    title = '', fields = [], defaults = {}, normalize = (c) => ({ ...defaults, ...c }),
+    extraActions = [], extraMount = null, translate = (s) => s, onSaved = null,
+}) {
+    const D = window.Dambo, el = D.utils.el;
+    if (new URLSearchParams(location.search).get('embed') === '1') document.body.classList.add('is-embedded');
+    const lbl = (k, fb) => (translate(k) === k ? fb : translate(k));
+    const sceneSel = el('select', { className: 'tb-select tb-select-sm', id: 'scene-select' });
+    const dirtyDot = el('span', { className: 'dirty-dot', id: 'dirty-dot' });
+    const saveBtn = el('button', { className: 'tb-btn tb-btn-primary', id: 'btn-save' }, lbl('save', '保存'));
+    const resetBtn = el('button', { className: 'tb-btn', id: 'btn-reset' }, lbl('reset', '恢复默认'));
+    const copyBtn = el('button', { className: 'tb-btn embed-hide', id: 'btn-copy-url', dataset: { action: 'copy-url' } }, lbl('copy_url', '复制 OBS 链接'));
+    const toastEl = el('div', { className: 'toast', id: 'toast' }), showToast = createToast(toastEl);
+
+    const authInput = el('input', { type: 'password', placeholder: 'admin_token' }), authErr = el('div', 'text-danger hint');
+    const authSubmit = el('button', { className: 'tb-btn tb-btn-primary' }, '解锁'), authCancel = el('button', { className: 'tb-btn' }, '取消');
+    const authBackdrop = el('div', { className: 'modal-backdrop', id: 'auth-modal' },
+        el('div', 'modal-card', el('h3', 'modal-title', '需要管理权限'), authInput, authErr, el('div', 'modal-actions', authCancel, authSubmit))
+    );
+    const authModal = createAuthModalController({ modalEl: authBackdrop, inputEl: authInput, submitBtn: authSubmit, cancelBtn: authCancel, errorEl: authErr, onUnlock: (tok) => D.plugin.unlockManage(tok) });
+
+    let scenes = [], curSceneId = D.scene?.id || 0, draft = normalize({}), overrides = new Set();
+    const extraBtns = extraActions.map((a) => {
+        const b = el('button', { className: `tb-btn ${a.cls || ''}`.trim(), id: a.id }, translate(a.label));
+        const run = () => runWithAuthRetry(() => a.onClick({ showToast, authModal, getScene: () => curSceneId }), authModal);
+        if (a.armedText) createArmedConfirmButton(b, { armedText: () => translate(a.armedText), onConfirm: run });
+        else b.addEventListener('click', run);
+        return b;
+    });
+
+    const formBox = el('div', 'stack'), extraBox = el('div', 'stack');
+    const topbar = el('header', 'topbar',
+        el('div', 'tb-left', el('div', 'brand', el('span', 'brand-dot'), el('span', 'brand-title', translate(title || D.plugin.name || 'Plugin'))), sceneSel, dirtyDot),
+        el('div', 'tb-right', ...extraBtns, copyBtn, resetBtn, saveBtn)
+    );
+    root.replaceChildren(topbar, el('main', 'manage-shell', formBox, extraBox), authBackdrop, toastEl);
+
+    const tracker = createDirtyTracker();
+    tracker.onChange((d) => dirtyDot.classList.toggle('active', d));
+    const formApi = renderSchemaFields(formBox, fields, draft, { overrides, translate, onFieldChange: (k, v) => tracker.update(k, v) });
+
+    async function loadScene(sid) {
+        curSceneId = Number(sid || 0);
+        const [cfg, entryMap] = await Promise.all([
+            curSceneId > 0 ? D.config.getForScene(curSceneId) : D.config.get(),
+            curSceneId > 0 && D.config.getEntryForScene ? D.config.getEntryForScene(curSceneId).catch(() => ({})) : Promise.resolve({}),
+        ]);
+        draft = normalize(cfg || {});
+        overrides = new Set(Object.keys(entryMap || {}));
+        formApi.sync(draft, overrides);
+        tracker.setInitial(draft);
+    }
+
+    try {
+        const res = await D.scene.list();
+        scenes = Array.isArray(res?.scenes) ? res.scenes : (Array.isArray(res) ? res : []);
+        if (!curSceneId && Number(res?.active_scene || 0) > 0) curSceneId = Number(res.active_scene);
+    } catch (_) { scenes = []; }
+    renderSceneOptions(sceneSel, scenes, D.scene?.key || curSceneId);
+    const matched = findSceneByRef(scenes, D.scene?.key || curSceneId);
+    if (matched) curSceneId = Number(matched.id || 0);
+    await loadScene(curSceneId);
+
+    sceneSel.addEventListener('change', () => { const sc = findSceneByRef(scenes, sceneSel.value); updateUrlSceneParam(sceneSel.value); loadScene(sc ? sc.id : 0); });
+    copyBtn.addEventListener('click', async () => {
+        const base = `${location.origin}/${encodeURIComponent(D.plugin.name)}/`;
+        await copyToClipboard(curSceneId > 0 ? D.scene.appendToUrl(base, sceneSel.value) : base);
+        showToast('已复制链接', 'ok');
+    });
+    saveBtn.addEventListener('click', () => runWithAuthRetry(async () => {
+        const next = normalize(formApi.read());
+        curSceneId > 0 ? await D.config.setForScene(curSceneId, next) : await D.config.set(next);
+        await loadScene(curSceneId);
+        showToast('配置已保存', 'ok');
+        onSaved?.(next, curSceneId);
+    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
+    resetBtn.addEventListener('click', () => runWithAuthRetry(async () => {
+        await D.config.reset();
+        await loadScene(curSceneId);
+        showToast('已恢复默认配置', 'ok');
+    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
+    window.addEventListener('keydown', (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveBtn.click(); } });
+
+    if (typeof extraMount === 'function') await extraMount(extraBox, { showToast, authModal, getScene: () => curSceneId, getDraft: () => draft, reload: () => loadScene(curSceneId) });
+    return { showToast, authModal, loadScene, getScene: () => curSceneId, getDraft: () => draft };
+}
+
+export async function mountAclPanel(container, { authModal, showToast } = {}) {
+    const D = window.Dambo, el = D.utils.el;
+    const render = async () => {
+        const res = await D.acl.list().catch(() => ({ incoming: [], outgoing: [] }));
+        const inc = res.incoming || [], out = res.outgoing || [];
+        const upd = (r, level) => runWithAuthRetry(() => D.acl.set(r.requester, { resource: r.resource, level }), authModal)
+            .then(() => { showToast?.('权限已更新', 'ok'); return render(); })
+            .catch((e) => showToast?.(e?.message || String(e), 'danger'));
+        const makeRow = (r, isIn) => el('div', 'between card',
+            el('div', 'row', el('strong', null, isIn ? (r.requester_display?.name || r.requester) : (r.owner_display?.name || r.owner)), el('code', null, r.resource), el('span', 'badge', `${r.status} · ${r.level}`)),
+            el('div', 'row', isIn ? [
+                r.status !== 'granted' && el('button', { className: 'tb-btn tb-btn-accent tb-btn-sm', onClick: () => upd(r, r.requested_level || 'read') }, '允许'),
+                r.status !== 'denied' && el('button', { className: 'tb-btn tb-btn-danger tb-btn-sm', onClick: () => upd(r, 'none') }, '拒绝'),
+            ] : [])
+        );
+        container.replaceChildren(el('div', 'stack',
+            el('div', 'muted', `入站请求 (${inc.length})`), ...(inc.length ? inc.map((r) => makeRow(r, true)) : [el('div', 'hint', '暂无入站权限记录')]),
+            el('div', 'muted', `出站申请 (${out.length})`), ...(out.length ? out.map((r) => makeRow(r, false)) : [el('div', 'hint', '暂无出站权限记录')])
+        ));
+    };
+    await render();
+    return render;
+}
+
+export async function mountTopicsPanel(container, { authModal, showToast } = {}) {
+    const D = window.Dambo, el = D.utils.el;
+    const render = async () => {
+        const list = (await D.topics.list().catch(() => [])) || [];
+        container.replaceChildren(...(list.length ? list.map((t) => el('div', 'between card',
+            el('div', 'row', el('code', null, t.name || t.topic), el('span', `badge ${t.public ? 'ok' : ''}`, t.public ? '公开' : '私有'), t.description && el('span', 'muted', t.description)),
+            el('button', { className: 'tb-btn tb-btn-sm', onClick: () => runWithAuthRetry(() => D.topics.configure(t.name || t.topic, { public: !t.public }), authModal).then(() => { showToast?.('Topic 可见性已更新', 'ok'); return render(); }) }, t.public ? '设为私有' : '设为公开')
+        )) : [el('div', 'hint', '暂无已注册 Topic')]));
+    };
+    await render();
+    return render;
+}
+
+export async function mountDataBrowser(container, { authModal, showToast } = {}) {
+    const D = window.Dambo, el = D.utils.el;
+    let storeKind = 'persist', curNs = '';
+    const storeSel = el('select', { className: 'tb-select-sm' }, el('option', { value: 'persist' }, 'persist'), el('option', { value: 'memory' }, 'memory'));
+    const nsSel = el('select', { className: 'tb-select-sm' }), refreshBtn = el('button', { className: 'tb-btn tb-btn-sm' }, '刷新'), tbody = el('tbody');
+    const storeApi = () => (storeKind === 'memory' ? D.memory : D.storage);
+
+    const loadEntries = async () => {
+        if (!curNs) return tbody.replaceChildren(el('tr', null, el('td', { colSpan: 3, className: 'hint' }, '无命名空间')));
+        const res = await storeApi().list(curNs).catch(() => null);
+        const rows = Array.isArray(res?.entries) ? res.entries.map((e) => [e.key, e.value])
+            : Array.isArray(res) ? res.map((e) => [e.key, e.value])
+            : (res && typeof res === 'object' ? Object.entries(res) : []);
+        rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+        tbody.replaceChildren(...(rows.length ? rows.map(([k, v]) => el('tr', null,
+            el('td', 'mono', k),
+            el('td', 'mono', typeof v === 'string' ? v : JSON.stringify(v)),
+            el('td', null, el('button', { className: 'tb-btn tb-btn-danger tb-btn-sm', onClick: () => runWithAuthRetry(() => storeApi().delete(curNs, k), authModal).then(() => { showToast?.(`已删除 ${k}`, 'ok'); return loadEntries(); }) }, '删除'))
+        )) : [el('tr', null, el('td', { colSpan: 3, className: 'hint' }, '空命名空间'))]));
+    };
+    const loadNs = async () => {
+        const list = (await storeApi().namespaces().catch(() => [])) || [];
+        nsSel.replaceChildren(...list.map((n) => el('option', { value: n }, n)));
+        curNs = list.includes(curNs) ? curNs : (list[0] || '');
+        if (curNs) nsSel.value = curNs;
+        await loadEntries();
+    };
+    storeSel.addEventListener('change', () => { storeKind = storeSel.value; curNs = ''; loadNs(); });
+    nsSel.addEventListener('change', () => { curNs = nsSel.value; loadEntries(); });
+    refreshBtn.addEventListener('click', loadNs);
+    container.replaceChildren(el('div', 'stack', el('div', 'row', storeSel, nsSel, refreshBtn), el('table', 'kv-table', el('thead', null, el('tr', null, el('th', null, 'Key'), el('th', null, 'Value'), el('th', null, '操作'))), tbody)));
+    await loadNs();
+    return loadNs;
 }

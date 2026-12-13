@@ -15,43 +15,41 @@ use crate::app_util::AppExt;
 use crate::bridge::{AppContext, handle_window_event, spawn_event_bridges, spawn_runtime_startup};
 use crate::panel::PanelGeometry;
 use crate::qr::QrPollSlot;
-use dambo_core::DamboRuntime;
-use dambo_core::config::parse_log_level;
-use std::path::Path;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use dambo_core::{DamboRuntime, config::parse_log_level};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, atomic::AtomicBool},
+};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
 fn build_log_plugin(
-    log_level: log::LevelFilter,
+    lvl: log::LevelFilter,
     log_dir: &Path,
 ) -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    let builder = tauri_plugin_log::Builder::new().level(log_level.min(log::LevelFilter::Warn));
+    let builder = tauri_plugin_log::Builder::new().level(lvl.min(log::LevelFilter::Warn));
     let builder = match std::env::var("RUST_LOG") {
         Ok(val) if !val.trim().is_empty() => val
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .fold(builder, |b, d| match d.split_once('=') {
-                Some((target, lvl)) => b.level_for(target.trim().to_string(), parse_log_level(lvl)),
+                Some((t, l)) => b.level_for(t.trim().to_string(), parse_log_level(l)),
                 None => b.level(parse_log_level(d)),
             }),
         _ => ["dambo_core", "dambo_ui", "dambo"]
             .into_iter()
-            .fold(builder, |b, target| b.level_for(target, log_level)),
+            .fold(builder, |b, t| b.level_for(t, lvl)),
     };
-
     let file_target = if std::fs::create_dir_all(log_dir).is_ok() {
         Target::new(TargetKind::Folder {
             path: log_dir.to_path_buf(),
-            file_name: Some("dambo".to_string()),
+            file_name: Some("dambo".into()),
         })
     } else {
         Target::new(TargetKind::LogDir {
-            file_name: Some("dambo".to_string()),
+            file_name: Some("dambo".into()),
         })
     };
-
     builder
         .clear_targets()
         .target(Target::new(TargetKind::Stdout))
@@ -64,12 +62,11 @@ fn build_log_plugin(
 
 pub fn run(config_path: &str) {
     let runtime = Arc::new(
-        DamboRuntime::from_config_path(config_path)
-            .expect("Failed to initialize DamboRuntime from config"),
+        DamboRuntime::from_config_path(config_path).expect("Failed to initialize DamboRuntime"),
     );
     let qr_poll_cancel: QrPollSlot = Arc::new(Mutex::new(None));
     let overlays = overlay::OverlayRegistry::default();
-    let (rt_win_event, overlays_win_event) = (runtime.clone(), overlays.clone());
+    let (rt_ev, ov_ev) = (runtime.clone(), overlays.clone());
 
     tauri::Builder::default()
         .plugin(build_log_plugin(
@@ -85,16 +82,13 @@ pub fn run(config_path: &str) {
             bounds: window_bounds::BoundsDebouncer::default(),
             quitting: Arc::new(AtomicBool::new(false)),
         })
-        .on_window_event(move |window, event| {
-            handle_window_event(window, event, &rt_win_event, &overlays_win_event);
-        })
+        .on_window_event(move |win, ev| handle_window_event(win, ev, &rt_ev, &ov_ev))
         .invoke_handler(tauri::generate_handler![
             commands::get_initial_state,
             commands::get_scenes,
             commands::get_active_plugins,
             commands::set_active_scene,
             commands::open_scenes_manage,
-            commands::open_scene_detail,
             commands::get_plugins,
             commands::get_lan_urls,
             overlay::open_plugin_desktop,
@@ -130,18 +124,18 @@ pub fn run(config_path: &str) {
             commands::close_window,
         ])
         .setup(move |app| {
-            let app_handle = app.handle().clone();
-            if let Some(main_win) = app_handle.main_win() {
+            let handle = app.handle().clone();
+            if let Some(main_win) = handle.main_win() {
                 let _ = main_win.set_shadow(false);
             }
             window_bounds::restore_panel_bounds_for_scene(
-                &app_handle,
+                &handle,
                 &runtime,
                 runtime.active_scene(),
             );
-            spawn_runtime_startup(app_handle.clone(), runtime.clone());
+            spawn_runtime_startup(handle.clone(), runtime.clone());
             tray::init_tray(app, &runtime, &qr_poll_cancel)?;
-            spawn_event_bridges(&app_handle, &runtime);
+            spawn_event_bridges(&handle, &runtime);
             Ok(())
         })
         .run(tauri::generate_context!())

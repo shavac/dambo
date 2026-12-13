@@ -1,4 +1,3 @@
-/// Parsed representation of a submitted line from the CLI bottom input bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ParsedInput {
     Empty,
@@ -7,7 +6,6 @@ pub(crate) enum ParsedInput {
     InvalidCommand(String),
 }
 
-/// Interactive slash commands supported by `dambo-cli`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CliCommand {
     Help,
@@ -16,12 +14,10 @@ pub(crate) enum CliCommand {
     Info,
     Me,
     Rooms,
-    History,
-    HistoryRemove(u64),
+    History(Option<u64>),
     Plugins,
-    Lan { selector: Option<String> },
-    RawStatus,
-    RawSet(bool),
+    Lan(Option<String>),
+    Raw(Option<bool>),
     Filter(FilterCommand),
     Login,
     Logout,
@@ -29,7 +25,6 @@ pub(crate) enum CliCommand {
     Quit,
 }
 
-/// Subcommands for `/filter`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FilterCommand {
     Status,
@@ -40,176 +35,137 @@ pub(crate) enum FilterCommand {
     SetLike(bool),
 }
 
-const CANONICAL_COMMANDS: &[&str] = &[
+const CMDS: &[&str] = &[
     "/help", "/room ", "/leave", "/info", "/me", "/rooms", "/history", "/plugins", "/lan", "/raw ",
     "/filter ", "/login", "/logout", "/clear", "/say ", "/quit",
 ];
 
-fn parse_toggle(raw: &str) -> Option<bool> {
-    match raw.trim().to_ascii_lowercase().as_str() {
+fn toggle(s: &str) -> Option<bool> {
+    match s.trim().to_ascii_lowercase().as_str() {
         "on" | "true" | "1" | "yes" => Some(true),
         "off" | "false" | "0" | "no" => Some(false),
         _ => None,
     }
 }
 
-type SimpleCommandEntry = (&'static [&'static str], fn() -> CliCommand);
-
-const SIMPLE_COMMANDS: &[SimpleCommandEntry] = &[
-    (&["/help", "/h", "/?"], || CliCommand::Help),
-    (&["/leave", "/disconnect"], || CliCommand::Leave),
-    (&["/info", "/roominfo", "/status"], || CliCommand::Info),
-    (&["/me", "/whoami", "/user"], || CliCommand::Me),
-    (&["/rooms", "/ls", "/list"], || CliCommand::Rooms),
-    (&["/plugins"], || CliCommand::Plugins),
-    (&["/login"], || CliCommand::Login),
-    (&["/logout"], || CliCommand::Logout),
-    (&["/clear", "/cls"], || CliCommand::Clear),
-    (&["/quit", "/exit", "/q"], || CliCommand::Quit),
-];
-
-/// Parse user input into a danmaku message, slash command, or usage error.
 pub(crate) fn parse_input(raw: &str) -> ParsedInput {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return ParsedInput::Empty;
+    use {CliCommand as C, FilterCommand as F, ParsedInput as P};
+    let s = raw.trim();
+    if s.is_empty() {
+        return P::Empty;
     }
-    // Double leading slash escapes into literal danmaku starting with `/`.
-    if let Some(escaped) = trimmed.strip_prefix("//") {
-        return ParsedInput::SendDanmaku(format!("/{escaped}"));
+    if let Some(esc) = s.strip_prefix("//") {
+        return P::SendDanmaku(format!("/{esc}"));
     }
-    if !trimmed.starts_with('/') {
-        return ParsedInput::SendDanmaku(trimmed.to_string());
+    if !s.starts_with('/') {
+        return P::SendDanmaku(s.into());
     }
-
-    let (cmd_raw, rest) = trimmed
+    let (cmd, rest) = s
         .split_once(char::is_whitespace)
-        .map_or((trimmed, ""), |(c, r)| (c, r.trim()));
-
-    if let Some(ctor) = SIMPLE_COMMANDS.iter().find_map(|&(aliases, ctor)| {
-        aliases
-            .iter()
-            .any(|a| cmd_raw.eq_ignore_ascii_case(a))
-            .then_some(ctor)
-    }) {
-        return ParsedInput::Command(ctor());
-    }
-
-    match cmd_raw.to_ascii_lowercase().as_str() {
-        "/say" if rest.is_empty() => ParsedInput::InvalidCommand("用法: /say <弹幕内容>".into()),
-        "/say" => ParsedInput::SendDanmaku(rest.to_string()),
+        .map_or((s, ""), |(c, r)| (c, r.trim()));
+    let err = |m: &str| P::InvalidCommand(m.into());
+    let mut it = rest.split_whitespace();
+    match cmd.to_ascii_lowercase().as_str() {
+        "/help" | "/h" | "/?" => P::Command(C::Help),
+        "/leave" | "/disconnect" => P::Command(C::Leave),
+        "/info" | "/roominfo" | "/status" => P::Command(C::Info),
+        "/me" | "/whoami" | "/user" => P::Command(C::Me),
+        "/rooms" | "/ls" | "/list" => P::Command(C::Rooms),
+        "/plugins" => P::Command(C::Plugins),
+        "/login" => P::Command(C::Login),
+        "/logout" => P::Command(C::Logout),
+        "/clear" | "/cls" => P::Command(C::Clear),
+        "/quit" | "/exit" | "/q" => P::Command(C::Quit),
+        "/say" if rest.is_empty() => err("用法: /say <弹幕内容>"),
+        "/say" => P::SendDanmaku(rest.into()),
         "/room" | "/join" | "/connect" | "/r" if rest.is_empty() => {
-            ParsedInput::InvalidCommand("用法: /room <房间号或直播间链接>".into())
+            err("用法: /room <房间号或直播间链接>")
         }
-        "/room" | "/join" | "/connect" | "/r" => {
-            ParsedInput::Command(CliCommand::Room(rest.to_string()))
-        }
-        "/history" => parse_history_args(rest),
-        "/lan" => ParsedInput::Command(CliCommand::Lan {
-            selector: (!rest.is_empty()).then(|| rest.to_string()),
-        }),
-        "/raw" if rest.is_empty() => ParsedInput::Command(CliCommand::RawStatus),
-        "/raw" => parse_toggle(rest).map_or_else(
-            || ParsedInput::InvalidCommand("用法: /raw [on|off]".into()),
-            |v| ParsedInput::Command(CliCommand::RawSet(v)),
+        "/room" | "/join" | "/connect" | "/r" => P::Command(C::Room(rest.into())),
+        "/lan" => P::Command(C::Lan((!rest.is_empty()).then(|| rest.into()))),
+        "/raw" if rest.is_empty() => P::Command(C::Raw(None)),
+        "/raw" => toggle(rest).map_or_else(
+            || err("用法: /raw [on|off]"),
+            |v| P::Command(C::Raw(Some(v))),
         ),
-        "/filter" => parse_filter_args(rest),
-        _ => ParsedInput::InvalidCommand(format!(
-            "未知命令 '{cmd_raw}'，输入 /help 查看可用命令，或使用 // 发送以 / 开头的弹幕"
+        "/history" if rest.is_empty() => P::Command(C::History(None)),
+        "/history" => match (
+            it.next().map(str::to_ascii_lowercase).as_deref(),
+            it.next(),
+            it.next(),
+        ) {
+            (Some("rm" | "del" | "remove"), Some(id_s), None) => match id_s.parse::<u64>() {
+                Ok(id) if id > 0 => P::Command(C::History(Some(id))),
+                _ => err("用法: /history rm <数字房间号>"),
+            },
+            _ => err("用法: /history 或 /history rm <房间号>"),
+        },
+        "/filter" => match (
+            it.next().map(str::to_ascii_lowercase).as_deref(),
+            it.next(),
+            it.next(),
+        ) {
+            (None, _, _) => P::Command(C::Filter(F::Status)),
+            (Some("all"), _, _) => P::Command(C::Filter(F::All)),
+            (Some("chat"), _, _) => P::Command(C::Filter(F::ChatOnly)),
+            (Some("paid" | "gift"), _, _) => P::Command(C::Filter(F::PaidOnly)),
+            (Some(k @ ("enter" | "like")), Some(val), None) => match toggle(val) {
+                Some(v) => P::Command(C::Filter(if k == "enter" {
+                    F::SetEnter(v)
+                } else {
+                    F::SetLike(v)
+                })),
+                None => P::InvalidCommand(format!("用法: /filter {k} <on|off>")),
+            },
+            _ => err("用法: /filter [all|chat|paid|enter <on|off>|like <on|off>]"),
+        },
+        _ => P::InvalidCommand(format!(
+            "未知命令 '{cmd}'，输入 /help 查看可用命令，或使用 // 发送以 / 开头的弹幕"
         )),
     }
 }
 
-fn parse_history_args(rest: &str) -> ParsedInput {
-    if rest.is_empty() {
-        return ParsedInput::Command(CliCommand::History);
-    }
-    let mut parts = rest.split_whitespace();
-    if let (Some(sub), Some(id_str), None) = (parts.next(), parts.next(), parts.next())
-        && matches!(sub.to_ascii_lowercase().as_str(), "rm" | "del" | "remove")
-    {
-        return match id_str.parse::<u64>() {
-            Ok(id) if id > 0 => ParsedInput::Command(CliCommand::HistoryRemove(id)),
-            _ => ParsedInput::InvalidCommand("用法: /history rm <数字房间号>".into()),
-        };
-    }
-    ParsedInput::InvalidCommand("用法: /history 或 /history rm <房间号>".into())
-}
-
-fn parse_filter_args(rest: &str) -> ParsedInput {
-    let mut parts = rest.split_whitespace();
-    let Some(first) = parts.next() else {
-        return ParsedInput::Command(CliCommand::Filter(FilterCommand::Status));
-    };
-    let sub = first.to_ascii_lowercase();
-    match (sub.as_str(), parts.next(), parts.next()) {
-        ("all", _, _) => ParsedInput::Command(CliCommand::Filter(FilterCommand::All)),
-        ("chat", _, _) => ParsedInput::Command(CliCommand::Filter(FilterCommand::ChatOnly)),
-        ("paid" | "gift", _, _) => {
-            ParsedInput::Command(CliCommand::Filter(FilterCommand::PaidOnly))
-        }
-        (k @ ("enter" | "like"), Some(val_raw), None) => match parse_toggle(val_raw) {
-            Some(v) if k == "enter" => {
-                ParsedInput::Command(CliCommand::Filter(FilterCommand::SetEnter(v)))
-            }
-            Some(v) => ParsedInput::Command(CliCommand::Filter(FilterCommand::SetLike(v))),
-            None => ParsedInput::InvalidCommand(format!("用法: /filter {k} <on|off>")),
-        },
-        _ => ParsedInput::InvalidCommand(
-            "用法: /filter [all|chat|paid|enter <on|off>|like <on|off>]".into(),
-        ),
-    }
-}
-
-/// Complete a leading slash command prefix using Tab.
 pub(crate) fn complete_command(input: &str) -> Option<String> {
-    let trimmed = input.trim_start();
-    if !trimmed.starts_with('/') || trimmed.contains(char::is_whitespace) {
+    let t = input.trim_start();
+    if !t.starts_with('/') || t.contains(char::is_whitespace) {
         return None;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let (count, common) = CANONICAL_COMMANDS
-        .iter()
-        .copied()
-        .filter(|cmd| cmd.starts_with(&lower))
-        .fold((0usize, None::<&str>), |(n, acc), cmd| {
-            let next = acc.map_or(cmd, |prev| {
-                let len: usize = prev
-                    .chars()
-                    .zip(cmd.chars())
-                    .take_while(|(a, b)| a == b)
-                    .map(|(ch, _)| ch.len_utf8())
-                    .sum();
-                &prev[..len]
-            });
-            (n + 1, Some(next))
-        });
-    let prefix = common?;
-    (count == 1 || prefix.len() > lower.len()).then(|| prefix.to_string())
+    let lo = t.to_ascii_lowercase();
+    let (mut n, mut common) = (0usize, None::<&str>);
+    for &c in CMDS.iter().filter(|c| c.starts_with(&lo)) {
+        n += 1;
+        common = Some(common.map_or(c, |p| {
+            let l: usize = p
+                .chars()
+                .zip(c.chars())
+                .take_while(|(a, b)| a == b)
+                .map(|(x, _)| x.len_utf8())
+                .sum();
+            &p[..l]
+        }));
+    }
+    let p = common?;
+    (n == 1 || p.len() > lo.len()).then(|| p.into())
 }
 
-/// Concise Chinese help lines rendered when running `/help`.
-pub(crate) fn help_lines() -> &'static [&'static str] {
-    &[
-        "── 弹幕与交互命令帮助 ────────────────────────────",
-        "  直接输入文字回车      发送弹幕（最多 40 字）",
-        "  //文本 或 /say 文本   发送以 / 开头的弹幕",
-        "  /room <房间号|链接>   连接或切换直播间（别名 /join /r）",
-        "  /leave                断开当前直播间",
-        "  /info                 查看当前直播间详情与服务地址",
-        "  /me                   查看当前登录账号与我的直播间",
-        "  /rooms                查看我的房间 / 关注开播中 / 最近房间",
-        "  /history [rm <房间>]  查看或删除历史房间记录",
-        "  /plugins              查看已加载的 Web / OBS 插件列表",
-        "  /lan [序号|路径]      显示或切换局域网访问链接与终端二维码",
-        "  /raw [on|off]         查看或开关原始数据包录制 (*_raw.jsonl)",
-        "  /filter [模式]        消息过滤: all | chat | paid | enter on/off | like on/off",
-        "  /login / /logout      扫码登录或退出当前 B 站账号",
-        "  /clear                清空当前屏幕消息（别名 /cls）",
-        "  /quit                 退出 dambo-cli（别名 /exit /q）",
-        "  快捷键: Tab 补全命令 | ↑↓ 输入历史 | PgUp/PgDn/滚轮 翻页 | End 回到底部 | Ctrl+U 清空输入 | Ctrl+C 退出",
-    ]
-}
+pub(crate) const HELP_TEXT: &str = "\
+── 弹幕与交互命令帮助 ────────────────────────────
+  直接输入文字回车      发送弹幕（最多 40 字）
+  //文本 或 /say 文本   发送以 / 开头的弹幕
+  /room <房间号|链接>   连接或切换直播间（别名 /join /r）
+  /leave                断开当前直播间
+  /info                 查看当前直播间详情与服务地址
+  /me                   查看当前登录账号与我的直播间
+  /rooms                查看我的房间 / 关注开播中 / 最近房间
+  /history [rm <房间>]  查看或删除历史房间记录
+  /plugins              查看已加载的 Web / OBS 插件列表
+  /lan [序号|路径]      显示或切换局域网访问链接与终端二维码
+  /raw [on|off]         查看或开关原始数据包录制 (*_raw.jsonl)
+  /filter [模式]        消息过滤: all | chat | paid | enter on/off | like on/off
+  /login / /logout      扫码登录或退出当前 B 站账号
+  /clear                清空当前屏幕消息（别名 /cls）
+  /quit                 退出 dambo-cli（别名 /exit /q）
+  快捷键: Tab 补全命令 | ↑↓ 输入历史 | PgUp/PgDn/滚轮 翻页 | End 回到底部 | Ctrl+U 清空输入 | Ctrl+C 退出";
 
 #[cfg(test)]
 mod tests {
@@ -220,24 +176,19 @@ mod tests {
         use {CliCommand as C, FilterCommand as F, ParsedInput as P};
         let dm = |s: &str| P::SendDanmaku(s.into());
         let flt = |f| P::Command(C::Filter(f));
-        for (input, expected) in [
+        let cases = [
             ("   ", P::Empty),
             ("  主播好呀  ", dm("主播好呀")),
             ("//666", dm("/666")),
             ("/say /help", dm("/help")),
             ("/?", P::Command(C::Help)),
             ("/r 512", P::Command(C::Room("512".into()))),
-            ("/history", P::Command(C::History)),
-            ("/history rm 9", P::Command(C::HistoryRemove(9))),
-            ("/lan", P::Command(C::Lan { selector: None })),
-            (
-                "/lan /m",
-                P::Command(C::Lan {
-                    selector: Some("/m".into()),
-                }),
-            ),
-            ("/raw", P::Command(C::RawStatus)),
-            ("/raw on", P::Command(C::RawSet(true))),
+            ("/history", P::Command(C::History(None))),
+            ("/history rm 9", P::Command(C::History(Some(9)))),
+            ("/lan", P::Command(C::Lan(None))),
+            ("/lan /m", P::Command(C::Lan(Some("/m".into())))),
+            ("/raw", P::Command(C::Raw(None))),
+            ("/raw on", P::Command(C::Raw(Some(true)))),
             ("/filter", flt(F::Status)),
             ("/filter all extra", flt(F::All)),
             ("/filter chat", flt(F::ChatOnly)),
@@ -245,30 +196,25 @@ mod tests {
             ("/filter enter off", flt(F::SetEnter(false))),
             ("/filter like on", flt(F::SetLike(true))),
             ("/q", P::Command(C::Quit)),
-        ] {
-            assert_eq!(parse_input(input), expected, "parse: {input}");
+        ];
+        for (i, e) in cases {
+            assert_eq!(parse_input(i), e, "{i}");
         }
         for bad in
             "/say|/room|/history rm abc|/raw maybe|/filter enter on extra|/unknown".split('|')
         {
-            assert!(
-                matches!(parse_input(bad), P::InvalidCommand(_)),
-                "invalid: {bad}"
-            );
+            assert!(matches!(parse_input(bad), P::InvalidCommand(_)), "{bad}");
         }
-        for (input, expected) in [
+        let comps = [
             ("/he", Some("/help")),
             ("/ro", Some("/room")),
             ("/r", None),
             ("/lo", Some("/log")),
             ("/room ", None),
             ("hello", None),
-        ] {
-            assert_eq!(
-                complete_command(input).as_deref(),
-                expected,
-                "complete: {input}"
-            );
+        ];
+        for (i, e) in comps {
+            assert_eq!(complete_command(i).as_deref(), e, "{i}");
         }
     }
 }

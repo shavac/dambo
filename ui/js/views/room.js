@@ -6,160 +6,92 @@ import { setDanmakuBarOpen, syncDanmakuUiState } from './danmaku-more.js';
 import { updateMiniCapsuleDisplay } from './mini-mode.js';
 
 export function formatRoomLabel(room) {
-    if (!room || room.room_id <= 0) return '';
-    const head = room.room_uname ? `${room.room_id}(${room.room_uname})` : `${room.room_id}`;
-    return room.room_title ? `${head}: ${room.room_title}` : head;
+    const id = typeof room === 'number' ? room : room?.room_id;
+    if (!id || id <= 0) return '';
+    const uname = typeof room === 'object' ? room.room_uname || room.uname || '' : '';
+    const title = typeof room === 'object' ? room.room_title || room.title || '' : '';
+    return `${uname ? `${id}(${uname})` : id}${title ? `: ${title}` : ''}`;
 }
 
 export function setConnectingState(connecting) {
-    if (state.connectingTimeoutId !== null) {
-        clearTimeout(state.connectingTimeoutId);
-        state.connectingTimeoutId = null;
-    }
+    clearTimeout(state.connectingTimeoutId);
+    state.connectingTimeoutId = null;
     state.isConnecting = Boolean(connecting);
     if (state.isConnecting) {
-        state.connectingTimeoutId = setTimeout(() => {
-            state.connectingTimeoutId = null;
-            if (state.isConnecting) {
-                state.isConnecting = false;
-                syncRoomActionButton();
-            }
-        }, 15000);
+        state.connectingTimeoutId = setTimeout(() => { state.connectingTimeoutId = null; if (state.isConnecting) { state.isConnecting = false; syncRoomActionButton(); } }, 15000);
     }
     syncRoomActionButton();
 }
 
-export function hasPendingRoomSwitchDraft() {
+export const hasPendingRoomSwitchDraft = () => {
     const draft = ($id('room-input')?.value || '').trim();
-    return Boolean(
-        state.room.connected &&
-            state.room.room_id > 0 &&
-            draft &&
-            draft !== state.activeRoomLabel &&
-            draft !== String(state.room.room_id)
-    );
-}
+    return Boolean(state.room.connected && state.room.room_id > 0 && draft && draft !== state.activeRoomLabel && draft !== String(state.room.room_id));
+};
 
 export function syncRoomActionButton() {
     if (!$id('room-switch-btn') || !$id('room-switch-label') || !$id('room-switch-chat-icon')) return;
-
-    const setTextMode = (text, { connecting = false, disabled = false, title = '' } = {}) => {
+    const apply = (chatMode, { text = '', connecting = false, disabled = false, active = false, title = '', expanded = false } = {}) => {
         syncFields({
-            'room-switch-label': { text, hidden: false },
-            'room-switch-chat-icon': { hidden: true },
-            'room-switch-btn': {
-                classes: { 'chat-mode': false, active: false, connecting },
-                disabled,
-                title,
-                attrs: { 'aria-label': title || text, 'aria-expanded': 'false' },
-            },
+            'room-switch-label': { ...(chatMode ? {} : { text }), hidden: chatMode },
+            'room-switch-chat-icon': { hidden: !chatMode },
+            'room-switch-btn': { classes: { 'chat-mode': chatMode, active, connecting }, disabled, title, attrs: { 'aria-label': title || text, 'aria-expanded': String(expanded) } },
         });
         scheduleSyncPanelMinWidth();
     };
-
-    if (state.isConnecting) return setTextMode(t('panel.connecting'), { connecting: true, disabled: true });
-    if (!state.room.connected || state.room.room_id <= 0) return setTextMode(t('panel.connect'));
-    if (hasPendingRoomSwitchDraft()) return setTextMode(t('panel.switch'));
-
-    const eligible = canSendDanmaku();
-    const expanded = eligible && state.isDanmakuBarOpen;
-    const title = t(eligible ? 'danmaku.toggle_title' : 'danmaku.disabled_not_logged_in');
-    syncFields({
-        'room-switch-label': { hidden: true },
-        'room-switch-chat-icon': { hidden: false },
-        'room-switch-btn': {
-            classes: { 'chat-mode': true, connecting: false, active: expanded },
-            disabled: !eligible,
-            title,
-            attrs: { 'aria-label': title, 'aria-expanded': String(expanded) },
-        },
-    });
-    scheduleSyncPanelMinWidth();
+    if (state.isConnecting) return apply(false, { text: t('panel.connecting'), connecting: true, disabled: true });
+    if (!state.room.connected || state.room.room_id <= 0) return apply(false, { text: t('panel.connect') });
+    if (hasPendingRoomSwitchDraft()) return apply(false, { text: t('panel.switch') });
+    const eligible = canSendDanmaku(), expanded = eligible && state.isDanmakuBarOpen;
+    apply(true, { active: expanded, disabled: !eligible, expanded, title: t(eligible ? 'danmaku.toggle_title' : 'danmaku.disabled_not_logged_in') });
 }
 
 export function updateRoomDisplay(nextRoom, { fromBackendEvent = true } = {}) {
-    const prevRoomId = state.room.room_id;
-    const prevConnected = state.room.connected;
+    const prevId = state.room.room_id, prevConn = state.room.connected;
     state.room = { ...DEFAULT_ROOM_STATE, ...(nextRoom || {}) };
-    if (state.room.room_id !== prevRoomId || state.room.connected !== prevConnected) {
-        state.pendingRoomDraft = null;
-    }
-    if (fromBackendEvent && state.isConnecting && (state.room.connected || state.room.room_id === 0)) {
-        setConnectingState(false);
-    }
-
-    const roomDot = $id('room-dot');
-    const roomInput = $id('room-input');
-    if (roomDot) {
-        roomDot.className = `status-dot ${!state.room.connected ? 'dot-off' : !state.room.is_live ? 'dot-yellow' : 'dot-green'}`;
-    }
-
+    if (state.room.room_id !== prevId || state.room.connected !== prevConn) state.pendingRoomDraft = null;
+    if (fromBackendEvent && state.isConnecting && (state.room.connected || state.room.room_id === 0)) setConnectingState(false);
+    const roomDot = $id('room-dot'), roomInput = $id('room-input');
+    if (roomDot) roomDot.className = `status-dot ${!state.room.connected ? 'dot-off' : !state.room.is_live ? 'dot-yellow' : 'dot-green'}`;
     state.activeRoomLabel = formatRoomLabel(state.room);
     if (roomInput) {
         roomInput.title = state.activeRoomLabel;
-        if (document.activeElement !== roomInput && state.pendingRoomDraft === null) {
-            roomInput.value = state.activeRoomLabel;
-        }
+        if (document.activeElement !== roomInput && state.pendingRoomDraft === null) roomInput.value = state.activeRoomLabel;
     }
-    syncRoomActionButton();
-    syncDanmakuUiState();
-    updateMiniCapsuleDisplay();
+    syncRoomActionButton(); syncDanmakuUiState(); updateMiniCapsuleDisplay();
 }
 
 export function updateAccountDisplay(auth) {
     state.auth = { ...DEFAULT_AUTH_STATE, ...(auth || {}) };
-    const accountDot = $id('account-dot');
-    if (accountDot) {
-        accountDot.className = `status-dot ${state.auth.is_login ? 'dot-green' : 'dot-gray'}`;
-    }
-    syncFields({
-        'account-name': {
-            text: state.auth.is_login
-                ? state.auth.uname
-                    ? `@${state.auth.uname}`
-                    : `@${state.auth.mid}`
-                : t('panel.sign_in'),
-        },
-    });
-    syncDanmakuUiState();
-    scheduleSyncPanelMinWidth();
+    const dot = $id('account-dot');
+    if (dot) dot.className = `status-dot ${state.auth.is_login ? 'dot-green' : 'dot-gray'}`;
+    syncFields({ 'account-name': { text: state.auth.is_login ? `@${state.auth.uname || state.auth.mid}` : t('panel.sign_in') } });
+    syncDanmakuUiState(); scheduleSyncPanelMinWidth();
 }
 
-export function updateRecordRawDisplay(enabled) {
+export const updateRecordRawDisplay = (enabled) => {
     state.recordRawEnabled = Boolean(enabled);
     syncFields({ 'more-record-raw-check': { text: state.recordRawEnabled ? '✓' : '' } });
-}
+};
 
 export function restoreRoomInputToActive() {
-    const roomInputEl = $id('room-input');
-    if (!roomInputEl) return;
-    state.pendingRoomDraft = null;
-    roomInputEl.value = state.activeRoomLabel;
-    roomInputEl.title = state.activeRoomLabel;
-    syncRoomActionButton();
+    const i = $id('room-input');
+    if (i) { state.pendingRoomDraft = null; i.value = i.title = state.activeRoomLabel; syncRoomActionButton(); }
 }
 
 export function blurRoomInputWithoutRevert() {
-    const roomInputEl = $id('room-input');
-    if (!roomInputEl) return;
+    const i = $id('room-input');
+    if (!i) return;
     state.suppressRoomBlurRevert = true;
-    try {
-        roomInputEl.blur();
-    } finally {
-        state.suppressRoomBlurRevert = false;
-    }
+    try { i.blur(); } finally { state.suppressRoomBlurRevert = false; }
 }
 
 export async function connectTarget(target) {
     if (!invoke || !target || state.isConnecting) return;
-    state.pendingRoomDraft = null;
-    setConnectingState(true);
+    state.pendingRoomDraft = null; setConnectingState(true);
     try {
         const resolvedId = await invoke('switch_room', { target: String(target) });
         setDropdownOpen(false);
-        if (state.room.connected && state.room.room_id === Number(resolvedId)) {
-            setConnectingState(false);
-        }
+        if (state.room.connected && state.room.room_id === Number(resolvedId)) setConnectingState(false);
     } catch (err) {
         setConnectingState(false);
         console.error('Failed to switch room:', err);
@@ -169,201 +101,80 @@ export async function connectTarget(target) {
 
 export async function selectAndConnectRoom(roomId) {
     if (!roomId) return;
-    const roomInput = $id('room-input');
-    const idStr = String(roomId);
-    if (roomInput) {
-        roomInput.value = idStr;
-        roomInput.title = idStr;
-        blurRoomInputWithoutRevert();
-    }
-    setDropdownOpen(false);
-    await connectTarget(idStr);
+    const input = $id('room-input'), idStr = String(roomId);
+    if (input) { input.value = input.title = idStr; blurRoomInputWithoutRevert(); }
+    setDropdownOpen(false); await connectTarget(idStr);
 }
+
+const roomMenuItem = (entry) => {
+    const id = typeof entry === 'number' ? entry : entry?.room_id, label = formatRoomLabel(entry);
+    return el('div', { className: 'menu-item', text: label, title: label, onclick: (e) => { e.stopPropagation(); selectAndConnectRoom(id); } });
+};
 
 export function renderHistoryList(historyRooms) {
     state.historyRooms = Array.isArray(historyRooms) ? historyRooms : [];
-    const historyEl = $id('history-rooms-list');
-    if (!historyEl) return;
-    historyEl.replaceChildren();
-
-    if (state.historyRooms.length === 0) {
-        historyEl.appendChild(el('div', { className: 'menu-item empty-hint', text: t('panel.history_empty') }));
-        return;
-    }
-
-    state.historyRooms.forEach((entry) => {
-        const roomId = typeof entry === 'number' ? entry : entry?.room_id;
-        if (!roomId) return;
-        const uname = typeof entry === 'object' ? entry.uname || '' : '';
-        const title = typeof entry === 'object' ? entry.title || '' : '';
-        const head = uname ? `${roomId}(${uname})` : `${roomId}`;
-        const text = title ? `${head}: ${title}` : head;
-
-        historyEl.appendChild(
-            el('div', { className: 'history-row' }, [
-                el('div', {
-                    className: 'menu-item',
-                    text,
-                    title: text,
-                    onclick: (e) => {
-                        e.stopPropagation();
-                        selectAndConnectRoom(roomId);
-                    },
-                }),
-                el('button', {
-                    className: 'history-remove-btn',
-                    title: t('panel.history_remove'),
-                    text: '×',
-                    onclick: async (e) => {
-                        e.stopPropagation();
-                        if (!invoke) return;
-                        try {
-                            const updated = await invoke('remove_history_room', { roomId });
-                            if (state.lastRoomOptions) state.lastRoomOptions.history_rooms = updated;
-                            renderHistoryList(updated);
-                        } catch (err) {
-                            console.error('Failed to remove history room:', err);
-                        }
-                    },
-                }),
-            ])
-        );
-    });
+    const elList = $id('history-rooms-list');
+    if (!elList) return;
+    if (!state.historyRooms.length) return void elList.replaceChildren(el('div', { className: 'menu-item empty-hint', text: t('panel.history_empty') }));
+    elList.replaceChildren(...state.historyRooms.filter((e) => (typeof e === 'number' ? e : e?.room_id)).map((entry) => {
+        const roomId = typeof entry === 'number' ? entry : entry.room_id;
+        return el('div', { className: 'history-row' }, [
+            roomMenuItem(entry),
+            el('button', {
+                className: 'history-remove-btn', title: t('panel.history_remove'), text: '×',
+                onclick: async (e) => {
+                    e.stopPropagation();
+                    const updated = await invoke?.('remove_history_room', { roomId }).catch(console.error);
+                    if (updated) { if (state.lastRoomOptions) state.lastRoomOptions.history_rooms = updated; renderHistoryList(updated); }
+                },
+            }),
+        ]);
+    }));
 }
 
 export function renderRoomOptions(payload) {
     if (payload) state.lastRoomOptions = payload;
-    const myRoomEl = $id('my-room-item');
-    const followingEl = $id('following-rooms-list');
-
-    if (myRoomEl) {
-        if (payload?.my_room) {
-            const label = `${payload.my_room.room_id}(${payload.my_room.room_uname})${payload.my_room.title ? ': ' + payload.my_room.title : ''}`;
-            myRoomEl.className = 'menu-item';
-            myRoomEl.textContent = label;
-            myRoomEl.title = label;
-            myRoomEl.onclick = (e) => {
-                e.stopPropagation();
-                selectAndConnectRoom(payload.my_room.room_id);
-            };
-        } else {
-            myRoomEl.className = 'menu-item empty-hint';
-            myRoomEl.textContent = t('panel.my_room_empty');
-            myRoomEl.title = '';
-            myRoomEl.onclick = null;
-        }
+    const myEl = $id('my-room-item'), followEl = $id('following-rooms-list'), my = payload?.my_room, list = payload?.following_live || [];
+    if (myEl) {
+        const label = my ? formatRoomLabel(my) : '';
+        myEl.className = my ? 'menu-item' : 'menu-item empty-hint';
+        myEl.textContent = my ? label : t('panel.my_room_empty');
+        myEl.title = label;
+        myEl.onclick = my ? (e) => { e.stopPropagation(); selectAndConnectRoom(my.room_id); } : null;
     }
-
-    if (followingEl) {
-        followingEl.replaceChildren();
-        const list = payload?.following_live || [];
-        if (list.length === 0) {
-            followingEl.appendChild(el('div', { className: 'menu-item empty-hint', text: t('panel.following_empty') }));
-        } else {
-            list.forEach((item) => {
-                const label = `${item.room_id}(${item.room_uname})${item.title ? ': ' + item.title : ''}`;
-                followingEl.appendChild(
-                    el('div', {
-                        className: 'menu-item',
-                        text: label,
-                        title: label,
-                        onclick: (e) => {
-                            e.stopPropagation();
-                            selectAndConnectRoom(item.room_id);
-                        },
-                    })
-                );
-            });
-        }
-    }
-
-    if ($id('history-rooms-list')) {
-        renderHistoryList(payload?.history_rooms || []);
-    }
+    if (followEl) followEl.replaceChildren(...(list.length ? list.map(roomMenuItem) : [el('div', { className: 'menu-item empty-hint', text: t('panel.following_empty') })]));
+    if ($id('history-rooms-list')) renderHistoryList(payload?.history_rooms || []);
 }
 
 export function bindRoomEvents() {
-    const roomInputEl = $id('room-input');
-    const roomSwitchBtnEl = $id('room-switch-btn');
-
-    roomInputEl?.addEventListener('focus', () => {
-        state.skipNextRoomInputMouseUp = true;
-        roomInputEl.select();
-    });
-    roomInputEl?.addEventListener('mouseup', (e) => {
-        if (state.skipNextRoomInputMouseUp) {
-            state.skipNextRoomInputMouseUp = false;
-            e.preventDefault();
-        }
-    });
-    roomInputEl?.addEventListener('blur', () => {
-        state.skipNextRoomInputMouseUp = false;
-        if (!state.suppressRoomBlurRevert && !state.isConnecting) restoreRoomInputToActive();
-    });
-    roomInputEl?.addEventListener('input', () => {
-        state.pendingRoomDraft = roomInputEl.value;
-        syncRoomActionButton();
-    });
-    roomInputEl?.addEventListener('keydown', async (e) => {
+    const input = $id('room-input'), switchBtn = $id('room-switch-btn');
+    input?.addEventListener('focus', () => { state.skipNextRoomInputMouseUp = true; input.select(); });
+    input?.addEventListener('mouseup', (e) => { if (state.skipNextRoomInputMouseUp) { state.skipNextRoomInputMouseUp = false; e.preventDefault(); } });
+    input?.addEventListener('blur', () => { state.skipNextRoomInputMouseUp = false; if (!state.suppressRoomBlurRevert && !state.isConnecting) restoreRoomInputToActive(); });
+    input?.addEventListener('input', () => { state.pendingRoomDraft = input.value; syncRoomActionButton(); });
+    input?.addEventListener('keydown', async (e) => {
         state.skipNextRoomInputMouseUp = false;
         if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
-            e.preventDefault();
-            const input = roomInputEl.value.trim();
-            setDropdownOpen(false);
-            if (input && !state.isConnecting) {
-                blurRoomInputWithoutRevert();
-                await connectTarget(input);
-            }
-        } else if (e.key === 'Escape') {
-            e.preventDefault();
-            roomInputEl.blur();
-        }
+            e.preventDefault(); setDropdownOpen(false);
+            const val = input.value.trim();
+            if (val && !state.isConnecting) { blurRoomInputWithoutRevert(); await connectTarget(val); }
+        } else if (e.key === 'Escape') { e.preventDefault(); input.blur(); }
     });
-
-    $id('room-dropdown-btn')?.addEventListener('click', async () => {
-        const menu = $id('room-dropdown-menu');
-        const willOpen = menu ? menu.classList.contains('hidden') : false;
+    $id('room-dropdown-btn')?.addEventListener('click', () => {
+        const willOpen = Boolean($id('room-dropdown-menu')?.classList.contains('hidden'));
         setDropdownOpen(willOpen);
-        if (willOpen && invoke) {
-            try {
-                renderRoomOptions(await invoke('fetch_room_options'));
-            } catch (err) {
-                console.error('Failed to fetch room options:', err);
-            }
-        }
+        if (willOpen && invoke) invoke('fetch_room_options').then(renderRoomOptions).catch(console.error);
     });
-
-    const preventFocusSteal = (e) => e.preventDefault();
-    roomSwitchBtnEl?.addEventListener('pointerdown', preventFocusSteal);
-    roomSwitchBtnEl?.addEventListener('mousedown', preventFocusSteal);
-    roomSwitchBtnEl?.addEventListener('click', async () => {
+    ['pointerdown', 'mousedown'].forEach((ev) => switchBtn?.addEventListener(ev, (e) => e.preventDefault()));
+    switchBtn?.addEventListener('click', async () => {
         if (!invoke || state.isConnecting) return;
-        const input = (roomInputEl?.value || '').trim();
-        const isConnectedRoom = Boolean(state.room.connected && state.room.room_id > 0);
-        if (!isConnectedRoom) {
+        const val = (input?.value || '').trim();
+        if (!state.room.connected || state.room.room_id <= 0) {
             setDropdownOpen(false);
-            if (input) {
-                blurRoomInputWithoutRevert();
-                await connectTarget(input);
-            } else {
-                roomInputEl?.focus();
-            }
-            return;
-        }
-        if (hasPendingRoomSwitchDraft()) {
-            setDropdownOpen(false);
-            blurRoomInputWithoutRevert();
-            await connectTarget(input);
-            return;
-        }
-        if (!canSendDanmaku()) {
-            syncDanmakuUiState();
-            return;
-        }
-        setDanmakuBarOpen(!state.isDanmakuBarOpen);
+            if (val) { blurRoomInputWithoutRevert(); await connectTarget(val); } else input?.focus();
+        } else if (hasPendingRoomSwitchDraft()) {
+            setDropdownOpen(false); blurRoomInputWithoutRevert(); await connectTarget(val);
+        } else { canSendDanmaku() ? setDanmakuBarOpen(!state.isDanmakuBarOpen) : syncDanmakuUiState(); }
     });
-
-    $id('account-badge')?.addEventListener('click', () => {
-        if (invoke) invoke('open_qr_login').catch(console.error);
-    });
+    $id('account-badge')?.addEventListener('click', () => invoke?.('open_qr_login').catch(console.error));
 }

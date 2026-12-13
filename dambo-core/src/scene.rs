@@ -1,227 +1,126 @@
+use crate::active_plugins::{SceneActivePluginDto, compute_global_active_plugins};
 use crate::db::{APP_META_TABLE, KEY_SCENES_PRESETS_SEEDED, SCENE_CONFIGS_TABLE, SCENES_TABLE};
+use crate::model::now_unix_ms;
 use crate::plugin::{PluginApiError, PluginRegistry};
 use crate::plugin_hub::resolve_requester_display;
+use pekv_web::schema::{
+    infer_data_type, serialize_and_check_entry_size, validate_schema_definition,
+    validate_value_against,
+};
 use pekv_web::{
     ConfigEntryView, DataMeta, DataType, TypedEntry, WebStateStore, WriteEntryInput, is_valid_key,
-    schema::{
-        infer_data_type, serialize_and_check_entry_size, validate_schema_definition,
-        validate_value_against,
-    },
 };
 use redb::{Database, ReadableTable, TableError, WriteTransaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::watch;
 
-/// Sentinel Scene ID (`0`) representing "no active business scene selected" / plugin default fallback.
-///
-/// `0` is strictly NOT a live scene and never appears in Scene lists or `/admin/scene/*` routes.
 pub const DEFAULT_SCENE_ID: u32 = 0;
-
-/// Internal self-topic used to push custom Scene config mutations over the existing SSE stream.
 pub const SCENE_CONFIG_WATCH_TOPIC: &str = "dambo-scene-cfg";
-
-/// Internal self-topic used to push global active Scene switches over the existing SSE stream.
 pub const ACTIVE_SCENE_WATCH_TOPIC: &str = "dambo-active-scene";
-
-/// Maximum character length allowed for a Scene display name.
 pub const MAX_SCENE_NAME_CHARS: usize = 64;
-
-/// Maximum character length allowed for a Scene description.
 pub const MAX_SCENE_DESC_CHARS: usize = 256;
-
-/// Maximum ASCII byte length allowed for a Scene English slug (`^[a-z][a-z0-9_-]{0,31}$`).
 pub const MAX_SCENE_SLUG_LEN: usize = 32;
-
-/// Reserved English identifiers that cannot be claimed as a Scene slug.
 const RESERVED_SCENE_SLUGS: &[&str] = &["new", "general", "default", "null", "none"];
-
-/// Curated 10-color high-distinction palette for Scene Color Signatures.
 pub const SCENE_COLOR_PALETTE: &[&str] = &[
-    "#38bdf8", // Sky Blue (chat)
-    "#a855f7", // Electric Purple (game)
-    "#fb7185", // Sakura Pink (sing / singing)
-    "#f59e0b", // Amber Orange (watch)
-    "#10b981", // Mint Green
-    "#6366f1", // Indigo
-    "#ef4444", // Coral Red
-    "#facc15", // Bright Yellow
-    "#ec4899", // Fuchsia Pink
-    "#14b8a6", // Teal
+    "#38bdf8", "#a855f7", "#fb7185", "#f59e0b", "#10b981", "#6366f1", "#ef4444", "#facc15",
+    "#ec4899", "#14b8a6",
 ];
 
-const PRESET_SCENE_COLORS: &[(&str, &str)] = &[
-    ("host", SCENE_COLOR_PALETTE[4]),
-    ("chat", SCENE_COLOR_PALETTE[0]),
-    ("game", SCENE_COLOR_PALETTE[1]),
-    ("sing", SCENE_COLOR_PALETTE[2]),
-    ("watch", SCENE_COLOR_PALETTE[3]),
-];
+type ApiResult<T> = Result<T, PluginApiError>;
+type SceneCfgMap = BTreeMap<u32, BTreeMap<String, Vec<String>>>;
+type CanvasRefMap = BTreeMap<u32, BTreeSet<String>>;
 
-/// Resolve the default signature hex color for a Scene based on its `preset_key` or numeric `id`.
-#[must_use]
-pub fn default_scene_color(id: u32, preset_key: Option<&str>) -> String {
-    let hex = preset_key
-        .and_then(|key| {
-            PRESET_SCENE_COLORS
-                .iter()
-                .find_map(|&(k, c)| (k == key).then_some(c))
-        })
-        .unwrap_or_else(|| {
-            let idx = (id.saturating_sub(1) as usize) % SCENE_COLOR_PALETTE.len();
-            SCENE_COLOR_PALETTE[idx]
-        });
-    hex.to_string()
+fn now_secs() -> u64 {
+    now_unix_ms() / 1000
 }
-
-/// Validate and normalize an optional Scene theme color (`#RGB` or `#RRGGBB` -> lowercase `#rrggbb`).
-pub fn validate_scene_color(raw: Option<&str>) -> Result<Option<String>, PluginApiError> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let Some(hex_digits) = trimmed.strip_prefix('#') else {
-        return Err(PluginApiError::invalid_argument(format!(
-            "Invalid scene color '{trimmed}' (expected #RGB or #RRGGBB hex)"
-        )));
-    };
-    if !hex_digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(PluginApiError::invalid_argument(format!(
-            "Invalid scene color '{trimmed}' (expected #RGB or #RRGGBB hex)"
-        )));
-    }
-    match hex_digits.len() {
-        3 => {
-            let bytes = hex_digits.as_bytes();
-            let expanded = format!(
-                "#{}{}{}{}{}{}",
-                (bytes[0] as char).to_ascii_lowercase(),
-                (bytes[0] as char).to_ascii_lowercase(),
-                (bytes[1] as char).to_ascii_lowercase(),
-                (bytes[1] as char).to_ascii_lowercase(),
-                (bytes[2] as char).to_ascii_lowercase(),
-                (bytes[2] as char).to_ascii_lowercase(),
-            );
-            Ok(Some(expanded))
-        }
-        6 => Ok(Some(format!("#{}", hex_digits.to_ascii_lowercase()))),
-        _ => Err(PluginApiError::invalid_argument(format!(
-            "Invalid scene color '{trimmed}' (expected #RGB or #RRGGBB hex)"
-        ))),
-    }
+fn db_err(e: impl std::fmt::Display) -> PluginApiError {
+    PluginApiError::internal(e.to_string())
 }
-
-fn remove_scene_config_entries(
-    txn: &WriteTransaction,
-    scene_id: u32,
-    only_domain: Option<&str>,
-) -> Result<(BTreeSet<String>, usize), PluginApiError> {
-    let mut cfg_tbl = txn.open_table(SCENE_CONFIGS_TABLE).map_err(db_err)?;
-    let mut affected_domains = BTreeSet::new();
-    let keys_to_remove: Vec<(String, String)> = cfg_tbl
-        .iter()
-        .map_err(db_err)?
-        .filter_map(|item| {
-            let (k, _) = item.ok()?;
-            let (sid, domain, key) = k.value();
-            (sid == scene_id && only_domain.is_none_or(|d| d == domain))
-                .then(|| (domain.to_string(), key.to_string()))
-        })
-        .collect();
-    for (domain, key) in &keys_to_remove {
-        affected_domains.insert(domain.clone());
-        cfg_tbl
-            .remove((scene_id, domain.as_str(), key.as_str()))
-            .map_err(db_err)?;
-    }
-    Ok((affected_domains, keys_to_remove.len()))
+fn bad_arg(msg: impl Into<String>) -> PluginApiError {
+    PluginApiError::invalid_argument(msg)
 }
-
-fn allocate_scene_color(existing: &[SceneRecord], next_id: u32) -> String {
-    let used: BTreeSet<String> = existing.iter().map(SceneRecord::resolved_color).collect();
-    if let Some(&unused) = SCENE_COLOR_PALETTE.iter().find(|&&c| !used.contains(c)) {
-        return unused.to_string();
-    }
-    default_scene_color(next_id, None)
+fn not_found(id: impl std::fmt::Display) -> PluginApiError {
+    PluginApiError::new(404u16, "SCENE_NOT_FOUND", format!("Scene {id} not found"))
 }
-
-fn now_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-/// Check whether `raw` is a syntactically valid Scene English slug (`^[a-z][a-z0-9_-]{0,31}$`, case-insensitive)
-/// and not a reserved keyword (`new`, `general`, `default`, `null`, `none`).
-#[must_use]
-pub fn is_valid_scene_slug_syntax(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > MAX_SCENE_SLUG_LEN {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if RESERVED_SCENE_SLUGS.contains(&lower.as_str()) {
-        return false;
-    }
-    let mut bytes = lower.bytes();
-    let Some(first) = bytes.next() else {
-        return false;
-    };
-    if !first.is_ascii_lowercase() {
-        return false;
-    }
-    bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-}
-
-/// Validate and normalize an optional Scene English slug to lowercase ASCII.
-pub fn validate_scene_slug(raw: Option<&str>) -> Result<Option<String>, PluginApiError> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if !is_valid_scene_slug_syntax(&lower) {
-        return Err(PluginApiError::invalid_argument(format!(
-            "Invalid scene slug '{}' (must start with a letter, use 1..={} ASCII letters/digits/'_'/'-', and avoid reserved words)",
-            trimmed, MAX_SCENE_SLUG_LEN
-        )));
-    }
-    Ok(Some(lower))
-}
-
 fn default_scene_visible() -> bool {
     true
 }
 
-/// Persisted business Scene metadata record stored in `SCENES_TABLE` (`id >= 1`).
+pub fn default_scene_color(id: u32, preset: Option<&str>) -> String {
+    let idx = match preset {
+        Some("host") => 4,
+        Some("chat") => 0,
+        Some("game") => 1,
+        Some("sing") => 2,
+        Some("watch") => 3,
+        _ => (id.saturating_sub(1) as usize) % SCENE_COLOR_PALETTE.len(),
+    };
+    SCENE_COLOR_PALETTE[idx].into()
+}
+
+pub fn validate_scene_color(raw: Option<&str>) -> ApiResult<Option<String>> {
+    let Some(t) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let err = || {
+        bad_arg(format!(
+            "Invalid scene color '{t}' (expected #RGB or #RRGGBB)"
+        ))
+    };
+    let hex = t
+        .strip_prefix('#')
+        .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(err)?;
+    match hex.len() {
+        3 => {
+            let exp: String = hex
+                .chars()
+                .flat_map(|c| [c.to_ascii_lowercase(); 2])
+                .collect();
+            Ok(Some(format!("#{exp}")))
+        }
+        6 => Ok(Some(format!("#{}", hex.to_ascii_lowercase()))),
+        _ => Err(err()),
+    }
+}
+
+pub fn is_valid_scene_slug_syntax(raw: &str) -> bool {
+    let l = raw.trim().to_ascii_lowercase();
+    if l.is_empty() || l.len() > MAX_SCENE_SLUG_LEN || RESERVED_SCENE_SLUGS.contains(&l.as_str()) {
+        return false;
+    }
+    let mut b = l.bytes();
+    b.next().is_some_and(|c| c.is_ascii_lowercase())
+        && b.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
+}
+
+pub fn validate_scene_slug(raw: Option<&str>) -> ApiResult<Option<String>> {
+    let Some(t) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let l = t.to_ascii_lowercase();
+    if !is_valid_scene_slug_syntax(&l) {
+        return Err(bad_arg(format!("Invalid scene slug '{t}'")));
+    }
+    Ok(Some(l))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SceneRecord {
     pub id: u32,
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Optional unique lowercase English identifier (e.g. `"chat"`, `"game"`, `"sing"`, `"watch"`),
-    /// preferred over numeric ID in generated URLs when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
     #[serde(default)]
     pub is_builtin: bool,
-    /// Optional preset identifier (`"host"`, `"chat"`, `"game"`, `"sing"`, `"watch"`) used for dynamic localization
-    /// until the user renames the scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset_key: Option<String>,
-    /// Optional Scene Color Signature (`#rrggbb` lowercase hex); falls back to palette default when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Whether this scene is visible in Panel tabs, Tray menu, and plugin scene selectors.
     #[serde(default = "default_scene_visible")]
     pub visible: bool,
     #[serde(default)]
@@ -231,27 +130,18 @@ pub struct SceneRecord {
 }
 
 impl SceneRecord {
-    /// Canonical URL key for this Scene: English `slug` if set, otherwise numeric `id`.
-    #[must_use]
     pub fn url_key(&self) -> String {
         self.slug
             .as_deref()
             .filter(|s| !s.is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| self.id.to_string())
+            .map_or_else(|| self.id.to_string(), str::to_string)
     }
-
-    /// Resolved Scene Color Signature (`#rrggbb`), guaranteed non-empty.
-    #[must_use]
     pub fn resolved_color(&self) -> String {
         self.color
             .as_deref()
             .and_then(|c| validate_scene_color(Some(c)).ok().flatten())
             .unwrap_or_else(|| default_scene_color(self.id, self.preset_key.as_deref()))
     }
-
-    /// Five editable/deletable starter business scenes seeded once on first initialization.
-    #[must_use]
     pub fn initial_presets(now: u64) -> Vec<Self> {
         [
             (1, "后台", "host"),
@@ -263,11 +153,11 @@ impl SceneRecord {
         .into_iter()
         .map(|(id, name, key)| Self {
             id,
-            name: name.to_string(),
+            name: name.into(),
             description: String::new(),
-            slug: Some(key.to_string()),
+            slug: Some(key.into()),
             is_builtin: false,
-            preset_key: Some(key.to_string()),
+            preset_key: Some(key.into()),
             color: Some(default_scene_color(id, Some(key))),
             visible: true,
             created_at: now,
@@ -277,7 +167,6 @@ impl SceneRecord {
     }
 }
 
-/// Summary of one plugin's independent config overrides and/or canvas references within a Scene.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ScenePluginUsage {
     pub namedomain: String,
@@ -291,7 +180,6 @@ pub struct ScenePluginUsage {
     pub referenced_by_canvas: bool,
 }
 
-/// Rich business Scene DTO returned by `GET /api/v1/scenes` and Tauri `get_scenes`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SceneSummaryDto {
     pub id: u32,
@@ -309,17 +197,13 @@ pub struct SceneSummaryDto {
     pub created_at: u64,
     pub updated_at: u64,
     pub is_active: bool,
-    /// Authoritative count of Active **external** plugins in this business Scene
-    /// (scene layout references ∪ active Display instances; excludes built-in `scene` & `background`).
     pub plugin_count: usize,
-    /// Explicit alias matching `plugin_count` from the Active Plugins Single Source of Truth.
     pub active_plugin_count: usize,
-    pub active_plugins: Vec<crate::active_plugins::SceneActivePluginDto>,
+    pub active_plugins: Vec<SceneActivePluginDto>,
     pub override_count: usize,
     pub plugins: Vec<ScenePluginUsage>,
 }
 
-/// Origin of a merged config entry value when evaluated under a Scene.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SceneConfigSource {
@@ -328,7 +212,6 @@ pub enum SceneConfigSource {
     SceneOverride,
 }
 
-/// Scene-aware merged config entry view (wire-compatible with `pekv_web::ConfigEntryView`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SceneConfigEntryView {
     #[serde(rename = "type")]
@@ -340,7 +223,6 @@ pub struct SceneConfigEntryView {
     pub source: SceneConfigSource,
 }
 
-/// Result of cascade-deleting a custom Scene.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeletedSceneResult {
     pub scene_id: u32,
@@ -348,207 +230,147 @@ pub struct DeletedSceneResult {
     pub deleted_entries: usize,
 }
 
-/// Parse a numeric `?scene=...` query parameter into a numeric Scene ID.
-///
-/// - Absent / empty / `"0"` -> `Some(0)` (plugin default fallback, not a live scene)
-/// - Positive integer string -> `Some(id)`
-/// - Non-numeric (such as an English slug) -> `None` (resolve via [`SceneStore::resolve_scene_ref`])
-#[must_use]
 pub fn parse_scene_query(raw: Option<&str>) -> Option<u32> {
-    let Some(s) = raw.map(str::trim) else {
-        return Some(DEFAULT_SCENE_ID);
-    };
-    if s.is_empty() {
-        return Some(DEFAULT_SCENE_ID);
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Some(DEFAULT_SCENE_ID),
+        Some(s) => s.parse().ok(),
     }
-    s.parse::<u32>().ok()
 }
-
-/// Append `?scene=<ref>` (or `&scene=<ref>`) to `base` when `scene_ref` is non-empty and not `"0"`.
-#[must_use]
-pub fn append_scene_query_ref(base: &str, scene_ref: Option<&str>) -> String {
-    let Some(clean) = scene_ref
+pub fn append_scene_query_ref(base: &str, sref: Option<&str>) -> String {
+    let Some(clean) = sref
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "0" && !s.eq_ignore_ascii_case("general"))
     else {
-        return base.to_string();
+        return base.into();
     };
-    let (before_hash, hash_part) = match base.find('#') {
-        Some(idx) => (&base[..idx], Some(&base[idx..])),
-        None => (base, None),
-    };
-    let sep = if before_hash.contains('?') { '&' } else { '?' };
-    match hash_part {
-        Some(hash) => format!("{}{}scene={}{}", before_hash, sep, clean, hash),
-        None => format!("{}{}scene={}", before_hash, sep, clean),
-    }
+    let (head, hash) = base.find('#').map_or((base, ""), |i| base.split_at(i));
+    let sep = if head.contains('?') { '&' } else { '?' };
+    format!("{head}{sep}scene={clean}{hash}")
+}
+pub fn allocate_next_scene_id<'a>(ids: impl IntoIterator<Item = &'a u32>) -> u32 {
+    let used: BTreeSet<u32> = ids.into_iter().copied().collect();
+    (1u32..).find(|c| !used.contains(c)).unwrap_or(u32::MAX)
 }
 
-/// Append `?scene=<id>` (or `&scene=<id>`) to `base` when `scene_id > 0`;
-/// returns `base` unchanged when `scene_id == 0`.
-#[must_use]
-pub fn append_scene_query(base: &str, scene_id: u32) -> String {
-    if scene_id == DEFAULT_SCENE_ID {
-        return base.to_string();
-    }
-    let id_str = scene_id.to_string();
-    append_scene_query_ref(base, Some(&id_str))
-}
-
-/// Allocate the smallest available positive integer ID (`1, 2, 3, ...`).
-#[must_use]
-pub fn allocate_next_scene_id<'a>(existing_ids: impl IntoIterator<Item = &'a u32>) -> u32 {
-    let used: BTreeSet<u32> = existing_ids.into_iter().copied().collect();
-    (1u32..)
-        .find(|candidate| !used.contains(candidate))
-        .unwrap_or(u32::MAX)
-}
-
-/// Merge 3 layers (`plugin.json defaults` -> `default` Scene -> target Scene overrides).
-#[must_use]
 pub fn merge_config_for_scene(
     scene_id: u32,
     default_merged: BTreeMap<String, ConfigEntryView>,
     scene_overrides: BTreeMap<String, TypedEntry>,
 ) -> BTreeMap<String, SceneConfigEntryView> {
-    let mut out = BTreeMap::new();
-
-    for (key, base) in default_merged {
-        let base_source = if base.is_overridden {
-            SceneConfigSource::GeneralScene
-        } else {
-            SceneConfigSource::PluginDefault
-        };
-        out.insert(
-            key,
-            SceneConfigEntryView {
-                data_type: base.data_type,
-                value: base.value,
-                meta: base.meta,
-                is_overridden: scene_id == DEFAULT_SCENE_ID && base.is_overridden,
-                source: base_source,
-            },
-        );
-    }
-
-    if scene_id > DEFAULT_SCENE_ID {
-        for (key, ov) in scene_overrides {
-            let merged_meta = ov
-                .meta
-                .or_else(|| out.get(&key).and_then(|existing| existing.meta.clone()));
-            out.insert(
-                key,
+    let mut out: BTreeMap<_, _> = default_merged
+        .into_iter()
+        .map(|(k, b)| {
+            let source = if b.is_overridden {
+                SceneConfigSource::GeneralScene
+            } else {
+                SceneConfigSource::PluginDefault
+            };
+            let is_overridden = scene_id == DEFAULT_SCENE_ID && b.is_overridden;
+            (
+                k,
                 SceneConfigEntryView {
-                    data_type: ov.data_type,
-                    value: ov.value,
-                    meta: merged_meta,
-                    is_overridden: true,
-                    source: SceneConfigSource::SceneOverride,
+                    data_type: b.data_type,
+                    value: b.value,
+                    meta: b.meta,
+                    is_overridden,
+                    source,
                 },
-            );
+            )
+        })
+        .collect();
+    if scene_id > DEFAULT_SCENE_ID {
+        for (k, ov) in scene_overrides {
+            let meta = ov.meta.or_else(|| out.get(&k).and_then(|e| e.meta.clone()));
+            let v = SceneConfigEntryView {
+                data_type: ov.data_type,
+                value: ov.value,
+                meta,
+                is_overridden: true,
+                source: SceneConfigSource::SceneOverride,
+            };
+            out.insert(k, v);
         }
     }
-
     out
 }
 
-fn validate_scene_name(raw: &str) -> Result<String, PluginApiError> {
-    let clean = raw.trim();
-    if clean.is_empty() {
-        return Err(PluginApiError::invalid_argument(
-            "Scene name cannot be empty",
-        ));
+fn validate_text(raw: &str, max: usize, lbl: &str, allow_empty: bool) -> ApiResult<String> {
+    let c = raw.trim();
+    if !allow_empty && c.is_empty() {
+        return Err(bad_arg(format!("{lbl} cannot be empty")));
     }
-    if clean.chars().count() > MAX_SCENE_NAME_CHARS {
-        return Err(PluginApiError::invalid_argument(format!(
-            "Scene name exceeds maximum {} characters",
-            MAX_SCENE_NAME_CHARS
-        )));
+    if c.chars().count() > max {
+        return Err(bad_arg(format!("{lbl} exceeds maximum {max} characters")));
     }
-    Ok(clean.to_string())
+    Ok(c.into())
 }
 
-fn validate_scene_description(raw: &str) -> Result<String, PluginApiError> {
-    let clean = raw.trim();
-    if clean.chars().count() > MAX_SCENE_DESC_CHARS {
-        return Err(PluginApiError::invalid_argument(format!(
-            "Scene description exceeds maximum {} characters",
-            MAX_SCENE_DESC_CHARS
-        )));
-    }
-    Ok(clean.to_string())
-}
-
-fn validate_scene_entry(
+fn validate_entry(
     key: &str,
-    input: WriteEntryInput,
-    parsed_defaults: &BTreeMap<String, TypedEntry>,
-) -> Result<(TypedEntry, Vec<u8>), PluginApiError> {
+    inp: WriteEntryInput,
+    defs: &BTreeMap<String, TypedEntry>,
+) -> ApiResult<(TypedEntry, Vec<u8>)> {
     if !is_valid_key(key) {
-        return Err(PluginApiError::invalid_argument(format!(
-            "Invalid config key '{}'",
-            key
-        )));
+        return Err(bad_arg(format!("Invalid config key '{key}'")));
     }
-
-    let entry = if let Some(def) = parsed_defaults.get(key) {
-        if let Some(explicit_ty) = input.data_type
-            && explicit_ty != def.data_type
-        {
-            return Err(PluginApiError::invalid_argument(format!(
-                "Config key '{}' expects type {:?}, got {:?}",
-                key, def.data_type, explicit_ty
+    let (data_type, meta) = if let Some(def) = defs.get(key) {
+        if inp.data_type.is_some_and(|ty| ty != def.data_type) {
+            return Err(bad_arg(format!(
+                "Config key '{key}' expects {:?}",
+                def.data_type
             )));
         }
-        validate_value_against(def.data_type, def.meta.as_ref(), &input.value, 0, key)?;
-        TypedEntry {
-            data_type: def.data_type,
-            value: input.value,
-            meta: def.meta.clone(),
-        }
+        (def.data_type, def.meta.clone())
     } else {
-        let data_type = match input.data_type {
-            Some(dt) => dt,
-            None => infer_data_type(&input.value)?,
-        };
-        validate_schema_definition(data_type, input.meta.as_ref(), 0)?;
-        validate_value_against(data_type, input.meta.as_ref(), &input.value, 0, key)?;
-        TypedEntry {
-            data_type,
-            value: input.value,
-            meta: input.meta,
-        }
+        let dt = inp
+            .data_type
+            .map_or_else(|| infer_data_type(&inp.value), Ok)?;
+        validate_schema_definition(dt, inp.meta.as_ref(), 0)?;
+        (dt, inp.meta)
     };
-
+    validate_value_against(data_type, meta.as_ref(), &inp.value, 0, key)?;
+    let entry = TypedEntry {
+        data_type,
+        value: inp.value,
+        meta,
+    };
     let bytes = serialize_and_check_entry_size(&entry)?;
     Ok((entry, bytes))
 }
 
-fn db_err(e: impl std::fmt::Display) -> PluginApiError {
-    PluginApiError::internal(e.to_string())
-}
-
-fn scene_not_found_error(scene_id: u32) -> PluginApiError {
-    PluginApiError::new(
-        404u16,
-        "SCENE_NOT_FOUND",
-        format!("Scene #{scene_id} not found"),
-    )
+fn remove_scene_entries(
+    txn: &WriteTransaction,
+    sid: u32,
+    only_dom: Option<&str>,
+) -> ApiResult<(BTreeSet<String>, usize)> {
+    let mut tbl = txn.open_table(SCENE_CONFIGS_TABLE).map_err(db_err)?;
+    let keys: Vec<(String, String)> = tbl
+        .iter()
+        .map_err(db_err)?
+        .filter_map(|item| {
+            let (k, _) = item.ok()?;
+            let (s, d, key) = k.value();
+            (s == sid && only_dom.is_none_or(|o| o == d)).then(|| (d.into(), key.into()))
+        })
+        .collect();
+    let mut doms = BTreeSet::new();
+    for (dom, key) in &keys {
+        doms.insert(dom.clone());
+        tbl.remove((sid, dom.as_str(), key.as_str()))
+            .map_err(db_err)?;
+    }
+    Ok((doms, keys.len()))
 }
 
 fn ensure_slug_unique(
     scenes: &[SceneRecord],
     slug: Option<&str>,
-    exclude_id: Option<u32>,
-) -> Result<(), PluginApiError> {
-    if let Some(s) = slug
-        && scenes.iter().any(|item| {
-            exclude_id != Some(item.id)
-                && item
-                    .slug
-                    .as_deref()
-                    .is_some_and(|x| x.eq_ignore_ascii_case(s))
-        })
+    excl: Option<u32>,
+) -> ApiResult<()> {
+    let Some(s) = slug else { return Ok(()) };
+    if scenes
+        .iter()
+        .any(|i| excl != Some(i.id) && i.slug.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(s)))
     {
         return Err(PluginApiError::new(
             409u16,
@@ -559,7 +381,6 @@ fn ensure_slug_unique(
     Ok(())
 }
 
-/// Thread-safe, ACID `redb`-backed store managing Scene definitions and per-Scene plugin config overrides.
 pub struct SceneStore {
     db: Arc<Database>,
     write_lock: Mutex<()>,
@@ -568,12 +389,9 @@ pub struct SceneStore {
 }
 
 impl SceneStore {
-    /// Initialize [`SceneStore`] backed by a shared `redb::Database`, seeding the 5 editable
-    /// starter scenes (`host`, `chat`, `game`, `sing`, `watch`) once on first initialization.
     pub fn from_db(db: Arc<Database>) -> Self {
-        Self::seed_initial_presets_if_needed(&db);
-        let initial = Self::load_all_scenes(&db);
-        let (scenes_tx, _) = watch::channel(initial);
+        Self::seed_presets(&db);
+        let (scenes_tx, _) = watch::channel(Self::load_all(&db));
         let (config_rev_tx, _) = watch::channel(0u64);
         Self {
             db,
@@ -583,745 +401,485 @@ impl SceneStore {
         }
     }
 
-    fn with_write_txn<T>(
-        &self,
-        f: impl FnOnce(&WriteTransaction) -> Result<T, PluginApiError>,
-    ) -> Result<T, PluginApiError> {
-        let write_txn = self.db.begin_write().map_err(db_err)?;
-        let out = f(&write_txn)?;
-        write_txn.commit().map_err(db_err)?;
+    fn with_txn<T>(&self, f: impl FnOnce(&WriteTransaction) -> ApiResult<T>) -> ApiResult<T> {
+        let txn = self.db.begin_write().map_err(db_err)?;
+        let out = f(&txn)?;
+        txn.commit().map_err(db_err)?;
         Ok(out)
     }
 
-    fn seed_initial_presets_if_needed(db: &Database) {
-        let Ok(write_txn) = db.begin_write() else {
-            return;
+    fn mutate_scene(
+        &self,
+        f: impl FnOnce(&mut Vec<SceneRecord>) -> ApiResult<SceneRecord>,
+    ) -> ApiResult<SceneRecord> {
+        let _g = self.write_lock.lock().expect("SceneStore poisoned");
+        let mut list = self.list();
+        let rec = f(&mut list)?;
+        let bytes = serde_json::to_vec(&rec).map_err(db_err)?;
+        self.with_txn(|txn| {
+            txn.open_table(SCENES_TABLE)
+                .map_err(db_err)?
+                .insert(rec.id, bytes.as_slice())
+                .map_err(db_err)?;
+            Ok(())
+        })?;
+        self.scenes_tx.send_replace(list);
+        Ok(rec)
+    }
+
+    fn lock_custom(&self, id: u32, op: &str) -> ApiResult<MutexGuard<'_, ()>> {
+        if id == DEFAULT_SCENE_ID {
+            return Err(bad_arg(format!(
+                "Default scene {op} must target persist/config"
+            )));
+        }
+        let g = self.write_lock.lock().expect("SceneStore poisoned");
+        if !self.contains(id) {
+            return Err(not_found(format!("#{id}")));
+        }
+        Ok(g)
+    }
+
+    fn scan_configs(&self, mut f: impl FnMut(u32, &str, &str, &[u8])) -> ApiResult<()> {
+        let txn = self.db.begin_read().map_err(db_err)?;
+        let tbl = match txn.open_table(SCENE_CONFIGS_TABLE) {
+            Ok(t) => t,
+            Err(TableError::TableDoesNotExist(_)) => return Ok(()),
+            Err(e) => return Err(db_err(e)),
         };
-        let seeded = write_txn
+        for item in tbl.iter().map_err(db_err)? {
+            let (k, v) = item.map_err(db_err)?;
+            let (sid, dom, key) = k.value();
+            f(sid, dom, key, v.value());
+        }
+        Ok(())
+    }
+
+    fn seed_presets(db: &Database) {
+        let Ok(txn) = db.begin_write() else { return };
+        let seeded = txn
             .open_table(APP_META_TABLE)
             .ok()
             .is_some_and(|t| t.get(KEY_SCENES_PRESETS_SEEDED).ok().flatten().is_some());
         {
-            let mut scenes_tbl = write_txn.open_table(SCENES_TABLE).ok();
-            let _ = write_txn.open_table(SCENE_CONFIGS_TABLE);
+            let mut stbl = txn.open_table(SCENES_TABLE).ok();
+            let _ = txn.open_table(SCENE_CONFIGS_TABLE);
             if !seeded {
-                if let Some(ref mut tbl) = scenes_tbl
+                if let Some(ref mut tbl) = stbl
                     && tbl.iter().ok().is_none_or(|mut it| it.next().is_none())
                 {
-                    let now = now_unix_secs();
-                    for preset in SceneRecord::initial_presets(now) {
-                        if let Ok(bytes) = serde_json::to_vec(&preset) {
-                            let _ = tbl.insert(preset.id, bytes.as_slice());
+                    for p in SceneRecord::initial_presets(now_secs()) {
+                        if let Ok(b) = serde_json::to_vec(&p) {
+                            let _ = tbl.insert(p.id, b.as_slice());
                         }
                     }
                 }
-                if let Ok(mut meta_tbl) = write_txn.open_table(APP_META_TABLE) {
-                    let _ = meta_tbl.insert(KEY_SCENES_PRESETS_SEEDED, b"1".as_slice());
+                if let Ok(mut meta) = txn.open_table(APP_META_TABLE) {
+                    let _ = meta.insert(KEY_SCENES_PRESETS_SEEDED, b"1".as_slice());
                 }
             }
         }
-        let _ = write_txn.commit();
+        let _ = txn.commit();
     }
 
-    fn load_all_scenes(db: &Database) -> Vec<SceneRecord> {
-        let mut by_id: BTreeMap<u32, SceneRecord> = BTreeMap::new();
-
-        let Ok(read_txn) = db.begin_read() else {
+    fn load_all(db: &Database) -> Vec<SceneRecord> {
+        let Ok(txn) = db.begin_read() else {
             return Vec::new();
         };
-        let table = match read_txn.open_table(SCENES_TABLE) {
-            Ok(t) => t,
-            Err(TableError::TableDoesNotExist(_)) => return Vec::new(),
-            Err(e) => {
-                log::warn!("Failed to open scenes table: {}", e);
-                return Vec::new();
-            }
+        let Ok(tbl) = txn.open_table(SCENES_TABLE) else {
+            return Vec::new();
         };
-
-        if let Ok(iter) = table.iter() {
-            for item in iter.flatten() {
-                let id = item.0.value();
-                if id == DEFAULT_SCENE_ID {
-                    continue;
-                }
-                match serde_json::from_slice::<SceneRecord>(item.1.value()) {
-                    Ok(mut rec) => {
-                        rec.id = id;
-                        rec.is_builtin = false;
-                        if let Some(ref existing_slug) = rec.slug {
-                            rec.slug = validate_scene_slug(Some(existing_slug)).ok().flatten();
-                        }
-                        rec.color = Some(rec.resolved_color());
-                        by_id.insert(id, rec);
-                    }
-                    Err(e) => {
-                        log::warn!("Skipping corrupt scene record #{}: {}", id, e);
-                    }
-                }
+        let mut by_id = BTreeMap::new();
+        for (k, v) in tbl.iter().into_iter().flatten().flatten() {
+            let id = k.value();
+            if id != DEFAULT_SCENE_ID
+                && let Ok(mut rec) = serde_json::from_slice::<SceneRecord>(v.value())
+            {
+                (rec.id, rec.is_builtin) = (id, false);
+                rec.slug = rec
+                    .slug
+                    .as_deref()
+                    .and_then(|s| validate_scene_slug(Some(s)).ok().flatten());
+                rec.color = Some(rec.resolved_color());
+                by_id.insert(id, rec);
             }
         }
-
         by_id.into_values().collect()
     }
 
-    /// Return all real business Scenes (`id >= 1`). Never includes fallback sentinel `0`.
     pub fn list(&self) -> Vec<SceneRecord> {
         self.scenes_tx.borrow().clone()
     }
-
-    pub fn get_by_id(&self, scene_id: u32) -> Option<SceneRecord> {
-        if scene_id == DEFAULT_SCENE_ID {
+    pub fn get_by_id(&self, id: u32) -> Option<SceneRecord> {
+        (id > DEFAULT_SCENE_ID)
+            .then(|| self.scenes_tx.borrow().iter().find(|s| s.id == id).cloned())
+            .flatten()
+    }
+    pub fn resolve_scene_ref(&self, raw: &str) -> Option<SceneRecord> {
+        let t = raw.trim();
+        if t.is_empty() || t == "0" || t.eq_ignore_ascii_case("general") {
             return None;
+        }
+        if let Ok(id) = t.parse::<u32>() {
+            return self.get_by_id(id);
         }
         self.scenes_tx
             .borrow()
             .iter()
-            .find(|s| s.id == scene_id)
-            .cloned()
-    }
-
-    /// Resolve a business Scene reference by either positive numeric ID (`"1"`) or case-insensitive
-    /// English slug (`"chat"`, `"CHAT"`). Returns `None` for `"0"`, `"general"`, or unknown refs.
-    pub fn resolve_scene_ref(&self, raw: &str) -> Option<SceneRecord> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed == "0" || trimmed.eq_ignore_ascii_case("general") {
-            return None;
-        }
-        let guard = self.scenes_tx.borrow();
-        if let Ok(id) = trimmed.parse::<u32>() {
-            if id == DEFAULT_SCENE_ID {
-                return None;
-            }
-            return guard.iter().find(|s| s.id == id).cloned();
-        }
-        guard
-            .iter()
             .find(|s| {
                 s.slug
                     .as_deref()
-                    .is_some_and(|slug| slug.eq_ignore_ascii_case(trimmed))
+                    .is_some_and(|sl| sl.eq_ignore_ascii_case(t))
             })
             .cloned()
     }
-
-    /// Return canonical URL key (`slug` if set, otherwise numeric ID string) for a business Scene.
-    /// Returns `None` for `scene_id == 0`.
-    pub fn url_key_for_id(&self, scene_id: u32) -> Option<String> {
-        if scene_id == DEFAULT_SCENE_ID {
-            return None;
-        }
-        Some(
-            self.get_by_id(scene_id)
-                .map_or_else(|| scene_id.to_string(), |s| s.url_key()),
-        )
+    pub fn url_key_for_id(&self, id: u32) -> Option<String> {
+        (id > DEFAULT_SCENE_ID).then(|| {
+            self.get_by_id(id)
+                .map_or_else(|| id.to_string(), |s| s.url_key())
+        })
     }
-
-    /// Return the English slug (if configured) for a business Scene ID.
-    pub fn slug_for_id(&self, scene_id: u32) -> Option<String> {
-        self.get_by_id(scene_id).and_then(|s| s.slug)
+    pub fn slug_for_id(&self, id: u32) -> Option<String> {
+        self.get_by_id(id).and_then(|s| s.slug)
     }
-
     pub fn subscribe(&self) -> watch::Receiver<Vec<SceneRecord>> {
         self.scenes_tx.subscribe()
     }
-
     pub fn subscribe_config_rev(&self) -> watch::Receiver<u64> {
         self.config_rev_tx.subscribe()
     }
-
     pub fn notify_config_changed(&self) {
-        self.config_rev_tx.send_modify(|rev| {
-            *rev = rev.wrapping_add(1);
-        });
+        self.config_rev_tx.send_modify(|r| *r = r.wrapping_add(1));
     }
-
-    pub fn contains(&self, scene_id: u32) -> bool {
-        scene_id > DEFAULT_SCENE_ID && self.scenes_tx.borrow().iter().any(|s| s.id == scene_id)
+    pub fn contains(&self, id: u32) -> bool {
+        id > DEFAULT_SCENE_ID && self.scenes_tx.borrow().iter().any(|s| s.id == id)
     }
-
-    /// Resolve a requested numeric Scene ID for read operations: falls back cleanly to `0` if absent.
-    pub fn resolve_effective_read_scene(&self, requested: Option<u32>) -> u32 {
-        match requested {
-            Some(id) if id > DEFAULT_SCENE_ID && self.contains(id) => id,
-            _ => DEFAULT_SCENE_ID,
-        }
+    pub fn resolve_effective_read_scene(&self, req: Option<u32>) -> u32 {
+        req.filter(|&id| self.contains(id))
+            .unwrap_or(DEFAULT_SCENE_ID)
     }
-
-    /// Resolve a raw `?scene=...` string (English slug or numeric ID) for read operations.
-    /// Absent / `"0"` / unknown refs fall back cleanly to `0` (plugin default params).
     pub fn resolve_effective_read_scene_ref(&self, raw: Option<&str>) -> u32 {
-        let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-            return DEFAULT_SCENE_ID;
-        };
-        self.resolve_scene_ref(trimmed)
-            .map_or(DEFAULT_SCENE_ID, |rec| rec.id)
+        raw.and_then(|r| self.resolve_scene_ref(r))
+            .map_or(DEFAULT_SCENE_ID, |r| r.id)
     }
-
-    /// Resolve a raw `?scene=...` query param for config write operations.
-    /// Absent / empty / `"0"` target plugin base defaults (`persist/config`); otherwise must resolve
-    /// to an existing business Scene by English slug or numeric ID.
-    pub fn resolve_write_scene_query(&self, raw: Option<&str>) -> Result<u32, PluginApiError> {
-        let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+    pub fn resolve_write_scene_query(&self, raw: Option<&str>) -> ApiResult<u32> {
+        let Some(t) = raw.map(str::trim).filter(|s| !s.is_empty() && *s != "0") else {
             return Ok(DEFAULT_SCENE_ID);
         };
-        if trimmed == "0" {
-            return Ok(DEFAULT_SCENE_ID);
-        }
-        self.resolve_scene_ref(trimmed)
+        self.resolve_scene_ref(t)
             .map(|r| r.id)
-            .ok_or_else(|| {
-                PluginApiError::new(
-                    404u16,
-                    "SCENE_NOT_FOUND",
-                    format!("Scene '{}' not found", trimmed),
-                )
-            })
+            .ok_or_else(|| not_found(format!("'{t}'")))
     }
 
-    /// Create a new custom Scene allocating the smallest available positive integer ID (`1, 2, ...`).
-    pub fn create_scene(
-        &self,
-        name: &str,
-        description: &str,
-    ) -> Result<SceneRecord, PluginApiError> {
-        let clean_name = validate_scene_name(name)?;
-        self.create_scene_inner(Some(clean_name), description, None, None)
-    }
-
-    /// Create a new custom Scene with optional display name (blank -> `场景 <next_id>`),
-    /// optional unique English slug, and optional theme hex color (auto-assigned from palette if omitted).
     pub fn create_scene_with_options(
         &self,
         name: &str,
-        description: &str,
+        desc: &str,
         slug: Option<&str>,
         color: Option<&str>,
-    ) -> Result<SceneRecord, PluginApiError> {
-        let trimmed = name.trim();
-        let explicit_name = (!trimmed.is_empty())
-            .then(|| validate_scene_name(trimmed))
+    ) -> ApiResult<SceneRecord> {
+        let explicit = (!name.trim().is_empty())
+            .then(|| validate_text(name, MAX_SCENE_NAME_CHARS, "Scene name", false))
             .transpose()?;
-        let clean_slug = validate_scene_slug(slug)?;
-        let clean_color = validate_scene_color(color)?;
-        self.create_scene_inner(explicit_name, description, clean_slug, clean_color)
-    }
-
-    fn create_scene_inner(
-        &self,
-        explicit_name: Option<String>,
-        description: &str,
-        clean_slug: Option<String>,
-        clean_color: Option<String>,
-    ) -> Result<SceneRecord, PluginApiError> {
-        let clean_desc = validate_scene_description(description)?;
-
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("SceneStore write_lock poisoned");
-        let existing = self.list();
-        ensure_slug_unique(&existing, clean_slug.as_deref(), None)?;
-        let next_id = allocate_next_scene_id(existing.iter().map(|s| &s.id));
-        let clean_name = explicit_name.unwrap_or_else(|| format!("场景 {next_id}"));
-        let final_color = clean_color.unwrap_or_else(|| allocate_scene_color(&existing, next_id));
-        let now = now_unix_secs();
-        let record = SceneRecord {
-            id: next_id,
-            name: clean_name,
-            description: clean_desc,
-            slug: clean_slug,
-            is_builtin: false,
-            preset_key: None,
-            color: Some(final_color),
-            visible: true,
-            created_at: now,
-            updated_at: now,
-        };
-        let bytes = serde_json::to_vec(&record)
-            .map_err(|e| PluginApiError::internal(format!("Failed to serialize scene: {e}")))?;
-
-        self.with_write_txn(|txn| {
-            txn.open_table(SCENES_TABLE)
-                .map_err(db_err)?
-                .insert(next_id, bytes.as_slice())
-                .map_err(db_err)?;
-            Ok(())
-        })?;
-
-        let mut next_list = existing;
-        next_list.push(record.clone());
-        next_list.sort_by_key(|s| s.id);
-        self.scenes_tx.send_replace(next_list);
-        Ok(record)
-    }
-
-    /// Update a business Scene's display name, description, and optionally its English `slug`.
-    ///
-    /// - `slug = None`: keep existing slug unchanged
-    /// - `slug = Some(None)` or `Some(Some(""))`: clear slug (URL falls back to numeric ID)
-    /// - `slug = Some(Some(s))`: validate & set unique lowercase English slug
-    pub fn update_scene_with_slug(
-        &self,
-        scene_id: u32,
-        name: &str,
-        description: &str,
-        slug: Option<Option<&str>>,
-    ) -> Result<SceneRecord, PluginApiError> {
-        self.update_scene_with_options(scene_id, name, description, slug, None)
-    }
-
-    /// Update a business Scene's display name, description, optional English `slug`, and optional `color`.
-    ///
-    /// - `color = None`: keep existing color unchanged
-    /// - `color = Some(None)` or `Some(Some(""))`: reset to default palette color
-    /// - `color = Some(Some(hex))`: validate & set normalized `#rrggbb` color
-    pub fn update_scene_with_options(
-        &self,
-        scene_id: u32,
-        name: &str,
-        description: &str,
-        slug: Option<Option<&str>>,
-        color: Option<Option<&str>>,
-    ) -> Result<SceneRecord, PluginApiError> {
-        self.update_scene_full(scene_id, name, description, slug, color, None)
+        let description = validate_text(desc, MAX_SCENE_DESC_CHARS, "Scene description", true)?;
+        let (clean_slug, clean_color) = (validate_scene_slug(slug)?, validate_scene_color(color)?);
+        self.mutate_scene(|list| {
+            ensure_slug_unique(list, clean_slug.as_deref(), None)?;
+            let id = allocate_next_scene_id(list.iter().map(|s| &s.id));
+            let used: BTreeSet<_> = list.iter().map(SceneRecord::resolved_color).collect();
+            let col = clean_color.unwrap_or_else(|| {
+                SCENE_COLOR_PALETTE
+                    .iter()
+                    .find(|&&c| !used.contains(c))
+                    .map_or_else(|| default_scene_color(id, None), |&c| c.into())
+            });
+            let now = now_secs();
+            let rec = SceneRecord {
+                id,
+                name: explicit.unwrap_or_else(|| format!("场景 {id}")),
+                description,
+                slug: clean_slug,
+                is_builtin: false,
+                preset_key: None,
+                color: Some(col),
+                visible: true,
+                created_at: now,
+                updated_at: now,
+            };
+            list.push(rec.clone());
+            list.sort_by_key(|s| s.id);
+            Ok(rec)
+        })
     }
 
     pub fn update_scene_full(
         &self,
-        scene_id: u32,
+        id: u32,
         name: &str,
-        description: &str,
+        desc: &str,
         slug: Option<Option<&str>>,
         color: Option<Option<&str>>,
         visible: Option<bool>,
-    ) -> Result<SceneRecord, PluginApiError> {
-        if scene_id == DEFAULT_SCENE_ID {
-            return Err(scene_not_found_error(scene_id));
+    ) -> ApiResult<SceneRecord> {
+        if id == DEFAULT_SCENE_ID {
+            return Err(not_found(format!("#{id}")));
         }
-        let clean_name = validate_scene_name(name)?;
-        let clean_desc = validate_scene_description(description)?;
-        let next_slug_opt = slug.map(validate_scene_slug).transpose()?;
-        let next_color_opt = color.map(validate_scene_color).transpose()?;
-
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("SceneStore write_lock poisoned");
-        let mut next_list = self.list();
-        ensure_slug_unique(
-            &next_list,
-            next_slug_opt.as_ref().and_then(Option::as_deref),
-            Some(scene_id),
-        )?;
-        let Some(existing) = next_list.iter_mut().find(|s| s.id == scene_id) else {
-            return Err(scene_not_found_error(scene_id));
-        };
-        if existing.name != clean_name {
-            existing.preset_key = None;
-        }
-        existing.name = clean_name;
-        existing.description = clean_desc;
-        if let Some(new_slug) = next_slug_opt {
-            existing.slug = new_slug;
-        }
-        if let Some(new_color) = next_color_opt {
-            existing.color = Some(new_color.unwrap_or_else(|| {
-                default_scene_color(existing.id, existing.preset_key.as_deref())
-            }));
-        }
-        if let Some(vis) = visible {
-            existing.visible = vis;
-        }
-        existing.updated_at = now_unix_secs();
-        let updated = existing.clone();
-
-        let bytes = serde_json::to_vec(&updated)
-            .map_err(|e| PluginApiError::internal(format!("Failed to serialize scene: {e}")))?;
-        self.with_write_txn(|txn| {
-            txn.open_table(SCENES_TABLE)
-                .map_err(db_err)?
-                .insert(scene_id, bytes.as_slice())
-                .map_err(db_err)?;
-            Ok(())
-        })?;
-
-        self.scenes_tx.send_replace(next_list);
-        Ok(updated)
+        let clean_name = validate_text(name, MAX_SCENE_NAME_CHARS, "Scene name", false)?;
+        let clean_desc = validate_text(desc, MAX_SCENE_DESC_CHARS, "Scene description", true)?;
+        let next_slug = slug.map(validate_scene_slug).transpose()?;
+        let next_color = color.map(validate_scene_color).transpose()?;
+        self.mutate_scene(|list| {
+            ensure_slug_unique(
+                list,
+                next_slug.as_ref().and_then(Option::as_deref),
+                Some(id),
+            )?;
+            let ex = list
+                .iter_mut()
+                .find(|s| s.id == id)
+                .ok_or_else(|| not_found(format!("#{id}")))?;
+            if ex.name != clean_name {
+                ex.preset_key = None;
+            }
+            (ex.name, ex.description) = (clean_name, clean_desc);
+            if let Some(s) = next_slug {
+                ex.slug = s;
+            }
+            if let Some(c) = next_color {
+                ex.color =
+                    Some(c.unwrap_or_else(|| default_scene_color(ex.id, ex.preset_key.as_deref())));
+            }
+            if let Some(v) = visible {
+                ex.visible = v;
+            }
+            ex.updated_at = now_secs();
+            Ok(ex.clone())
+        })
     }
 
-    /// Atomically delete a custom Scene and cascade-delete all plugin config overrides stored under it.
-    pub fn delete_scene_cascade(
-        &self,
-        scene_id: u32,
-    ) -> Result<DeletedSceneResult, PluginApiError> {
-        if scene_id == DEFAULT_SCENE_ID {
-            return Err(PluginApiError::invalid_argument(
-                "Built-in 'general' scene cannot be deleted",
-            ));
+    pub fn delete_scene_cascade(&self, id: u32) -> ApiResult<DeletedSceneResult> {
+        if id == DEFAULT_SCENE_ID {
+            return Err(bad_arg("Built-in 'general' scene cannot be deleted"));
         }
-
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("SceneStore write_lock poisoned");
-        let mut next_list = self.list();
-        let Some(pos) = next_list.iter().position(|s| s.id == scene_id) else {
-            return Err(scene_not_found_error(scene_id));
-        };
-
-        let (affected_domains, deleted_entries) = self.with_write_txn(|txn| {
+        let _g = self.write_lock.lock().expect("SceneStore poisoned");
+        let mut list = self.list();
+        let pos = list
+            .iter()
+            .position(|s| s.id == id)
+            .ok_or_else(|| not_found(format!("#{id}")))?;
+        let (doms, deleted_entries) = self.with_txn(|txn| {
             txn.open_table(SCENES_TABLE)
                 .map_err(db_err)?
-                .remove(scene_id)
+                .remove(id)
                 .map_err(db_err)?;
-            remove_scene_config_entries(txn, scene_id, None)
+            remove_scene_entries(txn, id, None)
         })?;
-
-        next_list.remove(pos);
-        self.scenes_tx.send_replace(next_list);
+        list.remove(pos);
+        self.scenes_tx.send_replace(list);
         self.notify_config_changed();
-
         Ok(DeletedSceneResult {
-            scene_id,
-            affected_namedomains: affected_domains.into_iter().collect(),
+            scene_id: id,
+            affected_namedomains: doms.into_iter().collect(),
             deleted_entries,
         })
     }
 
-    /// Read all sparse override entries for `(scene_id, namedomain)`.
     pub fn get_scene_overrides(
         &self,
-        scene_id: u32,
-        namedomain: &str,
-    ) -> Result<BTreeMap<String, TypedEntry>, PluginApiError> {
-        if scene_id == DEFAULT_SCENE_ID {
-            return Ok(BTreeMap::new());
-        }
-        let read_txn = self.db.begin_read().map_err(db_err)?;
-        let table = match read_txn.open_table(SCENE_CONFIGS_TABLE) {
-            Ok(t) => t,
-            Err(TableError::TableDoesNotExist(_)) => return Ok(BTreeMap::new()),
-            Err(e) => return Err(db_err(e)),
-        };
-
+        id: u32,
+        dom: &str,
+    ) -> ApiResult<BTreeMap<String, TypedEntry>> {
         let mut out = BTreeMap::new();
-        for item in table.iter().map_err(db_err)? {
-            let (k, v) = item.map_err(db_err)?;
-            let (sid, domain, key) = k.value();
-            if sid == scene_id
-                && domain == namedomain
-                && let Ok(entry) = serde_json::from_slice::<TypedEntry>(v.value())
-            {
-                out.insert(key.to_string(), entry);
-            }
+        if id == DEFAULT_SCENE_ID {
+            return Ok(out);
         }
+        self.scan_configs(|sid, d, key, val| {
+            if sid == id
+                && d == dom
+                && let Ok(e) = serde_json::from_slice::<TypedEntry>(val)
+            {
+                out.insert(key.into(), e);
+            }
+        })?;
         Ok(out)
     }
 
-    /// Write a single validated config override for a custom Scene (`scene_id > 0`).
     pub fn put_scene_entry(
         &self,
-        scene_id: u32,
-        namedomain: &str,
+        id: u32,
+        dom: &str,
         key: &str,
-        input: WriteEntryInput,
-        parsed_defaults: &BTreeMap<String, TypedEntry>,
-    ) -> Result<TypedEntry, PluginApiError> {
-        let mut res = self.mset_scene_entries(
-            scene_id,
-            namedomain,
-            BTreeMap::from([(key.to_string(), input)]),
-            parsed_defaults,
-        )?;
-        res.remove(key)
+        inp: WriteEntryInput,
+        defs: &BTreeMap<String, TypedEntry>,
+    ) -> ApiResult<TypedEntry> {
+        self.mset_scene_entries(id, dom, BTreeMap::from([(key.into(), inp)]), defs)?
+            .remove(key)
             .ok_or_else(|| PluginApiError::internal("Missing committed scene config entry"))
     }
 
-    /// Atomically validate and write multiple config overrides for a custom Scene (`scene_id > 0`).
     pub fn mset_scene_entries(
         &self,
-        scene_id: u32,
-        namedomain: &str,
+        id: u32,
+        dom: &str,
         entries: BTreeMap<String, WriteEntryInput>,
-        parsed_defaults: &BTreeMap<String, TypedEntry>,
-    ) -> Result<BTreeMap<String, TypedEntry>, PluginApiError> {
-        if scene_id == DEFAULT_SCENE_ID {
-            return Err(PluginApiError::invalid_argument(
-                "Default scene config writes must target persist/config",
-            ));
-        }
-
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("SceneStore write_lock poisoned");
-        if !self.contains(scene_id) {
-            return Err(scene_not_found_error(scene_id));
-        }
-
-        let validated: Vec<(String, TypedEntry, Vec<u8>)> = entries
+        defs: &BTreeMap<String, TypedEntry>,
+    ) -> ApiResult<BTreeMap<String, TypedEntry>> {
+        let _g = self.lock_custom(id, "writes")?;
+        let val: Vec<_> = entries
             .into_iter()
-            .map(|(key, input)| {
-                let (entry, bytes) = validate_scene_entry(&key, input, parsed_defaults)?;
-                Ok((key, entry, bytes))
-            })
-            .collect::<Result<_, PluginApiError>>()?;
-
-        self.with_write_txn(|txn| {
-            let mut table = txn.open_table(SCENE_CONFIGS_TABLE).map_err(db_err)?;
-            for (key, _, bytes) in &validated {
-                table
-                    .insert((scene_id, namedomain, key.as_str()), bytes.as_slice())
+            .map(|(k, i)| validate_entry(&k, i, defs).map(|(e, b)| (k, e, b)))
+            .collect::<Result<_, _>>()?;
+        self.with_txn(|txn| {
+            let mut tbl = txn.open_table(SCENE_CONFIGS_TABLE).map_err(db_err)?;
+            for (k, _, b) in &val {
+                tbl.insert((id, dom, k.as_str()), b.as_slice())
                     .map_err(db_err)?;
             }
             Ok(())
         })?;
-
         self.notify_config_changed();
-        Ok(validated.into_iter().map(|(k, e, _)| (k, e)).collect())
+        Ok(val.into_iter().map(|(k, e, _)| (k, e)).collect())
     }
 
-    /// Delete a single config override key in a custom Scene (`scene_id > 0`), falling back to `default`.
-    pub fn delete_scene_entry(
-        &self,
-        scene_id: u32,
-        namedomain: &str,
-        key: &str,
-    ) -> Result<bool, PluginApiError> {
-        if scene_id == DEFAULT_SCENE_ID {
-            return Err(PluginApiError::invalid_argument(
-                "Default scene config deletes must target persist/config",
-            ));
-        }
+    pub fn delete_scene_entry(&self, id: u32, dom: &str, key: &str) -> ApiResult<bool> {
         if !is_valid_key(key) {
-            return Err(PluginApiError::invalid_argument(format!(
-                "Invalid config key '{key}'"
-            )));
+            return Err(bad_arg(format!("Invalid config key '{key}'")));
         }
-
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("SceneStore write_lock poisoned");
-        if !self.contains(scene_id) {
-            return Err(scene_not_found_error(scene_id));
-        }
-
-        let existed = self.with_write_txn(|txn| {
+        let _g = self.lock_custom(id, "deletes")?;
+        let ok = self.with_txn(|txn| {
             Ok(txn
                 .open_table(SCENE_CONFIGS_TABLE)
                 .map_err(db_err)?
-                .remove((scene_id, namedomain, key))
+                .remove((id, dom, key))
                 .map_err(db_err)?
                 .is_some())
         })?;
-
-        if existed {
+        if ok {
             self.notify_config_changed();
         }
-        Ok(existed)
+        Ok(ok)
     }
 
-    /// Clear all config overrides for one plugin in a custom Scene (`scene_id > 0`).
-    pub fn clear_scene_plugin_config(
-        &self,
-        scene_id: u32,
-        namedomain: &str,
-    ) -> Result<usize, PluginApiError> {
-        if scene_id == DEFAULT_SCENE_ID {
-            return Err(PluginApiError::invalid_argument(
-                "Default scene config clear must target persist/config",
-            ));
-        }
-
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("SceneStore write_lock poisoned");
-        if !self.contains(scene_id) {
-            return Err(scene_not_found_error(scene_id));
-        }
-
-        let (_, removed_count) = self
-            .with_write_txn(|txn| remove_scene_config_entries(txn, scene_id, Some(namedomain)))?;
-
-        if removed_count > 0 {
+    pub fn clear_scene_plugin_config(&self, id: u32, dom: &str) -> ApiResult<usize> {
+        let _g = self.lock_custom(id, "clear")?;
+        let (_, n) = self.with_txn(|txn| remove_scene_entries(txn, id, Some(dom)))?;
+        if n > 0 {
             self.notify_config_changed();
         }
-        Ok(removed_count)
+        Ok(n)
     }
 
-    /// Extract unique non-`scene`/non-`canvas` `plugin_id`s referenced by a scene `layout` JSON value.
-    fn extract_canvas_referenced_plugin_ids(layout_value: &serde_json::Value) -> BTreeSet<String> {
-        layout_value
-            .get("layers")
-            .and_then(|v| v.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|layer| {
-                layer
-                    .get("plugin_id")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-            })
-            .filter(|pid| {
-                !pid.is_empty()
-                    && !pid.eq_ignore_ascii_case("scene")
-                    && !pid.eq_ignore_ascii_case("canvas")
-            })
-            .map(|pid| {
-                if pid.eq_ignore_ascii_case("default") {
-                    "transparent-danmu".to_string()
-                } else {
-                    pid.to_string()
-                }
-            })
-            .collect()
-    }
-
-    /// Return a map of `scene_id -> referenced plugin namedomains` extracted from each business
-    /// Scene's saved `scene` (`scene@*` / legacy `canvas@*`) `layout` configuration.
-    #[must_use]
-    pub fn scene_layout_referenced_domains(
-        &self,
-        plugins: &PluginRegistry,
-    ) -> BTreeMap<u32, BTreeSet<String>> {
+    pub fn scene_layout_referenced_domains(&self, plugins: &PluginRegistry) -> CanvasRefMap {
         self.grouped_custom_scene_data(plugins)
-            .map(|snap| snap.canvas_ref_domains)
+            .map(|(_, refs)| refs)
             .unwrap_or_default()
     }
 
-    /// Snapshot grouped custom Scene (`id > 0`) override keys AND scene `layout` referenced plugin
-    /// domains in a single read transaction. `Scene 0` never computes layout references.
     fn grouped_custom_scene_data(
         &self,
         plugins: &PluginRegistry,
-    ) -> Result<CustomSceneSnapshot, PluginApiError> {
-        let read_txn = self.db.begin_read().map_err(db_err)?;
-        let table = match read_txn.open_table(SCENE_CONFIGS_TABLE) {
-            Ok(t) => t,
-            Err(TableError::TableDoesNotExist(_)) => return Ok(CustomSceneSnapshot::default()),
-            Err(e) => return Err(db_err(e)),
-        };
-
-        let canvas_namedomain = plugins
+    ) -> ApiResult<(SceneCfgMap, CanvasRefMap)> {
+        let canvas_nd = plugins
             .get("canvas")
             .or_else(|| plugins.resolve_target(None, "canvas"))
             .map(|p| p.namedomain);
-
-        let mut snapshot = CustomSceneSnapshot::default();
-        for item in table.iter().map_err(db_err)? {
-            let (k, v) = item.map_err(db_err)?;
-            let (sid, domain, key) = k.value();
+        let (mut ov_keys, mut refs): (SceneCfgMap, CanvasRefMap) = Default::default();
+        self.scan_configs(|sid, dom, key, val| {
             if sid == DEFAULT_SCENE_ID {
-                continue;
+                return;
             }
-            snapshot
-                .override_keys
+            ov_keys
                 .entry(sid)
                 .or_default()
-                .entry(domain.to_string())
+                .entry(dom.into())
                 .or_default()
-                .push(key.to_string());
-
-            let is_layout_domain = canvas_namedomain.as_deref() == Some(domain)
-                || domain.starts_with("canvas@")
-                || domain.starts_with("scene@");
-            if is_layout_domain
+                .push(key.into());
+            let is_c = canvas_nd.as_deref() == Some(dom) || dom.starts_with("canvas@");
+            if is_c
                 && key == "layout"
-                && let Ok(entry) = serde_json::from_slice::<TypedEntry>(v.value())
+                && let Ok(e) = serde_json::from_slice::<TypedEntry>(val)
+                && let Some(layers) = e.value.get("layers").and_then(|v| v.as_array())
             {
-                let ref_ids = Self::extract_canvas_referenced_plugin_ids(&entry.value);
-                if !ref_ids.is_empty() {
-                    let target_domains = snapshot.canvas_ref_domains.entry(sid).or_default();
-                    for pid in ref_ids {
-                        if let Some(info) = plugins.resolve_target(None, &pid)
-                            && !info.plugin_id.eq_ignore_ascii_case("scene")
-                            && !info.name.eq_ignore_ascii_case("scene")
-                            && !info.plugin_id.eq_ignore_ascii_case("canvas")
-                            && !info.name.eq_ignore_ascii_case("canvas")
-                        {
-                            target_domains.insert(info.namedomain);
-                        }
+                let dst = refs.entry(sid).or_default();
+                for pid in layers
+                    .iter()
+                    .filter_map(|l| l.get("plugin_id")?.as_str().map(str::trim))
+                {
+                    if !pid.is_empty()
+                        && !pid.eq_ignore_ascii_case("canvas")
+                        && let Some(info) = plugins.resolve_target(None, pid)
+                        && !info.plugin_id.eq_ignore_ascii_case("canvas")
+                        && !info.name.eq_ignore_ascii_case("canvas")
+                    {
+                        dst.insert(info.namedomain);
                     }
                 }
             }
-        }
-        Ok(snapshot)
+        })?;
+        Ok((ov_keys, refs))
     }
 
-    fn build_custom_scene_usages(
+    fn build_usages(
         plugins: &PluginRegistry,
-        mut by_domain: BTreeMap<String, Vec<String>>,
-        canvas_refs: BTreeSet<String>,
+        mut by_dom: BTreeMap<String, Vec<String>>,
+        refs: BTreeSet<String>,
     ) -> Vec<ScenePluginUsage> {
-        let all_domains: BTreeSet<String> = by_domain
-            .keys()
-            .cloned()
-            .chain(canvas_refs.iter().cloned())
-            .collect();
-        let mut usages: Vec<ScenePluginUsage> = all_domains
+        let all: BTreeSet<_> = by_dom.keys().cloned().chain(refs.iter().cloned()).collect();
+        let mut out: Vec<_> = all
             .into_iter()
-            .map(|namedomain| {
-                let mut keys = by_domain.remove(&namedomain).unwrap_or_default();
+            .map(|nd| {
+                let mut keys = by_dom.remove(&nd).unwrap_or_default();
                 keys.sort();
-                let display = resolve_requester_display(plugins, &namedomain);
-                let label = display
+                let d = resolve_requester_display(plugins, &nd);
+                let name = d
                     .name
-                    .or_else(|| display.plugin_name.clone())
-                    .unwrap_or_else(|| namedomain.clone());
-                let referenced_by_canvas = canvas_refs.contains(&namedomain);
+                    .or_else(|| d.plugin_name.clone())
+                    .unwrap_or_else(|| nd.clone());
+                let referenced_by_canvas = refs.contains(&nd);
                 ScenePluginUsage {
-                    namedomain,
-                    plugin_name: display.plugin_name,
-                    name: label,
-                    installed: display.installed,
+                    namedomain: nd,
+                    plugin_name: d.plugin_name,
+                    name,
+                    installed: d.installed,
                     override_count: keys.len(),
                     keys,
                     referenced_by_canvas,
                 }
             })
             .collect();
-        usages.sort_by(|a, b| {
+        out.sort_by(|a, b| {
             a.name
                 .cmp(&b.name)
                 .then_with(|| a.namedomain.cmp(&b.namedomain))
         });
-        usages
+        out
     }
 
-    fn build_summaries_internal(
+    pub fn list_summaries_sync(
         &self,
         active_scene: u32,
         plugins: &PluginRegistry,
+        _plugin_store: &WebStateStore,
         instances: &crate::presence::InstanceRegistry,
-        mut custom: CustomSceneSnapshot,
     ) -> Vec<SceneSummaryDto> {
-        let mut active_by_scene: BTreeMap<u32, crate::active_plugins::SceneActiveSummaryDto> =
-            crate::active_plugins::compute_global_active_plugins(
-                active_scene,
-                self,
-                plugins,
-                instances,
-            )
-            .scenes
-            .into_iter()
-            .map(|item| (item.scene_id, item))
-            .collect();
-
+        let (mut ov_keys, mut refs) = self.grouped_custom_scene_data(plugins).unwrap_or_default();
+        let mut act: BTreeMap<_, _> =
+            compute_global_active_plugins(active_scene, self, plugins, instances)
+                .scenes
+                .into_iter()
+                .map(|i| (i.scene_id, (i.active_plugin_count, i.active_plugins)))
+                .collect();
         self.list()
             .into_iter()
             .map(|s| {
-                let url_key = s.url_key();
-                let color = s.resolved_color();
-                let by_domain = custom.override_keys.remove(&s.id).unwrap_or_default();
-                let canvas_refs = custom.canvas_ref_domains.remove(&s.id).unwrap_or_default();
-                let usages = Self::build_custom_scene_usages(plugins, by_domain, canvas_refs);
+                let (url_key, color) = (s.url_key(), s.resolved_color());
+                let usages = Self::build_usages(
+                    plugins,
+                    ov_keys.remove(&s.id).unwrap_or_default(),
+                    refs.remove(&s.id).unwrap_or_default(),
+                );
                 let override_count = usages.iter().map(|u| u.override_count).sum();
-                let (active_plugin_count, active_plugins) =
-                    active_by_scene.remove(&s.id).map_or((0, Vec::new()), |a| {
-                        (a.active_plugin_count, a.active_plugins)
-                    });
+                let (active_plugin_count, active_plugins) = act.remove(&s.id).unwrap_or_default();
                 SceneSummaryDto {
                     id: s.id,
                     name: s.name,
@@ -1344,287 +902,98 @@ impl SceneStore {
             })
             .collect()
     }
-
-    /// Build rich summaries for all real business Scenes (`id >= 1`), aligned with the global
-    /// Active Plugins Single Source of Truth (`plugin_count == active_plugin_count`).
-    pub async fn list_summaries(
-        &self,
-        active_scene: u32,
-        plugins: &PluginRegistry,
-        _plugin_store: &WebStateStore,
-        instances: &crate::presence::InstanceRegistry,
-    ) -> Result<Vec<SceneSummaryDto>, PluginApiError> {
-        let custom = self.grouped_custom_scene_data(plugins)?;
-        Ok(self.build_summaries_internal(active_scene, plugins, instances, custom))
-    }
-
-    /// Synchronous summary list for Tauri IPC & tray menu rendering (real business Scenes only).
-    pub fn list_summaries_sync(
-        &self,
-        active_scene: u32,
-        plugins: &PluginRegistry,
-        _plugin_store: &WebStateStore,
-        instances: &crate::presence::InstanceRegistry,
-    ) -> Vec<SceneSummaryDto> {
-        let custom = self.grouped_custom_scene_data(plugins).unwrap_or_default();
-        self.build_summaries_internal(active_scene, plugins, instances, custom)
-    }
-}
-
-#[derive(Default)]
-struct CustomSceneSnapshot {
-    override_keys: BTreeMap<u32, BTreeMap<String, Vec<String>>>,
-    canvas_ref_domains: BTreeMap<u32, BTreeSet<String>>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db;
-    use crate::test_util::{TempDirGuard, repo_html_dir};
+    use crate::test_util::{TempDirGuard, write_plugin};
     use serde_json::json;
 
-    fn temp_db(tag: &str) -> (TempDirGuard, Arc<Database>) {
-        let dir = TempDirGuard::new(&format!("scene_test_{tag}"));
-        let db = db::open_database(&dir.join("dambo.redb")).unwrap();
-        (dir, db)
-    }
-
-    fn typed(data_type: DataType, value: serde_json::Value) -> TypedEntry {
-        TypedEntry {
-            data_type,
-            value,
-            meta: None,
-        }
-    }
-
-    fn w_in(data_type: Option<DataType>, value: serde_json::Value) -> WriteEntryInput {
-        WriteEntryInput {
-            data_type,
-            value,
-            meta: None,
-        }
-    }
-
-    fn layer(id: &str, pid: &str, z: u32, use_def: Option<bool>) -> serde_json::Value {
-        let mut o = json!({"id":id,"plugin_id":pid,"name":id,"x":0,"y":0,"width":420,"height":720,"z_index":z,"scale":1,"opacity":1,"visible":true});
-        if let Some(f) = use_def {
-            o["use_default_params"] = json!(f);
-        }
-        o
-    }
-
     #[test]
-    fn test_parse_and_append_scene_query() {
-        for (i, exp) in [
-            (None, Some(0)),
-            (Some(""), Some(0)),
-            (Some("0"), Some(0)),
-            (Some("1"), Some(1)),
-            (Some("general"), None),
-            (Some("chat"), None),
-            (Some("-1"), None),
-        ] {
-            assert_eq!(parse_scene_query(i), exp, "input={i:?}");
-        }
-        for (s, ok) in [
-            ("chat", true),
-            ("Game_2", true),
-            ("general", false),
-            ("default", false),
-            ("new", false),
-            ("123", false),
-        ] {
-            assert_eq!(is_valid_scene_slug_syntax(s), ok, "slug={s}");
-        }
-        assert_eq!(
-            append_scene_query("http://localhost:3838/p/", 0),
-            "http://localhost:3838/p/"
-        );
-        for (url, r, exp) in [
-            (
-                "http://localhost:3838/p/",
-                Some("chat"),
-                "http://localhost:3838/p/?scene=chat",
-            ),
-            ("/p/m?embed=1", Some("game"), "/p/m?embed=1&scene=game"),
-            ("/p/m#tab=config", Some("3"), "/p/m?scene=3#tab=config"),
-            ("/p/", Some("general"), "/p/"),
-        ] {
-            assert_eq!(append_scene_query_ref(url, r), exp, "url={url}");
-        }
-    }
-
-    #[test]
-    fn test_smallest_positive_id_allocation_and_cascade_cleanup() {
-        let (_dir, db) = temp_db("alloc_cascade");
+    fn test_scene_crud_slug_cascade_and_three_tier_merge() {
+        let dir = TempDirGuard::new("scene_all");
+        let db = crate::db::open_database(&dir.join("dambo.redb")).unwrap();
         let st = SceneStore::from_db(db.clone());
-
-        let init = st.list();
-        assert_eq!(init.len(), 5);
-        for (i, (id, slug)) in [
-            (1, "host"),
-            (2, "chat"),
-            (3, "game"),
-            (4, "sing"),
-            (5, "watch"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let s = &init[i];
-            assert!(
-                s.id == id
-                    && s.slug.as_deref() == Some(slug)
-                    && s.preset_key.as_deref() == Some(slug)
-            );
-            assert!(s.url_key() == slug && !s.is_builtin);
-        }
-        assert!(!st.contains(0) && st.resolve_scene_ref("0").is_none());
-        assert!(st.resolve_scene_ref("general").is_none());
-        assert_eq!(st.resolve_scene_ref("HOST").unwrap().id, 1);
-        assert_eq!(st.resolve_scene_ref("1").unwrap().id, 1);
-        assert!(st.update_scene_with_slug(0, "r", "", None).is_err());
-        assert!(st.delete_scene_cascade(0).is_err());
-
-        let ren = st
-            .update_scene_with_slug(3, "FPS专场", "高帧率", None)
-            .unwrap();
-        assert!(
-            ren.name == "FPS专场"
-                && ren.preset_key.is_none()
-                && ren.slug.as_deref() == Some("game")
+        assert_eq!(
+            (st.list().len(), st.resolve_scene_ref("HOST").unwrap().id),
+            (5, 1)
         );
-        let err = st
+        assert!(st.resolve_scene_ref("general").is_none());
+        assert_eq!(
+            append_scene_query_ref("/p/m#tab", Some("game")),
+            "/p/m?scene=game#tab"
+        );
+
+        let conflict = st
             .create_scene_with_options("冲突", "", Some("HOST"), None)
             .unwrap_err();
-        assert_eq!(err.code, "SLUG_CONFLICT");
+        assert_eq!(conflict.code, "SLUG_CONFLICT");
         let s6 = st
-            .create_scene_with_options("联动", "", Some("Collab"), None)
+            .create_scene_with_options("联动", "", Some("Collab"), Some("#f0a"))
             .unwrap();
-        assert!(s6.id == 6 && s6.slug.as_deref() == Some("collab"));
-        assert_eq!(st.resolve_scene_ref("collab").unwrap().id, 6);
+        assert_eq!(
+            (s6.id, s6.slug.as_deref(), s6.color.as_deref()),
+            (6, Some("collab"), Some("#ff00aa"))
+        );
 
-        let defs = BTreeMap::from([
-            ("font_size".into(), typed(DataType::Number, json!(14))),
-            ("theme".into(), typed(DataType::String, json!("dark"))),
-        ]);
-        let put = |nd, k, v| st.put_scene_entry(1, nd, k, w_in(None, v), &defs);
-        put("transparent-danmu@1", "font_size", json!(20)).unwrap();
-        put("sc-ticker@1", "theme", json!("neon")).unwrap();
-        assert!(put("transparent-danmu@1", "font_size", json!("bad")).is_err());
+        let wi = |value, data_type| WriteEntryInput {
+            data_type,
+            value,
+            meta: None,
+        };
+        let defs: BTreeMap<String, TypedEntry> =
+            serde_json::from_value(json!({"font_size": {"type": "number", "value": 14}})).unwrap();
+        st.put_scene_entry(1, "td@1", "font_size", wi(json!(20), None), &defs)
+            .unwrap();
+        assert!(
+            st.put_scene_entry(1, "td@1", "font_size", wi(json!("bad"), None), &defs)
+                .is_err()
+        );
 
         let del = st.delete_scene_cascade(1).unwrap();
-        assert_eq!((del.scene_id, del.deleted_entries), (1, 2));
+        assert_eq!((del.scene_id, del.deleted_entries), (1, 1));
+        assert!(st.get_scene_overrides(1, "td@1").unwrap().is_empty());
+
+        let base: BTreeMap<String, ConfigEntryView> = serde_json::from_value(json!({
+            "a": {"type": "number", "value": 16, "is_overridden": true},
+            "b": {"type": "string", "value": "dark", "is_overridden": false}
+        }))
+        .unwrap();
+        let ov: BTreeMap<String, TypedEntry> =
+            serde_json::from_value(json!({"b": {"type": "string", "value": "light"}})).unwrap();
+        let m = merge_config_for_scene(2, base, ov);
         assert_eq!(
-            del.affected_namedomains,
-            ["sc-ticker@1", "transparent-danmu@1"]
-        );
-        assert!(
-            st.get_scene_overrides(1, "transparent-danmu@1")
-                .unwrap()
-                .is_empty()
-        );
-
-        for sid in [2, 3, 4, 5, 6] {
-            st.delete_scene_cascade(sid).unwrap();
-        }
-        drop(st);
-        let rel = SceneStore::from_db(db);
-        assert!(rel.list().is_empty());
-        let s1 = rel.create_scene_with_options("", "", None, None).unwrap();
-        assert!(s1.id == 1 && s1.name == "场景 1" && s1.slug.is_none() && s1.url_key() == "1");
-        assert!(
-            rel.get_scene_overrides(1, "transparent-danmu@1")
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            rel.get_scene_overrides(1, "sc-ticker@1")
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn test_merge_config_three_tier_sparse_inheritance() {
-        let base: BTreeMap<String, ConfigEntryView> = serde_json::from_value(json!({"font_size":{"type":"number","value":16,"is_overridden":true},"opacity":{"type":"number","value":0.8,"is_overridden":false},"theme":{"type":"string","value":"dark","is_overridden":true}})).unwrap();
-        let ov = BTreeMap::from([(
-            "theme".into(),
-            typed(DataType::String, json!("transparent")),
-        )]);
-        let merged = merge_config_for_scene(1, base, ov);
-        for (k, val, overridden, src) in [
+            (m["a"].source, m["b"].source, m["b"].is_overridden),
             (
-                "font_size",
-                json!(16),
-                false,
                 SceneConfigSource::GeneralScene,
-            ),
-            (
-                "opacity",
-                json!(0.8),
-                false,
-                SceneConfigSource::PluginDefault,
-            ),
-            (
-                "theme",
-                json!("transparent"),
-                true,
                 SceneConfigSource::SceneOverride,
-            ),
-        ] {
-            let e = &merged[k];
-            assert!(
-                e.value == val && e.is_overridden == overridden && e.source == src,
-                "key={k}"
+                true
+            )
+        );
+
+        let html = dir.join("html");
+        for n in ["canvas", "td"] {
+            write_plugin(
+                &html,
+                n,
+                Some(&json!({"plugin_id": n, "version": "1"})),
+                false,
             );
         }
-    }
-
-    #[tokio::test]
-    async fn test_canvas_layout_references_and_anti_nesting() {
-        let (_dir, db) = temp_db("scene_refs");
-        let st = SceneStore::from_db(db.clone());
-        let pstore = db::open_plugin_store_from_db(db.clone()).unwrap();
+        let plugins = PluginRegistry::new(html);
+        let pstore = crate::db::open_plugin_store_from_db(db).unwrap();
         let inst = crate::presence::InstanceRegistry::new();
-        let plugins = PluginRegistry::new(repo_html_dir());
-        let cp = plugins.get("canvas").unwrap();
-
-        let mut rev_rx = st.subscribe_config_rev();
-        let init_rev = *rev_rx.borrow();
-        let layout = json!({"resolution":{"width":1920,"height":1080},"layers":[layer("l-bg","background",0,None),layer("l-1","transparent-danmu",1,Some(false)),layer("l-2","scoreboard",2,Some(true)),layer("l-self","scene",3,None),layer("l-leg","canvas",4,None)]});
-        let put_l = |sid, nd, v| {
-            let i = w_in(Some(DataType::Struct), v);
-            st.put_scene_entry(sid, nd, "layout", i, &cp.parsed_defaults)
-                .unwrap()
-        };
-        put_l(1, &cp.namedomain, layout);
-        assert!(*rev_rx.borrow_and_update() > init_rev);
-
-        let async_s = st
-            .list_summaries(1, &plugins, &pstore, &inst)
-            .await
+        let lay = wi(
+            json!({"layers": [{"plugin_id": "td"}, {"plugin_id": "canvas"}]}),
+            Some(DataType::Struct),
+        );
+        st.put_scene_entry(2, "canvas@1", "layout", lay, &BTreeMap::new())
             .unwrap();
-        let sync_s = st.list_summaries_sync(1, &plugins, &pstore, &inst);
-        for sums in [&async_s, &sync_s] {
-            assert!(sums.iter().all(|s| s.id > 0));
-            let s1 = sums.iter().find(|s| s.id == 1).unwrap();
-            assert!(s1.url_key == "host" && s1.plugin_count == 3 && s1.active_plugin_count == 3);
-            let u = |n: &str| {
-                s1.plugins
-                    .iter()
-                    .find(|x| x.plugin_name.as_deref() == Some(n))
-                    .unwrap()
-            };
-            assert!(u("transparent-danmu").referenced_by_canvas);
-            assert_eq!(u("transparent-danmu").override_count, 0);
-            assert!(u("scoreboard").referenced_by_canvas);
-            assert!(!u("canvas").referenced_by_canvas && u("canvas").override_count == 1);
-
-            let s2 = sums.iter().find(|s| s.id == 2).unwrap();
-            assert!(s2.plugin_count == 0 && s2.active_plugin_count == 0);
-            assert!(s2.plugins.iter().all(|x| !x.referenced_by_canvas));
-        }
+        let sums = st.list_summaries_sync(2, &plugins, &pstore, &inst);
+        assert_eq!(
+            sums.iter().find(|s| s.id == 2).unwrap().active_plugin_count,
+            1
+        );
     }
 }

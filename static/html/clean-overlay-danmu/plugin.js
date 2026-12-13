@@ -1,74 +1,39 @@
 import { DEFAULTS, normalizeConfig, applyStyleVars, buildDanmuElement } from './shared.js';
 
-const viewportEl = document.getElementById('danmu-viewport');
-const listEl = document.getElementById('danmu-list');
-const autoScroll = Dambo.utils.createAutoScroll(listEl, { thresholdPx: 32 });
+const vp = document.getElementById('danmu-viewport'), list = document.getElementById('danmu-list');
+const autoScroll = Dambo.utils.createAutoScroll(list, { thresholdPx: 32 }), recent = [];
+let cfg = { ...DEFAULTS };
 
-let runtimeConfig = { ...DEFAULTS };
-const recentItems = [];
-
-function isDisplayableChatItem(item) {
-    if (!item || typeof item !== 'object') return false;
-    const kind = String(item.kind || '');
-    if (kind !== 'chat' && !Dambo.utils.isSuperChat(kind)) return false;
-    return Boolean(item.emoticon || (typeof item.content === 'string' && item.content.length > 0));
-}
-
-function renderItem(item) {
-    return buildDanmuElement(item, runtimeConfig, Dambo.utils.renderContent);
-}
-
-function pruneOverflow() {
-    while (recentItems.length > runtimeConfig.max_items) recentItems.shift();
-    while (listEl && listEl.children.length > runtimeConfig.max_items) {
-        listEl.removeChild(listEl.firstElementChild);
-    }
-}
-
-function rerenderRecentItems() {
-    if (!listEl) return;
-    listEl.replaceChildren();
+const isOk = (it) => Boolean(it && typeof it === 'object' && (it.kind === 'chat' || Dambo.utils.isSuperChat(it.kind)) && (it.emoticon || (typeof it.content === 'string' && it.content.length > 0)));
+const prune = () => {
+    while (recent.length > cfg.max_items) recent.shift();
+    while (list && list.children.length > cfg.max_items) list.removeChild(list.firstElementChild);
+};
+const rerender = () => {
+    if (!list) return;
     const frag = document.createDocumentFragment();
-    for (const item of recentItems.slice(-runtimeConfig.max_items)) frag.appendChild(renderItem(item));
-    listEl.appendChild(frag);
+    for (const it of recent.slice(-cfg.max_items)) frag.appendChild(buildDanmuElement(it, cfg, Dambo.utils.renderContent));
+    list.replaceChildren(frag);
     autoScroll.schedule();
-}
+};
 
-function applyConfig(rawCfg) {
-    const prevVis = `${runtimeConfig.show_avatar}|${runtimeConfig.show_medal}|${runtimeConfig.show_guard}`;
-    runtimeConfig = normalizeConfig(rawCfg);
-    applyStyleVars(document.documentElement, viewportEl, runtimeConfig);
-    pruneOverflow();
-    const nextVis = `${runtimeConfig.show_avatar}|${runtimeConfig.show_medal}|${runtimeConfig.show_guard}`;
-    if (prevVis !== nextVis) rerenderRecentItems();
-}
-
-function appendItem(item) {
-    if (!listEl || !isDisplayableChatItem(item)) return;
-    recentItems.push(item);
-    listEl.appendChild(renderItem(item));
-    pruneOverflow();
-    autoScroll.schedule();
-}
-
-applyStyleVars(document.documentElement, viewportEl, runtimeConfig);
-if (Dambo.config && typeof Dambo.config.followActive === 'function') {
-    Dambo.config.followActive(applyConfig);
-}
+applyStyleVars(document.documentElement, vp, cfg);
+Dambo.config?.followActive?.((raw) => {
+    const prev = `${cfg.show_avatar}|${cfg.show_medal}|${cfg.show_guard}`;
+    cfg = normalizeConfig(raw);
+    applyStyleVars(document.documentElement, vp, cfg);
+    prune();
+    if (prev !== `${cfg.show_avatar}|${cfg.show_medal}|${cfg.show_guard}`) rerender();
+});
 
 const client = Dambo.connect({ channel: 'feed', replaySnapshot: false });
-client.on('snapshot', (snapshotData) => {
-    recentItems.length = 0;
-    if (listEl) listEl.replaceChildren();
-    autoScroll.reset();
-    const items = Array.isArray(snapshotData?.items) ? snapshotData.items : [];
-    const chats = items.filter(isDisplayableChatItem).slice(-runtimeConfig.max_items);
-    const frag = document.createDocumentFragment();
-    for (const item of chats) {
-        recentItems.push(item);
-        frag.appendChild(renderItem(item));
-    }
-    if (listEl) listEl.appendChild(frag);
-    autoScroll.schedule();
+client.on('snapshot', (snap) => {
+    recent.length = 0; autoScroll.reset();
+    recent.push(...(Array.isArray(snap?.items) ? snap.items : []).filter(isOk).slice(-cfg.max_items));
+    rerender();
 });
-client.on('event', appendItem);
+client.on('event', (it) => {
+    if (!list || !isOk(it)) return;
+    recent.push(it); list.appendChild(buildDanmuElement(it, cfg, Dambo.utils.renderContent));
+    prune(); autoScroll.schedule();
+});

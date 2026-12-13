@@ -7,99 +7,40 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: transparent !important;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 8px;
-      user-select: none;
+      width: 100%; height: 100%; overflow: hidden; background: transparent !important;
+      display: flex; align-items: center; justify-content: center; padding: 8px; user-select: none;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     .dialog-card {
-      width: 100%;
-      background: rgba(15, 23, 42, 0.96);
-      border: 1px solid rgba(248, 113, 113, 0.42);
-      border-radius: 14px;
-      box-shadow: 0 18px 42px rgba(2, 6, 23, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
-      padding: 18px 18px 15px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      color: #f8fafc;
+      width: 100%; background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(248, 113, 113, 0.42);
+      border-radius: 14px; box-shadow: 0 18px 42px rgba(2, 6, 23, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+      padding: 18px 18px 15px; display: flex; flex-direction: column; gap: 12px; color: #f8fafc;
     }
-    .dialog-head {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
+    .dialog-head { display: flex; align-items: center; gap: 10px; }
     .dialog-icon {
-      width: 30px;
-      height: 30px;
-      border-radius: 9px;
-      background: rgba(239, 68, 68, 0.16);
-      border: 1px solid rgba(248, 113, 113, 0.4);
-      color: #fca5a5;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
+      width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0;
+      background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(248, 113, 113, 0.4); color: #fca5a5;
+      display: inline-flex; align-items: center; justify-content: center;
     }
-    .dialog-title {
-      font-size: 14.5px;
-      font-weight: 700;
-      color: #f8fafc;
-    }
-    .dialog-body {
-      font-size: 12.5px;
-      line-height: 1.55;
-      color: #cbd5e1;
-    }
-    .dialog-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-      padding-top: 2px;
-    }
+    .dialog-title { font-size: 14.5px; font-weight: 700; color: #f8fafc; }
+    .dialog-body { font-size: 12.5px; line-height: 1.55; color: #cbd5e1; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 2px; }
     button {
-      height: 31px;
-      padding: 0 14px;
-      border-radius: 8px;
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      background: rgba(30, 41, 59, 0.85);
-      color: #e2e8f0;
-      font-size: 12.5px;
-      font-weight: 600;
-      cursor: pointer;
+      height: 31px; padding: 0 14px; border-radius: 8px; cursor: pointer; font-size: 12.5px; font-weight: 600;
+      border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(30, 41, 59, 0.85); color: #e2e8f0;
       transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
     }
-    button:hover {
-      background: rgba(51, 65, 85, 0.92);
-      border-color: rgba(148, 163, 184, 0.5);
-      color: #ffffff;
-    }
-    button.danger {
-      background: rgba(239, 68, 68, 0.22);
-      border-color: rgba(248, 113, 113, 0.65);
-      color: #fecaca;
-    }
-    button.danger:hover {
-      background: rgba(239, 68, 68, 0.36);
-      border-color: rgba(248, 113, 113, 0.95);
-      color: #ffffff;
-    }
+    button:hover { background: rgba(51, 65, 85, 0.92); border-color: rgba(148, 163, 184, 0.5); color: #ffffff; }
+    button.danger { background: rgba(239, 68, 68, 0.22); border-color: rgba(248, 113, 113, 0.65); color: #fecaca; }
+    button.danger:hover { background: rgba(239, 68, 68, 0.36); border-color: rgba(248, 113, 113, 0.95); color: #ffffff; }
   </style>
 </head>
 <body>
   <div class="dialog-card" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-msg">
     <div class="dialog-head">
       <span class="dialog-icon" aria-hidden="true">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <use href="icons.svg#icon-alertTriangle"></use>
-        </svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="icons.svg#icon-alertTriangle"></use></svg>
       </span>
       <h1 id="dlg-title" class="dialog-title">确认关闭 Dambo</h1>
     </div>
@@ -111,39 +52,22 @@
   </div>
   <script>
     (function () {
-      var invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
-      var getWin = window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow;
-      window.__applyConfirmCopy = function (data) {
-        if (!data || typeof data !== 'object') return;
-        if (data.title) document.getElementById('dlg-title').textContent = data.title;
-        if (data.message) document.getElementById('dlg-msg').textContent = data.message;
-        if (data.cancel) document.getElementById('btn-cancel').textContent = data.cancel;
-        if (data.confirm) document.getElementById('btn-confirm').textContent = data.confirm;
+      var invoke = window.__TAURI__?.core?.invoke;
+      var getWin = window.__TAURI__?.window?.getCurrentWindow;
+      window.__applyConfirmCopy = function (d) {
+        if (!d || typeof d !== 'object') return;
+        [['title', 'dlg-title'], ['message', 'dlg-msg'], ['cancel', 'btn-cancel'], ['confirm', 'btn-confirm']]
+          .forEach(function (p) { if (d[p[0]]) document.getElementById(p[1]).textContent = d[p[0]]; });
       };
       if (window.__CONFIRM_DATA__) window.__applyConfirmCopy(window.__CONFIRM_DATA__);
-
-      function cancelDialog() {
-        if (typeof invoke === 'function') {
-          invoke('close_close_confirm').catch(function () {});
-          return;
-        }
-        try {
-          if (typeof getWin === 'function') getWin().hide();
-          else window.close();
-        } catch (_) {
-          window.close();
-        }
+      function cancel() {
+        if (typeof invoke === 'function') return void invoke('close_close_confirm').catch(function () {});
+        try { typeof getWin === 'function' ? getWin().hide() : window.close(); } catch (_) { window.close(); }
       }
-      function confirmClose() {
-        if (typeof invoke === 'function') invoke('close_window').catch(function () {});
-      }
-
-      document.getElementById('btn-cancel').addEventListener('click', cancelDialog);
+      function confirmClose() { if (typeof invoke === 'function') invoke('close_window').catch(function () {}); }
+      document.getElementById('btn-cancel').addEventListener('click', cancel);
       document.getElementById('btn-confirm').addEventListener('click', confirmClose);
-      document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') cancelDialog();
-        else if (e.key === 'Enter') confirmClose();
-      });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') cancel(); else if (e.key === 'Enter') confirmClose(); });
       document.getElementById('btn-cancel').focus();
     })();
   </script>

@@ -6,69 +6,40 @@ const _locks = new Set();
 export async function withLock(key, fn) {
     if (key && _locks.has(key)) return undefined;
     if (key) _locks.add(key);
-    try {
-        return await fn();
-    } finally {
-        if (key) _locks.delete(key);
-    }
+    try { return await fn(); } finally { if (key) _locks.delete(key); }
 }
 
 export function el(tag, props = null, children = []) {
     const node = document.createElement(tag);
     if (props) {
         for (const [k, v] of Object.entries(props)) {
-            if (v === undefined || v === null || v === false) continue;
-            if (k === 'className') node.className = v;
-            else if (k === 'text') node.textContent = String(v);
-            else if (k === 'attrs') {
-                for (const [ak, av] of Object.entries(v)) {
-                    if (av !== undefined && av !== null) node.setAttribute(ak, String(av));
-                }
-            } else if (k.startsWith('on') && typeof v === 'function') {
-                node[k] = v;
-            } else {
-                node[k] = v;
-            }
+            if (v == null || v === false) continue;
+            if (k === 'text') node.textContent = String(v);
+            else if (k === 'attrs') Object.entries(v).forEach(([ak, av]) => av != null && node.setAttribute(ak, String(av)));
+            else node[k] = v;
         }
     }
-    for (const child of Array.isArray(children) ? children : [children]) {
-        if (child !== undefined && child !== null && child !== false) {
-            node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
-        }
+    for (const c of Array.isArray(children) ? children : [children]) {
+        if (c != null && c !== false) node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
     }
     return node;
 }
 
 export function syncFields(specMap) {
-    for (const [id, spec] of Object.entries(specMap)) {
-        const node = $id(id);
-        if (!node || !spec) continue;
-        if ('text' in spec) node.textContent = String(spec.text ?? '');
-        if ('value' in spec) node.value = String(spec.value ?? '');
-        if ('title' in spec) node.title = String(spec.title ?? '');
-        if ('disabled' in spec) node.disabled = Boolean(spec.disabled);
-        if ('hidden' in spec) node.classList.toggle('hidden', Boolean(spec.hidden));
-        if (spec.classes) {
-            for (const [cls, on] of Object.entries(spec.classes)) {
-                node.classList.toggle(cls, Boolean(on));
-            }
-        }
-        if (spec.attrs) {
-            for (const [ak, av] of Object.entries(spec.attrs)) {
-                if (av === null || av === undefined) node.removeAttribute(ak);
-                else node.setAttribute(ak, String(av));
-            }
-        }
+    for (const [id, s] of Object.entries(specMap)) {
+        const n = $id(id);
+        if (!n || !s) continue;
+        for (const [k, p] of [['text', 'textContent'], ['value', 'value'], ['title', 'title']]) if (k in s) n[p] = String(s[k] ?? '');
+        if ('disabled' in s) n.disabled = Boolean(s.disabled);
+        if ('hidden' in s) n.classList.toggle('hidden', Boolean(s.hidden));
+        if (s.classes) Object.entries(s.classes).forEach(([c, on]) => n.classList.toggle(c, Boolean(on)));
+        if (s.attrs) Object.entries(s.attrs).forEach(([ak, av]) => (av == null ? n.removeAttribute(ak) : n.setAttribute(ak, String(av))));
     }
 }
 
 export function t(key, vars) {
     let text = state.i18nMessages[key] || key;
-    if (vars && typeof vars === 'object') {
-        for (const [k, v] of Object.entries(vars)) {
-            text = text.replaceAll(`{${k}}`, String(v));
-        }
-    }
+    if (vars) for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v));
     return text;
 }
 
@@ -78,59 +49,28 @@ export function showToast(text, durationMs = 1800) {
     if (!msg) return;
     const dur = Math.max(800, Math.min(6000, Number(durationMs) || 1800));
     const tauriInvoke = window.__TAURI__?.core?.invoke;
-    if (typeof tauriInvoke === 'function') {
-        tauriInvoke('show_toast', { text: msg, durationMs: dur }).catch(() => {});
-        return;
-    }
+    if (typeof tauriInvoke === 'function') return void tauriInvoke('show_toast', { text: msg, durationMs: dur }).catch(() => {});
     const node = $id('toast-banner');
     if (!node) return;
-    node.textContent = msg;
-    node.classList.remove('hidden');
-    if (toastTimer !== null) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-        node.classList.add('hidden');
-        toastTimer = null;
-    }, dur);
+    node.textContent = msg; node.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { node.classList.add('hidden'); toastTimer = null; }, dur);
 }
 
 export function applyI18nAttributes(payload) {
     if (payload?.locale) state.locale = payload.locale;
     if (payload?.messages) state.i18nMessages = payload.messages;
     document.documentElement.lang = state.locale;
-    document.querySelectorAll('[data-i18n]').forEach((node) => {
-        const key = node.getAttribute('data-i18n');
-        if (key) node.textContent = t(key);
-    });
-    document.querySelectorAll('[data-i18n-placeholder]').forEach((node) => {
-        const key = node.getAttribute('data-i18n-placeholder');
-        if (key) node.placeholder = t(key);
-    });
-    document.querySelectorAll('[data-i18n-title]').forEach((node) => {
-        const key = node.getAttribute('data-i18n-title');
-        if (key) node.title = t(key);
-    });
+    for (const [attr, prop] of [['data-i18n', 'textContent'], ['data-i18n-placeholder', 'placeholder'], ['data-i18n-title', 'title']]) {
+        document.querySelectorAll(`[${attr}]`).forEach((n) => { const k = n.getAttribute(attr); if (k) n[prop] = t(k); });
+    }
 }
 
 export function icon(name, size = 12) {
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    for (const [k, v] of Object.entries({
-        width: size,
-        height: size,
-        viewBox: '0 0 24 24',
-        fill: 'none',
-        stroke: 'currentColor',
-        'stroke-width': '2',
-        'stroke-linecap': 'round',
-        'stroke-linejoin': 'round',
-        'aria-hidden': 'true',
-    })) {
-        svg.setAttribute(k, String(v));
-    }
-    const use = document.createElementNS(ns, 'use');
-    use.setAttribute('href', `icons.svg#icon-${name}`);
-    svg.appendChild(use);
-    return svg;
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), use = document.createElementNS(ns, 'use');
+    Object.entries({ class: 'icon', width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true' }).forEach(([k, v]) => svg.setAttribute(k, String(v)));
+    use.setAttribute('href', `./icons.svg#icon-${name}`);
+    svg.appendChild(use); return svg;
 }
 
 const copyTimers = new WeakMap();
@@ -139,20 +79,13 @@ export async function copyWithFeedback(url, btn, { mode = 'icon', toastOk = '', 
     try {
         await navigator.clipboard.writeText(url);
         if (btn) {
-            const prev = copyTimers.get(btn);
-            if (prev) clearTimeout(prev);
-            btn.classList.add('copied');
-            if (mode === 'text') btn.textContent = t('lan.copied');
-            else btn.replaceChildren(icon('check', 12));
-            copyTimers.set(
-                btn,
-                setTimeout(() => {
-                    copyTimers.delete(btn);
-                    btn.classList.remove('copied');
-                    if (mode === 'text') btn.textContent = t('lan.copy_url');
-                    else btn.replaceChildren(icon('link', 12));
-                }, 1500)
-            );
+    const set = (c) => {
+        btn.classList.toggle('copied', c);
+        mode === 'text' ? (btn.textContent = t(c ? 'lan.copied' : 'lan.copy_url')) : btn.replaceChildren(icon(c ? 'check' : 'link', 12));
+    };
+            clearTimeout(copyTimers.get(btn));
+            set(true);
+            copyTimers.set(btn, setTimeout(() => { copyTimers.delete(btn); set(false); }, 1500));
         }
         if (toastOk) showToast(toastOk);
         return true;
@@ -163,115 +96,24 @@ export async function copyWithFeedback(url, btn, { mode = 'icon', toastOk = '', 
     }
 }
 
-export function parseHexColor(hex) {
-    if (typeof hex !== 'string') return null;
-    const raw = hex.trim();
-    if (!raw.startsWith('#')) return null;
-    const digits = raw.slice(1);
-    if (!/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(digits)) return null;
-    const full = digits.length === 3 ? digits.replace(/./g, (c) => c + c) : digits;
-    return {
-        hex: `#${full.toLowerCase()}`,
-        r: parseInt(full.slice(0, 2), 16),
-        g: parseInt(full.slice(2, 4), 16),
-        b: parseInt(full.slice(4, 6), 16),
-    };
-}
-
-function computeRelativeLuminance(rgb) {
-    const lin = (c) => {
-        const s = c / 255;
-        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b);
-}
-
-export function getSceneColorVars(hex) {
-    const rgb = parseHexColor(hex);
-    if (!rgb) return null;
-    const lum = computeRelativeLuminance(rgb);
-    const isLight = (lum + 0.05) / (0.00802 + 0.05) >= 1.05 / (lum + 0.05);
-    const rgbStr = `${rgb.r}, ${rgb.g}, ${rgb.b}`;
-    return isLight
-        ? {
-              bg: rgb.hex,
-              rgb: rgbStr,
-              fg: '#0f172a',
-              fgMuted: 'rgba(15, 23, 42, 0.72)',
-              border: 'rgba(15, 23, 42, 0.24)',
-              controlBg: 'rgba(15, 23, 42, 0.12)',
-              controlBgHover: 'rgba(15, 23, 42, 0.22)',
-              isLight: true,
-          }
-        : {
-              bg: rgb.hex,
-              rgb: rgbStr,
-              fg: '#ffffff',
-              fgMuted: 'rgba(255, 255, 255, 0.8)',
-              border: 'rgba(255, 255, 255, 0.3)',
-              controlBg: 'rgba(255, 255, 255, 0.16)',
-              controlBgHover: 'rgba(255, 255, 255, 0.28)',
-              isLight: false,
-          };
-}
-
-const SCENE_CSS_PROPS = [
-    ['--scene-color', 'bg'],
-    ['--scene-bg', 'bg'],
-    ['--scene-rgb', 'rgb'],
-    ['--scene-fg', 'fg'],
-    ['--scene-fg-muted', 'fgMuted'],
-    ['--scene-border', 'border'],
-    ['--scene-control-bg', 'controlBg'],
-    ['--scene-control-bg-hover', 'controlBgHover'],
-];
-
-export function clearSceneThemeVars(node) {
+export function applySceneColor(node, hex) {
     if (!node) return;
-    node.classList.remove('scene-themed', 'scene-light');
-    for (const [prop] of SCENE_CSS_PROPS) node.style.removeProperty(prop);
-}
-
-export function applySceneThemeVars(node, hex) {
-    if (!node) return false;
-    const vars = getSceneColorVars(hex);
-    if (!vars) {
-        clearSceneThemeVars(node);
-        return false;
-    }
-    for (const [prop, key] of SCENE_CSS_PROPS) node.style.setProperty(prop, vars[key]);
-    node.classList.add('scene-themed');
-    node.classList.toggle('scene-light', vars.isLight);
-    return true;
-}
-
-function titleCaseSlug(raw) {
-    return String(raw || '')
-        .trim()
-        .split(/[-_]+/)
-        .filter(Boolean)
-        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-        .join(' ');
+    const color = typeof hex === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(hex.trim()) ? hex.trim() : '';
+    node.classList.toggle('scene-themed', Boolean(color));
+    color ? node.style.setProperty('--scene-color', color) : node.style.removeProperty('--scene-color');
 }
 
 export function formatSceneDisplayName(scene) {
     if (!scene || Number(scene.id) <= 0) return t('scene.unselected');
-    if (['host', 'chat', 'game', 'sing', 'watch'].includes(scene.preset_key)) {
-        return t(`scene.preset_${scene.preset_key}`);
-    }
-    if (String(state.locale || '').toLowerCase().startsWith('en') && typeof scene.slug === 'string' && scene.slug.trim()) {
-        return titleCaseSlug(scene.slug);
+    if (['host', 'chat', 'game', 'sing', 'watch'].includes(scene.preset_key)) return t(`scene.preset_${scene.preset_key}`);
+    if (String(state.locale || '').toLowerCase().startsWith('en') && scene.slug?.trim()) {
+        return scene.slug.trim().split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ');
     }
     return scene.name || `#${scene.id}`;
 }
 
 export function formatPluginDisplayName(p) {
     if (!p) return '';
-    const map = p.title_i18n;
-    if (map && typeof map === 'object') {
-        if (map[state.locale]) return map[state.locale];
-        const primary = String(state.locale || '').split('-')[0];
-        if (primary && map[primary]) return map[primary];
-    }
-    return p.title || p.name || '';
+    const map = p.title_i18n, primary = String(state.locale || '').split('-')[0];
+    return (map && typeof map === 'object' && (map[state.locale] || (primary && map[primary]))) || p.title || p.name || '';
 }

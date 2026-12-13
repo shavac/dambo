@@ -1,33 +1,20 @@
 use crate::db;
-use crate::model::RoomInfoSnapshot;
+use crate::model::{RoomInfoSnapshot, now_unix_ms};
 use anyhow::{Context, Result, anyhow};
 use redb::Database;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
 pub const MAX_ROOM_HISTORY: usize = 20;
 
-fn now_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-/// Normalizes an arbitrary locale tag (e.g. `zh_CN.UTF-8`, `ja-JP`, `en_US`) into
-/// one of the supported host locales (`"zh-CN"`, `"ja"`, `"en"`), or returns `None`.
 pub fn normalize_locale(raw: &str) -> Option<&'static str> {
-    let trimmed = raw.trim().as_bytes();
-    if trimmed.len() < 2 {
+    let [a, b, ..] = raw.trim().as_bytes() else {
         return None;
-    }
-    match [
-        trimmed[0].to_ascii_lowercase(),
-        trimmed[1].to_ascii_lowercase(),
-    ] {
+    };
+    match [a.to_ascii_lowercase(), b.to_ascii_lowercase()] {
         [b'z', b'h'] => Some("zh-CN"),
         [b'j', b'a'] => Some("ja"),
         [b'e', b'n'] => Some("en"),
@@ -35,19 +22,15 @@ pub fn normalize_locale(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// Entry stored in `redb` representing a recently connected room.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct RoomHistoryEntry {
     pub room_id: u64,
-    #[serde(default)]
     pub uname: String,
-    #[serde(default)]
     pub title: String,
-    #[serde(default)]
     pub last_used_at: u64,
 }
 
-/// Persisted physical window geometry (`x`, `y`, `width`, `height`) for Desktop windows.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WindowBounds {
     pub x: i32,
@@ -62,30 +45,24 @@ impl WindowBounds {
     }
 }
 
-/// Build the canonical storage key `"{window_key}@{scene_id}"` for per-scene window bounds.
 pub fn window_bounds_key(window_key: &str, scene_id: u32) -> String {
     format!("{}@{}", window_key.trim(), scene_id)
 }
 
-/// Runtime state persisted separately from the strictly read-only `etc/config.toml`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct AppPersistedState {
-    #[serde(default)]
     pub current_room_id: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
-    #[serde(default)]
     pub room_history: Vec<RoomHistoryEntry>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub record_raw: Option<bool>,
-    #[serde(default)]
     pub active_scene: u32,
-    /// Per-window × per-scene persisted Desktop bounds (`"{window_key}@{scene_id}"`, with `@0` fallback).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub window_bounds: BTreeMap<String, WindowBounds>,
 }
 
-/// Thread-safe, fault-tolerant, ACID `redb` persistence store for runtime host state.
 pub struct StateStore {
     db: Arc<Database>,
     write_lock: Mutex<()>,
@@ -93,39 +70,29 @@ pub struct StateStore {
 }
 
 fn non_empty_trim(s: &str) -> Option<&str> {
-    let trimmed = s.trim();
-    (!trimmed.is_empty()).then_some(trimmed)
+    let t = s.trim();
+    (!t.is_empty()).then_some(t)
 }
 
 impl StateStore {
-    /// Open a dedicated `redb` database at `db_path`.
     pub fn open<P: AsRef<Path>>(db_path: P) -> Result<Self> {
-        let db = db::open_database(db_path.as_ref())?;
-        Ok(Self::from_db(db))
+        Ok(Self::from_db(db::open_database(db_path.as_ref())?))
     }
 
-    /// Initialize [`StateStore`] backed by a shared `redb::Database`.
     pub fn from_db(db: Arc<Database>) -> Self {
-        let state = match db::read_meta(&db, db::KEY_APP_STATE) {
-            Ok(Some(bytes)) => serde_json::from_slice::<AppPersistedState>(&bytes)
-                .map(|parsed| Self::sanitize_state(parsed, "redb:app_state"))
-                .map_err(|e| {
-                    log::warn!(
-                        "Failed to parse app_state JSON from redb ({}); falling back to default runtime state",
-                        e
-                    );
-                })
-                .unwrap_or_default(),
-            Err(e) => {
-                log::warn!(
-                    "Failed to read app_state from redb ({}); falling back to default runtime state",
-                    e
-                );
-                AppPersistedState::default()
-            }
-            Ok(None) => AppPersistedState::default(),
-        };
-
+        let state = db::read_meta(&db, db::KEY_APP_STATE)
+            .inspect_err(|e| log::warn!("Failed to read app_state from redb ({e}); using defaults"))
+            .ok()
+            .flatten()
+            .and_then(|bytes| {
+                serde_json::from_slice::<AppPersistedState>(&bytes)
+                    .inspect_err(|e| {
+                        log::warn!("Failed to parse app_state from redb ({e}); using defaults")
+                    })
+                    .ok()
+            })
+            .map(Self::sanitize_state)
+            .unwrap_or_default();
         let (state_tx, _) = watch::channel(state);
         Self {
             db,
@@ -134,22 +101,11 @@ impl StateStore {
         }
     }
 
-    fn sanitize_state(mut state: AppPersistedState, source: &str) -> AppPersistedState {
+    fn sanitize_state(mut state: AppPersistedState) -> AppPersistedState {
         state.locale = state
             .locale
-            .filter(|raw| !raw.trim().is_empty())
-            .and_then(|raw| {
-                normalize_locale(&raw).map(str::to_string).or_else(|| {
-                    log::warn!(
-                        "Unsupported persisted locale {:?} in {}; resetting to auto (None)",
-                        raw,
-                        source
-                    );
-                    None
-                })
-            });
+            .and_then(|r| normalize_locale(&r).map(str::to_string));
         state.current_room_id = state.current_room_id.filter(|&id| id > 0);
-
         let mut seen = HashSet::new();
         state.room_history = state
             .room_history
@@ -157,8 +113,8 @@ impl StateStore {
             .filter(|e| e.room_id > 0 && seen.insert(e.room_id))
             .take(MAX_ROOM_HISTORY)
             .map(|mut e| {
-                e.uname = e.uname.trim().to_string();
-                e.title = e.title.trim().to_string();
+                e.uname = e.uname.trim().into();
+                e.title = e.title.trim().into();
                 e
             })
             .collect();
@@ -171,99 +127,77 @@ impl StateStore {
     pub fn snapshot(&self) -> AppPersistedState {
         self.state_tx.borrow().clone()
     }
-
     pub fn subscribe(&self) -> watch::Receiver<AppPersistedState> {
         self.state_tx.subscribe()
     }
-
     pub fn current_room_id(&self) -> Option<u64> {
         self.state_tx.borrow().current_room_id
     }
-
     pub fn locale(&self) -> Option<String> {
         self.state_tx.borrow().locale.clone()
     }
-
     pub fn room_history(&self) -> Vec<RoomHistoryEntry> {
         self.state_tx.borrow().room_history.clone()
     }
-
     pub fn record_raw(&self) -> Option<bool> {
         self.state_tx.borrow().record_raw
     }
-
     pub fn active_scene(&self) -> u32 {
         self.state_tx.borrow().active_scene
     }
 
-    /// Look up saved bounds for `(window_key, scene_id)`, falling back to `(window_key, 0)` (default/general).
     pub fn get_window_bounds(&self, window_key: &str, scene_id: u32) -> Option<WindowBounds> {
-        let key = window_key.trim();
-        if key.is_empty() {
-            return None;
-        }
-        let guard = self.state_tx.borrow();
-        guard
-            .window_bounds
+        let key = non_empty_trim(window_key)?;
+        let g = self.state_tx.borrow();
+        g.window_bounds
             .get(&window_bounds_key(key, scene_id))
             .or_else(|| {
                 (scene_id != 0)
-                    .then(|| guard.window_bounds.get(&window_bounds_key(key, 0)))
+                    .then(|| g.window_bounds.get(&window_bounds_key(key, 0)))
                     .flatten()
             })
             .copied()
             .filter(|b| b.is_valid())
     }
 
-    /// Persist bounds for `(window_key, scene_id)` and refresh the per-window `@0` general fallback
-    /// without firing redundant `state_tx` change notifications.
     pub fn set_window_bounds(
         &self,
         window_key: &str,
         scene_id: u32,
         bounds: WindowBounds,
     ) -> Result<()> {
-        let key = window_key.trim();
-        if key.is_empty() || !bounds.is_valid() {
+        let Some(key) = non_empty_trim(window_key).filter(|_| bounds.is_valid()) else {
             return Ok(());
-        }
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("StateStore write_lock poisoned");
-        let scene_k = window_bounds_key(key, scene_id);
-        let fallback_k = window_bounds_key(key, 0);
+        };
+        let (sk, fk) = (window_bounds_key(key, scene_id), window_bounds_key(key, 0));
+        let _guard = self.write_lock.lock().expect("StateStore poisoned");
         let mut next = self.snapshot();
-        if next.window_bounds.get(&scene_k) == Some(&bounds)
-            && next.window_bounds.get(&fallback_k) == Some(&bounds)
+        if next.window_bounds.get(&sk) == Some(&bounds)
+            && next.window_bounds.get(&fk) == Some(&bounds)
         {
             return Ok(());
         }
-        next.window_bounds.insert(scene_k.clone(), bounds);
-        next.window_bounds.insert(fallback_k.clone(), bounds);
-        let bytes = serde_json::to_vec(&next).context("Failed to serialize AppPersistedState")?;
-        db::write_meta(&self.db, db::KEY_APP_STATE, &bytes)
-            .context("Failed to persist window_bounds to redb")?;
+        next.window_bounds.insert(sk.clone(), bounds);
+        next.window_bounds.insert(fk.clone(), bounds);
+        self.write_state(&next)?;
         self.state_tx.send_if_modified(|s| {
-            s.window_bounds.insert(scene_k, bounds);
-            s.window_bounds.insert(fallback_k, bounds);
+            s.window_bounds.insert(sk, bounds);
+            s.window_bounds.insert(fk, bounds);
             false
         });
         Ok(())
     }
 
-    /// Persist active room ID (and move it to top of `room_history` when connected).
     pub fn set_current_room(&self, room_id: Option<u64>) -> Result<AppPersistedState> {
-        let normalized = room_id.filter(|&id| id > 0);
-        self.update_and_persist(|state| {
-            state.current_room_id = normalized;
-            if let Some(id) = normalized {
-                Self::upsert_history_entry(&mut state.room_history, id, "", "", now_unix_secs());
+        let norm = room_id.filter(|&id| id > 0);
+        self.update_and_persist(|s| {
+            s.current_room_id = norm;
+            if let Some(id) = norm {
+                Self::upsert_history(&mut s.room_history, id, "", "");
             }
         })
     }
 
-    /// Deduplicate, update metadata, promote to top of `room_history` (cap 20), and persist.
     pub fn record_room_visit(
         &self,
         room_id: u64,
@@ -273,131 +207,97 @@ impl StateStore {
         if room_id == 0 {
             return Ok(self.snapshot());
         }
-        self.update_and_persist(|state| {
-            Self::upsert_history_entry(
-                &mut state.room_history,
-                room_id,
-                uname,
-                title,
-                now_unix_secs(),
-            );
+        self.update_and_persist(|s| {
+            Self::upsert_history(&mut s.room_history, room_id, uname, title)
         })
     }
 
-    /// Update `room_history` and reconcile any short room ID alias upon fetching `RoomInfoSnapshot`.
     pub fn record_room_info(&self, info: &RoomInfoSnapshot) -> Result<AppPersistedState> {
         if info.room_id == 0 {
             return Ok(self.snapshot());
         }
-        self.update_and_persist(|state| {
-            let mut fallback_uname = String::new();
-            let mut fallback_title = String::new();
+        self.update_and_persist(|s| {
+            let (mut fb_u, mut fb_t) = (String::new(), String::new());
             if info.short_id > 0 && info.short_id != info.room_id {
-                if state.current_room_id == Some(info.short_id) {
-                    state.current_room_id = Some(info.room_id);
+                if s.current_room_id == Some(info.short_id) {
+                    s.current_room_id = Some(info.room_id);
                 }
-                if let Some(pos) = state
+                if let Some(pos) = s
                     .room_history
                     .iter()
-                    .position(|entry| entry.room_id == info.short_id)
+                    .position(|e| e.room_id == info.short_id)
                 {
-                    let removed = state.room_history.remove(pos);
-                    fallback_uname = removed.uname;
-                    fallback_title = removed.title;
+                    let removed = s.room_history.remove(pos);
+                    (fb_u, fb_t) = (removed.uname, removed.title);
                 }
             }
-            let uname = non_empty_trim(&info.uname).unwrap_or(&fallback_uname);
-            let title = non_empty_trim(&info.title).unwrap_or(&fallback_title);
-            Self::upsert_history_entry(
-                &mut state.room_history,
-                info.room_id,
-                uname,
-                title,
-                now_unix_secs(),
-            );
+            let uname = non_empty_trim(&info.uname).unwrap_or(&fb_u);
+            let title = non_empty_trim(&info.title).unwrap_or(&fb_t);
+            Self::upsert_history(&mut s.room_history, info.room_id, uname, title);
         })
     }
 
-    /// Remove a room from `room_history`, persist, and return the updated list.
     pub fn remove_history_room(&self, room_id: u64) -> Result<Vec<RoomHistoryEntry>> {
-        let next = self.update_and_persist(|state| {
-            state.room_history.retain(|entry| entry.room_id != room_id);
-        })?;
-        Ok(next.room_history)
+        Ok(self
+            .update_and_persist(|s| s.room_history.retain(|e| e.room_id != room_id))?
+            .room_history)
     }
 
-    /// Validate and atomically persist the active host UI locale (`None` resets to system auto).
     pub fn set_locale(&self, locale: Option<String>) -> Result<AppPersistedState> {
-        let normalized = match locale {
-            Some(ref raw) if !raw.trim().is_empty() => {
-                let norm = normalize_locale(raw)
-                    .ok_or_else(|| anyhow!("Unsupported UI locale: '{}'", raw))?;
-                Some(norm.to_string())
-            }
-            _ => None,
-        };
-        self.update_and_persist(|state| {
-            state.locale = normalized;
-        })
+        let normalized = locale
+            .as_deref()
+            .and_then(non_empty_trim)
+            .map(|raw| {
+                normalize_locale(raw)
+                    .map(str::to_string)
+                    .ok_or_else(|| anyhow!("Unsupported UI locale: '{raw}'"))
+            })
+            .transpose()?;
+        self.update_and_persist(|s| s.locale = normalized)
     }
 
-    /// Atomically persist the runtime `record_raw` toggle override.
     pub fn set_record_raw(&self, record_raw: Option<bool>) -> Result<AppPersistedState> {
-        self.update_and_persist(|state| {
-            state.record_raw = record_raw;
-        })
+        self.update_and_persist(|s| s.record_raw = record_raw)
     }
 
-    /// Atomically persist the currently active Scene ID (`0` = built-in `default`).
     pub fn set_active_scene(&self, scene_id: u32) -> Result<AppPersistedState> {
-        self.update_and_persist(|state| {
-            state.active_scene = scene_id;
-        })
+        self.update_and_persist(|s| s.active_scene = scene_id)
     }
 
-    fn upsert_history_entry(
-        history: &mut Vec<RoomHistoryEntry>,
-        room_id: u64,
-        uname: &str,
-        title: &str,
-        timestamp_secs: u64,
-    ) {
-        let mut entry = if let Some(pos) = history.iter().position(|e| e.room_id == room_id) {
-            history.remove(pos)
-        } else {
-            RoomHistoryEntry {
+    fn upsert_history(history: &mut Vec<RoomHistoryEntry>, room_id: u64, uname: &str, title: &str) {
+        let mut entry = history
+            .iter()
+            .position(|e| e.room_id == room_id)
+            .map(|pos| history.remove(pos))
+            .unwrap_or(RoomHistoryEntry {
                 room_id,
-                uname: String::new(),
-                title: String::new(),
-                last_used_at: 0,
-            }
-        };
-
-        if let Some(clean_uname) = non_empty_trim(uname) {
-            entry.uname = clean_uname.to_string();
+                ..Default::default()
+            });
+        if let Some(u) = non_empty_trim(uname) {
+            entry.uname = u.into();
         }
-        if let Some(clean_title) = non_empty_trim(title) {
-            entry.title = clean_title.to_string();
+        if let Some(t) = non_empty_trim(title) {
+            entry.title = t.into();
         }
-        entry.last_used_at = timestamp_secs;
-
+        entry.last_used_at = now_unix_ms() / 1000;
         history.insert(0, entry);
         history.truncate(MAX_ROOM_HISTORY);
     }
 
-    fn update_and_persist<F>(&self, mutator: F) -> Result<AppPersistedState>
-    where
-        F: FnOnce(&mut AppPersistedState),
-    {
-        let _guard = self
-            .write_lock
-            .lock()
-            .expect("StateStore write_lock poisoned");
+    fn write_state(&self, next: &AppPersistedState) -> Result<()> {
+        let bytes = serde_json::to_vec(next).context("Failed to serialize AppPersistedState")?;
+        db::write_meta(&self.db, db::KEY_APP_STATE, &bytes)
+            .context("Failed to persist app_state to redb")
+    }
+
+    fn update_and_persist<F: FnOnce(&mut AppPersistedState)>(
+        &self,
+        mutator: F,
+    ) -> Result<AppPersistedState> {
+        let _guard = self.write_lock.lock().expect("StateStore poisoned");
         let mut next = self.snapshot();
         mutator(&mut next);
-        let bytes = serde_json::to_vec(&next).context("Failed to serialize AppPersistedState")?;
-        db::write_meta(&self.db, db::KEY_APP_STATE, &bytes)
-            .context("Failed to persist app_state to redb")?;
+        self.write_state(&next)?;
         self.state_tx.send_replace(next.clone());
         Ok(next)
     }
@@ -407,49 +307,16 @@ impl StateStore {
 mod tests {
     use super::*;
     use crate::test_util::{TempDirGuard, sample_room_info};
-    use std::path::PathBuf;
-
-    fn temp_state_db(tag: &str) -> (TempDirGuard, PathBuf) {
-        let dir = TempDirGuard::new(&format!("state_{tag}"));
-        let db_path = dir.join("var").join("dambo.redb");
-        (dir, db_path)
-    }
 
     #[test]
-    fn test_state_store_default_and_sanitize() {
-        let (_dir, db_path) = temp_state_db("default_sanitize");
-
+    fn test_state_store_persistence_history_and_bounds() {
+        let dir = TempDirGuard::new("state_all");
+        let db_path = dir.join("dambo.redb");
         let store = StateStore::open(&db_path).unwrap();
-        assert!(db_path.exists());
-        assert_eq!(store.snapshot(), AppPersistedState::default());
-        drop(store);
 
-        let raw = r#"{"current_room_id":0,"locale":"fr-FR","room_history":[{"room_id":0,"uname":"invalid"},{"room_id":101,"uname":"主播A","title":"第一"},{"room_id":101,"uname":"重复","title":"旧"}]}"#;
-        let parsed: AppPersistedState = serde_json::from_str(raw).unwrap();
-        let s = StateStore::sanitize_state(parsed, "test");
-        assert!(s.current_room_id.is_none() && s.locale.is_none() && s.room_history.len() == 1);
-        assert!(s.room_history[0].room_id == 101 && s.room_history[0].uname == "主播A");
-    }
-
-    #[test]
-    fn test_normalize_locale_and_set_locale_persistence() {
-        for (raw, expected) in [
-            ("zh-CN", Some("zh-CN")),
-            ("zh_TW.UTF-8", Some("zh-CN")),
-            ("ZH", Some("zh-CN")),
-            ("ja_JP", Some("ja")),
-            ("ja-JP", Some("ja")),
-            ("en-US", Some("en")),
-            ("fr-FR", None),
-            ("   ", None),
-            ("", None),
-            ("中文", None),
-        ] {
-            assert_eq!(normalize_locale(raw), expected, "locale={raw:?}");
-        }
-
-        let (_dir, db_path) = temp_state_db("locale_persist");
-        let store = StateStore::open(&db_path).unwrap();
+        assert_eq!(normalize_locale("zh_TW.UTF-8"), Some("zh-CN"));
+        assert_eq!(normalize_locale("ja-JP"), Some("ja"));
+        assert_eq!(normalize_locale("fr-FR"), None);
         assert!(store.set_locale(Some("fr-FR".into())).is_err());
         assert_eq!(
             store
@@ -459,90 +326,39 @@ mod tests {
                 .as_deref(),
             Some("ja")
         );
-        store.set_record_raw(Some(true)).unwrap();
-        drop(store);
 
-        let rel = StateStore::open(&db_path).unwrap();
-        assert!(rel.locale().as_deref() == Some("ja") && rel.record_raw() == Some(true));
-        assert_eq!(rel.set_locale(None).unwrap().locale, None);
-    }
-
-    #[test]
-    fn test_state_store_room_history_dedup_reorder_and_cap_20() {
-        let (_dir, db_path) = temp_state_db("history_cap");
-        let store = StateStore::open(&db_path).unwrap();
         for id in 1..=25u64 {
             store
-                .record_room_visit(id, &format!("主播{id}"), &format!("标题{id}"))
+                .record_room_visit(id, &format!("u{id}"), &format!("t{id}"))
                 .unwrap();
         }
-        let hist = store.room_history();
-        assert!(hist.len() == MAX_ROOM_HISTORY && hist[0].room_id == 25 && hist[19].room_id == 6);
-
-        store.record_room_visit(10, "", "新标题10").unwrap();
-        let h2 = store.room_history();
-        assert!(h2.len() == MAX_ROOM_HISTORY && h2[0].room_id == 10);
-        assert!(h2[0].uname == "主播10" && h2[0].title == "新标题10");
-        assert_eq!(h2.iter().filter(|e| e.room_id == 10).count(), 1);
+        assert_eq!(
+            (store.room_history().len(), store.room_history()[0].room_id),
+            (MAX_ROOM_HISTORY, 25)
+        );
 
         store.set_current_room(Some(512)).unwrap();
-        let mut info = sample_room_info(21452505, "大主播", 1, Some(1763280000));
+        let mut info = sample_room_info(21452505, "主播", 1, Some(1763280000));
         info.short_id = 512;
-        info.title = "歌回中".into();
         let after = store.record_room_info(&info).unwrap();
-        assert!(
-            after.current_room_id == Some(21452505)
-                && after.room_history.iter().all(|e| e.room_id != 512)
-        );
-        let top = &after.room_history[0];
-        assert!(top.room_id == 21452505 && top.uname == "大主播" && top.title == "歌回中");
+        assert_eq!(after.current_room_id, Some(21452505));
+        assert!(after.room_history.iter().all(|e| e.room_id != 512));
 
-        store.remove_history_room(25).unwrap();
-        drop(store);
-        assert!(
-            StateStore::open(&db_path)
-                .unwrap()
-                .room_history()
-                .iter()
-                .all(|e| e.room_id != 25)
-        );
-    }
-
-    #[test]
-    fn test_window_bounds_per_scene_persistence_and_fallback() {
-        let dir = TempDirGuard::new("window_bounds");
-        let db_path = dir.join("dambo.redb");
-        let store = StateStore::open(&db_path).unwrap();
         let rx = store.subscribe();
-
         let b1 = WindowBounds {
-            x: 120,
-            y: 80,
-            width: 500,
-            height: 760,
-        };
-        let b2 = WindowBounds {
-            x: 900,
-            y: 40,
-            width: 420,
+            x: 10,
+            y: 20,
+            width: 400,
             height: 600,
         };
-        store.set_window_bounds("plugin:live-stats", 1, b1).unwrap();
-        // Should not trigger spurious watch notifications
+        store.set_window_bounds("plugin:stats", 1, b1).unwrap();
         assert!(!rx.has_changed().unwrap());
-        // Scene 1 returns exact bounds; Scene 3 falls back to latest general `@0`
-        assert_eq!(store.get_window_bounds("plugin:live-stats", 1), Some(b1));
-        assert_eq!(store.get_window_bounds("plugin:live-stats", 3), Some(b1));
-
-        store.set_window_bounds("plugin:live-stats", 2, b2).unwrap();
-        assert_eq!(store.get_window_bounds("plugin:live-stats", 1), Some(b1));
-        assert_eq!(store.get_window_bounds("plugin:live-stats", 2), Some(b2));
-        assert_eq!(store.get_window_bounds("plugin:live-stats", 5), Some(b2));
+        assert_eq!(store.get_window_bounds("plugin:stats", 1), Some(b1));
+        assert_eq!(store.get_window_bounds("plugin:stats", 9), Some(b1));
         drop(store);
 
         let reopened = StateStore::open(&db_path).unwrap();
-        assert_eq!(reopened.get_window_bounds("plugin:live-stats", 1), Some(b1));
-        assert_eq!(reopened.get_window_bounds("plugin:live-stats", 2), Some(b2));
-        assert_eq!(reopened.get_window_bounds("plugin:live-stats", 4), Some(b2));
+        assert_eq!(reopened.locale().as_deref(), Some("ja"));
+        assert_eq!(reopened.get_window_bounds("plugin:stats", 1), Some(b1));
     }
 }

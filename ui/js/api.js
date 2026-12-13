@@ -22,8 +22,7 @@ export async function toggleDesktopOverlay(pluginName, isOpen, displayName, scen
     const cmd = isOpen ? 'close_plugin_desktop' : 'open_plugin_desktop';
     const toastOk = t(isOpen ? 'toast.closed_desktop' : 'toast.opened_desktop', { name: displayName });
     const args = sceneId !== null && Number(sceneId) > 0 ? { pluginName, sceneId: Number(sceneId) } : { pluginName };
-    const res = await safeInvoke(cmd, args, { toastOk, errLabel: 'toggle desktop overlay' });
-    return res !== undefined;
+    return (await safeInvoke(cmd, args, { toastOk, errLabel: 'toggle desktop overlay' })) !== undefined;
 }
 
 export function bindBackendEvents(handlers) {
@@ -33,22 +32,12 @@ export function bindBackendEvents(handlers) {
     }
 }
 
-export function startPanelDragging() {
+const winAction = (method, pluginCmd, arg, fallbackArgs) => {
     const cur = window.__TAURI__?.window?.getCurrentWindow?.();
-    if (cur && typeof cur.startDragging === 'function') {
-        return cur.startDragging().catch(() =>
-            window.__TAURI_INTERNALS__?.invoke?.('plugin:window|start_dragging')
-        );
-    }
-    return window.__TAURI_INTERNALS__?.invoke?.('plugin:window|start_dragging');
-}
+    const fallback = () => window.__TAURI_INTERNALS__?.invoke?.(pluginCmd, fallbackArgs);
+    return typeof cur?.[method] === 'function' ? cur[method](arg).catch(fallback) : fallback();
+};
 
-export function startPanelEastResize() {
-    const cur = window.__TAURI__?.window?.getCurrentWindow?.();
-    if (cur && typeof cur.startResizeDragging === 'function') {
-        return cur.startResizeDragging('East').catch(() =>
-            window.__TAURI_INTERNALS__?.invoke?.('plugin:window|start_resize_dragging', { value: 'East' })
-        );
-    }
-    return window.__TAURI_INTERNALS__?.invoke?.('plugin:window|start_resize_dragging', { value: 'East' });
-}
+export const startPanelDragging = () => winAction('startDragging', 'plugin:window|start_dragging');
+export const startPanelEastResize = () =>
+    winAction('startResizeDragging', 'plugin:window|start_resize_dragging', 'East', { value: 'East' });

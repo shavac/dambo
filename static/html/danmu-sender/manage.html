@@ -1,206 +1,74 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <base href="/danmu-sender/" />
-  <title>弹幕输入器 · 快捷常用语与场景配置</title>
-  <link rel="stylesheet" href="./manage.css" />
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <base href="/danmu-sender/" /><title>弹幕输入器 · 快捷常用语与场景配置</title><link rel="stylesheet" href="./manage.css" />
 </head>
-<body>
-  <div id="ds-manage-root" class="ds-shell">
-    <header class="topbar">
-      <div class="tb-left">
-        <div class="brand">
-          <span class="brand-dot" aria-hidden="true"></span>
-          <span data-i18n="brand_title" class="brand-title">弹幕输入器</span>
-        </div>
-        <div class="tb-group">
-          <label class="tb-label" for="scene-select" data-i18n="scene_label">直播场景</label>
-          <select id="scene-select" class="tb-select"></select>
-        </div>
-        <div class="tb-group">
-          <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent" data-action="copy-locked" data-i18n="btn_copy_locked">复制本场景浏览器源</button>
-          <button type="button" id="btn-copy-follow-url" class="tb-btn" data-action="copy-follow" data-i18n="btn_copy_follow">复制随动浏览器源</button>
-        </div>
-      </div>
-
-      <div class="tb-right">
-        <select id="locale-select" class="tb-select tb-select-sm" aria-label="Language">
-          <option value="zh-CN">中文</option>
-          <option value="en">EN</option>
-          <option value="ja">日本語</option>
-        </select>
-        <button type="button" id="btn-reset-scene" class="tb-btn" data-action="reset-scene" data-i18n="btn_reset">恢复默认</button>
-        <button type="button" id="btn-save-sync" class="tb-btn tb-btn-primary" data-action="save-sync">
-          <span class="dirty-dot" id="save-dirty-dot" aria-hidden="true"></span>
-          <span id="ui-save-btn-text" data-i18n="btn_save">保存并同步</span>
-        </button>
-      </div>
-    </header>
-
-    <main class="workspace">
-      <section class="panel panel-test">
-        <div class="subbar">
-          <div class="tb-group">
-            <span class="tb-label" data-i18n="console_title">联调发送台</span>
-            <span class="mono badge-pill" id="preview-scene-pill">-</span>
-          </div>
-          <span class="mono badge-pill" id="live-status-pill">-</span>
-        </div>
-
-        <div class="console-body">
-          <div class="console-card">
-            <div class="console-card-head">
-              <div class="segmented" role="group">
-                <button type="button" class="seg-btn active" data-action="set-test-mode" data-tmode="real" data-i18n="mode_real">真实发送</button>
-                <button type="button" class="seg-btn" data-action="set-test-mode" data-tmode="simulate" data-i18n="mode_sim">模拟调试</button>
-              </div>
-              <span class="muted-hint" data-i18n="console_hint">点击下方快捷语或输入文本立即验证发送效果</span>
-            </div>
-
-            <div id="preview-phrases" class="preview-phrases"></div>
-
-            <form id="console-send-form" class="console-form">
-              <input type="text" id="console-input" class="text-input" maxlength="200" data-i18n-placeholder="console_ph" placeholder="输入弹幕内容，回车发送…" autocomplete="off" />
-              <button type="submit" class="tb-btn tb-btn-primary" data-i18n="btn_console_send">立即发送</button>
-            </form>
-
-            <div class="sim-quick-actions" id="console-sim-actions">
-              <button type="button" class="tb-btn tb-btn-sm" data-action="console-emot">+ [比心]</button>
-              <button type="button" class="tb-btn tb-btn-sm" data-action="console-sticker" data-i18n="btn_console_sticker">发送测试大图表情</button>
-              <button type="button" class="tb-btn tb-btn-sm" data-action="console-sc" data-i18n="btn_console_sc">模拟 SC</button>
-              <button type="button" class="tb-btn tb-btn-sm" data-action="console-gift" data-i18n="btn_console_gift">模拟礼物</button>
-            </div>
-          </div>
-
-          <div class="log-card">
-            <div class="log-head">
-              <span class="cfg-label" data-i18n="log_title">最近发送记录</span>
-              <button type="button" class="tb-btn tb-btn-sm" data-action="clear-log" data-i18n="btn_clear_log">清空记录</button>
-            </div>
-            <div id="send-log-list" class="log-list"></div>
-          </div>
-        </div>
-      </section>
-
-      <aside class="panel panel-controls">
-        <div class="controls-scroll" id="controls-root">
-          <section class="cfg-section">
-            <h2 class="cfg-section-title" data-i18n="sec_mode">默认模式与界面</h2>
-
-            <div class="cfg-field" data-key="default_mode">
-              <div class="cfg-field-head">
-                <span class="cfg-label" data-i18n="lbl_default_mode">默认发送模式</span>
-                <span class="override-badge hidden" data-badge="default_mode">已覆写</span>
-              </div>
-              <div class="segmented segmented-full" role="group">
-                <button type="button" class="seg-btn active" data-action="set-def-mode" data-def-mode="real" data-i18n="def_real">真实直播间弹幕</button>
-                <button type="button" class="seg-btn" data-action="set-def-mode" data-def-mode="simulate" data-i18n="def_sim">本地模拟调试</button>
-              </div>
-            </div>
-
-            <div class="cfg-field" data-key="compact_opacity">
-              <div class="cfg-field-head">
-                <label class="cfg-label" for="inp-opacity" data-i18n="lbl_opacity">悬浮面板背景不透明度</label>
-                <span class="cfg-head-right"><span class="override-badge hidden" data-badge="compact_opacity">已覆写</span><span class="mono val-pill" id="val-compact_opacity">0.88</span></span>
-              </div>
-              <input type="range" id="inp-opacity" data-cfg-key="compact_opacity" min="0.3" max="1" step="0.05" value="0.88" />
-            </div>
-
-            <label class="toggle-row" for="chk-show-phrases">
-              <span class="toggle-left"><input type="checkbox" id="chk-show-phrases" data-cfg-key="show_quick_phrases" checked /><span data-i18n="lbl_show_phrases">显示快捷常用语栏</span></span>
-              <span class="override-badge hidden" data-badge="show_quick_phrases">已覆写</span>
-            </label>
-            <label class="toggle-row" for="chk-clear-after">
-              <span class="toggle-left"><input type="checkbox" id="chk-clear-after" data-cfg-key="clear_after_send" checked /><span data-i18n="lbl_clear_after">发送后自动清空输入框</span></span>
-              <span class="override-badge hidden" data-badge="clear_after_send">已覆写</span>
-            </label>
-          </section>
-
-          <section class="cfg-section">
-            <div class="cfg-field-head">
-              <h2 class="cfg-section-title" data-i18n="sec_phrases">快捷常用语标签</h2>
-              <span class="override-badge hidden" data-badge="quick_phrases">已覆写</span>
-            </div>
-
-            <div class="preset-row">
-              <button type="button" class="tb-btn tb-btn-sm" data-action="apply-pack" data-pack="chat" data-i18n="pack_chat">杂谈模板</button>
-              <button type="button" class="tb-btn tb-btn-sm" data-action="apply-pack" data-pack="game" data-i18n="pack_game">游戏模板</button>
-              <button type="button" class="tb-btn tb-btn-sm" data-action="apply-pack" data-pack="debug" data-i18n="pack_debug">调试模板</button>
-            </div>
-
-            <form id="add-phrase-form" class="add-phrase-form">
-              <input type="text" id="inp-new-phrase" class="text-input" maxlength="40" data-i18n-placeholder="ph_new_phrase" placeholder="新增一条快捷弹幕（最多 40 字）…" autocomplete="off" />
-              <button type="submit" class="tb-btn tb-btn-accent" data-i18n="btn_add_phrase">添加</button>
-            </form>
-
-            <div id="phrases-editor-list" class="phrases-editor-list"></div>
-          </section>
-
-          <section class="cfg-section">
-            <h2 class="cfg-section-title" data-i18n="sec_sim">本地模拟默认身份</h2>
-
-            <div class="cfg-field" data-key="sim_uname">
-              <div class="cfg-field-head">
-                <label class="cfg-label" for="inp-sim-uname" data-i18n="lbl_sim_uname">发送者昵称</label>
-                <span class="override-badge hidden" data-badge="sim_uname">已覆写</span>
-              </div>
-              <input type="text" id="inp-sim-uname" class="text-input full-width" data-cfg-key="sim_uname" maxlength="40" value="测试观众" />
-            </div>
-
-            <div class="cfg-grid-2">
-              <div class="cfg-field" data-key="sim_medal_name">
-                <div class="cfg-field-head">
-                  <label class="cfg-label" for="inp-sim-medal-name" data-i18n="lbl_sim_medal_name">粉丝勋章名</label>
-                  <span class="override-badge hidden" data-badge="sim_medal_name">已覆写</span>
-                </div>
-                <input type="text" id="inp-sim-medal-name" class="text-input full-width" data-cfg-key="sim_medal_name" maxlength="20" value="星光团" />
-              </div>
-
-              <div class="cfg-field" data-key="sim_medal_level">
-                <div class="cfg-field-head">
-                  <label class="cfg-label" for="inp-sim-medal-level" data-i18n="lbl_sim_medal_level">勋章等级</label>
-                  <span class="override-badge hidden" data-badge="sim_medal_level">已覆写</span>
-                </div>
-                <input type="number" id="inp-sim-medal-level" class="text-input full-width" data-cfg-key="sim_medal_level" min="0" max="240" step="1" value="20" />
-              </div>
-            </div>
-
-            <div class="cfg-field" data-key="sim_guard_level">
-              <div class="cfg-field-head">
-                <label class="cfg-label" for="sel-sim-guard" data-i18n="lbl_sim_guard">大航海身份</label>
-                <span class="override-badge hidden" data-badge="sim_guard_level">已覆写</span>
-              </div>
-              <select id="sel-sim-guard" class="tb-select full-width" data-cfg-key="sim_guard_level">
-                <option value="0" data-i18n="guard_0">普通观众</option>
-                <option value="3" data-i18n="guard_3">舰长</option>
-                <option value="2" data-i18n="guard_2">提督</option>
-                <option value="1" data-i18n="guard_1">总督</option>
-              </select>
-            </div>
-          </section>
-        </div>
-      </aside>
-    </main>
-  </div>
-
-  <div id="auth-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ui-auth-title">
-    <div class="modal-card">
-      <h3 class="modal-title" id="ui-auth-title" data-i18n="auth_title">管理员解锁</h3>
-      <p class="modal-desc" data-i18n="auth_desc">当前处于 Strict 安全模式，请输入管理令牌以继续操作。</p>
-      <input type="password" id="auth-token-input" class="text-input" data-i18n-placeholder="auth_placeholder" autocomplete="off" />
-      <div id="auth-error-text" class="modal-error"></div>
-      <div class="modal-actions">
-        <button type="button" id="btn-auth-cancel" class="tb-btn" data-i18n="auth_cancel">取消</button>
-        <button type="button" id="btn-auth-submit" class="tb-btn tb-btn-primary" data-i18n="auth_submit">解锁并重试</button>
-      </div>
+<body class="wb-body">
+  <header class="topbar">
+    <div class="tb-left">
+      <div class="brand"><span class="brand-dot"></span><span class="brand-title" data-i18n="brand_title">弹幕输入器</span></div>
+      <label class="tb-label" for="scene-select" data-i18n="scene_label">直播场景</label>
+      <select id="scene-select" class="tb-select"></select>
+      <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent embed-hide" data-action="copy-locked" data-i18n="btn_copy_locked">复制本场景浏览器源</button>
+      <button type="button" id="btn-copy-follow-url" class="tb-btn embed-hide" data-action="copy-follow" data-i18n="btn_copy_follow">复制随动浏览器源</button>
     </div>
-  </div>
-
+    <div class="tb-right">
+      <select id="locale-select" class="tb-select tb-select-sm" aria-label="Language"><option value="zh-CN">中文</option><option value="en">EN</option><option value="ja">日本語</option></select>
+      <button type="button" id="btn-reset-scene" class="tb-btn" data-action="reset-scene" data-i18n="btn_reset">恢复默认</button>
+      <button type="button" id="btn-save-sync" class="tb-btn tb-btn-primary" data-action="save-sync"><span class="dirty-dot" id="save-dirty-dot"></span><span id="ui-save-btn-text" data-i18n="btn_save">保存并同步</span></button>
+    </div>
+  </header>
+  <main class="wb-workspace">
+    <section class="panel-preview">
+      <div class="preview-toolbar">
+        <div class="tb-group"><span class="tb-label" data-i18n="console_title">联调发送台</span><span class="badge accent mono" id="preview-scene-pill">-</span></div>
+        <span class="badge accent mono" id="live-status-pill">-</span>
+      </div>
+      <div class="console-body">
+        <div class="card stack">
+          <div class="between">
+            <div class="segmented"><button type="button" class="seg-btn active" data-action="set-test-mode" data-tmode="real" data-i18n="mode_real">真实发送</button><button type="button" class="seg-btn" data-action="set-test-mode" data-tmode="simulate" data-i18n="mode_sim">模拟调试</button></div>
+            <span class="hint" data-i18n="console_hint">点击下方快捷语或输入文本立即验证发送效果</span>
+          </div>
+          <div id="preview-phrases" class="row-wrap"></div>
+          <form id="console-send-form" class="row">
+            <input type="text" id="console-input" class="grow" maxlength="200" data-i18n-placeholder="console_ph" autocomplete="off" />
+            <button type="submit" class="tb-btn tb-btn-primary" data-i18n="btn_console_send">立即发送</button>
+          </form>
+          <div class="row-wrap" id="console-sim-actions">
+            <button type="button" class="tb-btn tb-btn-sm" data-action="console-emot">+ [比心]</button>
+            <button type="button" class="tb-btn tb-btn-sm" data-action="console-sticker" data-i18n="btn_console_sticker">发送测试大图表情</button>
+            <button type="button" class="tb-btn tb-btn-sm" data-action="console-sc" data-i18n="btn_console_sc">模拟 SC</button>
+            <button type="button" class="tb-btn tb-btn-sm" data-action="console-gift" data-i18n="btn_console_gift">模拟礼物</button>
+          </div>
+        </div>
+        <div class="card stack log-card">
+          <div class="between"><span class="field-label" data-i18n="log_title">最近发送记录</span><button type="button" class="tb-btn tb-btn-sm" data-action="clear-log" data-i18n="btn_clear_log">清空记录</button></div>
+          <div id="send-log-list" class="log-list"></div>
+        </div>
+      </div>
+    </section>
+    <aside class="panel-config">
+      <div id="schema-fields" class="stack"></div>
+      <section class="cfg-section">
+        <div class="field-head"><span class="cfg-section-title" data-i18n="sec_phrases">快捷常用语标签</span><span class="override-badge hidden" id="badge-quick-phrases" data-i18n="override_badge">已覆写</span></div>
+        <div class="row-wrap">
+          <button type="button" class="tb-btn tb-btn-sm" data-action="apply-pack" data-pack="chat" data-i18n="pack_chat">杂谈模板</button>
+          <button type="button" class="tb-btn tb-btn-sm" data-action="apply-pack" data-pack="game" data-i18n="pack_game">游戏模板</button>
+          <button type="button" class="tb-btn tb-btn-sm" data-action="apply-pack" data-pack="debug" data-i18n="pack_debug">调试模板</button>
+        </div>
+        <form id="add-phrase-form" class="row"><input type="text" id="inp-new-phrase" class="grow" maxlength="40" data-i18n-placeholder="ph_new_phrase" autocomplete="off" /><button type="submit" class="tb-btn tb-btn-accent" data-i18n="btn_add_phrase">添加</button></form>
+        <div id="phrases-editor-list" class="phrases-editor-list"></div>
+      </section>
+    </aside>
+  </main>
+  <div id="auth-modal" class="modal-backdrop" role="dialog" aria-modal="true"><div class="modal-card">
+    <h3 class="modal-title" data-i18n="auth_title">管理员解锁</h3><div class="hint" data-i18n="auth_desc"></div>
+    <input type="password" id="auth-token-input" data-i18n-placeholder="auth_placeholder" autocomplete="off" /><div id="auth-error-text" class="hint text-danger"></div>
+    <div class="modal-actions"><button type="button" id="btn-auth-cancel" class="tb-btn" data-i18n="auth_cancel">取消</button><button type="button" id="btn-auth-submit" class="tb-btn tb-btn-primary" data-i18n="auth_submit">解锁并重试</button></div>
+  </div></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-
-  <script src="/sdk/dambo.js"></script>
-  <script type="module" src="./manage.js"></script>
+  <script src="/sdk/dambo.js"></script><script type="module" src="./manage.js"></script>
 </body>
 </html>

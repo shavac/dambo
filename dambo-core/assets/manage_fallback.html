@@ -4,55 +4,18 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dambo 插件控制台</title>
-  <link rel="stylesheet" href="/sdk/shared/theme.css" />
+  <link rel="stylesheet" href="/sdk/shared/manage-kit.css" />
   <style>
-    :root { color-scheme: dark; --accent-hover: #0ea5e9; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-    body { padding: 18px 20px 36px; font-size: 14px; }
-    body.is-embedded { padding: 12px 14px 28px; }
-    #dambo-manage-root { max-width: 1060px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-    body.is-embedded #dambo-manage-root { max-width: none; gap: 12px; }
-    .card { padding: 16px 18px; }
-    .card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
-    .card-title { margin: 0; font-size: 16px; font-weight: 600; }
-    .muted { color: var(--muted); font-size: 12px; }
-    .row, .between { flex-wrap: wrap; }
-    .badge { white-space: nowrap; font-size: 12px; }
-    button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 500; line-height: 1.35; }
-    button.active, button.active:hover { border-color: rgba(148, 163, 184, 0.5); background: rgba(148, 163, 184, 0.18); color: #f8fafc; font-weight: 600; }
-    button.primary { background: var(--accent); color: #082f49; border-color: var(--accent); font-weight: 600; }
-    button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: #082f49; }
-    button.ok { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.5); color: #86efac; }
-    button.ok:hover:not(:disabled) { background: rgba(34, 197, 94, 0.24); border-color: rgba(34, 197, 94, 0.72); color: #bbf7d0; }
-    button.small { padding: 5px 10px; font-size: 12px; }
-    input[type="color"] { padding: 2px; width: 46px; height: 32px; background: var(--panel-alt); border: 1px solid var(--border); border-radius: 7px; }
-    input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
-    textarea { min-height: 68px; resize: vertical; width: 100%; }
-    .intro-title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
-    .intro-desc { margin: 8px 0 0; font-size: 13px; line-height: 1.55; }
-    .obs-bar { margin-top: 12px; padding: 9px 12px; background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-    .obs-url-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; flex: 1 1 280px; }
-    .tech-line { margin-top: 10px; font-size: 12px; color: var(--muted); word-break: break-word; }
+    body { padding: 16px 18px 36px; font-size: 13.5px; }
+    #dambo-manage-root { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    .obs-bar { margin-top: 10px; padding: 8px 12px; background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
     .main-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); }
-    .main-tab-btn { flex: 1 1 120px; border-color: transparent; background: transparent; color: var(--muted); font-weight: 600; padding: 8px 10px; }
-    .main-tab-btn:hover { color: var(--text); background: var(--panel-alt); border-color: transparent; }
-    button.main-tab-btn.active, button.main-tab-btn.active:hover { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.45); color: #e0f2fe; }
-    .tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 11px; background: var(--panel-alt); border: 1px solid var(--border); }
-    .tab-badge.warn { background: rgba(245, 158, 11, 0.2); border-color: rgba(245, 158, 11, 0.55); color: #fcd34d; }
-    .config-list, .kv-list, .acl-list, .topic-list { display: flex; flex-direction: column; gap: 10px; }
-    .item-box { background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+    .main-tab-btn { flex: 1 1 110px; border-color: transparent; background: transparent; color: var(--muted); font-weight: 600; padding: 7px 10px; }
+    .main-tab-btn.active { background: var(--accent-soft); border-color: rgba(56, 189, 248, 0.45); color: #e0f2fe; }
+    .item-box { background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
     .item-box.overridden { border-color: rgba(56, 189, 248, 0.6); }
     .item-box.is-dirty { border-color: rgba(245, 158, 11, 0.72); }
-    .item-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-    .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
-    .tabs { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 2px; }
-    .tabs button { border-color: transparent; background: transparent; color: var(--muted); padding: 5px 10px; font-size: 12px; border-radius: 6px; }
-    .tabs button:hover { border-color: transparent; color: var(--text); }
-    .tabs button.active, .tabs button.active:hover { background: rgba(148, 163, 184, 0.18); color: #f8fafc; border-color: rgba(148, 163, 184, 0.5); font-weight: 600; }
-    .modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); display: none; align-items: center; justify-content: center; z-index: 1000; padding: 16px; }
-    .modal-backdrop.open { display: flex; }
-    .modal { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 12px; }
-    .hidden { display: none !important; }
-    pre.code-preview { margin: 4px 0 0; padding: 8px 10px; border-radius: 6px; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(51, 65, 85, 0.8); font-family: var(--mono); font-size: 12px; color: #cbd5e1; overflow-x: auto; white-space: pre; }
+    pre.code-preview { margin: 4px 0 0; padding: 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.82); border: 1px solid var(--border); font-size: 12px; overflow-x: auto; }
   </style>
 </head>
 <body>
@@ -60,1219 +23,292 @@
     <section class="card" id="sec-info">
       <div class="between">
         <div class="row">
-          <h1 class="intro-title" id="plugin-title">正在加载插件信息…</h1>
+          <h1 style="margin:0;font-size:18px" id="plugin-title">正在加载插件信息…</h1>
           <div class="row" id="plugin-badges"></div>
         </div>
         <div class="row">
-          <button type="button" class="small" id="copy-contract-btn" data-action="copy-contract" title="复制本插件的 AI 友好跨插件联动契约（Markdown）">复制 AI 联动契约</button>
-          <button type="button" class="small" id="reload-all-btn" data-action="reload-all">刷新</button>
+          <button type="button" class="tb-btn" id="copy-contract-btn" data-action="copy-contract">复制 AI 联动契约</button>
+          <button type="button" class="tb-btn" id="reload-all-btn" data-action="reload-all">刷新</button>
         </div>
       </div>
-      <p class="intro-desc" id="plugin-desc"></p>
+      <p class="muted" style="margin:6px 0 0;font-size:13px" id="plugin-desc"></p>
       <div class="obs-bar">
-        <div class="obs-url-wrap">
-          <span class="muted">当前场景 (Scene)</span>
-          <select id="scene-select" aria-label="选择配置场景"></select>
+        <div class="row">
+          <span class="muted">当前场景</span>
+          <select id="scene-select" class="tb-select-sm"></select>
           <span class="badge accent" id="scene-context-badge">-</span>
         </div>
-        <div class="row"><button type="button" class="small" id="open-scenes-btn" data-action="open-scenes">管理 Scene</button></div>
+        <button type="button" class="tb-btn tb-btn-sm" data-action="open-scenes">管理 Scene</button>
       </div>
       <div class="obs-bar">
-        <div class="obs-url-wrap">
-          <span class="muted">挂件地址（直播姬 / OBS 浏览器源）</span>
+        <div class="row" style="flex:1;min-width:0">
+          <span class="muted">挂件地址</span>
           <code class="obs-url-code" id="obs-url-code">-</code>
         </div>
-        <div class="row"><button type="button" class="small primary" id="copy-view-btn" data-action="copy-view">复制浏览器源</button></div>
+        <button type="button" class="tb-btn tb-btn-primary tb-btn-sm" data-action="copy-view">复制浏览器源</button>
       </div>
-      <div class="tech-line" id="plugin-tech-meta">-</div>
+      <div class="muted" style="margin-top:8px" id="plugin-tech-meta">-</div>
     </section>
 
-    <nav class="main-tabs" role="tablist" aria-label="功能分区">
-      <button type="button" class="main-tab-btn active" role="tab" data-main-tab="config" data-action="main-tab"><span>参数配置</span><span class="tab-badge" id="tab-count-config">0</span></button>
-      <button type="button" class="main-tab-btn" role="tab" data-main-tab="interfaces" data-action="main-tab"><span>联动接口</span><span class="tab-badge" id="tab-count-interfaces">0</span></button>
-      <button type="button" class="main-tab-btn" role="tab" data-main-tab="acl" data-action="main-tab"><span>跨插件权限</span><span class="tab-badge warn hidden" id="tab-count-acl">0</span></button>
-      <button type="button" class="main-tab-btn" role="tab" data-main-tab="topics" data-action="main-tab"><span>订阅源</span><span class="tab-badge" id="tab-count-topics">0</span></button>
-      <button type="button" class="main-tab-btn" role="tab" data-main-tab="data" data-action="main-tab"><span>数据存储</span></button>
+    <nav class="main-tabs" role="tablist">
+      <button type="button" class="main-tab-btn active" data-main-tab="config" data-action="main-tab">参数配置 <span class="badge" id="tab-count-config">0</span></button>
+      <button type="button" class="main-tab-btn" data-main-tab="interfaces" data-action="main-tab">联动接口 <span class="badge" id="tab-count-interfaces">0</span></button>
+      <button type="button" class="main-tab-btn" data-main-tab="acl" data-action="main-tab">跨插件权限 <span class="badge warn hidden" id="tab-count-acl">0</span></button>
+      <button type="button" class="main-tab-btn" data-main-tab="topics" data-action="main-tab">订阅源 <span class="badge" id="tab-count-topics">0</span></button>
+      <button type="button" class="main-tab-btn" data-main-tab="data" data-action="main-tab">数据存储</button>
     </nav>
 
-    <section class="card" id="sec-config">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">参数配置（<code>defaults</code> + <code>persist/config</code>）</h2>
-          <div class="muted">修改立即持久化并实时推送到在线展示页；未覆盖项保持插件默认定义</div>
-        </div>
+    <section class="card stack" id="sec-config">
+      <div class="between">
+        <div><strong>参数配置</strong> <span class="muted">（defaults + persist/config）</span></div>
         <div class="row">
-          <button type="button" class="primary small hidden" id="save-all-cfg-btn" data-action="save-all-cfg">保存全部修改</button>
-          <button type="button" class="danger small" id="reset-all-cfg-btn" data-action="reset-all-cfg">全部恢复默认</button>
+          <button type="button" class="tb-btn tb-btn-primary tb-btn-sm hidden" id="save-all-cfg-btn" data-action="save-all-cfg">保存全部修改</button>
+          <button type="button" class="tb-btn tb-btn-danger tb-btn-sm" data-action="reset-all-cfg">全部恢复默认</button>
         </div>
       </div>
-      <div class="config-list" id="config-list"></div>
+      <div class="stack" id="config-list"></div>
     </section>
 
-    <section class="card hidden" id="sec-interfaces">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">对外联动接口与权限边界（<code>plugin.json</code> <code>exports</code>）</h2>
-          <div class="muted">展示本插件对外开放的状态变量与可订阅 Topic；除公开 Topic 外，其余跨插件写入、读取与受控订阅在任何网络模式下均需明确 <code>approve</code> 授权</div>
-        </div>
+    <section class="card stack hidden" id="sec-interfaces">
+      <div class="between">
+        <div><strong>对外联动接口（exports）</strong></div>
         <div class="row">
-          <button type="button" class="primary small" id="copy-contract-inline-btn" data-action="copy-contract">复制 AI 联动契约</button>
-          <button type="button" class="small" id="jump-acl-from-interfaces-btn" data-action="jump-tab" data-tab="acl">前往权限审批</button>
+          <button type="button" class="tb-btn tb-btn-primary tb-btn-sm" data-action="copy-contract">复制 AI 联动契约</button>
+          <button type="button" class="tb-btn tb-btn-sm" data-action="jump-tab" data-tab="acl">前往权限审批</button>
         </div>
       </div>
-      <h3 class="muted" style="margin: 4px 0 8px;">可接受外部修改 / 读取的状态变量（必须经用户 approve）</h3>
-      <div class="acl-list" id="interfaces-vars-list"></div>
-      <h3 class="muted" style="margin: 16px 0 8px;">可被订阅的 Topic（区分公开免审批与受控需 approve）</h3>
-      <div class="topic-list" id="interfaces-topics-list"></div>
+      <div class="stack" id="interfaces-vars-list"></div>
+      <div class="stack" id="interfaces-topics-list"></div>
     </section>
 
-    <section class="card hidden" id="sec-acl">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">跨插件权限管理（ACL）</h2>
-          <div class="muted">由当前插件自主审批或撤销其他插件的数据与私有订阅源访问请求</div>
-        </div>
-      </div>
-      <h3 class="muted" style="margin: 4px 0 8px;">待审批申请</h3>
-      <div class="acl-list" id="acl-pending-list"></div>
-      <h3 class="muted" style="margin: 14px 0 8px;">已授权 / 已处理规则</h3>
-      <div class="acl-list" id="acl-granted-list"></div>
-      <h3 class="muted" style="margin: 14px 0 8px;">对外发起的申请</h3>
-      <div class="acl-list" id="acl-outgoing-list"></div>
+    <section class="card stack hidden" id="sec-acl">
+      <strong>跨插件权限管理（ACL）</strong>
+      <div id="acl-mount"></div>
     </section>
 
-    <section class="card hidden" id="sec-topics">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">插件归属订阅源（Topics）</h2>
-          <div class="muted">公开订阅源允许其他插件免审批直接订阅；切换为私有后立即裁断未授权连接</div>
-        </div>
-      </div>
-      <div class="topic-list" id="topic-list"></div>
+    <section class="card stack hidden" id="sec-topics">
+      <strong>插件归属订阅源（Topics）</strong>
+      <div id="topics-mount"></div>
     </section>
 
-    <section class="card hidden" id="sec-data">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">存储浏览与强类型编辑器</h2>
-          <div class="muted">直接查看、修改或新增当前插件的持久化（<code>persist</code>）与内存态（<code>memory</code>）键值对</div>
-        </div>
-        <div class="tabs">
-          <button type="button" class="active" data-store-tab="persist" data-action="store-tab">持久化 (persist)</button>
-          <button type="button" data-store-tab="memory" data-action="store-tab">内存态 (memory)</button>
-        </div>
-      </div>
-      <div class="row" style="margin-bottom: 12px;">
-        <label>命名空间：<select id="ns-select"></select></label>
-        <input type="text" id="ns-custom-input" placeholder="或输入新命名空间" style="width: 170px;" />
-        <input type="text" id="prefix-filter-input" placeholder="前缀过滤 (prefix)" style="width: 160px;" />
-        <button type="button" class="small" id="refresh-data-btn" data-action="refresh-data">加载</button>
-        <button type="button" class="danger small" id="clear-ns-btn" data-action="clear-ns">清空当前命名空间</button>
-      </div>
-      <div class="kv-list" id="kv-list"></div>
-      <details style="margin-top: 14px;">
-        <summary style="cursor: pointer; font-weight: 600;">新增 / 定义强类型键值（set(ns, key, val, schema)）</summary>
-        <div class="item-box" style="margin-top: 10px;">
-          <div class="field-grid">
-            <label>键名 (key)<br /><input type="text" id="new-key-input" placeholder="例如 high_score" style="width: 100%;" /></label>
-            <label>类型 (type)<br />
-              <select id="new-type-select" style="width: 100%;">
-                <option value="string">string</option><option value="number">number</option><option value="bool">bool</option>
-                <option value="enum">enum</option><option value="list">list (JSON)</option><option value="struct">struct (JSON)</option>
-              </select>
-            </label>
-            <label id="new-enum-opts-wrap" class="hidden">可选项 (逗号分隔)<br /><input type="text" id="new-enum-opts" placeholder="light,dark,auto" style="width: 100%;" /></label>
-            <label>值 (JSON 或文本)<br /><input type="text" id="new-val-input" placeholder="例如 hello / 100 / true" style="width: 100%;" /></label>
+    <section class="card stack hidden" id="sec-data">
+      <strong>存储浏览（persist / memory）</strong>
+      <div id="data-mount"></div>
+      <details>
+        <summary style="cursor:pointer;font-weight:600">新增 / 写入强类型键值</summary>
+        <div class="item-box" style="margin-top:8px">
+          <div class="schema-grid">
+            <input type="text" id="new-ns-input" placeholder="命名空间 (默认 data)" />
+            <input type="text" id="new-key-input" placeholder="键名 (key)" />
+            <select id="new-store-select"><option value="persist">persist</option><option value="memory">memory</option></select>
+            <select id="new-type-select"><option value="string">string</option><option value="number">number</option><option value="bool">bool</option><option value="list">list (JSON)</option><option value="struct">struct (JSON)</option></select>
+            <input type="text" id="new-val-input" placeholder="值 (JSON 或文本)" />
           </div>
-          <div class="row"><button type="button" class="small" id="add-kv-btn" data-action="add-kv">写入条目</button></div>
+          <div><button type="button" class="tb-btn tb-btn-primary tb-btn-sm" data-action="add-kv">写入条目</button></div>
         </div>
       </details>
     </section>
   </main>
 
   <div class="modal-backdrop" id="auth-modal">
-    <form class="modal" id="auth-form">
-      <h2 class="card-title">需要远程管理口令</h2>
-      <div class="muted">当前主机开启了 <code>[server].admin_token</code>，请输入管理员口令以解锁管理操作。</div>
-      <input type="password" id="auth-token-input" placeholder="输入 admin_token" autocomplete="current-password" required />
-      <div class="muted hidden" id="auth-error-text" style="color: #fca5a5;"></div>
-      <div class="row" style="justify-content: flex-end;"><button type="submit" class="primary">验证并解锁</button></div>
-    </form>
+    <div class="modal-card">
+      <h3 class="modal-title">需要远程管理口令</h3>
+      <div class="muted">请输入 <code>admin_token</code> 解锁管理操作。</div>
+      <input type="password" id="auth-token-input" placeholder="输入 admin_token" autocomplete="current-password" />
+      <div class="text-danger hint" id="auth-error-text"></div>
+      <div class="modal-actions">
+        <button type="button" class="tb-btn" id="auth-cancel-btn">取消</button>
+        <button type="button" class="tb-btn tb-btn-primary" id="auth-submit-btn">验证并解锁</button>
+      </div>
+    </div>
   </div>
-
   <div class="toast" id="toast"></div>
 
   <script src="/sdk/dambo.js"></script>
   <script type="module">
-    import { createToast, copyToClipboard, delegateActions, findSceneByRef, sceneUrlKey } from '/sdk/shared/manage-kit.js';
+    import {
+      createToast, copyToClipboard, delegateActions, findSceneByRef, sceneUrlKey, renderSceneOptions,
+      updateUrlSceneParam, createAuthModalController, runWithAuthRetry, createTypedInput,
+      mountAclPanel, mountTopicsPanel, mountDataBrowser
+    } from '/sdk/shared/manage-kit.js';
 
     const { Dambo } = window;
     const el = Dambo.utils.el;
     const $ = (id) => document.getElementById(id);
 
-    const urlParams = new URLSearchParams(window.location.search || '');
-    const isEmbedded = urlParams.get('embed') === '1' || (() => { try { return window.self !== window.top; } catch (_) { return true; } })();
-    if (isEmbedded) document.body.classList.add('is-embedded');
+    const urlParams = new URLSearchParams(location.search || '');
+    if (urlParams.get('embed') === '1' || (() => { try { return window.self !== window.top; } catch (_) { return true; } })()) {
+      document.body.classList.add('is-embedded');
+    }
 
-    const rootEl = $('dambo-manage-root');
-    const mainTabBtns = Array.from(document.querySelectorAll('[data-main-tab]'));
-    const storeTabBtns = Array.from(document.querySelectorAll('[data-store-tab]'));
-    const tabSections = {
-      config: $('sec-config'),
-      interfaces: $('sec-interfaces'),
-      acl: $('sec-acl'),
-      topics: $('sec-topics'),
-      data: $('sec-data'),
-    };
     const toastRaw = createToast($('toast'));
-    const showToast = (msg, isError) => toastRaw(msg, isError ? 'danger' : 'ok', 3200);
+    const showToast = (msg, err) => toastRaw(msg, err ? 'danger' : 'ok', 3000);
+    const authModal = createAuthModalController({
+      modalEl: $('auth-modal'), inputEl: $('auth-token-input'),
+      submitBtn: $('auth-submit-btn'), cancelBtn: $('auth-cancel-btn'), errorEl: $('auth-error-text'),
+      onUnlock: (tok) => Dambo.plugin.unlockManage(tok),
+    });
 
-    let currentMeta = null;
-    let latestIncomingAcl = [];
-    let latestTopicsList = [];
-    let installedPluginsCache = [];
-    let activeMainTab = 'config';
-    let activeStore = 'persist';
-    let activeNs = '';
-    let offDataWatch = null;
-    let offCfgWatch = null;
-    let offAclWatch = null;
+    const tabSections = { config: $('sec-config'), interfaces: $('sec-interfaces'), acl: $('sec-acl'), topics: $('sec-topics'), data: $('sec-data') };
     const unsavedConfigDrafts = new Map();
-    const activeConfigRows = new Map();
-    let configLoadSeq = 0;
-    const unsavedKvDrafts = new Map();
-    const activeKvRows = new Map();
-    let kvLoadSeq = 0;
+    let currentMeta = null, scenes = [], curSceneId = Dambo.scene?.id || 0;
+    let reloadAcl = null, reloadTopics = null, reloadData = null;
 
-    const badge = (text, cls) => el('span', cls ? `badge ${cls}` : 'badge', text);
-    const btn = (label, cls, action, dataset) =>
-      el('button', { type: 'button', className: cls || '', dataset: Object.assign(action ? { action } : {}, dataset || {}) }, label);
-    const renderEmpty = (container, text) => container.replaceChildren(el('div', 'muted', text));
-    const getSceneKey = (s) => (s && typeof s.url_key === 'string' && s.url_key.trim()) || sceneUrlKey(s);
-
-    function switchMainTab(tabName) {
-      activeMainTab = tabSections[tabName] ? tabName : 'config';
-      mainTabBtns.forEach((b) => b.classList.toggle('active', b.getAttribute('data-main-tab') === activeMainTab));
-      Object.entries(tabSections).forEach(([k, sec]) => sec.classList.toggle('hidden', k !== activeMainTab));
+    function switchMainTab(tab) {
+      const next = tabSections[tab] ? tab : 'config';
+      document.querySelectorAll('[data-main-tab]').forEach((b) => b.classList.toggle('active', b.dataset.mainTab === next));
+      Object.entries(tabSections).forEach(([k, sec]) => sec.classList.toggle('hidden', k !== next));
     }
 
-    function handleApiError(err, fallbackMsg) {
-      if (err && err.code === 'UNAUTHORIZED') {
-        $('auth-error-text').classList.add('hidden');
-        $('auth-modal').classList.add('open');
-        $('auth-token-input').focus();
-        return;
-      }
-      showToast((err && err.message) || fallbackMsg || '操作失败', true);
+    function syncSaveAllBtn() {
+      const btn = $('save-all-cfg-btn');
+      btn.classList.toggle('hidden', unsavedConfigDrafts.size === 0);
+      btn.textContent = `保存全部修改 (${unsavedConfigDrafts.size})`;
     }
 
-    function makeLevelSelect(levels, selectedLevel) {
-      return el('select', {}, levels.map((lvl) => el('option', { value: lvl, selected: selectedLevel === lvl }, lvl)));
+    function updateSceneContextUi() {
+      const sc = findSceneByRef(scenes, $('scene-select').value);
+      const key = sc ? sceneUrlKey(sc) : '0';
+      $('scene-context-badge').textContent = curSceneId > 0 ? `Scene #${curSceneId} (${key})` : '默认场景 (0)';
+      const base = `${location.origin}/${encodeURIComponent(Dambo.plugin.name)}/`;
+      $('obs-url-code').textContent = curSceneId > 0 ? Dambo.scene.appendToUrl(base, key) : base;
     }
 
-    function createTypedInput(entry, readValueOut, onChange, rawDraftText) {
-      const t = entry.type;
-      const meta = entry.meta || {};
-      const notify = typeof onChange === 'function' ? onChange : null;
-      const wrap = el('div', { className: 'row', style: { flex: '1' } });
-      const bindInput = (node) => {
-        if (!notify) return;
-        node.addEventListener('input', notify);
-        node.addEventListener('change', notify);
-      };
+    async function loadConfigPanel() {
+      const listEl = $('config-list');
+      const defaults = (currentMeta && currentMeta.defaults) || {};
+      const [effective, overrides] = await Promise.all([
+        curSceneId > 0 ? Dambo.config.getForScene(curSceneId).catch(() => ({})) : Dambo.config.get().catch(() => ({})),
+        curSceneId > 0 && Dambo.config.getEntryForScene ? Dambo.config.getEntryForScene(curSceneId).catch(() => ({})) : Promise.resolve({}),
+      ]);
+      const keys = Array.from(new Set([...Object.keys(defaults), ...Object.keys(effective || {})])).sort();
+      $('tab-count-config').textContent = String(keys.length);
+      unsavedConfigDrafts.clear();
+      syncSaveAllBtn();
+      if (!keys.length) { listEl.replaceChildren(el('div', 'muted', '该插件未声明可配置参数')); return; }
 
-      if (t === 'bool') {
-        const cb = el('input', { type: 'checkbox', checked: Boolean(entry.value) });
-        if (notify) cb.addEventListener('change', notify);
-        wrap.appendChild(cb);
-        readValueOut.get = () => cb.checked;
-        return wrap;
-      }
-
-      if (t === 'number') {
-        const inp = el('input', {
-          type: meta.format === 'slider' ? 'range' : 'number',
-          min: typeof meta.min === 'number' ? String(meta.min) : undefined,
-          max: typeof meta.max === 'number' ? String(meta.max) : undefined,
-          step: typeof meta.step === 'number' ? String(meta.step) : meta.format === 'integer' ? '1' : 'any',
+      listEl.replaceChildren(...keys.map((k) => {
+        const def = defaults[k] || {};
+        const initVal = effective && k in effective ? effective[k] : def.value;
+        const isOv = Boolean(overrides && k in overrides);
+        const box = el('div', `item-box${isOv ? ' overridden' : ''}`);
+        const ctrl = createTypedInput(k, initVal, def.meta || { type: def.type }, (val) => {
+          if (JSON.stringify(val) !== JSON.stringify(initVal)) { unsavedConfigDrafts.set(k, val); box.classList.add('is-dirty'); }
+          else { unsavedConfigDrafts.delete(k); box.classList.remove('is-dirty'); }
+          syncSaveAllBtn();
         });
-        inp.value = typeof rawDraftText === 'string' ? rawDraftText : String(entry.value);
-        wrap.appendChild(inp);
-        if (meta.format === 'slider') {
-          const readout = badge(inp.value);
-          inp.addEventListener('input', () => { readout.textContent = inp.value; });
-          wrap.appendChild(readout);
-        }
-        bindInput(inp);
-        readValueOut.getRaw = () => inp.value;
-        readValueOut.get = () => {
-          const n = inp.value.trim() === '' ? NaN : Number(inp.value);
-          if (!Number.isFinite(n)) throw new Error('请输入有效数字');
-          return n;
-        };
-        return wrap;
-      }
-
-      if (t === 'enum') {
-        const opts = Array.isArray(meta.options) ? meta.options : [];
-        const sel = el('select', {}, opts.map((opt) => {
-          const v = typeof opt === 'string' ? opt : String(opt.value);
-          const lbl = typeof opt === 'string' ? opt : opt.label ? `${opt.label} (${opt.value})` : v;
-          return el('option', { value: v, selected: v === String(entry.value) }, lbl);
-        }));
-        if (notify) sel.addEventListener('change', notify);
-        wrap.appendChild(sel);
-        readValueOut.get = () => sel.value;
-        return wrap;
-      }
-
-      if (t === 'string') {
-        if (meta.format === 'textarea') {
-          const ta = el('textarea', { placeholder: meta.placeholder || undefined });
-          ta.value = String(entry.value ?? '');
-          bindInput(ta);
-          wrap.appendChild(ta);
-          readValueOut.get = () => ta.value;
-          return wrap;
-        }
-        const inp = el('input', {
-          type: meta.format === 'color' ? 'color' : meta.format === 'url' ? 'url' : 'text',
-          placeholder: meta.placeholder || undefined,
-          style: meta.format !== 'color' ? { minWidth: '240px' } : undefined,
-        });
-        inp.value = String(entry.value ?? '');
-        bindInput(inp);
-        wrap.appendChild(inp);
-        readValueOut.get = () => inp.value;
-        return wrap;
-      }
-
-      if (t === 'list' && meta.item && meta.item.type === 'enum' && meta.item.meta && Array.isArray(meta.item.meta.options)) {
-        const selected = new Set(Array.isArray(entry.value) ? entry.value : []);
-        const checkboxes = meta.item.meta.options.map((opt) => {
-          const val = typeof opt === 'string' ? opt : String(opt.value);
-          const cb = el('input', { type: 'checkbox', checked: selected.has(val) });
-          if (notify) cb.addEventListener('change', notify);
-          wrap.appendChild(el('label', 'row', cb, el('span', '', typeof opt === 'string' ? opt : opt.label || val)));
-          return { val, cb };
-        });
-        readValueOut.get = () => checkboxes.filter((x) => x.cb.checked).map((x) => x.val);
-        return wrap;
-      }
-
-      const ta = el('textarea');
-      ta.value = typeof rawDraftText === 'string' ? rawDraftText : JSON.stringify(entry.value, null, 2);
-      bindInput(ta);
-      wrap.appendChild(ta);
-      readValueOut.getRaw = () => ta.value;
-      readValueOut.get = () => JSON.parse(ta.value);
-      return wrap;
-    }
-
-    const resolveCanonicalObsUrl = (meta) =>
-      new URL((meta && meta.route) || Dambo.scene.appendToUrl(`/${Dambo.plugin.name}/`), window.location.origin).toString();
-
-    function updateFallbackUrlSceneParam(key) {
-      try {
-        const target = new URL(window.location.href);
-        if (key) target.searchParams.set('scene', key);
-        else target.searchParams.delete('scene');
-        window.history.replaceState(null, '', target.pathname + target.search + target.hash);
-      } catch (_) {}
-    }
-
-    async function loadScenesSelector() {
-      const sceneSelectEl = $('scene-select');
-      const sceneBadgeEl = $('scene-context-badge');
-      const curKey = Dambo.scene.key || '';
-      const curId = Number(Dambo.scene.id || 0);
-      try {
-        const payload = await Dambo.scene.list();
-        const list = (payload && Array.isArray(payload.scenes)) ? payload.scenes.filter((s) => Number(s.id) > 0) : [];
-        if (list.length === 0) {
-          sceneSelectEl.replaceChildren(el('option', { value: '' }, '暂无直播场景'));
-          sceneSelectEl.disabled = true;
-          sceneBadgeEl.textContent = '暂无直播场景';
-          return;
-        }
-        sceneSelectEl.disabled = false;
-        let matched = curKey
-          ? findSceneByRef(list, curKey) ||
-            list.find((s) => getSceneKey(s).toLowerCase() === curKey.toLowerCase() || (curId > 0 && Number(s.id) === curId)) ||
-            null
-          : null;
-        if (!matched) {
-          const activeId = Number((payload && payload.active_scene) || 0);
-          matched = (activeId > 0 && list.find((s) => Number(s.id) === activeId)) || list[0];
-          if (matched) updateFallbackUrlSceneParam(getSceneKey(matched));
-        }
-        sceneSelectEl.replaceChildren(
-          ...list.map((s) => {
-            const key = getSceneKey(s);
-            const slugTag = s.slug ? ` · ${s.slug}` : '';
-            return el('option', { value: key, selected: Boolean(matched && Number(s.id) === Number(matched.id)) }, `${s.name} (#${s.id}${slugTag})`);
-          })
+        const saveOne = el('button', {
+          type: 'button', className: 'tb-btn tb-btn-primary tb-btn-sm',
+          onClick: () => runWithAuthRetry(async () => {
+            const val = ctrl.get();
+            if (curSceneId > 0) await Dambo.config.setForScene(curSceneId, k, val);
+            else await Dambo.config.set(k, val);
+            unsavedConfigDrafts.delete(k);
+            showToast(`已保存 ${k}`);
+            await loadConfigPanel();
+          }, authModal).catch((e) => showToast(e?.message || String(e), true)),
+        }, '保存');
+        const resetOne = el('button', {
+          type: 'button', className: 'tb-btn tb-btn-sm',
+          onClick: () => runWithAuthRetry(async () => {
+            await Dambo.config.reset(curSceneId > 0 ? { key: k, scene: curSceneId } : { key: k });
+            showToast(`已恢复默认 ${k}`);
+            await loadConfigPanel();
+          }, authModal).catch((e) => showToast(e?.message || String(e), true)),
+        }, '恢复默认');
+        box.append(
+          el('div', 'between', el('div', 'row', el('strong', 'mono', k), def.type && el('span', 'badge', def.type), isOv && el('span', 'badge accent', '场景覆写')), el('div', 'row', saveOne, resetOne)),
+          def.description && el('div', 'muted', def.description),
+          ctrl.node
         );
-        sceneBadgeEl.textContent = matched ? `${matched.name} (${getSceneKey(matched)})` : '-';
-      } catch (_) {
-        sceneBadgeEl.textContent = curKey || '-';
-      }
-    }
-
-    function renderMetaHeader(meta) {
-      if (!meta) return;
-      currentMeta = meta;
-      const displayTitle = meta.name || meta.plugin_name;
-      $('plugin-title').textContent = displayTitle;
-      document.title = `${displayTitle} · Dambo 插件设置`;
-      $('plugin-desc').textContent = meta.description || '该插件未填写说明，可在 plugin.json 的 description 字段补充。';
-      $('obs-url-code').textContent = resolveCanonicalObsUrl(meta);
-
-      const badges = [badge(`v${meta.version}`, 'accent'), badge(meta.is_builtin ? '内置' : '扩展')];
-      if (meta.obs && (meta.obs.width || meta.obs.height)) {
-        badges.push(badge(`画幅 ${meta.obs.width || '?'}×${meta.obs.height || '?'}`));
-      }
-      $('plugin-badges').replaceChildren(...badges);
-
-      const cfgCount = Object.keys(meta.config || {}).length;
-      const topicCount = Array.isArray(meta.topics) ? meta.topics.length : 0;
-      $('plugin-tech-meta').textContent = `目录: ${meta.plugin_name} · ID: ${meta.plugin_id} · 数据域: ${meta.namedomain} · 配置项: ${cfgCount} · Topics: ${topicCount}`;
-    }
-
-    function captureRowDraft(reader) {
-      const draft = { hasValue: false, value: undefined, rawText: typeof reader.getRaw === 'function' ? reader.getRaw() : undefined };
-      try {
-        draft.value = reader.get();
-        draft.hasValue = true;
-      } catch (_) {}
-      return draft;
-    }
-
-    function captureDirtyDrafts(rowsMap, draftsMap, excludeKeys) {
-      for (const [key, row] of rowsMap.entries()) {
-        if (excludeKeys && excludeKeys.has(key)) draftsMap.delete(key);
-        else if (row.isDirty()) draftsMap.set(key, captureRowDraft(row.reader));
-        else draftsMap.delete(key);
-      }
-    }
-
-    function bindDirtyRow({ key, entry, draftsMap, rowsMap, box, dirtyBadge, saveBtn, onAfterSync }) {
-      const reader = {};
-      let initialSnapshot = JSON.stringify(entry.value);
-      let preserved = draftsMap.get(key) || null;
-      if (preserved && preserved.hasValue && JSON.stringify(preserved.value) === initialSnapshot) {
-        draftsMap.delete(key);
-        preserved = null;
-      }
-      const initialEntry = preserved && preserved.hasValue ? Object.assign({}, entry, { value: preserved.value }) : entry;
-      const checkDirty = () => {
-        try { return JSON.stringify(reader.get()) !== initialSnapshot; } catch (_) { return true; }
-      };
-      const syncDirty = () => {
-        const dirty = checkDirty();
-        saveBtn.classList.toggle('primary', dirty);
-        dirtyBadge.classList.toggle('hidden', !dirty);
-        box.classList.toggle('is-dirty', dirty);
-        if (dirty) draftsMap.set(key, captureRowDraft(reader));
-        else draftsMap.delete(key);
-        if (onAfterSync) onAfterSync();
-      };
-      const inputNode = createTypedInput(initialEntry, reader, syncDirty, preserved ? preserved.rawText : undefined);
-      const rowRef = {
-        reader,
-        isDirty: checkDirty,
-        syncDirty,
-        markSaved(nextVal) {
-          initialSnapshot = JSON.stringify(nextVal);
-          draftsMap.delete(key);
-          syncDirty();
-        },
-      };
-      rowsMap.set(key, rowRef);
-      syncDirty();
-      return { inputNode, rowRef };
-    }
-
-    function syncSaveAllConfigButton() {
-      const saveAllBtn = $('save-all-cfg-btn');
-      if (!saveAllBtn) return;
-      let dirtyCount = 0;
-      for (const row of activeConfigRows.values()) if (row.isDirty()) dirtyCount += 1;
-      saveAllBtn.classList.toggle('hidden', dirtyCount === 0);
-      saveAllBtn.disabled = dirtyCount === 0;
-      saveAllBtn.textContent = dirtyCount > 0 ? `保存全部修改 (${dirtyCount})` : '保存全部修改';
-    }
-
-    async function loadConfigPanel(forceMeta, opts) {
-      const options = opts || {};
-      const seq = ++configLoadSeq;
-      if (options.discardDrafts) unsavedConfigDrafts.clear();
-      else captureDirtyDrafts(activeConfigRows, unsavedConfigDrafts, options.clearDraftKeys);
-      try {
-        const meta = await Dambo.plugin.meta({ force: Boolean(forceMeta) });
-        if (seq !== configLoadSeq) return;
-        if (!options.discardDrafts) captureDirtyDrafts(activeConfigRows, unsavedConfigDrafts, options.clearDraftKeys);
-        renderMetaHeader(meta);
-        const cfg = meta.config || {};
-        const keys = Object.keys(cfg);
-        const effectiveScene = Number(meta.scene || 0);
-        $('tab-count-config').textContent = String(keys.length);
-        const resetAllBtn = $('reset-all-cfg-btn');
-        resetAllBtn.disabled = keys.length === 0;
-        resetAllBtn.textContent = effectiveScene > 0 ? '清空本 Scene 独立配置' : '全部恢复默认';
-        activeConfigRows.clear();
-        const configListEl = $('config-list');
-
-        if (keys.length === 0) {
-          unsavedConfigDrafts.clear();
-          syncSaveAllConfigButton();
-          configListEl.replaceChildren(
-            el('div', 'item-box',
-              el('div', 'muted', '当前插件未在 plugin.json 中定义可调 defaults 参数。'),
-              el('div', 'row', btn('查看数据存储', 'small', 'jump-tab', { tab: 'data' }))
-            )
-          );
-          return;
-        }
-
-        configListEl.replaceChildren(
-          ...keys.map((key) => {
-            const entry = cfg[key];
-            const metaInfo = entry.meta || {};
-            const box = el('div', entry.is_overridden ? 'item-box overridden' : 'item-box');
-            const dirtyBadge = el('span', 'badge warn hidden', '未保存');
-            const saveBtn = btn('保存', 'small', 'save-cfg', { key });
-
-            const leftNodes = [el('strong', '', metaInfo.label || key), el('code', '', key), badge(entry.type)];
-            if (effectiveScene > 0) {
-              if (entry.source === 'scene_override' || entry.is_overridden) leftNodes.push(badge('本 Scene 独立覆写', 'accent'));
-              else if (entry.source === 'general_scene') leftNodes.push(badge('继承自 general', 'ok'));
-            } else if (entry.is_overridden) {
-              leftNodes.push(badge('已自定义覆写', 'accent'));
-            }
-            leftNodes.push(dirtyBadge);
-
-            const actionNodes = [saveBtn];
-            if (entry.is_overridden) actionNodes.push(btn('恢复默认', 'small', 'reset-cfg', { key }));
-
-            const { inputNode } = bindDirtyRow({
-              key,
-              entry,
-              draftsMap: unsavedConfigDrafts,
-              rowsMap: activeConfigRows,
-              box,
-              dirtyBadge,
-              saveBtn,
-              onAfterSync: syncSaveAllConfigButton,
-            });
-
-            box.appendChild(el('div', 'item-top', el('div', 'row', leftNodes), el('div', 'row', actionNodes)));
-            if (metaInfo.description) box.appendChild(el('div', 'muted', metaInfo.description));
-            box.appendChild(inputNode);
-            return box;
-          })
-        );
-        syncSaveAllConfigButton();
-      } catch (err) {
-        handleApiError(err, '加载配置失败');
-      }
-    }
-
-    function formatRequesterText(item) {
-      const d = item.requester_display;
-      return d && d.installed ? `${d.name || d.plugin_name || item.requester} (${item.requester})` : `${item.requester} [已卸载]`;
-    }
-
-    const allowedGrantLevels = (resource) =>
-      resource.startsWith('topic:') ? ['subscribe'] : resource === 'persist:config' ? ['read'] : ['read', 'write'];
-
-    async function copyAiContract() {
-      try {
-        const payload = await Dambo.plugin.contract();
-        const md = payload && payload.contract_markdown ? String(payload.contract_markdown) : '';
-        if (!md) return showToast('契约内容为空', true);
-        await copyToClipboard(md);
-        showToast('已复制 AI 联动契约（可直接粘贴给 AI 辅助开发联动插件）');
-      } catch (err) {
-        handleApiError(err, '复制 AI 联动契约失败');
-      }
-    }
-
-    function buildQuickGrantBar(resource, grantLevel, labelText) {
-      const selfDomain = currentMeta ? currentMeta.namedomain : '';
-      const candidates = (installedPluginsCache || []).filter((p) => p && p.namedomain && p.namedomain !== selfDomain);
-      if (candidates.length === 0) return el('div', 'row', el('span', 'muted', '暂无其他已安装插件可预授权'));
-      const sel = el(
-        'select',
-        { 'aria-label': labelText || '选择目标插件' },
-        candidates.map((p) => el('option', { value: p.namedomain }, `${p.name || p.plugin_name} (${p.namedomain})`))
-      );
-      return el('div', 'row', sel, btn(labelText || `预授权 (${grantLevel})`, 'ok small', 'quick-grant', { resource, level: grantLevel }));
-    }
-
-    function renderResourceAclSummary(resource, requiredLevel) {
-      const matched = (latestIncomingAcl || []).filter((r) => r && r.resource === resource);
-      const granted = matched.filter((r) => r.status === 'granted' && (r.level === requiredLevel || (requiredLevel === 'read' && r.level === 'write')));
-      const pending = matched.filter((r) => r.status === 'pending');
-      if (granted.length === 0 && pending.length === 0) {
-        return el('div', 'row', el('span', 'muted', '当前尚无外部插件获得该资源授权'));
-      }
-      return el(
-        'div',
-        'row',
-        granted.map((rec) => badge(`已授权: ${formatRequesterText(rec)} (${rec.level})`, 'ok')),
-        pending.map((rec) => badge(`待审批: ${formatRequesterText(rec)}`, 'warn'))
-      );
+        return box;
+      }));
     }
 
     function renderInterfacesPanel() {
       const exportsObj = (currentMeta && currentMeta.exports) || {};
       const vars = Array.isArray(exportsObj.variables) ? exportsObj.variables : [];
-      const declaredTopics = Array.isArray(exportsObj.topics) ? exportsObj.topics : [];
-
-      const runtimeByName = new Map();
-      (latestTopicsList || []).forEach((rt) => rt && rt.name && runtimeByName.set(rt.name, rt));
-      const mergedTopics = [];
-      const seenNames = new Set();
-      declaredTopics.forEach((decl) => {
-        if (!decl || !decl.name) return;
-        seenNames.add(decl.name);
-        const rt = runtimeByName.get(decl.name);
-        mergedTopics.push({
-          name: decl.name,
-          public: rt ? Boolean(rt.public) : Boolean(decl.public),
-          declared: true,
-          description: (rt && rt.description) || decl.description || '',
-          payload_example: decl.payload_example !== undefined ? decl.payload_example : null,
-        });
-      });
-      (latestTopicsList || []).forEach((rt) => {
-        if (!rt || !rt.name || seenNames.has(rt.name)) return;
-        mergedTopics.push({ name: rt.name, public: Boolean(rt.public), declared: false, description: rt.description || '', payload_example: null });
-      });
-
-      $('tab-count-interfaces').textContent = String(vars.length + mergedTopics.length);
-
-      const varsEl = $('interfaces-vars-list');
-      if (vars.length === 0) {
-        renderEmpty(varsEl, '当前插件未在 plugin.json 的 exports.variables 中声明对外开放的状态变量。');
-      } else {
-        varsEl.replaceChildren(
-          ...vars.map((v) => {
-            const aclRes = `${v.store || 'persist'}:${v.namespace || ''}`;
-            const access = v.access === 'read' ? 'read' : 'write';
-            return el(
-              'div',
-              'item-box',
-              el('div', 'item-top',
-                el('div', 'row',
-                  el('code', '', `${aclRes}/${v.key}`),
-                  v.key_pattern && badge('键名模板'),
-                  v.type && badge(String(v.type)),
-                  badge(access === 'write' ? '可外部修改 · 需 approve (write)' : '外部只读 · 需 approve (read)', access === 'write' ? 'warn' : 'accent')
-                ),
-                el('div', 'row', btn('前往审批', 'small', 'jump-tab', { tab: 'acl' }))
-              ),
-              v.description && el('div', 'muted', v.description),
-              v.example !== undefined && v.example !== null && el('pre', 'code-preview', JSON.stringify(v.example, null, 2)),
-              renderResourceAclSummary(aclRes, access),
-              buildQuickGrantBar(aclRes, access, access === 'write' ? '授予写入 (approve)' : '授予读取 (approve)')
-            );
-          })
-        );
-      }
-
-      const topicsEl = $('interfaces-topics-list');
-      if (mergedTopics.length === 0) {
-        renderEmpty(topicsEl, '当前插件未声明或发布任何可被订阅的 Topic。');
-      } else {
-        topicsEl.replaceChildren(
-          ...mergedTopics.map((t) => {
-            const aclRes = `topic:${t.name}`;
-            return el(
-              'div',
-              'item-box',
-              el('div', 'item-top',
-                el('div', 'row',
-                  el('strong', '', t.name),
-                  badge(t.public ? '公开订阅 · 免审批' : '受控订阅 · 需 approve', t.public ? 'ok' : 'warn'),
-                  t.declared && badge('清单声明', 'accent')
-                ),
-                el('div', 'row',
-                  btn(t.public ? '切换为受控 (需 approve)' : '切换为公开 (免审批)', 'small', 'toggle-topic', {
-                    name: t.name,
-                    nextPublic: t.public ? '0' : '1',
-                    desc: t.description || '',
-                    mode: 'interfaces',
-                  }),
-                  !t.public && btn('管理审批', 'small', 'jump-tab', { tab: 'acl' })
-                )
-              ),
-              t.description && el('div', 'muted', t.description),
-              t.payload_example !== undefined && t.payload_example !== null && el('pre', 'code-preview', JSON.stringify(t.payload_example, null, 2)),
-              !t.public && renderResourceAclSummary(aclRes, 'subscribe'),
-              !t.public && buildQuickGrantBar(aclRes, 'subscribe', '授予订阅 (approve)')
-            );
-          })
-        );
-      }
+      const topics = Array.isArray(currentMeta?.topics) ? currentMeta.topics : [];
+      $('tab-count-interfaces').textContent = String(vars.length + topics.length);
+      $('tab-count-topics').textContent = String(topics.length);
+      $('interfaces-vars-list').replaceChildren(...(vars.length ? vars.map((v) => el('div', 'item-box',
+        el('div', 'row', el('strong', 'mono', `${v.store || 'persist'}/${v.namespace}/${v.key || '*'}`), el('span', 'badge accent', v.access || 'read')),
+        v.description && el('div', 'muted', v.description),
+        v.example !== undefined && el('pre', 'code-preview', JSON.stringify(v.example, null, 2))
+      )) : [el('div', 'muted', '未声明对外状态变量')]));
+      $('interfaces-topics-list').replaceChildren(...(topics.length ? topics.map((t) => el('div', 'item-box',
+        el('div', 'row', el('strong', 'mono', t.name || t.topic), el('span', `badge ${t.public ? 'ok' : 'warn'}`, t.public ? '公开' : '受控')),
+        t.description && el('div', 'muted', t.description)
+      )) : [el('div', 'muted', '未声明对外 Topic')]));
     }
 
-    async function loadAclPanel() {
-      try {
-        const data = await Dambo.acl.list();
-        const incoming = Array.isArray(data.incoming) ? data.incoming : [];
-        const outgoing = Array.isArray(data.outgoing) ? data.outgoing : [];
-        latestIncomingAcl = incoming;
-
-        const pending = incoming.filter((r) => r.status === 'pending');
-        const resolved = incoming.filter((r) => r.status !== 'pending');
-        const tabCountAclEl = $('tab-count-acl');
-        tabCountAclEl.textContent = String(pending.length);
-        tabCountAclEl.classList.toggle('hidden', pending.length === 0);
-
-        const pendingEl = $('acl-pending-list');
-        if (pending.length === 0) {
-          renderEmpty(pendingEl, '暂无待审批申请');
-        } else {
-          pendingEl.replaceChildren(
-            ...pending.map((rec) =>
-              el('div', 'item-box',
-                el('div', 'item-top',
-                  el('div', 'row',
-                    el('strong', '', formatRequesterText(rec)),
-                    badge(rec.resource, 'accent'),
-                    rec.requested_level && badge(`申请: ${rec.requested_level}`, 'warn'),
-                    rec.level && rec.level !== 'none' && badge(`当前保留: ${rec.level}`, 'ok')
-                  ),
-                  el('div', 'row',
-                    makeLevelSelect(allowedGrantLevels(rec.resource), rec.requested_level),
-                    btn('批准', 'ok small', 'acl-approve', { requester: rec.requester, resource: rec.resource }),
-                    btn('拒绝', 'danger small', 'acl-deny', { requester: rec.requester, resource: rec.resource })
-                  )
-                ),
-                rec.reason && el('div', 'muted', `申请理由: ${rec.reason}`)
-              )
-            )
-          );
-        }
-
-        const grantedEl = $('acl-granted-list');
-        if (resolved.length === 0) {
-          renderEmpty(grantedEl, '暂无已授权、自动放行或已拒绝规则');
-        } else {
-          grantedEl.replaceChildren(
-            ...resolved.map((rec) => {
-              const isAuto = rec.status === 'auto_granted';
-              const isDenied = rec.status === 'denied' || rec.level === 'none';
-              return el('div', 'item-box',
-                el('div', 'item-top',
-                  el('div', 'row',
-                    el('strong', '', formatRequesterText(rec)),
-                    badge(rec.resource, 'accent'),
-                    isAuto
-                      ? badge(`自动放行 (${rec.level})`, 'warn')
-                      : isDenied
-                        ? badge(`已拒绝 (${rec.level})`, 'danger')
-                        : badge(`已明确授权 (${rec.level})`, 'ok')
-                  ),
-                  el('div', 'row',
-                    isAuto && btn('转为明确授权', 'ok small', 'acl-confirm-auto', { requester: rec.requester, resource: rec.resource, level: rec.level }),
-                    isAuto && btn('撤销并拦截', 'danger small', 'acl-revoke-auto', { requester: rec.requester, resource: rec.resource }),
-                    makeLevelSelect(allowedGrantLevels(rec.resource).concat(['none']), rec.level),
-                    btn('更新等级', 'small', 'acl-update', { requester: rec.requester, resource: rec.resource }),
-                    btn('删除规则', 'danger small', 'acl-delete', { requester: rec.requester, resource: rec.resource })
-                  )
-                ),
-                isAuto && el('div', 'muted', '历史遗留的自动放行记录（当前版本跨插件权限一律需显式 approve，此记录已不生效；如需放行请点击「转为明确授权」）。')
-              );
-            })
-          );
-        }
-
-        const outgoingEl = $('acl-outgoing-list');
-        if (outgoing.length === 0) {
-          renderEmpty(outgoingEl, '暂无对外发起的权限申请');
-        } else {
-          outgoingEl.replaceChildren(
-            ...outgoing.map((rec) => {
-              const outStatusLabel = rec.status === 'auto_granted' ? '历史自动放行(失效)' : rec.status === 'granted' ? '已明确授权' : rec.status === 'pending' ? '待审批' : '已拒绝';
-              const outBadgeCls = rec.status === 'granted' ? 'ok' : rec.status === 'auto_granted' || rec.status === 'pending' ? 'warn' : 'danger';
-              return el('div', 'item-box',
-                el('div', 'row',
-                  el('strong', '', `目标: ${rec.owner}`),
-                  badge(rec.resource, 'accent'),
-                  badge(`${outStatusLabel} / 当前: ${rec.level}${rec.requested_level ? ` (申请 ${rec.requested_level})` : ''}`, outBadgeCls)
-                )
-              );
-            })
-          );
-        }
-        renderInterfacesPanel();
-      } catch (err) {
-        handleApiError(err, '加载 ACL 列表失败');
-      }
-    }
-
-    async function loadTopicsPanel() {
-      try {
-        const list = await Dambo.topics.list('@self');
-        latestTopicsList = Array.isArray(list) ? list : [];
-        $('tab-count-topics').textContent = String(latestTopicsList.length);
-        renderInterfacesPanel();
-        const topicListEl = $('topic-list');
-        if (latestTopicsList.length === 0) {
-          renderEmpty(topicListEl, '当前插件尚未声明任何订阅源（可在 plugin.json exports.topics 静态声明，或首次 publish/configure 后自动列出）');
-          return;
-        }
-        topicListEl.replaceChildren(
-          ...latestTopicsList.map((topic) =>
-            el('div', 'item-box',
-              el('div', 'item-top',
-                el('div', 'row',
-                  el('strong', '', topic.name),
-                  badge(topic.public ? 'public (免审批)' : 'private (需ACL)', topic.public ? 'ok' : 'warn')
-                ),
-                el('div', 'row',
-                  btn(topic.public ? '设为私有' : '设为公开', 'small', 'toggle-topic', {
-                    name: topic.name,
-                    nextPublic: topic.public ? '0' : '1',
-                    desc: topic.description || '',
-                    mode: 'topics',
-                  }),
-                  btn('删除', 'danger small', 'remove-topic', { name: topic.name })
-                )
-              ),
-              topic.description && el('div', 'muted', topic.description)
-            )
-          )
-        );
-      } catch (err) {
-        handleApiError(err, '加载订阅源失败');
-      }
-    }
-
-    const currentStoreHandle = () => (activeStore === 'memory' ? Dambo.memory : Dambo.storage);
-
-    function rebindDataWatch(ns) {
-      if (offDataWatch) {
-        offDataWatch();
-        offDataWatch = null;
-      }
-      if (!ns) return;
-      const prefix = $('prefix-filter-input').value.trim() || undefined;
-      offDataWatch = currentStoreHandle().watch(ns, () => loadEntriesOnly(), prefix ? { prefix } : undefined);
-    }
-
-    async function loadNamespacesAndEntries() {
-      try {
-        const namespaces = await currentStoreHandle().namespaces();
-        const nsSelectEl = $('ns-select');
-        nsSelectEl.replaceChildren(...namespaces.map((ns) => el('option', { value: ns }, ns)));
-        const customNs = $('ns-custom-input').value.trim();
-        if (customNs) activeNs = customNs;
-        else if (namespaces.includes(activeNs)) nsSelectEl.value = activeNs;
-        else if (namespaces.length > 0) activeNs = nsSelectEl.value = namespaces[0];
-        else activeNs = '';
-        rebindDataWatch(activeNs);
-        await loadEntriesOnly();
-      } catch (err) {
-        handleApiError(err, '加载命名空间失败');
-      }
-    }
-
-    async function loadEntriesOnly(opts) {
-      const options = opts || {};
-      const ns = $('ns-custom-input').value.trim() || $('ns-select').value || activeNs;
-      const prevNs = activeNs;
-      activeNs = ns;
-      const seq = ++kvLoadSeq;
-      if (options.discardDrafts || prevNs !== ns) unsavedKvDrafts.clear();
-      else captureDirtyDrafts(activeKvRows, unsavedKvDrafts, options.clearDraftKeys);
-      const kvListEl = $('kv-list');
-      if (!ns) {
-        activeKvRows.clear();
-        renderEmpty(kvListEl, '当前存储尚无命名空间，可在下方“新增条目”直接创建');
-        return;
-      }
-      try {
-        const prefix = $('prefix-filter-input').value.trim() || undefined;
-        const entries = await currentStoreHandle().list(ns, { prefix, withSchema: true });
-        if (seq !== kvLoadSeq) return;
-        if (!options.discardDrafts && prevNs === ns) captureDirtyDrafts(activeKvRows, unsavedKvDrafts, options.clearDraftKeys);
-        const keys = Object.keys(entries);
-        activeKvRows.clear();
-        if (keys.length === 0) {
-          renderEmpty(kvListEl, `命名空间 "${ns}" 中暂无匹配键值`);
-          return;
-        }
-        kvListEl.replaceChildren(
-          ...keys.map((key) => {
-            const entry = entries[key];
-            const box = el('div', 'item-box');
-            const dirtyBadge = el('span', 'badge warn hidden', '未保存');
-            const saveBtn = btn('更新', 'small', 'kv-save', { ns, key });
-            const { inputNode } = bindDirtyRow({
-              key,
-              entry,
-              draftsMap: unsavedKvDrafts,
-              rowsMap: activeKvRows,
-              box,
-              dirtyBadge,
-              saveBtn,
-            });
-            box.appendChild(
-              el('div', 'item-top',
-                el('div', 'row', el('code', '', key), badge(entry.type), dirtyBadge),
-                el('div', 'row', saveBtn, btn('删除', 'danger small', 'kv-delete', { ns, key }))
-              )
-            );
-            box.appendChild(inputNode);
-            return box;
-          })
-        );
-      } catch (err) {
-        handleApiError(err, '读取键值列表失败');
-      }
-    }
-
-    function parseNewEntryValue(typeStr, rawText) {
-      if (typeStr === 'number') {
-        const n = Number(rawText);
-        if (!Number.isFinite(n)) throw new Error('请输入有效数字');
-        return n;
-      }
-      if (typeStr === 'bool') {
-        const lower = rawText.trim().toLowerCase();
-        if (lower === 'true' || lower === '1') return true;
-        if (lower === 'false' || lower === '0') return false;
-        throw new Error('bool 类型请输入 true / false');
-      }
-      return typeStr === 'list' || typeStr === 'struct' ? JSON.parse(rawText) : rawText;
-    }
-
-    delegateActions(rootEl, {
-      'main-tab': (t) => switchMainTab(t.getAttribute('data-main-tab')),
-      'jump-tab': (t) => switchMainTab(t.dataset.tab),
-      'copy-contract': () => copyAiContract(),
-      'reload-all': () => initManagePage(),
-      'open-scenes': () => window.open('/admin/scene/', '_blank', 'noopener'),
-      'copy-view': async () => {
-        const fullUrl = resolveCanonicalObsUrl(currentMeta);
-        try {
-          await copyToClipboard(fullUrl);
-          showToast('已复制，可粘贴到直播姬网页源 / OBS 浏览器源');
-        } catch (_) {
-          showToast('挂件地址: ' + fullUrl);
-        }
-      },
-      'save-cfg': async (t) => {
-        const key = t.dataset.key;
-        const row = activeConfigRows.get(key);
-        if (!row) return;
-        try {
-          await Dambo.config.set(key, row.reader.get());
-          unsavedConfigDrafts.delete(key);
-          showToast(`已保存配置 ${key}`);
-          await loadScenesSelector();
-          await loadConfigPanel(true, { clearDraftKeys: new Set([key]) });
-        } catch (err) {
-          handleApiError(err, '保存配置失败');
-        }
-      },
-      'reset-cfg': async (t) => {
-        const key = t.dataset.key;
-        try {
-          await Dambo.config.reset(key);
-          unsavedConfigDrafts.delete(key);
-          showToast(`已恢复配置 ${key} 默认值`);
-          await loadScenesSelector();
-          await loadConfigPanel(true, { clearDraftKeys: new Set([key]) });
-        } catch (err) {
-          handleApiError(err, '恢复默认失败');
-        }
-      },
-      'save-all-cfg': async () => {
-        const payload = {};
-        const keys = [];
-        for (const [key, row] of activeConfigRows.entries()) {
-          if (!row.isDirty()) continue;
-          try {
-            payload[key] = row.reader.get();
-            keys.push(key);
-          } catch (err) {
-            return showToast(`配置 ${key} 格式无效：${(err && err.message) || err}`, true);
-          }
-        }
-        if (keys.length === 0) return;
-        try {
-          await Dambo.config.set(payload);
-          keys.forEach((k) => unsavedConfigDrafts.delete(k));
-          showToast(`已批量保存 ${keys.length} 项配置`);
-          await loadScenesSelector();
-          await loadConfigPanel(true, { clearDraftKeys: new Set(keys) });
-        } catch (err) {
-          handleApiError(err, '批量保存配置失败');
-        }
-      },
-      'reset-all-cfg': async () => {
-        try {
-          await Dambo.config.reset();
-          showToast('已恢复全部默认配置');
-          await loadScenesSelector();
-          await loadConfigPanel(true, { discardDrafts: true });
-        } catch (err) {
-          handleApiError(err, '全部恢复默认失败');
-        }
-      },
-      'quick-grant': async (t) => {
-        const sel = t.parentElement && t.parentElement.querySelector('select');
-        const reqDomain = sel && sel.value;
-        if (!reqDomain) return;
-        try {
-          await Dambo.acl.set(reqDomain, { resource: t.dataset.resource, level: t.dataset.level, note: '在联动接口页直接授权' });
-          showToast(`已授权 ${reqDomain} -> ${t.dataset.resource} (${t.dataset.level})`);
-          await loadAclPanel();
-        } catch (err) {
-          handleApiError(err, '授权失败');
-        }
-      },
-      'acl-approve': async (t) => {
-        const sel = t.parentElement && t.parentElement.querySelector('select');
-        const level = sel ? sel.value : 'read';
-        try {
-          await Dambo.acl.set(t.dataset.requester, { resource: t.dataset.resource, level });
-          showToast(`已授予 ${t.dataset.requester} -> ${t.dataset.resource} (${level})`);
-          await loadAclPanel();
-        } catch (err) {
-          handleApiError(err, '审批失败');
-        }
-      },
-      'acl-deny': async (t) => {
-        try {
-          await Dambo.acl.set(t.dataset.requester, { resource: t.dataset.resource, level: 'none' });
-          showToast(`已拒绝 ${t.dataset.requester} -> ${t.dataset.resource}`);
-          await loadAclPanel();
-        } catch (err) {
-          handleApiError(err, '拒绝失败');
-        }
-      },
-      'acl-confirm-auto': async (t) => {
-        try {
-          await Dambo.acl.set(t.dataset.requester, { resource: t.dataset.resource, level: t.dataset.level, note: '管理员确认明确授权' });
-          showToast(`已将 ${t.dataset.requester} -> ${t.dataset.resource} 转为明确授权`);
-          await loadAclPanel();
-        } catch (err) {
-          handleApiError(err, '明确授权失败');
-        }
-      },
-      'acl-revoke-auto': async (t) => {
-        try {
-          await Dambo.acl.set(t.dataset.requester, { resource: t.dataset.resource, level: 'none', note: '管理员撤销自动放行' });
-          showToast(`已撤销并拦截 ${t.dataset.requester} -> ${t.dataset.resource}`);
-          await loadAclPanel();
-        } catch (err) {
-          handleApiError(err, '撤销并拦截失败');
-        }
-      },
-      'acl-update': async (t) => {
-        const sel = t.parentElement && t.parentElement.querySelector('select');
-        const level = sel ? sel.value : 'none';
-        try {
-          await Dambo.acl.set(t.dataset.requester, { resource: t.dataset.resource, level });
-          showToast(`已更新 ${t.dataset.requester} -> ${level}`);
-          await loadAclPanel();
-        } catch (err) {
-          handleApiError(err, '更新失败');
-        }
-      },
-      'acl-delete': async (t) => {
-        try {
-          await Dambo.acl.remove(t.dataset.requester, t.dataset.resource);
-          showToast(`已删除 ${t.dataset.requester} -> ${t.dataset.resource}`);
-          await loadAclPanel();
-        } catch (err) {
-          handleApiError(err, '删除失败');
-        }
-      },
-      'toggle-topic': async (t) => {
-        const nextPub = t.dataset.nextPublic === '1';
-        try {
-          await Dambo.topics.configure(t.dataset.name, { public: nextPub, description: t.dataset.desc || undefined });
-          showToast(
-            t.dataset.mode === 'interfaces'
-              ? `Topic ${t.dataset.name} 已设为${nextPub ? '公开订阅' : '受控订阅（需 approve）'}`
-              : `订阅源 ${t.dataset.name} 已设为${nextPub ? '公开' : '私有'}`
-          );
-          await loadTopicsPanel();
-        } catch (err) {
-          handleApiError(err, '切换可见性失败');
-        }
-      },
-      'remove-topic': async (t) => {
-        try {
-          await Dambo.topics.remove(t.dataset.name);
-          showToast(`已删除订阅源 ${t.dataset.name}`);
-          await loadTopicsPanel();
-        } catch (err) {
-          handleApiError(err, '删除订阅源失败');
-        }
-      },
-      'store-tab': (t) => {
-        activeStore = t.getAttribute('data-store-tab') || 'persist';
-        unsavedKvDrafts.clear();
-        storeTabBtns.forEach((b) => b.classList.toggle('active', b === t));
-        $('ns-custom-input').value = '';
-        loadNamespacesAndEntries();
-      },
-      'refresh-data': () => {
-        const customNs = $('ns-custom-input').value.trim();
-        if (customNs) activeNs = customNs;
-        rebindDataWatch(activeNs);
-        loadEntriesOnly();
-      },
-      'clear-ns': async () => {
-        const ns = $('ns-custom-input').value.trim() || $('ns-select').value || activeNs;
-        if (!ns) return;
-        try {
-          const count = await currentStoreHandle().clearNamespace(ns);
-          showToast(`已清空命名空间 ${ns} (${count} 条)`);
-          await loadNamespacesAndEntries();
-          if (activeStore === 'persist' && ns === 'config') {
-            await loadScenesSelector();
-            await loadConfigPanel(true, { discardDrafts: true });
-          }
-        } catch (err) {
-          handleApiError(err, '清空命名空间失败');
-        }
-      },
-      'kv-save': async (t) => {
-        const { ns, key } = t.dataset;
-        const row = activeKvRows.get(key);
-        if (!row) return;
-        try {
-          const nextVal = row.reader.get();
-          await currentStoreHandle().set(ns, key, nextVal);
-          row.markSaved(nextVal);
-          showToast(`已更新 ${ns}/${key}`);
-        } catch (err) {
-          handleApiError(err, '更新失败');
-        }
-      },
-      'kv-delete': async (t) => {
-        const { ns, key } = t.dataset;
-        try {
-          await currentStoreHandle().delete(ns, key);
-          unsavedKvDrafts.delete(key);
-          showToast(`已删除 ${ns}/${key}`);
-          await loadEntriesOnly({ clearDraftKeys: new Set([key]) });
-        } catch (err) {
-          handleApiError(err, '删除失败');
-        }
-      },
-      'add-kv': async () => {
-        const ns = ($('ns-custom-input').value.trim() || $('ns-select').value || '').trim();
-        const key = $('new-key-input').value.trim();
-        const typeStr = $('new-type-select').value;
-        if (!ns || !key) return showToast('请指定命名空间和键名', true);
-        try {
-          const val = parseNewEntryValue(typeStr, $('new-val-input').value);
-          const schema = { type: typeStr };
-          if (typeStr === 'enum') {
-            schema.meta = { options: $('new-enum-opts').value.split(',').map((s) => s.trim()).filter(Boolean) };
-          }
-          await currentStoreHandle().set(ns, key, val, schema);
-          showToast(`已写入 ${ns}/${key}`);
-          $('new-key-input').value = '';
-          $('new-val-input').value = '';
-          await loadNamespacesAndEntries();
-        } catch (err) {
-          handleApiError(err, '写入失败');
-        }
-      },
-    });
-
-    $('scene-select').addEventListener('change', () => {
-      const nextKey = String($('scene-select').value || '').trim();
-      const target = new URL(window.location.href);
-      if (nextKey) target.searchParams.set('scene', nextKey);
-      else target.searchParams.delete('scene');
-      window.location.assign(target.toString());
-    });
-
-    $('ns-select').addEventListener('change', () => {
-      $('ns-custom-input').value = '';
-      activeNs = $('ns-select').value;
-      rebindDataWatch(activeNs);
-      loadEntriesOnly();
-    });
-
-    $('new-type-select').addEventListener('change', () => {
-      $('new-enum-opts-wrap').classList.toggle('hidden', $('new-type-select').value !== 'enum');
-    });
-
-    $('auth-form').addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      try {
-        await Dambo.plugin.unlockManage($('auth-token-input').value);
-        $('auth-modal').classList.remove('open');
-        $('auth-token-input').value = '';
-        $('auth-error-text').classList.add('hidden');
-        showToast('远程管理解锁成功');
-        await initManagePage();
-      } catch (err) {
-        $('auth-error-text').textContent = (err && err.message) || '口令验证失败';
-        $('auth-error-text').classList.remove('hidden');
-      }
-    });
-
-    function applyInitialTabFromUrl() {
-      const qTab = urlParams.get('tab');
-      if (qTab) return switchMainTab(qTab);
-      const rawHash = window.location.hash || '';
-      if (rawHash.startsWith('#')) {
-        const hTab = new URLSearchParams(rawHash.slice(1)).get('tab');
-        if (hTab) switchMainTab(hTab);
-      }
-    }
-
-    async function tryHashTokenUnlock() {
-      const rawHash = window.location.hash || '';
-      if (!rawHash) return;
-      const params = new URLSearchParams(rawHash.startsWith('#') ? rawHash.slice(1) : rawHash);
-      const token = params.get('t');
-      if (!token) return;
-      params.delete('t');
-      const restHash = params.toString();
-      try {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search + (restHash ? '#' + restHash : ''));
-      } catch (_) {}
-      try {
-        await Dambo.plugin.unlockManage(token);
-        showToast('已通过二维码口令自动解锁');
-      } catch (err) {
-        $('auth-error-text').textContent = (err && err.message) || '二维码携带的口令无效，请手动输入';
-        $('auth-error-text').classList.remove('hidden');
-        $('auth-modal').classList.add('open');
-        throw err;
-      }
-    }
-
-    async function initManagePage() {
-      await loadScenesSelector();
-      if (!offCfgWatch) offCfgWatch = Dambo.config.watch(() => loadConfigPanel(true));
-      if (!offAclWatch) offAclWatch = Dambo.acl.onChange(() => loadAclPanel());
-      await loadConfigPanel(true);
-      try { installedPluginsCache = await Dambo.plugins.list(); } catch (_) { installedPluginsCache = []; }
-      await Promise.all([loadAclPanel(), loadTopicsPanel(), loadNamespacesAndEntries()]);
+    async function refreshAll() {
+      currentMeta = await Dambo.plugin.meta().catch(() => null);
+      $('plugin-title').textContent = (currentMeta && (currentMeta.name || currentMeta.plugin_name)) || Dambo.plugin.name;
+      $('plugin-desc').textContent = (currentMeta && currentMeta.description) || '';
+      $('plugin-badges').replaceChildren(
+        el('span', 'badge', `v${(currentMeta && currentMeta.version) || '1.0.0'}`),
+        el('span', 'badge mono', (currentMeta && currentMeta.namedomain) || Dambo.plugin.name)
+      );
+      $('plugin-tech-meta').textContent = `入口：/${Dambo.plugin.name}/ · 管理页：/${Dambo.plugin.name}/m`;
+      const scenePayload = await Dambo.scene.list().catch(() => ({ scenes: [] }));
+      scenes = Array.isArray(scenePayload) ? scenePayload : (scenePayload?.scenes || []);
+      renderSceneOptions($('scene-select'), scenes, Dambo.scene?.key || curSceneId);
+      const matched = findSceneByRef(scenes, $('scene-select').value);
+      curSceneId = matched ? Number(matched.id || 0) : 0;
+      updateSceneContextUi();
       renderInterfacesPanel();
+      await Promise.all([
+        loadConfigPanel(),
+        reloadAcl ? reloadAcl() : mountAclPanel($('acl-mount'), { authModal, showToast }).then((fn) => { reloadAcl = fn; }),
+        reloadTopics ? reloadTopics() : mountTopicsPanel($('topics-mount'), { authModal, showToast }).then((fn) => { reloadTopics = fn; }),
+        reloadData ? reloadData() : mountDataBrowser($('data-mount'), { authModal, showToast }).then((fn) => { reloadData = fn; }),
+      ]);
+      const aclRes = await Dambo.acl.list().catch(() => ({ incoming: [] }));
+      const pending = (aclRes.incoming || []).filter((r) => r.status === 'pending').length;
+      $('tab-count-acl').textContent = String(pending);
+      $('tab-count-acl').classList.toggle('hidden', pending === 0);
     }
 
-    (async () => {
-      applyInitialTabFromUrl();
-      try { await tryHashTokenUnlock(); } catch (_) { return; }
-      await initManagePage();
-    })();
+    delegateActions($('dambo-manage-root'), {
+      'main-tab': (b) => switchMainTab(b.dataset.mainTab),
+      'jump-tab': (b) => switchMainTab(b.dataset.tab),
+      'reload-all': () => refreshAll().then(() => showToast('已刷新')),
+      'open-scenes': () => { window.open('/canvas/m', '_blank', 'noopener'); },
+      'copy-view': () => copyToClipboard($('obs-url-code').textContent).then(() => showToast('已复制挂件链接')),
+      'copy-contract': () => Dambo.plugin.contract().then((md) => copyToClipboard(md)).then(() => showToast('已复制 AI 联动契约')).catch((e) => showToast(e?.message || String(e), true)),
+      'save-all-cfg': () => runWithAuthRetry(async () => {
+        const patch = Object.fromEntries(unsavedConfigDrafts.entries());
+        if (curSceneId > 0) await Dambo.config.setForScene(curSceneId, patch);
+        else await Dambo.config.set(patch);
+        showToast(`已保存 ${unsavedConfigDrafts.size} 项修改`);
+        await loadConfigPanel();
+      }, authModal).catch((e) => showToast(e?.message || String(e), true)),
+      'reset-all-cfg': () => runWithAuthRetry(async () => {
+        await Dambo.config.reset(curSceneId > 0 ? { scene: curSceneId } : undefined);
+        showToast('已全部恢复默认');
+        await loadConfigPanel();
+      }, authModal).catch((e) => showToast(e?.message || String(e), true)),
+      'add-kv': () => runWithAuthRetry(async () => {
+        const ns = $('new-ns-input').value.trim() || 'data', key = $('new-key-input').value.trim(), kind = $('new-type-select').value, raw = $('new-val-input').value;
+        if (!key) { showToast('请输入键名', true); return; }
+        const val = kind === 'number' ? Number(raw) : kind === 'bool' ? (raw.trim() === 'true' || raw.trim() === '1') : (kind === 'list' || kind === 'struct') ? JSON.parse(raw) : raw;
+        const api = $('new-store-select').value === 'memory' ? Dambo.memory : Dambo.storage;
+        await api.set(ns, key, val, { type: kind });
+        showToast(`已写入 ${ns}/${key}`);
+        if (reloadData) await reloadData();
+      }, authModal).catch((e) => showToast(e?.message || String(e), true)),
+    });
+
+    $('scene-select').addEventListener('change', async () => {
+      const sc = findSceneByRef(scenes, $('scene-select').value);
+      curSceneId = sc ? Number(sc.id || 0) : 0;
+      updateUrlSceneParam($('scene-select').value);
+      updateSceneContextUi();
+      await loadConfigPanel();
+    });
+
+    refreshAll();
   </script>
 </body>
 </html>

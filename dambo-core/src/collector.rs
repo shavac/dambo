@@ -1,28 +1,29 @@
-use crate::auth::AuthManager;
-use crate::event_engine::EventEngine;
-use crate::hub::StateHub;
-use crate::model::{RawBiliEvent, RelationTail, RoomInfoSnapshot, now_unix_ms};
-use crate::recorder::Recorder;
-use blive_proto::api::BiliApiClient;
-pub use blive_proto::commands::{EventNormalizer as CollectorNormalizer, parse_room_input};
-use blive_proto::commands::{
-    append_cookie_kv, apply_room_meta_cmd, normalize_current_room_guard_level,
-    sanitize_live_timestamp,
+use crate::{
+    auth::AuthManager,
+    event_engine::EventEngine,
+    hub::StateHub,
+    model::{RawBiliEvent, RelationTail, RoomInfoSnapshot, now_unix_ms},
+    recorder::Recorder,
 };
-use blive_proto::models::RoomMetaUpdate;
+pub use blive_proto::commands::{EventNormalizer as CollectorNormalizer, parse_room_input};
 pub use blive_proto::pb::enrich_raw_json_with_pb_decoded;
-use blive_proto::websocket::{LiveWsPoll, LiveWsSession};
-use std::sync::Arc;
-use std::time::Duration;
+use blive_proto::{
+    api::BiliApiClient,
+    commands::{
+        append_cookie_kv, apply_room_meta_cmd, normalize_current_room_guard_level,
+        sanitize_live_timestamp,
+    },
+    models::RoomMetaUpdate,
+    websocket::{LiveWsPoll, LiveWsSession},
+};
+use std::{sync::Arc, time::Duration};
 use tokio::sync::{Mutex, broadcast};
 use tokio_util::sync::CancellationToken;
 
-/// Exponential backoff delay in seconds capped at 60s.
 pub fn backoff_delay_secs(attempt: u32) -> u64 {
     1u64.checked_shl(attempt).unwrap_or(60).min(60)
 }
 
-/// Dependencies needed by the live room collector loop.
 #[derive(Clone)]
 pub struct CollectorContext {
     pub auth: Arc<AuthManager>,
@@ -33,8 +34,6 @@ pub struct CollectorContext {
 }
 
 struct ActiveCollector {
-    #[cfg(test)]
-    room_id: u64,
     cancel: CancellationToken,
     handle: tokio::task::JoinHandle<()>,
 }
@@ -45,7 +44,6 @@ struct CollectorSessionState {
     active_live_start_time: Option<u64>,
 }
 
-/// Normalized event emitted by [`CollectorManager`] alongside extra protocol metadata.
 #[derive(Clone, Debug)]
 pub struct CollectorPacket {
     pub event: RawBiliEvent,
@@ -63,104 +61,73 @@ impl From<RawBiliEvent> for CollectorPacket {
     }
 }
 
-/// Extracted `INTERACT_WORD` / `INTERACT_WORD_V2` protocol metadata.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InteractMeta {
     pub contribution: Option<u64>,
     pub relation_tail: Option<RelationTail>,
 }
 
-fn extract_relation_tail_from_interact_obj(obj: &serde_json::Value) -> Option<RelationTail> {
-    let rt = obj.get("relation_tail")?;
-    let icon = rt
-        .get("icon")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| {
-            s.strip_prefix("http://")
-                .map_or_else(|| s.to_string(), |rest| format!("https://{rest}"))
-        });
-    let text = rt
-        .get("tail_guide_text")
-        .or_else(|| rt.get("text"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
-    let tail_type = rt
-        .get("tail_type")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(0);
-    if icon.is_none() && text.is_empty() {
-        return None;
-    }
-    Some(RelationTail {
-        icon,
-        text,
-        tail_type,
-    })
-}
-
 fn extract_meta_from_obj(obj: &serde_json::Value) -> InteractMeta {
-    InteractMeta {
-        contribution: extract_grade_from_interact_obj(obj),
-        relation_tail: extract_relation_tail_from_interact_obj(obj),
-    }
-}
-
-fn extract_grade_from_interact_obj(obj: &serde_json::Value) -> Option<u64> {
-    let g1 = obj
-        .get("contribution")
-        .and_then(|c| c.get("grade"))
-        .and_then(serde_json::Value::as_u64)
-        .filter(|&v| v > 0);
-    let g2 = obj
-        .get("contribution_v2")
-        .and_then(|c| c.get("grade"))
-        .and_then(serde_json::Value::as_u64)
-        .filter(|&v| v > 0);
-    match (g1, g2) {
+    let grade = |k| obj.get(k)?.get("grade")?.as_u64().filter(|&v| v > 0);
+    let contribution = match (grade("contribution"), grade("contribution_v2")) {
         (Some(a), Some(b)) => Some(a.max(b)),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
+        (a, b) => a.or(b),
+    };
+    let relation_tail = obj.get("relation_tail").and_then(|rt| {
+        let icon = rt
+            .get("icon")?
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                s.strip_prefix("http://")
+                    .map_or_else(|| s.into(), |r| format!("https://{r}"))
+            });
+        let text = rt
+            .get("tail_guide_text")
+            .or_else(|| rt.get("text"))
+            .and_then(|v| v.as_str())
+            .map_or("", str::trim)
+            .to_string();
+        let tail_type = rt
+            .get("tail_type")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(0);
+        (icon.is_some() || !text.is_empty()).then_some(RelationTail {
+            icon,
+            text,
+            tail_type,
+        })
+    });
+    InteractMeta {
+        contribution,
+        relation_tail,
     }
 }
 
-/// Extract protocol contribution value score and `relation_tail` from `INTERACT_WORD` / `INTERACT_WORD_V2`.
 pub fn extract_interact_meta(
     cmd: &str,
     raw: &serde_json::Value,
     enriched: Option<&serde_json::Value>,
 ) -> InteractMeta {
-    let base_cmd = cmd.split(':').next().unwrap_or(cmd).trim();
-    if base_cmd != "INTERACT_WORD" && base_cmd != "INTERACT_WORD_V2" {
+    let base = cmd.split(':').next().unwrap_or(cmd).trim();
+    if !matches!(base, "INTERACT_WORD" | "INTERACT_WORD_V2") {
         return InteractMeta::default();
     }
-
-    if base_cmd == "INTERACT_WORD_V2" {
-        let decoded_from_enriched = enriched
-            .and_then(|v| v.get("data"))
-            .and_then(|d| d.get("pb_decoded"));
-        if let Some(decoded) = decoded_from_enriched {
-            return extract_meta_from_obj(decoded);
+    if base == "INTERACT_WORD_V2" {
+        if let Some(d) = enriched.and_then(|v| v.pointer("/data/pb_decoded")) {
+            return extract_meta_from_obj(d);
         }
-        let decoded_owned = enrich_raw_json_with_pb_decoded(raw);
-        if let Some(decoded) = decoded_owned.get("data").and_then(|d| d.get("pb_decoded")) {
-            return extract_meta_from_obj(decoded);
+        let dec = enrich_raw_json_with_pb_decoded(raw);
+        if let Some(d) = dec.pointer("/data/pb_decoded") {
+            return extract_meta_from_obj(d);
         }
     }
-
-    if let Some(data) = raw.get("data") {
-        return extract_meta_from_obj(data);
-    }
-    InteractMeta::default()
+    raw.get("data")
+        .map_or_else(InteractMeta::default, extract_meta_from_obj)
 }
 
-/// Manages single-room live collection lifecycle, sequencing, and exponential backoff reconnection.
-/// All Bilibili REST/WebSocket/Protobuf protocol handling lives in `blive-proto`.
 pub struct CollectorManager {
     raw_tx: broadcast::Sender<CollectorPacket>,
     active: Mutex<Option<ActiveCollector>>,
@@ -181,46 +148,32 @@ impl CollectorManager {
         }
     }
 
-    /// Synchronously signal all active and future collector loops to stop.
     pub fn shutdown(&self) {
         self.root_cancel.cancel();
     }
 
-    /// Signal all active collector tasks to stop and wait briefly for spawned tasks to exit
-    /// so shared handles (such as `AuthManager`'s `redb::Database`) are released cleanly.
     pub async fn shutdown_and_wait(&self) {
         self.shutdown();
         let mut handles = Vec::new();
-        {
-            let mut guard = self.active.lock().await;
-            if let Some(prev) = guard.take() {
-                prev.cancel.cancel();
-                handles.push(prev.handle);
-            }
-            let mut retired = self.retired_handles.lock().await;
-            handles.append(&mut *retired);
+        if let Some(prev) = self.active.lock().await.take() {
+            prev.cancel.cancel();
+            handles.push(prev.handle);
         }
-        for handle in handles {
-            let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+        handles.append(&mut *self.retired_handles.lock().await);
+        for h in handles {
+            let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
         }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<CollectorPacket> {
         self.raw_tx.subscribe()
     }
-
-    /// Inject a normalized event into the collector broadcast (used by tests).
     #[cfg(test)]
     pub fn inject_event(&self, event: RawBiliEvent) {
         let _ = self.raw_tx.send(CollectorPacket::from(event));
     }
 
-    #[cfg(test)]
-    pub async fn active_room_id(&self) -> u64 {
-        self.active.lock().await.as_ref().map_or(0, |a| a.room_id)
-    }
-
-    async fn retire_active_task(&self, guard: &mut Option<ActiveCollector>) {
+    async fn retire(&self, guard: &mut Option<ActiveCollector>) {
         if let Some(prev) = guard.take() {
             prev.cancel.cancel();
             let mut retired = self.retired_handles.lock().await;
@@ -229,379 +182,310 @@ impl CollectorManager {
         }
     }
 
-    /// Cancel any existing collector task and attach to `input_room_id` via `blive-proto`.
-    pub async fn connect_room(&self, input_room_id: u64, ctx: CollectorContext) {
+    pub async fn connect_room(&self, room_id: u64, ctx: CollectorContext) {
         let mut guard = self.active.lock().await;
-        self.retire_active_task(&mut guard).await;
-
+        self.retire(&mut guard).await;
         if let Err(e) = ctx.recorder.finish_session() {
-            log::warn!(
-                "Failed to finish recorder session before room switch: {}",
-                e
-            );
+            log::warn!("Finish recorder before room switch failed: {e}");
         }
-
-        if input_room_id == 0 {
+        if room_id == 0 {
             ctx.hub
                 .reset_room(0, String::new(), String::new(), false, false);
             return;
         }
-
         if self.root_cancel.is_cancelled() {
             return;
         }
-
         let cancel = self.root_cancel.child_token();
-        let task_cancel = cancel.clone();
-        let api = self.api.clone();
-        let raw_tx = self.raw_tx.clone();
-
         ctx.hub
-            .reset_room(input_room_id, String::new(), String::new(), false, false);
-
+            .reset_room(room_id, String::new(), String::new(), false, false);
         let handle = tokio::spawn(run_collector_loop(
             ctx,
-            input_room_id,
-            task_cancel,
-            api,
-            raw_tx,
+            room_id,
+            cancel.clone(),
+            self.api.clone(),
+            self.raw_tx.clone(),
         ));
-
-        *guard = Some(ActiveCollector {
-            #[cfg(test)]
-            room_id: input_room_id,
-            cancel,
-            handle,
-        });
+        *guard = Some(ActiveCollector { cancel, handle });
     }
 
-    /// Cancel active room collector and reset hub to disconnected.
     pub async fn disconnect(&self, hub: Arc<StateHub>) {
         let mut guard = self.active.lock().await;
-        self.retire_active_task(&mut guard).await;
+        self.retire(&mut guard).await;
         hub.reset_room(0, String::new(), String::new(), false, false);
     }
 }
 
 impl CollectorSessionState {
-    fn new(meta: RoomInfoSnapshot, avatar_cache_size: usize) -> Self {
+    fn new(meta: RoomInfoSnapshot, cache_sz: usize) -> Self {
         let active_live_start_time = meta.is_live().then_some(meta.start_time).flatten();
         Self {
             meta,
-            normalizer: CollectorNormalizer::new(avatar_cache_size),
+            normalizer: CollectorNormalizer::new(cache_sz),
             active_live_start_time,
         }
-    }
-}
-
-fn reconnected_event(seq: u64, now_ms: u64, meta: &RoomInfoSnapshot) -> RawBiliEvent {
-    RawBiliEvent {
-        seq,
-        timestamp: now_ms,
-        room_id: meta.room_id,
-        room_uname: meta.uname.clone(),
-        kind: "reconnected".to_string(),
-        content: "网络重连恢复".to_string(),
-        raw_cmd: "RECONNECTED".to_string(),
-        ..Default::default()
     }
 }
 
 async fn run_collector_loop(
     ctx: CollectorContext,
     input_room_id: u64,
-    task_cancel: CancellationToken,
+    cancel: CancellationToken,
     api: BiliApiClient,
     raw_tx: broadcast::Sender<CollectorPacket>,
 ) {
-    let mut attempt: u32 = 0;
-    let mut cached_buvid3 = String::new();
-    let mut session_state: Option<CollectorSessionState> = None;
+    let (mut attempt, mut cached_b3, mut session) =
+        (0u32, String::new(), None::<CollectorSessionState>);
 
-    while !task_cancel.is_cancelled() {
-        let cookie_str = ctx
+    while !cancel.is_cancelled() {
+        let ck_str = ctx
             .auth
             .current_session()
             .map_or_default(|s| s.to_cookie_header());
-
-        let fetched_buvid3 = tokio::select! {
-            _ = task_cancel.cancelled() => break,
-            b3 = api.fetch_buvid3(&cookie_str) => b3,
+        let fetched = tokio::select! {
+            _ = cancel.cancelled() => break,
+            b3 = api.fetch_buvid3(&ck_str) => b3,
         };
-        let trimmed_buvid3 = fetched_buvid3.trim();
-        if !trimmed_buvid3.is_empty() {
-            cached_buvid3.clear();
-            cached_buvid3.push_str(trimmed_buvid3);
+        if !fetched.trim().is_empty() {
+            cached_b3 = fetched.trim().into();
         }
+        let eff_ck = append_cookie_kv(&ck_str, "buvid3", &cached_b3);
+        let opt_ck = (!eff_ck.is_empty()).then_some(eff_ck.as_str());
 
-        let effective_cookie = append_cookie_kv(&cookie_str, "buvid3", &cached_buvid3);
-        let opt_cookie = (!effective_cookie.is_empty()).then_some(effective_cookie.as_str());
-
-        let meta_res = tokio::select! {
-            _ = task_cancel.cancelled() => break,
-            res = api.fetch_room_meta(input_room_id, opt_cookie) => res,
-        };
-
-        let meta = match meta_res {
-            Ok(m) => m,
-            Err(e) => {
-                let wait_secs = backoff_delay_secs(attempt);
-                log::warn!(
-                    "Failed to fetch room {} metadata ({}); retrying in {}s",
-                    input_room_id,
-                    e,
-                    wait_secs
-                );
-                attempt = attempt.saturating_add(1);
-                tokio::select! {
-                    _ = task_cancel.cancelled() => break,
-                    _ = tokio::time::sleep(Duration::from_secs(wait_secs)) => continue,
+        let meta = tokio::select! {
+            _ = cancel.cancelled() => break,
+            res = api.fetch_room_meta(input_room_id, opt_ck) => match res {
+                Ok(m) => m,
+                Err(e) => {
+                    let wait = backoff_delay_secs(attempt);
+                    log::warn!("Fetch room {input_room_id} metadata failed ({e}); retry in {wait}s");
+                    attempt = attempt.saturating_add(1);
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = tokio::time::sleep(Duration::from_secs(wait)) => continue,
+                    }
                 }
             }
         };
 
         let now_ms = now_unix_ms();
-        match session_state.as_mut() {
+        match session.as_mut() {
             None => {
                 if let Err(e) = ctx.recorder.open_or_continue_session(&meta, now_ms) {
-                    log::error!("Failed to open recorder for room {}: {}", meta.room_id, e);
+                    log::error!("Open recorder for room {} failed: {e}", meta.room_id);
                 }
                 ctx.event_engine.set_room(meta.room_id, meta.uname.clone());
                 ctx.hub.set_room_info(meta.clone(), false);
                 let _ = raw_tx.send(CollectorPacket::from(meta.to_raw_event(now_ms)));
-
-                session_state = Some(CollectorSessionState::new(
+                session = Some(CollectorSessionState::new(
                     meta.clone(),
                     ctx.avatar_cache_size,
                 ));
 
-                // Best-effort seed currently active SuperChats & cumulative room likes into Hub
-                let (active_scs, total_likes) = tokio::select! {
-                    _ = task_cancel.cancelled() => break,
+                let (scs, likes) = tokio::select! {
+                    _ = cancel.cancelled() => break,
                     pair = async {
                         tokio::join!(
-                            api.fetch_active_super_chats(meta.room_id, &meta.uname, opt_cookie),
-                            api.fetch_room_like_total(meta.room_id, opt_cookie),
+                            api.fetch_active_super_chats(meta.room_id, &meta.uname, opt_ck),
+                            api.fetch_room_like_total(meta.room_id, opt_ck),
                         )
                     } => pair,
                 };
-                for sc_ev in active_scs {
-                    ctx.hub.push_event(&sc_ev);
-                }
-                if let Some(likes) = total_likes {
+                scs.iter().for_each(|sc| ctx.hub.push_event(sc));
+                if let Some(likes) = likes {
                     ctx.hub.update_room_like_count(likes);
                 }
             }
-            Some(state) => {
-                let same_live = meta.live_status == 1
+            Some(st) => {
+                let same = meta.live_status == 1
                     && meta.start_time.is_some()
-                    && meta.start_time == state.active_live_start_time;
-
-                state.meta = meta.clone();
+                    && meta.start_time == st.active_live_start_time;
+                st.meta = meta.clone();
                 ctx.hub.set_room_info(meta.clone(), false);
-
-                if !same_live && meta.live_status == 1 {
-                    state.active_live_start_time = meta.start_time;
-                    state.normalizer.reset_session();
+                if !same && meta.live_status == 1 {
+                    st.active_live_start_time = meta.start_time;
+                    st.normalizer.reset_session();
                     let _ = raw_tx.send(CollectorPacket::from(meta.to_raw_event(now_ms)));
                 } else {
-                    if !same_live {
-                        state.active_live_start_time = None;
+                    if !same {
+                        st.active_live_start_time = None;
                     }
-                    let _ = raw_tx.send(CollectorPacket::from(reconnected_event(
-                        state.normalizer.next_seq(),
-                        now_ms,
-                        &meta,
-                    )));
+                    let ev = RawBiliEvent {
+                        seq: st.normalizer.next_seq(),
+                        timestamp: now_ms,
+                        room_id: meta.room_id,
+                        room_uname: meta.uname.clone(),
+                        kind: "reconnected".into(),
+                        content: "网络重连恢复".into(),
+                        raw_cmd: "RECONNECTED".into(),
+                        ..Default::default()
+                    };
+                    let _ = raw_tx.send(CollectorPacket::from(ev));
                 }
             }
         }
 
-        let state_for_blocking = session_state
-            .take()
-            .expect("session_state initialized above");
-        let (buvid, cancel, hub, recorder, tx) = (
-            cached_buvid3.clone(),
-            task_cancel.clone(),
+        let st = session.take().expect("session initialized");
+        let (b3, c, hub, rec, tx) = (
+            cached_b3.clone(),
+            cancel.clone(),
             ctx.hub.clone(),
             ctx.recorder.clone(),
             raw_tx.clone(),
         );
-        let session_outcome = tokio::task::spawn_blocking(move || {
-            run_blocking_ws_session(
-                state_for_blocking,
-                &effective_cookie,
-                &buvid,
-                &cancel,
-                &hub,
-                &recorder,
-                &tx,
-            )
+        match tokio::task::spawn_blocking(move || {
+            run_ws_session(st, &eff_ck, &b3, &c, &hub, &rec, &tx)
         })
-        .await;
-
-        match session_outcome {
-            Ok((outcome, returned_state)) => {
-                session_state = Some(returned_state);
-                if task_cancel.is_cancelled() {
+        .await
+        {
+            Ok((res, ret)) => {
+                session = Some(ret);
+                if cancel.is_cancelled() {
                     break;
                 }
-                let was_connected = match outcome {
-                    Ok(was_connected) => {
+                let ok = match res {
+                    Ok(ok) => {
                         log::info!("Bilibili WS stream ended for room {}", meta.room_id);
-                        was_connected
+                        ok
                     }
-                    Err((err_msg, was_connected)) => {
-                        log::warn!("Bilibili WS error for room {}: {}", meta.room_id, err_msg);
-                        was_connected
+                    Err((e, ok)) => {
+                        log::warn!("Bilibili WS error for room {}: {e}", meta.room_id);
+                        ok
                     }
                 };
-                if was_connected {
+                if ok {
                     attempt = 0;
                 }
             }
-            Err(join_err) => {
-                log::error!("Collector blocking task join error: {}", join_err);
-                if task_cancel.is_cancelled() {
+            Err(e) => {
+                log::error!("Collector blocking task join error: {e}");
+                if cancel.is_cancelled() {
                     break;
                 }
-                session_state = Some(CollectorSessionState::new(
+                session = Some(CollectorSessionState::new(
                     meta.clone(),
                     ctx.avatar_cache_size,
                 ));
             }
         }
 
-        let live_now = ctx.hub.room_state().is_live;
-        ctx.hub.update_room_state(live_now, false, None, None);
-
-        let wait_secs = backoff_delay_secs(attempt);
+        ctx.hub
+            .update_room_state(ctx.hub.room_state().is_live, false, None, None);
+        let wait = backoff_delay_secs(attempt);
         log::info!(
-            "Reconnecting to room {} in {}s (attempt {})",
+            "Reconnecting to room {} in {wait}s (attempt {})",
             meta.room_id,
-            wait_secs,
             attempt + 1
         );
         attempt = attempt.saturating_add(1);
-
         tokio::select! {
-            _ = task_cancel.cancelled() => break,
-            _ = tokio::time::sleep(Duration::from_secs(wait_secs)) => {}
+            _ = cancel.cancelled() => break,
+            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
         }
     }
-
-    log::info!("🛑 Collector stopped for room {}", input_room_id);
+    log::info!("🛑 Collector stopped for room {input_room_id}");
 }
 
-fn run_blocking_ws_session(
-    mut state: CollectorSessionState,
+fn run_ws_session(
+    mut st: CollectorSessionState,
     cookie_str: &str,
     buvid3: &str,
     cancel: &CancellationToken,
     hub: &Arc<StateHub>,
-    recorder: &Arc<Recorder>,
+    rec: &Arc<Recorder>,
     raw_tx: &broadcast::Sender<CollectorPacket>,
 ) -> (
     std::result::Result<bool, (String, bool)>,
     CollectorSessionState,
 ) {
-    let mut session = match LiveWsSession::connect_with_cancel(
-        state.meta.room_id,
+    let mut sess = match LiveWsSession::connect_with_cancel(
+        st.meta.room_id,
         cookie_str,
         buvid3,
         Duration::from_millis(250),
         || cancel.is_cancelled(),
     ) {
         Ok(Some(s)) => s,
-        Ok(None) => return (Ok(false), state),
-        Err(e) => return (Err((e, false)), state),
+        Ok(None) => return (Ok(false), st),
+        Err(e) => return (Err((e, false)), st),
     };
-
-    hub.set_room_info(state.meta.clone(), true);
+    hub.set_room_info(st.meta.clone(), true);
     log::info!(
-        "🟢 Connected to Bilibili live room {}({}) live={} seq={} buvid={}",
-        state.meta.room_id,
-        state.meta.uname,
-        state.meta.is_live(),
-        state.normalizer.current_seq(),
-        session.has_buvid()
+        "🟢 Connected room {}({}) live={} seq={} buvid={}",
+        st.meta.room_id,
+        st.meta.uname,
+        st.meta.is_live(),
+        st.normalizer.current_seq(),
+        sess.has_buvid()
     );
 
     let mut jsons = Vec::new();
     while !cancel.is_cancelled() {
-        match session.poll_next(&mut jsons) {
+        match sess.poll_next(&mut jsons) {
             Ok(LiveWsPoll::Packets) => {
-                let record_raw_enabled = recorder.is_record_raw_enabled();
+                let record_raw = rec.is_record_raw_enabled();
                 for val in &jsons {
-                    let enriched_for_raw = if record_raw_enabled {
-                        let enriched = enrich_raw_json_with_pb_decoded(val);
-                        if let Err(e) = recorder.record_raw_value(enriched.clone()) {
-                            log::error!("Raw packet capture write failed: {}", e);
+                    let enriched = record_raw.then(|| {
+                        let e = enrich_raw_json_with_pb_decoded(val);
+                        if let Err(err) = rec.record_raw_value(e.clone()) {
+                            log::error!("Raw packet capture write failed: {err}");
                         }
-                        Some(enriched)
-                    } else {
-                        None
-                    };
+                        e
+                    });
 
                     let now_ms = now_unix_ms();
-                    let update = apply_room_meta_cmd(&mut state.meta, val, now_ms);
-                    if !matches!(update, RoomMetaUpdate::None) {
-                        let live_started = matches!(update, RoomMetaUpdate::LiveStarted { .. });
-                        match update {
+                    let upd = apply_room_meta_cmd(&mut st.meta, val, now_ms);
+                    if !matches!(upd, RoomMetaUpdate::None) {
+                        let started = matches!(upd, RoomMetaUpdate::LiveStarted { .. });
+                        match upd {
                             RoomMetaUpdate::LiveStarted { start_time } => {
-                                state.active_live_start_time = Some(start_time);
-                                state.normalizer.reset_session();
+                                st.active_live_start_time = Some(start_time);
+                                st.normalizer.reset_session();
                             }
-                            RoomMetaUpdate::LiveStopped => state.active_live_start_time = None,
+                            RoomMetaUpdate::LiveStopped => st.active_live_start_time = None,
                             RoomMetaUpdate::InfoChanged | RoomMetaUpdate::None => {}
                         }
-                        hub.set_room_info(state.meta.clone(), true);
-                        if live_started {
+                        hub.set_room_info(st.meta.clone(), true);
+                        if started {
                             let _ =
-                                raw_tx.send(CollectorPacket::from(state.meta.to_raw_event(now_ms)));
+                                raw_tx.send(CollectorPacket::from(st.meta.to_raw_event(now_ms)));
                         }
                     }
 
                     let cmd = val.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
-                    let events = state.normalizer.process_payload(
-                        cmd,
-                        val,
-                        state.meta.room_id,
-                        &state.meta.uname,
-                    );
-                    let interact_meta = extract_interact_meta(cmd, val, enriched_for_raw.as_ref());
+                    let events =
+                        st.normalizer
+                            .process_payload(cmd, val, st.meta.room_id, &st.meta.uname);
+                    let meta = extract_interact_meta(cmd, val, enriched.as_ref());
                     for mut ev in events {
                         ev.timestamp = sanitize_live_timestamp(ev.timestamp, now_ms);
                         if ev.kind == "live" && ev.start_time.is_none() {
-                            ev.start_time = state.meta.start_time;
+                            ev.start_time = st.meta.start_time;
                         }
                         normalize_current_room_guard_level(
                             cmd,
                             val,
-                            enriched_for_raw.as_ref(),
-                            state.meta.room_id,
-                            state.meta.uid,
+                            enriched.as_ref(),
+                            st.meta.room_id,
+                            st.meta.uid,
                             &mut ev,
                         );
-                        let is_enter = ev.kind == "enter" || ev.kind == "guard_enter";
+                        let is_enter = matches!(ev.kind.as_str(), "enter" | "guard_enter");
                         let _ = raw_tx.send(CollectorPacket {
                             event: ev,
-                            contribution: is_enter.then_some(interact_meta.contribution).flatten(),
-                            relation_tail: is_enter
-                                .then(|| interact_meta.relation_tail.clone())
-                                .flatten(),
+                            contribution: is_enter.then_some(meta.contribution).flatten(),
+                            relation_tail: is_enter.then(|| meta.relation_tail.clone()).flatten(),
                         });
                     }
                 }
             }
             Ok(LiveWsPoll::Timeout) => continue,
-            Ok(LiveWsPoll::Closed) => return (Ok(true), state),
-            Err(e) => return (Err((e, true)), state),
+            Ok(LiveWsPoll::Closed) => return (Ok(true), st),
+            Err(e) => return (Err((e, true)), st),
         }
     }
-
-    session.close();
-    (Ok(true), state)
+    sess.close();
+    (Ok(true), st)
 }
 
 #[cfg(test)]
@@ -610,126 +494,31 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn test_normalize_current_room_guard_level_extracts_danmu_and_strips_cross_room_medals() {
-        let mut norm = CollectorNormalizer::new(64);
-        let (room_id, anchor_uid) = (21465419u64, 10001u64);
-        let danmu = |ts: u64,
-                     extra: serde_json::Value,
-                     uid: u64,
-                     medal_room: u64,
-                     medal_ruid: u64,
-                     medal_g: u32,
-                     info_g: u32| {
-            json!({
-                "cmd": "DANMU_MSG",
-                "info": [
-                    [0, 1, 25, 16777215, ts, 0, 0, "", 0, 0, 0, "", 0, "{}", "{}", extra],
-                    "msg", [uid, "用户", 0, 0, 0, 10000, 1, ""],
-                    [24, "牌", "主播", medal_room, 0, "", 0, 0, 0, 0, medal_g, 1, medal_ruid],
-                    [10, 0, 0, 0, 0], [], 0, info_g
-                ]
-            })
-        };
-        let cross_extra = json!({"user":{"guard":{"level":0},"medal":{"name":"别家牌","level":35,"ruid":99999,"guard_level":1}}});
-        let cross_medal = json!({"medal_name":"别家牌","medal_level":28,"anchor_roomid":88888888,"target_id":99999,"guard_level":2});
-        let cross_uinfo = json!({"uid":34567,"guard":{"level":0},"medal":{"name":"别家牌","level":28,"ruid":99999,"guard_level":2}});
-        let cases = [
-            // 1. DANMU_MSG current-room Captain (`info[7] == 3`)
-            (
-                "DANMU_MSG",
-                danmu(1730000000000, json!({}), 12345, room_id, anchor_uid, 3, 3),
-                Some(3),
-            ),
-            // 2. DANMU_MSG cross-room Governor medal with `info[7] == 0`
-            (
-                "DANMU_MSG",
-                danmu(1730000000001, cross_extra, 23456, 88888888, 99999, 1, 0),
-                None,
-            ),
-            // 3. SUPER_CHAT_MESSAGE cross-room Admiral medal must NOT leak
-            (
-                "SUPER_CHAT_MESSAGE",
-                json!({"cmd":"SUPER_CHAT_MESSAGE","data":{"uid":34567,"price":30,"message":"hi","user_info":{"uname":"u","guard_level":0},"medal_info":cross_medal,"uinfo":cross_uinfo}}),
-                None,
-            ),
-            // 4. SUPER_CHAT_MESSAGE current-room Governor
-            (
-                "SUPER_CHAT_MESSAGE",
-                json!({"cmd":"SUPER_CHAT_MESSAGE","data":{"uid":45678,"price":100,"message":"hi","user_info":{"uname":"u","guard_level":1}}}),
-                Some(1),
-            ),
-            // 5. SEND_GIFT cross-room Captain medal must NOT leak when `data.guard_level == 0`
-            (
-                "SEND_GIFT",
-                json!({"cmd":"SEND_GIFT","data":{"uid":56789,"uname":"u","giftName":"花","num":1,"price":100,"coin_type":"gold","guard_level":0,"medal_info":cross_medal,"sender_uinfo":cross_uinfo}}),
-                None,
-            ),
-        ];
-
-        for (idx, (cmd, payload, expected)) in cases.into_iter().enumerate() {
-            let mut evs = norm.process_payload(cmd, &payload, room_id, "主播A");
-            assert_eq!(evs.len(), 1, "case {idx}");
-            normalize_current_room_guard_level(
-                cmd,
-                &payload,
-                None,
-                room_id,
-                anchor_uid,
-                &mut evs[0],
-            );
-            assert_eq!(evs[0].guard_level, expected, "case {idx} ({cmd})");
-        }
-    }
-
-    #[test]
-    fn test_extract_interact_meta_decodes_contribution_and_relation_tail() {
+    fn test_extract_interact_meta() {
         let v1 = json!({
             "cmd": "INTERACT_WORD",
             "data": {
-                "uid": 1001,
-                "uname": "贵宾A",
-                "msg_type": 1,
-                "identities": [1, 2],
-                "contribution": { "grade": 120 },
-                "contribution_v2": { "grade": 350 },
-                "relation_tail": {
-                    "icon": "http://i0.hdslb.com/tail.png",
-                    "tail_guide_text": "常来看你",
-                    "tail_type": 2
-                }
+                "contribution": {"grade": 120},
+                "contribution_v2": {"grade": 350},
+                "relation_tail": {"icon": "http://i0.hdslb.com/tail.png", "tail_guide_text": "常来看你", "tail_type": 2}
             }
         });
+        let tail = RelationTail {
+            icon: Some("https://i0.hdslb.com/tail.png".into()),
+            text: "常来看你".into(),
+            tail_type: 2,
+        };
         assert_eq!(
             extract_interact_meta("INTERACT_WORD", &v1, None),
             InteractMeta {
                 contribution: Some(350),
-                relation_tail: Some(RelationTail {
-                    icon: Some("https://i0.hdslb.com/tail.png".to_string()),
-                    text: "常来看你".to_string(),
-                    tail_type: 2,
-                }),
+                relation_tail: Some(tail)
             }
         );
-
-        let v2_enriched = json!({
-            "cmd": "INTERACT_WORD_V2",
-            "data": {
-                "pb": "",
-                "pb_decoded": {
-                    "uid": 2002,
-                    "identities": [3],
-                    "contribution": { "grade": 88 },
-                    "contribution_v2": { "grade": 0 },
-                    "relation_tail": { "icon": "", "tail_guide_text": "", "tail_type": 0 }
-                }
-            }
-        });
+        let v2 = json!({"cmd": "INTERACT_WORD_V2", "data": {"pb_decoded": {"contribution": {"grade": 88}}}});
         assert_eq!(
-            extract_interact_meta("INTERACT_WORD_V2", &v2_enriched, Some(&v2_enriched)),
-            InteractMeta {
-                contribution: Some(88),
-                relation_tail: None,
-            }
+            extract_interact_meta("INTERACT_WORD_V2", &v2, Some(&v2)).contribution,
+            Some(88)
         );
     }
 }

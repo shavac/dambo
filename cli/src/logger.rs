@@ -8,7 +8,6 @@ use {
     tokio::sync::mpsc,
 };
 
-/// Structured log entry forwarded to the TUI message stream when interactive mode is active.
 #[cfg(feature = "tui")]
 #[derive(Clone, Debug)]
 pub struct CliLogEntry {
@@ -17,19 +16,20 @@ pub struct CliLogEntry {
     pub message: String,
 }
 
-/// Handle allowing the TUI to attach/detach its log receiver around terminal mode transitions.
+#[cfg(feature = "tui")]
+type TuiLogTx = Arc<Mutex<Option<mpsc::UnboundedSender<CliLogEntry>>>>;
+
 #[derive(Clone, Default)]
 pub struct CliLoggerHandle {
     #[cfg(feature = "tui")]
-    tui_tx: Arc<Mutex<Option<mpsc::UnboundedSender<CliLogEntry>>>>,
+    tui_tx: TuiLogTx,
 }
 
 #[cfg(feature = "tui")]
 impl CliLoggerHandle {
-    /// Route subsequent log records to the TUI channel (`Some`), or resume `stderr` (`None`).
     pub fn set_tui(&self, tx: Option<mpsc::UnboundedSender<CliLogEntry>>) {
-        if let Ok(mut guard) = self.tui_tx.lock() {
-            *guard = tx;
+        if let Ok(mut g) = self.tui_tx.lock() {
+            *g = tx;
         }
     }
 }
@@ -37,58 +37,46 @@ impl CliLoggerHandle {
 struct CliLogger {
     inner: Logger,
     #[cfg(feature = "tui")]
-    tui_tx: Arc<Mutex<Option<mpsc::UnboundedSender<CliLogEntry>>>>,
+    tui_tx: TuiLogTx,
 }
 
 impl Log for CliLogger {
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        self.inner.enabled(metadata)
+    fn enabled(&self, m: &Metadata<'_>) -> bool {
+        self.inner.enabled(m)
     }
-
-    fn log(&self, record: &Record<'_>) {
-        if !self.inner.matches(record) {
+    fn flush(&self) {
+        self.inner.flush();
+    }
+    fn log(&self, rec: &Record<'_>) {
+        if !self.inner.matches(rec) {
             return;
         }
         #[cfg(feature = "tui")]
         if let Some(tx) = self.tui_tx.lock().ok().and_then(|g| g.clone()) {
             let entry = CliLogEntry {
-                level: record.level(),
-                target: record.target().to_string(),
-                message: record.args().to_string(),
+                level: rec.level(),
+                target: rec.target().into(),
+                message: rec.args().to_string(),
             };
             if tx.send(entry).is_ok() {
                 return;
             }
-            if let Ok(mut guard) = self.tui_tx.lock()
-                && guard.as_ref().is_some_and(|cur| cur.same_channel(&tx))
+            if let Ok(mut g) = self.tui_tx.lock()
+                && g.as_ref().is_some_and(|c| c.same_channel(&tx))
             {
-                *guard = None;
+                *g = None;
             }
         }
-        self.inner.log(record);
-    }
-
-    fn flush(&self) {
-        self.inner.flush();
+        self.inner.log(rec);
     }
 }
 
-/// Build the `env_logger`-compatible default filter spec from `[log].level`.
-pub fn build_default_filter(log_level: LevelFilter) -> String {
-    let dep = log_level
-        .min(LevelFilter::Warn)
-        .as_str()
-        .to_ascii_lowercase();
-    let app = log_level.as_str().to_ascii_lowercase();
-    format!("{dep},dambo_core={app},dambo_cli={app}")
-}
-
-/// Initialize the global logger once with dual `stderr` / TUI routing support.
-pub fn init_logger(log_level: LevelFilter) -> Result<CliLoggerHandle> {
-    let default_filter = build_default_filter(log_level);
-    let inner = Builder::from_env(Env::default().default_filter_or(&default_filter)).build();
-    let max_level = inner.filter();
-
+pub fn init_logger(lvl: LevelFilter) -> Result<CliLoggerHandle> {
+    let dep = lvl.min(LevelFilter::Warn).as_str().to_ascii_lowercase();
+    let app = lvl.as_str().to_ascii_lowercase();
+    let spec = format!("{dep},dambo_core={app},dambo_cli={app}");
+    let inner = Builder::from_env(Env::default().default_filter_or(&spec)).build();
+    let max = inner.filter();
     #[cfg(feature = "tui")]
     let tui_tx = Arc::new(Mutex::new(None));
     let logger = CliLogger {
@@ -96,10 +84,9 @@ pub fn init_logger(log_level: LevelFilter) -> Result<CliLoggerHandle> {
         #[cfg(feature = "tui")]
         tui_tx: tui_tx.clone(),
     };
-
     log::set_boxed_logger(Box::new(logger))
         .map_err(|e| anyhow!("Failed to install CLI logger: {e}"))?;
-    log::set_max_level(max_level);
+    log::set_max_level(max);
     Ok(CliLoggerHandle {
         #[cfg(feature = "tui")]
         tui_tx,
