@@ -19,7 +19,7 @@ let persistTimer = null, celebrateTimer = null, switchSeq = 0;
 function schedulePersist(immediate = false, targetRoomId = activeRoomId, targetHub = hub) {
     if (persistTimer !== null) { clearTimeout(persistTimer); persistTimer = null; }
     if (immediate) { Dambo.storage.set(STORAGE_NS, roomHubKey(targetRoomId), targetHub).catch(() => {}); return; }
-    persistTimer = setTimeout(() => { persistTimer = null; Dambo.storage.set(STORAGE_NS, roomHubKey(activeRoomId), hub).catch(() => {}); }, 800);
+    persistTimer = setTimeout(() => { persistTimer = null; Dambo.storage.set(STORAGE_NS, roomHubKey(activeRoomId), hub).catch(() => {}); }, 3000);
 }
 
 function applyLocaleAndStyle() {
@@ -73,7 +73,7 @@ function renderKpis() {
 function toggleThanked(id) {
     if (currentMode !== 'host') return;
     const idx = hub.thanked_ids.indexOf(id);
-    if (idx === -1) hub.thanked_ids.push(id); else hub.thanked_ids.splice(idx, 1);
+    if (idx === -1) { hub.thanked_ids.push(id); if (hub.thanked_ids.length > 1000) hub.thanked_ids.splice(0, hub.thanked_ids.length - 1000); } else hub.thanked_ids.splice(idx, 1);
     schedulePersist(true); renderFeed();
 }
 

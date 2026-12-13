@@ -603,6 +603,7 @@ async fn scenes_delete(_: AdminGuard, Path(sref): P<String>, State(st): St) -> R
     let sc = &st.scene_store;
     let id = resolve_scene_id(sc, &sref)?;
     let del = sc.delete_scene_cascade(id)?;
+    let _ = st.state_store.prune_scene_window_bounds(id);
     let (mut active_scene, mut active_scene_slug) = st.active_scene_meta();
     if st.state_store.active_scene() == id {
         active_scene = sc

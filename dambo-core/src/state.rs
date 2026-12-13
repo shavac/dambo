@@ -1,7 +1,7 @@
 use crate::db;
 use crate::model::{RoomInfoSnapshot, now_unix_ms};
 use anyhow::{Context, Result, anyhow};
-use redb::Database;
+use pekv::redb::Database;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 pub const MAX_ROOM_HISTORY: usize = 20;
+const MAX_WINDOW_BOUNDS: usize = 256;
 
 pub fn normalize_locale(raw: &str) -> Option<&'static str> {
     let [a, b, ..] = raw.trim().as_bytes() else {
@@ -121,6 +122,9 @@ impl StateStore {
         state
             .window_bounds
             .retain(|k, b| !k.trim().is_empty() && b.is_valid());
+        while state.window_bounds.len() > MAX_WINDOW_BOUNDS {
+            state.window_bounds.pop_first();
+        }
         state
     }
 
@@ -179,10 +183,32 @@ impl StateStore {
         }
         next.window_bounds.insert(sk.clone(), bounds);
         next.window_bounds.insert(fk.clone(), bounds);
+        while next.window_bounds.len() > MAX_WINDOW_BOUNDS {
+            next.window_bounds.pop_first();
+        }
         self.write_state(&next)?;
         self.state_tx.send_if_modified(|s| {
-            s.window_bounds.insert(sk, bounds);
-            s.window_bounds.insert(fk, bounds);
+            s.window_bounds = next.window_bounds;
+            false
+        });
+        Ok(())
+    }
+
+    pub fn prune_scene_window_bounds(&self, scene_id: u32) -> Result<()> {
+        if scene_id == 0 {
+            return Ok(());
+        }
+        let suffix = format!("@{scene_id}");
+        let _guard = self.write_lock.lock().expect("StateStore poisoned");
+        let mut next = self.snapshot();
+        let before = next.window_bounds.len();
+        next.window_bounds.retain(|k, _| !k.ends_with(&suffix));
+        if next.window_bounds.len() == before {
+            return Ok(());
+        }
+        self.write_state(&next)?;
+        self.state_tx.send_if_modified(|s| {
+            s.window_bounds = next.window_bounds;
             false
         });
         Ok(())
@@ -355,6 +381,19 @@ mod tests {
         assert!(!rx.has_changed().unwrap());
         assert_eq!(store.get_window_bounds("plugin:stats", 1), Some(b1));
         assert_eq!(store.get_window_bounds("plugin:stats", 9), Some(b1));
+        store.prune_scene_window_bounds(1).unwrap();
+        assert!(
+            !store
+                .snapshot()
+                .window_bounds
+                .contains_key("plugin:stats@1")
+        );
+        assert!(
+            store
+                .snapshot()
+                .window_bounds
+                .contains_key("plugin:stats@0")
+        );
         drop(store);
 
         let reopened = StateStore::open(&db_path).unwrap();

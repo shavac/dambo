@@ -184,6 +184,12 @@ impl BoundsDebouncer {
         next
     }
 
+    pub(crate) fn remove_key(&self, key: &str) {
+        if let Ok(mut g) = self.gens.lock() {
+            g.remove(key);
+        }
+    }
+
     pub(crate) fn schedule_save(
         &self,
         rt: Arc<DamboRuntime>,
@@ -198,7 +204,14 @@ impl BoundsDebouncer {
         let gens = Arc::clone(&self.gens);
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(BOUNDS_SAVE_DEBOUNCE_MS)).await;
-            let latest = gens.lock().ok().and_then(|g| g.get(&key).copied()) == Some(token);
+            let latest = gens.lock().ok().is_some_and(|mut g| {
+                if g.get(&key).copied() == Some(token) {
+                    g.remove(&key);
+                    true
+                } else {
+                    false
+                }
+            });
             if latest && let Err(e) = rt.state_store.set_window_bounds(&key, scene_id, bounds) {
                 log::warn!("Failed to persist window bounds for '{key}': {e:#}");
             }
@@ -215,7 +228,7 @@ impl BoundsDebouncer {
         if !bounds.is_valid() {
             return;
         }
-        self.bump(key);
+        self.remove_key(key);
         if let Err(e) = rt.state_store.set_window_bounds(key, scene_id, bounds) {
             log::warn!("Failed to flush window bounds for '{key}': {e:#}");
         }

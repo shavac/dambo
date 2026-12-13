@@ -16,7 +16,7 @@ let activeFilter = 'all', persistTimer = null, switchSeq = 0;
 function schedulePersist(immediate = false, targetRoomId = activeRoomId, targetBucket = bucket) {
     if (persistTimer !== null) { clearTimeout(persistTimer); persistTimer = null; }
     if (immediate) { Dambo.storage.set(STORAGE_NS, roomStateKey(targetRoomId), targetBucket).catch(() => {}); return; }
-    persistTimer = setTimeout(() => { persistTimer = null; Dambo.storage.set(STORAGE_NS, roomStateKey(activeRoomId), bucket).catch(() => {}); }, 900);
+    persistTimer = setTimeout(() => { persistTimer = null; Dambo.storage.set(STORAGE_NS, roomStateKey(activeRoomId), bucket).catch(() => {}); }, 4000);
 }
 
 function applyLocaleAndStyle() {

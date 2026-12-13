@@ -1,7 +1,7 @@
 use crate::app_util::{AppExt, CmdResult, EmitExt, MAIN_TRAY, MAIN_WINDOW};
 use crate::overlay::{
-    self, OverlayRegistry, PLUGIN_OVERLAY_PREFIX, build_plugin_dtos,
-    list_desktop_open_canvas_scenes, parse_overlay_label, sync_open_overlays_to_scene,
+    self, OverlayRegistry, PLUGIN_OVERLAY_PREFIX, list_desktop_open_canvas_scenes,
+    parse_overlay_label, sync_open_overlays_to_scene,
 };
 use crate::panel::PanelGeometry;
 use crate::qr::{QrPollSlot, cancel_qr_poll, ensure_qr_window};
@@ -93,22 +93,26 @@ pub(crate) fn build_scenes_state(
     }
 }
 
-pub(crate) fn sync_plugin_ui_state(app: &AppHandle, excluding_label: Option<&str>) {
+pub(crate) fn sync_scene_ui_state_excluding(app: &AppHandle, excluding_label: Option<&str>) {
     let runtime = &app.ctx().runtime;
+    let payload = build_scenes_state(app, runtime, excluding_label);
+    app.emit_main("scenes-updated", &payload);
+    app.emit_main("active-plugins-updated", &payload.active_plugins);
     tray::sync_macos_dock_policy_with_main_visible(app, excluding_label, None);
     let list = runtime.list_plugins();
     app.emit_main(
         "plugins-updated",
-        &build_plugin_dtos(app, runtime, &list, excluding_label),
+        &overlay::build_plugin_dtos_with_snapshot(
+            app,
+            runtime,
+            &list,
+            excluding_label,
+            payload.active_scene,
+            &payload.scenes,
+            &payload.active_plugins,
+        ),
     );
     tray::refresh_tray_ui_excluding(app, excluding_label);
-}
-
-pub(crate) fn sync_scene_ui_state_excluding(app: &AppHandle, excluding_label: Option<&str>) {
-    let payload = build_scenes_state(app, &app.ctx().runtime, excluding_label);
-    app.emit_main("scenes-updated", &payload);
-    app.emit_main("active-plugins-updated", &payload.active_plugins);
-    sync_plugin_ui_state(app, excluding_label);
 }
 
 pub(crate) fn apply_locale_change(
@@ -192,16 +196,21 @@ pub(crate) fn handle_window_event(
         }
         WindowEvent::Destroyed if label.starts_with(PLUGIN_OVERLAY_PREFIX) => {
             let destroyed_label = label.to_string();
-            overlays.remove_window(&destroyed_label);
+            let was_tracked = overlays.remove_window(&destroyed_label);
             if let Some((plugin_name, locked_scene)) = parse_overlay_label(&destroyed_label) {
+                if let Some(ctx) = window.app_handle().try_ctx() {
+                    ctx.bounds.remove_key(&overlay_bounds_key(plugin_name));
+                }
                 runtime
                     .instances
                     .unregister_desktop_locked(plugin_name, locked_scene);
             }
-            let app_c = window.app_handle().clone();
-            tauri::async_runtime::spawn(async move {
-                sync_scene_ui_state_excluding(&app_c, Some(&destroyed_label));
-            });
+            if was_tracked {
+                let app_c = window.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    sync_scene_ui_state_excluding(&app_c, Some(&destroyed_label));
+                });
+            }
         }
         _ => {}
     }
@@ -279,21 +288,42 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
     let mut acl_rx = runtime.plugin_hub.subscribe_acl_changes();
     let (app_ev, rt_ev) = (app.clone(), runtime.clone());
     tauri::async_runtime::spawn(async move {
-        let emit_room = |state: &RoomStateSnapshot| {
+        let mut last_tooltip = String::new();
+        let mut last_emitted: Option<RoomStateSnapshot> = None;
+        let mut last_like_emit = std::time::Instant::now()
+            .checked_sub(Duration::from_secs(2))
+            .unwrap_or_else(std::time::Instant::now);
+        let mut emit_room = |state: &RoomStateSnapshot| {
+            let only_like_changed = last_emitted.as_ref().is_some_and(|prev| {
+                prev.room_id == state.room_id
+                    && prev.room_uname == state.room_uname
+                    && prev.room_title == state.room_title
+                    && prev.is_live == state.is_live
+                    && prev.connected == state.connected
+                    && prev.live_start_time == state.live_start_time
+            });
+            if only_like_changed && last_like_emit.elapsed() < Duration::from_secs(1) {
+                return;
+            }
+            last_like_emit = std::time::Instant::now();
+            last_emitted = Some(state.clone());
             app_ev.emit_main("room_state_changed", state);
             let tooltip = tray::format_tray_tooltip(active_locale(&rt_ev), state);
-            let app_main = app_ev.clone();
-            let _ = app_ev.run_on_main_thread(move || {
-                if app_main
-                    .try_ctx()
-                    .is_some_and(|ctx| ctx.quitting.load(Ordering::SeqCst))
-                {
-                    return;
-                }
-                if let Some(tray) = app_main.tray_by_id(MAIN_TRAY) {
-                    let _ = tray.set_tooltip(Some(&tooltip));
-                }
-            });
+            if tooltip != last_tooltip {
+                last_tooltip = tooltip.clone();
+                let app_main = app_ev.clone();
+                let _ = app_ev.run_on_main_thread(move || {
+                    if app_main
+                        .try_ctx()
+                        .is_some_and(|ctx| ctx.quitting.load(Ordering::SeqCst))
+                    {
+                        return;
+                    }
+                    if let Some(tray) = app_main.tray_by_id(MAIN_TRAY) {
+                        let _ = tray.set_tooltip(Some(&tooltip));
+                    }
+                });
+            }
         };
         emit_room(&room_rx.borrow());
         app_ev.emit_main("auth_state_changed", &*auth_rx.borrow());

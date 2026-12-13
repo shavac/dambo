@@ -871,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "dambo-cli"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -888,7 +888,7 @@ dependencies = [
 
 [[package]]
 name = "dambo-core"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -904,7 +904,6 @@ dependencies = [
  "pekv-web",
  "percent-encoding",
  "qrcode",
- "redb",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -918,7 +917,7 @@ dependencies = [
 
 [[package]]
 name = "dambo-ui"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "arboard",
  "clap",
@@ -3268,13 +3267,13 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pekv"
-version = "0.1.1"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87e8afc58a202332b2e914796b65291f3abfb440a5bbf3652fef043296714a4e"
+checksum = "438928906259ba9e0543c9bc34756ba030ac582c7323349ddce9647e70e10635"
 dependencies = [
  "log",
  "parking_lot",
- "redb",
+ "redb-simple-cache",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3284,9 +3283,9 @@ dependencies = [
 
 [[package]]
 name = "pekv-web"
-version = "0.1.1"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04f1d40bb56c7cf31681e91f2205fbb5cca47c807cfa2cdbe462fd0a3d2e47c2"
+checksum = "d746f7135920142192c969fa14f4012324a6b854c7319cf9d54f25665251889a"
 dependencies = [
  "axum",
  "futures-util",
@@ -3755,11 +3754,22 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "redb"
-version = "2.6.4"
+version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d64e07496d293ad8ed401c4d193d5b9f0f97671fbd5bf21d691a0c7d2c53dc8"
+checksum = "11175cc688ba1b9d3cec4fe582fd82cb97e2a82e28ccc8101b7b8030a8003280"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "redb-simple-cache"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "571dd03939f8a76be1cfd19db8886fdb260c5a0f7a54b8b48a0b2fe6b8322b65"
+dependencies = [
+ "hashbrown 0.15.5",
+ "redb",
+ "spin",
 ]
 
 [[package]]
@@ -4504,6 +4514,12 @@ dependencies = [
  "libc",
  "system-deps 7.0.8",
 ]
+
+[[package]]
+name = "spin"
+version = "0.9.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 
 [[package]]
 name = "stable_deref_trait"

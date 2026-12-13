@@ -178,6 +178,12 @@ impl CollectorManager {
             prev.cancel.cancel();
             let mut retired = self.retired_handles.lock().await;
             retired.retain(|h| !h.is_finished());
+            while retired.len() >= 4 {
+                if let Some(oldest) = retired.first() {
+                    oldest.abort();
+                }
+                retired.remove(0);
+            }
             retired.push(prev.handle);
         }
     }
@@ -477,6 +483,10 @@ fn run_ws_session(
                             relation_tail: is_enter.then(|| meta.relation_tail.clone()).flatten(),
                         });
                     }
+                }
+                if jsons.capacity() > 64 {
+                    jsons.clear();
+                    jsons.shrink_to(64);
                 }
             }
             Ok(LiveWsPoll::Timeout) => continue,

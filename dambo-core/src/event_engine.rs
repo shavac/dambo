@@ -16,6 +16,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+const MAX_ACTIVE_COMBOS: usize = 512;
+
 pub fn effective_chat_char_count(content: &str) -> usize {
     let (mut count, mut prev, mut run) = (0usize, None, 0usize);
     let mut feed = |slice: &str| {
@@ -141,6 +143,10 @@ impl BackpressureQueue {
                     q.push_back((ev, tier));
                     true
                 } else if tier == 4 {
+                    let hard_cap = self.capacity.saturating_mul(2);
+                    if q.len() >= hard_cap {
+                        q.pop_front();
+                    }
                     q.push_back((ev, tier));
                     true
                 } else {
@@ -204,6 +210,9 @@ impl Reservoir {
         self.events.clear();
         self.like_idx = None;
         self.chat_indices.clear();
+        if self.chat_indices.capacity() > 256 {
+            self.chat_indices.shrink_to_fit();
+        }
     }
 
     fn merge(&mut self, idx: usize, seq: u64, medal: u32, uname: &str) {
@@ -250,6 +259,9 @@ impl Reservoir {
     fn drain(&mut self) -> Vec<EventItem> {
         self.like_idx = None;
         self.chat_indices.clear();
+        if self.chat_indices.capacity() > 256 {
+            self.chat_indices.shrink_to_fit();
+        }
         std::mem::take(&mut self.events)
     }
 }
@@ -335,6 +347,9 @@ impl EventEngine {
         if cur != *seen {
             res.clear();
             combos.clear();
+            if combos.capacity() > 128 {
+                combos.shrink_to_fit();
+            }
             *seen = cur;
             return true;
         }
@@ -419,6 +434,15 @@ impl EventEngine {
                     b.ev.medal_level = Some(m);
                     b.deadline = (now + stay).min(b.first_seen_at + max_w);
                 } else {
+                    if combos.len() >= MAX_ACTIVE_COMBOS
+                        && let Some(oldest_key) = combos
+                            .iter()
+                            .min_by_key(|(_, b)| b.deadline)
+                            .map(|(k, _)| k.clone())
+                        && let Some((k, b)) = combos.remove_entry(&oldest_key)
+                    {
+                        self.emit_combo(k, b);
+                    }
                     let (cid, gift_name) = (cid.to_string(), gift_base_name(&ev.content));
                     let b = ComboBucket {
                         ev,
@@ -526,6 +550,8 @@ mod tests {
         assert!(q.push(mk(5, "superchat", "SC", None, 30_000)));
         assert!(q.push(mk(6, "guard", "上舰", None, 198_000)) && q.len() == 2);
         assert!(q.push(mk(7, "live", "开播", None, 0)) && q.len() == 3);
+        assert!(q.push(mk(8, "live", "开播2", None, 0)) && q.len() == 4);
+        assert!(q.push(mk(9, "live", "开播3", None, 0)) && q.len() == 4);
     }
 
     #[tokio::test]

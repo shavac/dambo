@@ -166,8 +166,11 @@ export function ingestEventIntoSession(sess, item, maxItems = 500, ctx = {}) {
     const id = extractIdentityMeta(item, Number(ctx.roomId || sess.room_id || item.room_id || 0));
     const idF = { ...(id.guard_level ? { guard_level: id.guard_level } : {}), ...(id.medal_name ? { medal_name: id.medal_name, medal_level: id.medal_level, medal_room_id: id.medal_room_id, is_room_medal: id.is_room_medal } : {}), ...(id.is_admin ? { is_admin: true } : {}) };
     const push = (arr, rec, lim) => { arr.unshift(rec); if (arr.length > lim) arr.length = lim; };
+    const capMap = (obj, lim) => { const ks = Object.keys(obj); if (ks.length > lim) for (let i = 0; i < ks.length - lim; i++) delete obj[ks[i]]; };
     const ensureInter = () => {
+        const isNew = !sess.interaction_by_user[uKey];
         const s = (sess.interaction_by_user[uKey] ||= { uid, uname, face, danmu: 0, likes: 0, last_ts: ts });
+        if (isNew) capMap(sess.interaction_by_user, 1000);
         if (uname) s.uname = uname; if (face) s.face = face; if (id.guard_level) s.guard_level = id.guard_level;
         if (id.medal_name) Object.assign(s, { medal_name: id.medal_name, medal_level: id.medal_level, is_room_medal: id.is_room_medal });
         if (id.is_admin) s.is_admin = true; s.last_ts = Math.max(s.last_ts || 0, ts); return s;
@@ -175,13 +178,13 @@ export function ingestEventIntoSession(sess, item, maxItems = 500, ctx = {}) {
     const markVip = () => {
         if (uid <= 0 || sess.greeted_vip_uids[uid]) return null;
         const r = evaluateReturningVip(id, uid, Number(ctx.vipMedalMinLevel ?? 10), ctx.veteranUids || null);
-        if (!r.length) return null; sess.greeted_vip_uids[uid] = 1; return r;
+        if (!r.length) return null; sess.greeted_vip_uids[uid] = 1; capMap(sess.greeted_vip_uids, 2000); return r;
     };
 
     if (kind === 'chat' || kind === 'danmu' || kind === 'danmaku') {
         const content = String(item.content || '').trim();
         sess.kpi.danmu_count += 1; const u = ensureInter(); u.danmu += 1;
-        const isFirst = uid > 0 && !sess.first_danmu_uids[uid] ? ((sess.first_danmu_uids[uid] = 1), true) : false;
+        const isFirst = uid > 0 && !sess.first_danmu_uids[uid] ? ((sess.first_danmu_uids[uid] = 1), capMap(sess.first_danmu_uids, 2000), true) : false;
         const vipR = isFirst ? markVip() : null, vipF = vipR ? { is_returning_vip: true, vip_reasons: vipR } : {};
         if (vipR) { Object.assign(u, vipF); push(sess.recent_interactions, { id: `${evId}_vip`, sub: 'danmu', uid, uname, face, ...idF, is_first_danmu: true, ...vipF, text: content, ts }, 150); }
         for (const tok of extractTokens(content)) sess.word_counts[tok] = (sess.word_counts[tok] || 0) + 1;
@@ -210,7 +213,9 @@ export function ingestEventIntoSession(sess, item, maxItems = 500, ctx = {}) {
         const price = Math.max(0, Number(item.price || 0)), count = Math.max(1, Math.floor(Number(item.num || item.count || 1))), gift_name = String(item.gift_name || item.content || '礼物').trim();
         sess.kpi.gift_count += count; sess.kpi.gift_seeds += price; sess.kpi.revenue_seeds += price;
         push(sess.gift_list, { id: evId, uid, uname, face, gift_name, count, price, ts, ...idF }, cap);
+        const isNewG = !sess.gift_by_user[uKey];
         const gu = (sess.gift_by_user[uKey] ||= { uid, uname, face, total_seeds: 0, total_count: 0, gifts: {}, last_ts: ts });
+        if (isNewG) capMap(sess.gift_by_user, 1000);
         if (uname) gu.uname = uname; if (face) gu.face = face; gu.total_seeds += price; gu.total_count += count;
         gu.gifts[gift_name] = (gu.gifts[gift_name] || 0) + count; gu.last_ts = Math.max(gu.last_ts || 0, ts);
         push(sess.events, { id: evId, type: 'gift', uid, uname, face, content: `${gift_name} ×${count}`, price, ts, ...idF }, cap);

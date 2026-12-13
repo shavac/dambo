@@ -275,7 +275,7 @@ function handleEnterEvent(ev) {
         if (recentEnterByUid.size > 256) for (const [k, v] of recentEnterByUid) if (w - v.ts > ENTER_DEDUP_MS) recentEnterByUid.delete(k);
     }
     const isPriority = info.priority > 0;
-    if (isPriority) { roomState.key_enters += 1; if (uid > 0) veteransSet.add(uid); }
+    if (isPriority) { roomState.key_enters += 1; if (uid > 0 && !veteransSet.has(uid)) { veteransSet.add(uid); veteransDirty = true; } }
     if (isPriority && canTriggerTopAlert(uid, nowMs)) { if (uid > 0) cooldownByUid.set(uid, nowMs); pinAlert(rec); renderPinned(); renderHistory(); }
     else { pushHistoryRecord({ ...rec, sunk: false }); renderHistory(); }
     $('history-count').textContent = String(roomState.history.length); renderChart(); schedulePersistRoomState();
@@ -284,25 +284,34 @@ function handleEnterEvent(ev) {
 function handleChatEvent(ev) {
     const uid = Number(ev.uid || 0);
     if (uid <= 0) return;
-    veteransSet.add(uid);
+    if (!veteransSet.has(uid)) { veteransSet.add(uid); veteransDirty = true; }
     if (config.dismiss_on_chat && pinnedAlerts.length) pinnedAlerts.filter((a) => a.uid === uid).forEach((a) => sinkPinnedAlert(a.id));
 }
 
+let veteransDirty = false;
 function schedulePersistRoomState() {
     if (currentRoomId <= 0 || saveTimer !== null) return;
-    saveTimer = setTimeout(() => { saveTimer = null; persistRoomStateNow(); }, 1500);
+    saveTimer = setTimeout(() => { saveTimer = null; persistRoomStateNow(); }, 5000);
 }
 async function persistRoomStateNow() {
     if (currentRoomId <= 0) return;
-    try { await Dambo.storage.set(STORAGE_NS, roomStateKey(currentRoomId), roomState); await Dambo.storage.set(STORAGE_NS, roomVeteransKey(currentRoomId), [...veteransSet].slice(-2000)); } catch (_) {}
+    const writeVets = veteransDirty;
+    veteransDirty = false;
+    try {
+        await Dambo.storage.set(STORAGE_NS, roomStateKey(currentRoomId), roomState);
+        if (writeVets) await Dambo.storage.set(STORAGE_NS, roomVeteransKey(currentRoomId), [...veteransSet].slice(-2000));
+    } catch (_) {
+        if (writeVets) veteransDirty = true;
+    }
 }
+window.addEventListener('pagehide', () => { if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; persistRoomStateNow(); } });
 
 async function switchRoom(nextRoomId) {
     const cleanId = Math.floor(Number(nextRoomId || 0));
     if (cleanId === currentRoomId) return;
     if (currentRoomId > 0) await persistRoomStateNow();
     currentRoomId = cleanId; pinnedAlerts = []; cooldownByUid.clear(); recentEnterByUid.clear();
-    roomState = createBlankRoomState(cleanId); veteransSet = new Set();
+    roomState = createBlankRoomState(cleanId); veteransSet = new Set(); veteransDirty = false;
     if (cleanId > 0) {
         const [saved, vets] = await Promise.all([
             Dambo.storage.get(STORAGE_NS, roomStateKey(cleanId)).catch(() => null),

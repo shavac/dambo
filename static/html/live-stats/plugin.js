@@ -30,7 +30,7 @@ function rememberFp(fp) {
 function schedulePersist(immediate = false, rId = activeRoomId, sess = session) {
     clearTimeout(persistTimer); persistTimer = null;
     if (immediate) return void Dambo.storage.set(STORAGE_NS, roomCurrentKey(rId || sess?.room_id || 0), sess).catch(() => {});
-    persistTimer = setTimeout(() => { persistTimer = null; Dambo.storage.set(STORAGE_NS, roomCurrentKey(activeRoomId || session?.room_id || 0), session).catch(() => {}); }, 1000);
+    persistTimer = setTimeout(() => { persistTimer = null; Dambo.storage.set(STORAGE_NS, roomCurrentKey(activeRoomId || session?.room_id || 0), session).catch(() => {}); }, 5000);
 }
 
 const getIngestCtx = () => ({ roomId: activeRoomId || Number(session?.room_id || 0), vipMedalMinLevel: Number(cfg.vip_medal_min_level ?? 10), veteranUids });

@@ -25,7 +25,6 @@ toml = { version = "1.1.8", default-features = false, features = ["parse", "serd
 blive-proto = "0.2.4"
 qrcode = { version = "0.15.0", default-features = false, features = ["std", "svg"] }
 notify = { version = "8", optional = true }
-redb = "2"
 if-addrs = "0.13"
 percent-encoding = "2"
 mime_guess = "2"

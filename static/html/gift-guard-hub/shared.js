@@ -63,7 +63,7 @@ export function normalizeHubState(raw, roomId = 0) {
         ...base, ...raw, room_id: Math.floor(Number(roomId || raw.room_id || 0)),
         kpi: { ...base.kpi, ...(raw.kpi && typeof raw.kpi === 'object' ? raw.kpi : {}) },
         items: Array.isArray(raw.items) ? raw.items : [],
-        thanked_ids: Array.isArray(raw.thanked_ids) ? raw.thanked_ids : [],
+        thanked_ids: Array.isArray(raw.thanked_ids) ? raw.thanked_ids.slice(-1000) : [],
         goal: { ...base.goal, ...(raw.goal && typeof raw.goal === 'object' ? raw.goal : {}) },
     };
 }

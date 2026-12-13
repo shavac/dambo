@@ -3,6 +3,7 @@ use crate::db::{APP_META_TABLE, KEY_SCENES_PRESETS_SEEDED, SCENE_CONFIGS_TABLE, 
 use crate::model::now_unix_ms;
 use crate::plugin::{PluginApiError, PluginRegistry};
 use crate::plugin_hub::resolve_requester_display;
+use pekv::redb::{Database, ReadableTable, TableError, WriteTransaction};
 use pekv_web::schema::{
     infer_data_type, serialize_and_check_entry_size, validate_schema_definition,
     validate_value_against,
@@ -10,7 +11,6 @@ use pekv_web::schema::{
 use pekv_web::{
     ConfigEntryView, DataMeta, DataType, TypedEntry, WebStateStore, WriteEntryInput, is_valid_key,
 };
-use redb::{Database, ReadableTable, TableError, WriteTransaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};

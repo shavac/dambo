@@ -156,10 +156,11 @@ impl OverlayRegistry {
         }
     }
 
-    pub(crate) fn remove_window(&self, label: &str) {
-        if let Ok(mut g) = self.inner.lock() {
-            g.windows.remove(label);
-        }
+    pub(crate) fn remove_window(&self, label: &str) -> bool {
+        self.inner
+            .lock()
+            .ok()
+            .is_some_and(|mut g| g.windows.remove(label).is_some())
     }
 
     pub(crate) fn pin_state(&self, label: &str) -> OverlayPinStateDto {
@@ -179,9 +180,13 @@ impl OverlayRegistry {
     }
 
     pub(crate) fn set_interacting(&self, win: &WebviewWindow, active: bool, touch: bool) {
+        let label = win.label();
+        if win.app_handle().get_webview_window(label).is_none() {
+            return;
+        }
         let mut unignore = false;
         if let Ok(mut g) = self.inner.lock() {
-            let st = g.windows.entry(win.label().into()).or_default();
+            let st = g.windows.entry(label.into()).or_default();
             if touch {
                 st.touch_interacting = active;
             } else {
@@ -204,6 +209,12 @@ impl OverlayRegistry {
     ) -> CmdResult<OverlayPinStateDto> {
         let label = win.label();
         require_overlay_target(label)?;
+        if win.app_handle().get_webview_window(label).is_none() {
+            return Ok(OverlayPinStateDto {
+                pinned: enabled,
+                passthrough: false,
+            });
+        }
         win.set_always_on_top(enabled)?;
         Ok(self.inner.lock().map_or(
             OverlayPinStateDto {
@@ -226,6 +237,9 @@ impl OverlayRegistry {
     ) -> CmdResult<OverlayPinStateDto> {
         let label = win.label();
         require_overlay_target(label)?;
+        if app.get_webview_window(label).is_none() {
+            return Ok(OverlayPinStateDto::default());
+        }
         if !enabled || is_linux_wayland_session() {
             let (warn, state) =
                 self.inner
@@ -505,26 +519,42 @@ pub(crate) fn build_plugin_dtos(
     excl: Option<&str>,
 ) -> Vec<PluginDto> {
     let active_scene = rt.active_scene();
+    let summaries = rt.scene_store.list_summaries_sync(
+        active_scene,
+        &rt.plugins,
+        &rt.plugin_store,
+        &rt.instances,
+    );
+    let active_snap = rt.active_plugins_snapshot();
+    build_plugin_dtos_with_snapshot(app, rt, list, excl, active_scene, &summaries, &active_snap)
+}
+
+pub(crate) fn build_plugin_dtos_with_snapshot(
+    app: &AppHandle,
+    rt: &DamboRuntime,
+    list: &[PluginInfo],
+    excl: Option<&str>,
+    active_scene: u32,
+    summaries: &[dambo_core::scene::SceneSummaryDto],
+    active_snap: &dambo_core::active_plugins::GlobalActivePluginsSnapshot,
+) -> Vec<PluginDto> {
     let scene_ref = rt.scene_store.url_key_for_id(active_scene);
-    let usage: HashMap<String, usize> = rt
-        .scene_store
-        .list_summaries_sync(active_scene, &rt.plugins, &rt.plugin_store, &rt.instances)
-        .into_iter()
+    let usage: HashMap<String, usize> = summaries
+        .iter()
         .find(|s| s.id == active_scene)
         .map(|s| {
             s.plugins
-                .into_iter()
-                .map(|u| (u.namedomain, u.override_count))
+                .iter()
+                .map(|u| (u.namedomain.clone(), u.override_count))
                 .collect()
         })
         .unwrap_or_default();
-    let active: HashMap<String, (bool, bool)> = rt
-        .active_plugins_snapshot()
+    let active: HashMap<String, (bool, bool)> = active_snap
         .active_scene_plugins
-        .into_iter()
+        .iter()
         .map(|p| {
             (
-                p.plugin_name,
+                p.plugin_name.clone(),
                 (p.referenced_by_canvas, p.has_active_display),
             )
         })

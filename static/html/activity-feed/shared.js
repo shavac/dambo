@@ -78,13 +78,14 @@ export function ingestActivityEvent(bucket, item, cfg, ctx = {}) {
     const t = ctx.t || createTranslator('zh-CN');
     let changed = false;
 
+    const capMap = (obj, lim) => { const ks = Object.keys(obj); if (ks.length > lim) for (let i = 0; i < ks.length - lim; i++) delete obj[ks[i]]; };
     if (cfg?.show_medal_upgrade !== false && uid > 0 && is_room_medal && medal_level > 0) {
         const prevLv = Number(bucket.medal_levels[uid] || 0);
         if (prevLv > 0 && medal_level > prevLv) {
             bucket.items.unshift({ id: `m_${ts}_${uid}`, type: 'medal_up', uid, uname, face, guard_level, medal_name, medal_level, is_room_medal: true, count: 1, text: t('medal_up_text', { name: medal_name, level: medal_level }), ts });
             changed = true;
         }
-        if (medal_level > prevLv) bucket.medal_levels[uid] = medal_level;
+        if (medal_level > prevLv) { bucket.medal_levels[uid] = medal_level; capMap(bucket.medal_levels, 1500); }
     }
 
     const identity = { ...(guard_level ? { guard_level } : {}), ...(medal_name ? { medal_name, medal_level, is_room_medal } : {}) };
@@ -92,7 +93,7 @@ export function ingestActivityEvent(bucket, item, cfg, ctx = {}) {
     const checkVip = () => {
         if (uid <= 0 || bucket.greeted_vip_uids[uid]) return false;
         if (!(guard_level > 0 || (is_room_medal && medal_level >= minMedal) || ctx.veteranUids?.has(uid))) return false;
-        bucket.greeted_vip_uids[uid] = 1; bucket.kpi.vip += 1; return true;
+        bucket.greeted_vip_uids[uid] = 1; capMap(bucket.greeted_vip_uids, 1500); bucket.kpi.vip += 1; return true;
     };
 
     if (kind === 'like') {

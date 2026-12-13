@@ -222,6 +222,11 @@ export function createScoreboardEngine({ getConfig, getInstalledPlugins, getActi
                 else if (op.op === 'add_delta') {
                     const ek = sanitizeKvKey(`evt_${rule.id}_${op.eventId}_${op.identity.playerKey}`, 'evt'), rec = { ...pf, delta: op.value }, st = activeStore;
                     topicEventsMap.set(ek, rec); cancelPendingWrites((k) => k === ek);
+                    while (topicEventsMap.size > 500) {
+                        const oldK = topicEventsMap.keys().next().value;
+                        topicEventsMap.delete(oldK); cancelPendingWrites((k) => k === oldK);
+                        st.del('topic_events', oldK).catch(() => {});
+                    }
                     pendingEventWrites.set(ek, setTimeout(() => { pendingEventWrites.delete(ek); if (activeStore === st) st.set('topic_events', ek, rec).catch(() => {}); }, eventWriteDelayMin + Math.floor(Math.random() * eventWriteDelaySpan)));
                 }
             }
