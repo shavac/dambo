@@ -26,7 +26,7 @@ function buildUpArrowIcon() {
         svgEl('polyline', { points: '5 12 12 5 19 12' }));
 }
 
-function buildBadgesList(rec, { isHistory = false, maxBadges = 2 } = {}) {
+function buildBadgesList(rec, { isHistory = false, maxBadges = 3 } = {}) {
     const out = [];
     if (rec.guardLevel >= 1 && rec.guardLevel <= 3) {
         const gLabel = t(`badge_guard_${rec.guardLevel}`);
@@ -38,20 +38,22 @@ function buildBadgesList(rec, { isHistory = false, maxBadges = 2 } = {}) {
         }, '⚓'));
     }
     if (rec.isAdmin) out.push(el('span', 'guest-badge admin', t('badge_admin')));
-    if (rec.isRoomMedal && rec.medalName && rec.medalLevel > 0) {
-        const mc = Dambo.utils.getBiliMedalColors?.(rec.medalLevel) || { bg: '#5c968e', border: '#5c968e' };
-        out.push(el('span', {
-            className: 'bili-medal',
-            style: { '--medal-bg': mc.bg, '--medal-border': mc.border },
-        }, el('span', 'bili-medal-name', rec.medalName), el('span', 'bili-medal-lv', String(rec.medalLevel))));
-    }
     if (rec.relationTail?.icon) {
         const rt = rec.relationTail;
         out.push(el('span', { className: `guest-badge tail-icon-only tail-${rt.tone || 'warm'}`, title: rt.text || undefined },
             el('img', { className: 'tail-icon', src: rt.icon, alt: '', referrerPolicy: 'no-referrer', loading: 'lazy' })));
     } else if (rec.isReturning && rec.guardLevel === 0) out.push(el('span', 'guest-badge vip', t('badge_vip')));
     if (rec.isHighValueNewcomer && rec.guardLevel === 0 && !rec.isAdmin) out.push(el('span', 'guest-badge newcomer', t('badge_high_value')));
-    return out.slice(0, maxBadges);
+    let medal = null;
+    if (rec.isRoomMedal && rec.medalName && rec.medalLevel > 0) {
+        const mc = Dambo.utils.getBiliMedalColors?.(rec.medalLevel) || { bg: '#5c968e', border: '#5c968e' };
+        medal = el('span', {
+            className: 'bili-medal',
+            style: { '--medal-bg': mc.bg, '--medal-border': mc.border },
+        }, el('span', 'bili-medal-name', rec.medalName), el('span', 'bili-medal-lv', String(rec.medalLevel)));
+    }
+    const left = out.slice(0, medal ? Math.max(0, maxBadges - 1) : maxBadges);
+    return medal ? [...left, medal] : left;
 }
 
 const buildGuestTooltip = (rec, extra) => [rec.relationTail?.text, rec.isRoomMedal && rec.medalName && rec.medalLevel > 0 && `${rec.medalName} Lv.${rec.medalLevel}`, extra].filter(Boolean).join(' · ') || undefined;
