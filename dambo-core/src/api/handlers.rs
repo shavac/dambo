@@ -82,6 +82,7 @@ fn plugin_json(
     sid: u32,
     url_key: Option<&str>,
     slug: Option<String>,
+    disabled: bool,
 ) -> Value {
     let id_fb = (sid > DEFAULT_SCENE_ID).then(|| sid.to_string());
     let sref = url_key.or(id_fb.as_deref());
@@ -100,6 +101,7 @@ fn plugin_json(
             ("defaults".into(), json!(&*info.parsed_defaults)),
             ("scene".into(), json!(sid)),
             ("topics".into(), json!(topics)),
+            ("disabled".into(), json!(disabled)),
         ]);
         if info.obs_width.is_some() || info.obs_height.is_some() {
             let mut obs = json!({"width": info.obs_width, "height": info.obs_height});
@@ -648,16 +650,52 @@ async fn sys_active_scene(_: AdminGuard, State(st): St, Json(b): J) -> Res {
 
 async fn plugins_list(State(st): St) -> Res {
     let mut by_owner = st.plugin_store.list_all_topics_grouped()?;
+    let disabled = st.state_store.disabled_plugins();
     let out: Vec<_> = st
         .plugins
         .list()
         .iter()
         .map(|i| {
             let topics = by_owner.remove(&i.namedomain).unwrap_or_default();
-            plugin_json(i, topics, None, DEFAULT_SCENE_ID, None, None)
+            plugin_json(
+                i,
+                topics,
+                None,
+                DEFAULT_SCENE_ID,
+                None,
+                None,
+                disabled.contains(&i.name),
+            )
         })
         .collect();
     Ok(Json(json!({"plugins": out})))
+}
+
+#[derive(Deserialize)]
+struct PluginEnabledBody {
+    enabled: bool,
+}
+
+async fn plugin_set_enabled(
+    _: AdminGuard,
+    Path(target): P<String>,
+    State(st): St,
+    Json(b): J<PluginEnabledBody>,
+) -> Res {
+    let info = resolve_target(&st.plugins, None, &target)?;
+    if info.is_builtin && !b.enabled {
+        return Err(bad_req(format!(
+            "Builtin plugin '{}' cannot be disabled",
+            info.name
+        )));
+    }
+    st.state_store
+        .set_plugin_disabled(&info.name, !b.enabled)
+        .map_err(|e| internal(e.to_string()))?;
+    publish_admin_event(&st.plugin_hub, "plugins.changed");
+    Ok(Json(
+        json!({"ok": true, "plugin_name": info.name, "disabled": !b.enabled}),
+    ))
 }
 
 async fn plugin_get(Path(target): P<String>, Query(q): Q, h: H, State(st): St) -> Res {
@@ -693,6 +731,7 @@ async fn plugin_get(Path(target): P<String>, Query(q): Q, h: H, State(st): St) -
         eff,
         url_key.as_deref(),
         slug,
+        st.state_store.is_plugin_disabled(&info.name),
     )))
 }
 
@@ -1032,6 +1071,7 @@ pub fn api_router(state: Arc<AppState>) -> Router {
         .route("/assets", get(asset_list).post(upload))
         .route("/assets/{asset_id}", delete(asset_del))
         .route("/plugins", get(plugins_list))
+        .route("/admin/plugins/{target}/enabled", put(plugin_set_enabled))
         .route("/plugins/{target}", get(plugin_get))
         .route("/plugins/{target}/contract", get(plugin_contract))
         .route("/plugins/{target}/config", put(cfg_batch).delete(cfg_clear))

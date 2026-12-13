@@ -39,17 +39,16 @@ function buildBadgesList(rec, { isHistory = false, maxBadges = 2 } = {}) {
     }
     if (rec.isAdmin) out.push(el('span', 'guest-badge admin', t('badge_admin')));
     if (rec.isRoomMedal && rec.medalName && rec.medalLevel > 0) {
-        const mc = Dambo.utils.getBiliMedalColors(rec.medalLevel);
+        const mc = Dambo.utils.getBiliMedalColors?.(rec.medalLevel) || { bg: '#5c968e', border: '#5c968e' };
         out.push(el('span', {
             className: 'bili-medal',
             style: { '--medal-bg': mc.bg, '--medal-border': mc.border },
         }, el('span', 'bili-medal-name', rec.medalName), el('span', 'bili-medal-lv', String(rec.medalLevel))));
     }
-    if (rec.relationTail) {
-        const rt = rec.relationTail, showIcon = Boolean(rt.icon && !isHistory);
-        out.push(el('span', { className: `guest-badge tail-${rt.tone || 'warm'}${isHistory ? ' is-history-tail' : ''}`, title: rt.text || undefined },
-            showIcon && el('img', { className: 'tail-icon', src: rt.icon, alt: '', referrerPolicy: 'no-referrer', loading: 'lazy' }),
-            rt.shortText && el('span', `tail-text${showIcon ? ' has-icon' : ''}`, rt.shortText)));
+    if (rec.relationTail?.icon) {
+        const rt = rec.relationTail;
+        out.push(el('span', { className: `guest-badge tail-icon-only tail-${rt.tone || 'warm'}`, title: rt.text || undefined },
+            el('img', { className: 'tail-icon', src: rt.icon, alt: '', referrerPolicy: 'no-referrer', loading: 'lazy' })));
     } else if (rec.isReturning && rec.guardLevel === 0) out.push(el('span', 'guest-badge vip', t('badge_vip')));
     if (rec.isHighValueNewcomer && rec.guardLevel === 0 && !rec.isAdmin) out.push(el('span', 'guest-badge newcomer', t('badge_high_value')));
     return out.slice(0, maxBadges);
@@ -324,10 +323,13 @@ async function persistRoomStateNow() {
 }
 window.addEventListener('pagehide', () => { if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; persistRoomStateNow(); } });
 
+let roomLoadSeq = 0;
 async function switchRoom(nextRoomId) {
     const cleanId = Math.floor(Number(nextRoomId || 0));
     if (cleanId === currentRoomId) return;
+    const seq = ++roomLoadSeq;
     if (currentRoomId > 0) await persistRoomStateNow();
+    if (seq !== roomLoadSeq) return;
     currentRoomId = cleanId; pinnedAlerts = []; cooldownByUid.clear(); recentEnterByUid.clear();
     roomState = createBlankRoomState(cleanId); veteransSet = new Set(); veteransDirty = false;
     if (cleanId > 0) {
@@ -335,8 +337,22 @@ async function switchRoom(nextRoomId) {
             Dambo.storage.get(STORAGE_NS, roomStateKey(cleanId)).catch(() => null),
             Dambo.storage.get(STORAGE_NS, roomVeteransKey(cleanId)).catch(() => null),
         ]);
-        if (saved && Number(saved.room_id) === cleanId) roomState = { ...createBlankRoomState(cleanId), ...saved, entry_timestamps: Array.isArray(saved.entry_timestamps) ? saved.entry_timestamps : [], history: Array.isArray(saved.history) ? saved.history : [] };
-        if (Array.isArray(vets)) veteransSet = new Set(vets.map(Number).filter((v) => v > 0));
+        if (seq !== roomLoadSeq || currentRoomId !== cleanId) return;
+        if (saved && Number(saved.room_id) === cleanId) {
+            const liveHist = roomState.history, liveTs = roomState.entry_timestamps, liveEnters = roomState.total_enters, liveKey = roomState.key_enters;
+            const savedHist = Array.isArray(saved.history) ? saved.history : [];
+            const savedTs = Array.isArray(saved.entry_timestamps) ? saved.entry_timestamps : [];
+            const seenIds = new Set(liveHist.map((r) => r.id));
+            const mergedHist = [...liveHist, ...savedHist.filter((r) => !seenIds.has(r.id))].slice(0, Math.max(30, Number(config.max_history || 240)));
+            const mergedTs = [...savedTs, ...liveTs].slice(-12000);
+            roomState = {
+                ...createBlankRoomState(cleanId), ...saved,
+                total_enters: Number(saved.total_enters || 0) + liveEnters,
+                key_enters: Number(saved.key_enters || 0) + liveKey,
+                entry_timestamps: mergedTs, history: mergedHist,
+            };
+        }
+        if (Array.isArray(vets)) vets.forEach((v) => { const n = Number(v); if (n > 0) veteransSet.add(n); });
     }
     renderAll();
 }
@@ -364,15 +380,24 @@ async function init() {
     if (srv?.room_id) await switchRoom(Number(srv.room_id));
     Dambo.storage.watch(STORAGE_NS, (ev) => {
         const incoming = ev?.values?.[roomStateKey(currentRoomId)];
-        if (incoming && Number(incoming.room_id) === currentRoomId) {
-            roomState = { ...createBlankRoomState(currentRoomId), ...incoming, entry_timestamps: Array.isArray(incoming.entry_timestamps) ? incoming.entry_timestamps : [], history: Array.isArray(incoming.history) ? incoming.history : [] };
-            if (roomState.total_enters === 0) { pinnedAlerts = []; cooldownByUid.clear(); recentEnterByUid.clear(); }
+        if (!incoming || Number(incoming.room_id) !== currentRoomId) return;
+        const incTotal = Number(incoming.total_enters || 0);
+        if (incTotal === 0) {
+            roomState = { ...createBlankRoomState(currentRoomId), ...incoming, entry_timestamps: [], history: [] };
+            pinnedAlerts = []; cooldownByUid.clear(); recentEnterByUid.clear();
+            renderAll();
+        } else if (incTotal > Number(roomState.total_enters || 0)) {
+            roomState = {
+                ...createBlankRoomState(currentRoomId), ...incoming,
+                entry_timestamps: Array.isArray(incoming.entry_timestamps) ? incoming.entry_timestamps : [],
+                history: Array.isArray(incoming.history) ? incoming.history : [],
+            };
             renderAll();
         }
     });
     window.addEventListener('dambo-locale-changed', () => { if (config.locale === 'auto') applyConfigStyles(); });
     const client = Dambo.connect({ channel: 'feed', showLike: false, replaySnapshot: false });
-    const onRoom = (id) => { const rid = Math.floor(Number(id || 0)); if (rid !== currentRoomId) switchRoom(rid); };
+    const onRoom = (id) => { const rid = Math.floor(Number(id || 0)); if (rid > 0 && rid !== currentRoomId) switchRoom(rid); };
     client.on('snapshot', (s) => { if (s?.room_id > 0) onRoom(s.room_id); });
     client.on('room_state', (rs) => onRoom(rs?.room_id));
     client.on('event', (ev) => {

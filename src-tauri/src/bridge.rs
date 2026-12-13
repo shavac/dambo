@@ -355,6 +355,7 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
     let mut inst_rx = runtime.instances.subscribe();
     let (app_sync, rt_sync) = (app.clone(), runtime.clone());
     let mut last_active_scene = runtime.active_scene();
+    let mut last_disabled = runtime.state_store.disabled_plugins();
     tauri::async_runtime::spawn(async move {
         loop {
             let should_sync_scene = tokio::select! {
@@ -362,6 +363,14 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
                     if res.is_err() { break; }
                     app_sync.emit_main("app_state_changed", &*state_rx.borrow());
                     let next_scene = rt_sync.active_scene();
+                    let next_disabled = rt_sync.state_store.disabled_plugins();
+                    let disabled_changed = next_disabled != last_disabled;
+                    if disabled_changed {
+                        for name in next_disabled.difference(&last_disabled) {
+                            overlay::close_all_desktop_windows_for_plugin(&app_sync, &rt_sync, name);
+                        }
+                        last_disabled = next_disabled;
+                    }
                     if next_scene != last_active_scene {
                         last_active_scene = next_scene;
                         let app_main = app_sync.clone();
@@ -370,6 +379,8 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
                             restore_panel_bounds_for_scene(&app_main, &rt_main, next_scene);
                         });
                         sync_open_overlays_to_scene(&app_sync, &rt_sync, next_scene);
+                        true
+                    } else if disabled_changed {
                         true
                     } else {
                         tray::refresh_tray_ui_excluding(&app_sync, None);

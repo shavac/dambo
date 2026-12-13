@@ -40,6 +40,7 @@ pub(crate) struct PluginDto {
     pub(crate) manage_route: String,
     pub(crate) manage_url: String,
     pub(crate) is_builtin: bool,
+    pub(crate) disabled: bool,
     pub(crate) is_desktop_open: bool,
     pub(crate) title: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -567,6 +568,7 @@ pub(crate) fn build_plugin_dtos_with_snapshot(
         .map(|s| (s.plugin_name.clone(), s))
         .collect();
 
+    let disabled = rt.state_store.disabled_plugins();
     list.iter()
         .map(|p| {
             let flags = active.get(&p.name).copied();
@@ -578,6 +580,7 @@ pub(crate) fn build_plugin_dtos_with_snapshot(
                 manage_route: append_scene_query_ref(&p.manage_route, scene_ref.as_deref()),
                 manage_url: rt.plugin_manage_url_for_scene(&p.name, active_scene),
                 is_builtin: p.is_builtin,
+                disabled: disabled.contains(&p.name),
                 is_desktop_open: is_plugin_desktop_open(app, &p.name, excl),
                 title: p.title.clone(),
                 title_i18n: p.title_i18n.clone(),
@@ -695,6 +698,9 @@ pub(crate) fn open_plugin_desktop_window(
         .plugins
         .get(name)
         .ok_or_else(|| format!("Plugin '{name}' not found"))?;
+    if rt.state_store.is_plugin_disabled(&plugin.name) {
+        return Err(format!("Plugin '{}' is disabled", plugin.name).into());
+    }
     let locked = scene_id.filter(|&sid| sid > DEFAULT_SCENE_ID);
     let sid = locked.unwrap_or_else(|| rt.active_scene());
     let raw_url = desktop_overlay_url(rt, &plugin.name, sid);
@@ -780,6 +786,24 @@ pub(crate) fn close_plugin_desktop_window(
     Ok(())
 }
 
+pub(crate) fn close_all_desktop_windows_for_plugin(
+    app: &AppHandle,
+    rt: &DamboRuntime,
+    plugin_name: &str,
+) {
+    let labels: Vec<(String, Option<u32>)> = app
+        .webview_windows()
+        .keys()
+        .filter_map(|label| {
+            let (name, locked) = parse_overlay_label(label)?;
+            (name == plugin_name).then(|| (label.clone(), locked))
+        })
+        .collect();
+    for (_, locked) in labels {
+        let _ = close_plugin_desktop_window(app, rt, plugin_name, locked);
+    }
+}
+
 pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, rt: &DamboRuntime, scene_id: u32) {
     for (label, win) in app.webview_windows() {
         let Some((name, None)) = parse_overlay_label(&label) else {
@@ -843,6 +867,9 @@ pub(crate) fn open_plugin_manage_page(
         .plugins
         .get(name)
         .ok_or_else(|| format!("Plugin '{name}' not found"))?;
+    if rt.state_store.is_plugin_disabled(&plugin.name) {
+        return Err(format!("Plugin '{}' is disabled", plugin.name).into());
+    }
     let sid = scene_id
         .filter(|&s| s > DEFAULT_SCENE_ID)
         .unwrap_or_else(|| rt.active_scene());

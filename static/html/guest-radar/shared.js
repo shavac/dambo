@@ -11,7 +11,7 @@ export const GUEST_CATEGORIES = [
     { id: 'admin', priority: 60, tier: 'S', pinKey: 'pin_admin', durKey: 'dur_admin', colorKey: 'color_admin', defaultDur: 18, defaultColor: '#f59e0b', labelKey: 'cat_admin' },
     { id: 'high_medal', priority: 50, tier: 'A', pinKey: 'pin_high_medal', durKey: 'dur_high_medal', colorKey: 'color_high_medal', defaultDur: 15, defaultColor: '#fbbf24', labelKey: 'cat_high_medal', thresholdKey: 'medal_level_min', min: 1, max: 60, step: 1 },
     { id: 'returning', priority: 40, tier: 'A', pinKey: 'pin_returning', durKey: 'dur_returning', colorKey: 'color_returning', defaultDur: 15, defaultColor: '#f472b6', labelKey: 'cat_returning' },
-    { id: 'relation_tail', priority: 35, tier: 'A', pinKey: 'pin_relation_tail', durKey: 'dur_relation_tail', colorKey: 'color_relation_tail', defaultDur: 12, defaultColor: '#34d399', labelKey: 'cat_relation_tail' },
+    { id: 'relation_tail', priority: 35, tier: 'A', pinKey: 'pin_relation_tail', durKey: 'dur_relation_tail', colorKey: 'color_relation_tail', defaultDur: 12, defaultColor: '#818cf8', labelKey: 'cat_relation_tail' },
     { id: 'high_value', priority: 30, tier: 'A', pinKey: 'pin_high_value', durKey: 'dur_high_value', colorKey: 'color_high_value', defaultDur: 15, defaultColor: '#10b981', labelKey: 'cat_high_value', thresholdKey: 'contribution_threshold', min: 10, max: 100000, step: 10 },
 ];
 
@@ -59,7 +59,7 @@ const I18N_ROWS = {
     cat_admin: ['本间房管', 'Room Moderator', 'ルーム管理者'],
     cat_high_medal: ['本间高灯牌', 'High Room Medal', '高レベル自枠バッジ'],
     cat_returning: ['老粉回归', 'Returning Veteran', '常連リスナー復帰'],
-    cat_relation_tail: ['关系标签', 'Relation Badge', '関係タグ'],
+    cat_relation_tail: ['官方互动徽标', 'Interaction Badge', '交流バッジ'],
     cat_high_value: ['高价值新客', 'High-Value Newcomer', '高価値新規ゲスト'],
     hint_medal: ['级以上', 'Lv+', 'Lv以上'],
     hint_contrib: ['价值分以上', 'Score+', 'スコア以上'],
@@ -168,20 +168,18 @@ export const createBlankRoomState = (roomId) => ({
     room_id: Math.floor(Number(roomId || 0)), started_at: Date.now(), total_enters: 0, key_enters: 0, entry_timestamps: [], history: [],
 });
 
-const TAIL_RULES = [[/常来|经常/, '常来'], [/久别|好久|重逢|回归|回访/, '回归'], [/铁粉|挚爱|真爱/, '铁粉'], [/老粉|熟客/, '老粉'], [/新粉|新关注|首次|初来/, '新粉'], [/互动|活跃/, '活跃']];
-export const shortenRelationTail = (raw) => { const s = String(raw || '').trim(); if (!s) return ''; for (const [re, lbl] of TAIL_RULES) if (re.test(s)) return lbl; return [...s].slice(0, 3).join(''); };
-export const relationTailTone = (tailType, raw) => {
+export function relationTailTone(tailType, raw) {
     const s = String(raw || '').trim();
     if (/新粉|新关注|首次|初来/.test(s) || Number(tailType) === 1) return 'fresh';
     if (/久别|好久|重逢|回归|回访/.test(s) || Number(tailType) === 3) return 'special';
     return 'warm';
-};
+}
 export function normalizeRelationTail(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const icon = typeof raw.icon === 'string' && raw.icon.trim() ? raw.icon.trim() : null;
     const text = String(raw.text || raw.tail_guide_text || '').trim();
     const tailType = Math.max(0, Math.floor(Number(raw.tail_type || 0)));
-    return icon || text ? { icon, text, shortText: shortenRelationTail(text), tailType, tone: relationTailTone(tailType, text) } : null;
+    return icon || text ? { icon, text, tailType, tone: relationTailTone(tailType, text) } : null;
 }
 
 /** Match the highest-value category for a guest (respecting per-category enable toggles). */

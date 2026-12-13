@@ -3,7 +3,7 @@ use crate::model::{RoomInfoSnapshot, now_unix_ms};
 use anyhow::{Context, Result, anyhow};
 use pekv::redb::Database;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
@@ -62,6 +62,8 @@ pub struct AppPersistedState {
     pub active_scene: u32,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub window_bounds: BTreeMap<String, WindowBounds>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub disabled_plugins: BTreeSet<String>,
 }
 
 pub struct StateStore {
@@ -125,6 +127,12 @@ impl StateStore {
         while state.window_bounds.len() > MAX_WINDOW_BOUNDS {
             state.window_bounds.pop_first();
         }
+        state.disabled_plugins = state
+            .disabled_plugins
+            .into_iter()
+            .filter_map(|n| non_empty_trim(&n).map(str::to_string))
+            .filter(|n| n != "canvas")
+            .collect();
         state
     }
 
@@ -148,6 +156,12 @@ impl StateStore {
     }
     pub fn active_scene(&self) -> u32 {
         self.state_tx.borrow().active_scene
+    }
+    pub fn disabled_plugins(&self) -> BTreeSet<String> {
+        self.state_tx.borrow().disabled_plugins.clone()
+    }
+    pub fn is_plugin_disabled(&self, name: &str) -> bool {
+        non_empty_trim(name).is_some_and(|k| self.state_tx.borrow().disabled_plugins.contains(k))
     }
 
     pub fn get_window_bounds(&self, window_key: &str, scene_id: u32) -> Option<WindowBounds> {
@@ -290,6 +304,22 @@ impl StateStore {
         self.update_and_persist(|s| s.active_scene = scene_id)
     }
 
+    pub fn set_plugin_disabled(&self, name: &str, disabled: bool) -> Result<AppPersistedState> {
+        let Some(key) = non_empty_trim(name) else {
+            return Err(anyhow!("Plugin name cannot be empty"));
+        };
+        if disabled && key == "canvas" {
+            return Err(anyhow!("Builtin plugin 'canvas' cannot be disabled"));
+        }
+        self.update_and_persist(|s| {
+            if disabled {
+                s.disabled_plugins.insert(key.to_string());
+            } else {
+                s.disabled_plugins.remove(key);
+            }
+        })
+    }
+
     fn upsert_history(history: &mut Vec<RoomHistoryEntry>, room_id: u64, uname: &str, title: &str) {
         let mut entry = history
             .iter()
@@ -394,10 +424,14 @@ mod tests {
                 .window_bounds
                 .contains_key("plugin:stats@0")
         );
+        assert!(store.set_plugin_disabled("canvas", true).is_err());
+        store.set_plugin_disabled("guest-radar", true).unwrap();
+        assert!(store.is_plugin_disabled("guest-radar"));
         drop(store);
 
         let reopened = StateStore::open(&db_path).unwrap();
         assert_eq!(reopened.locale().as_deref(), Some("ja"));
         assert_eq!(reopened.get_window_bounds("plugin:stats", 1), Some(b1));
+        assert!(reopened.is_plugin_disabled("guest-radar"));
     }
 }

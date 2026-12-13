@@ -175,7 +175,11 @@ pub(crate) fn build_tray_menu_excluding(
         .build()?;
 
     let mut plugin_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.plugin_menu"));
-    if plugins.is_empty() {
+    let enabled_plugins: Vec<&PluginInfo> = plugins
+        .iter()
+        .filter(|p| !runtime.state_store.is_plugin_disabled(&p.name))
+        .collect();
+    if enabled_plugins.is_empty() {
         plugin_sub = plugin_sub.item(&disabled_menu_item(
             app,
             "plugin_empty",
@@ -183,7 +187,7 @@ pub(crate) fn build_tray_menu_excluding(
         )?);
     } else {
         let (builtin, custom): (Vec<&PluginInfo>, Vec<&PluginInfo>) =
-            plugins.iter().partition(|p| p.is_builtin);
+            enabled_plugins.into_iter().partition(|p| p.is_builtin);
         plugin_sub = append_plugin_submenus(app, plugin_sub, &builtin, locale, excluding_label)?;
         if !builtin.is_empty() && !custom.is_empty() {
             plugin_sub = plugin_sub.item(&PredefinedMenuItem::separator(app)?);

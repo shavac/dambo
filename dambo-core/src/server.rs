@@ -251,8 +251,13 @@ async fn safe_join_subpath(plugin_dir: &Path, rel: &str) -> Option<PathBuf> {
 }
 
 fn missing_plugin(st: &AppState, p: &str) -> Option<Response> {
-    (!(is_valid_plugin_name(p) && st.plugins.contains(p)))
-        .then(|| (StatusCode::NOT_FOUND, "Plugin not found").into_response())
+    if !(is_valid_plugin_name(p) && st.plugins.contains(p)) {
+        return Some((StatusCode::NOT_FOUND, "Plugin not found").into_response());
+    }
+    if st.state_store.is_plugin_disabled(p) {
+        return Some((StatusCode::FORBIDDEN, "Plugin is disabled").into_response());
+    }
+    None
 }
 
 async fn serve_admin(PeerIp(ip): PeerIp, h: HeaderMap, State(st): St) -> Response {
@@ -298,6 +303,9 @@ async fn serve_user_asset(AxumPath((p, f)): P2, h: HeaderMap, State(st): St) -> 
     else {
         return (StatusCode::NOT_FOUND, "Plugin not found").into_response();
     };
+    if st.state_store.is_plugin_disabled(&info.name) {
+        return (StatusCode::FORBIDDEN, "Plugin is disabled").into_response();
+    }
     if !is_valid_uploaded_filename(&f) {
         return (StatusCode::NOT_FOUND, "Asset not found").into_response();
     }
@@ -718,6 +726,21 @@ mod tests {
         ] {
             assert!(http_get(addr, p).await.contains(expect), "failed on {p}");
         }
+        srv.state
+            .state_store
+            .set_plugin_disabled("list", true)
+            .unwrap();
+        assert!(http_get(addr, "/list/").await.contains("403 Forbidden"));
+        assert!(http_get(addr, "/list/m").await.contains("403 Forbidden"));
+        srv.state
+            .state_store
+            .set_plugin_disabled("list", false)
+            .unwrap();
+        assert!(
+            http_get(addr, "/list/m")
+                .await
+                .contains("dambo-manage-root")
+        );
 
         let (mut ws_a, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
             .await

@@ -72,7 +72,11 @@
                 else if (k === 'text' || k === 'textContent') node.textContent = String(v);
                 else if (k === 'dataset' && typeof v === 'object') Object.keys(v).forEach((dk) => { if (v[dk] != null) node.dataset[dk] = String(v[dk]); });
                 else if (k === 'attrs' && typeof v === 'object') Object.keys(v).forEach((ak) => { const av = v[ak]; if (av !== undefined && av !== null && av !== false) node.setAttribute(ak, av === true ? '' : String(av)); });
-                else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+                else if (k === 'style' && typeof v === 'object') Object.entries(v).forEach(([sk, sv]) => {
+                    if (sv === undefined || sv === null) return;
+                    if (sk.startsWith('--')) node.style.setProperty(sk, String(sv));
+                    else node.style[sk] = sv;
+                });
                 else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
                 else node.setAttribute(k, v === true ? '' : String(v));
             });

@@ -89,7 +89,7 @@ function buildRowCard(cfg) {
 
 export function renderPlugins(plugins) {
     state.plugins = Array.isArray(plugins) ? plugins : [];
-    const externalPlugins = state.plugins.filter((p) => p && !p.is_builtin);
+    const externalPlugins = state.plugins.filter((p) => p && !p.is_builtin && !p.disabled);
     const canvasPlugin = getScenePluginDto();
     const orderedScenes = state.scenes.filter((s) => s && Number(s.id) > 0).sort((a, b) => Number(a.id) - Number(b.id));
     const listEl = $id('plugin-cards-list');

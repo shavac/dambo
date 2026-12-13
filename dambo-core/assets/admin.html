@@ -92,7 +92,7 @@
     .auth-modal.open { display: flex; }
     .auth-card { width: min(460px, 100%); background: #141e33; border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: 0 20px 50px rgba(2, 6, 23, 0.65); padding: 20px; display: flex; flex-direction: column; gap: 14px; }
     .scene-mgmt-card { position: relative; border-left: 3px solid var(--scene-card-color, #38bdf8); }
-    .scene-mgmt-card.is-hidden { opacity: 0.66; }
+    .scene-mgmt-card.is-hidden, .plugin-card.is-disabled { opacity: 0.62; }
     .scene-mgmt-card.is-active { box-shadow: 0 0 0 1px color-mix(in srgb, var(--scene-card-color, #38bdf8) 40%, transparent), var(--shadow-card); }
     .admin-switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; font-size: 12px; color: #cbd5e1; padding: 3px 6px; border-radius: 8px; }
     .admin-switch:hover { background: rgba(148, 163, 184, 0.08); }
@@ -290,6 +290,7 @@
                   <button type="button" class="seg-btn active" data-origin="all">全部</button>
                   <button type="button" class="seg-btn" data-origin="builtin">内置</button>
                   <button type="button" class="seg-btn" data-origin="custom">扩展</button>
+                  <button type="button" class="seg-btn" data-origin="disabled">已禁用</button>
                 </div>
                 <input id="plugin-search" type="search" placeholder="搜索插件 ID、名称或描述…" />
               </div>
@@ -1106,23 +1107,48 @@
       const grid = $('plugins-grid'), q = ($('plugin-search').value || '').trim().toLowerCase(), origin = state.pluginOriginFilter || 'all';
       setText('nav-plugin-count', String(state.plugins.length));
       const filtered = state.plugins.filter((p) =>
-        !(origin === 'builtin' && !p.is_builtin) && !(origin === 'custom' && p.is_builtin)
+        !(origin === 'builtin' && !p.is_builtin)
+        && !(origin === 'custom' && p.is_builtin)
+        && !(origin === 'disabled' && !p.disabled)
         && (!q || [p.plugin_id, p.plugin_name, p.name, p.description].filter(Boolean).some((s) => String(s).toLowerCase().includes(q)))
-      );
+      ).sort((a, b) => Number(Boolean(a.disabled)) - Number(Boolean(b.disabled)));
       if (!filtered.length) { grid.replaceChildren(el('div', 'empty-state', q || origin !== 'all' ? '没有符合筛选条件的插件' : '未发现插件')); return; }
       grid.replaceChildren(...filtered.map((plugin) => {
         const routeName = plugin.plugin_name || plugin.plugin_id || '', obsUrl = buildObsPluginUrl(plugin);
         const cfgCount = plugin.defaults ? Object.keys(plugin.defaults).length : 0;
         const topicCount = Array.isArray(plugin.topics) ? plugin.topics.length : 0;
         const exportVarCount = Array.isArray(plugin.exports?.variables) ? plugin.exports.variables.length : 0;
-        const isDesktopOpen = isTauriDesktop && Boolean(state.desktopOpenMap[routeName]);
-        return el('div', 'card plugin-card',
+        const isDisabled = Boolean(plugin.disabled);
+        const isDesktopOpen = isTauriDesktop && !isDisabled && Boolean(state.desktopOpenMap[routeName]);
+        const enableSwitch = !plugin.is_builtin && el('label', { className: 'admin-switch', title: isDisabled ? '勾选以重新启用插件' : '取消勾选以禁用插件（保留全部数据）' },
+          el('input', {
+            type: 'checkbox', checked: !isDisabled,
+            onChange: (ev) => {
+              const nextEnabled = Boolean(ev.target.checked);
+              ev.target.disabled = true;
+              apiFetch(`/api/v1/admin/plugins/${encodeURIComponent(routeName)}/enabled`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enabled: nextEnabled }),
+              }).then(() => {
+                showToast(`${nextEnabled ? '已启用' : '已禁用'}插件: ${formatPluginTitle(plugin, routeName)}`, 'ok');
+                return refreshPlugins();
+              }).catch((e) => {
+                ev.target.checked = !nextEnabled;
+                showToast('切换插件状态失败: ' + (e?.message || e), 'danger');
+              }).finally(() => { ev.target.disabled = false; });
+            },
+          }),
+          isDisabled ? '已禁用' : '已启用',
+        );
+        return el('div', `card plugin-card${isDisabled ? ' is-disabled' : ''}`,
           el('div', 'between',
             el('div', 'plugin-title', formatPluginTitle(plugin, routeName)),
             el('div', 'row',
+              enableSwitch,
               el('span', 'badge', 'v' + (plugin.version || '1.0.0')),
               el('span', 'badge' + (plugin.is_builtin ? '' : ' accent'), plugin.is_builtin ? '内置' : '扩展'),
               el('span', 'badge' + (plugin.has_custom_manage ? ' ok' : ''), plugin.has_custom_manage ? '自定义面板' : '内置配置页'),
+              isDisabled && el('span', 'badge warn', '已禁用'),
               isDesktopOpen && el('span', 'badge ok', '悬浮窗运行中'))
           ),
           el('p', 'plugin-desc', plugin.description || '该插件未填写说明，可在 plugin.json 的 description 字段补充。'),
@@ -1135,7 +1161,7 @@
             el('span', 'badge', `${topicCount} 个 Topic`),
             el('span', 'badge mono', `/${routeName}/ · ${plugin.namedomain || routeName}`)),
           el('div', 'plugin-foot',
-            el('button', { type: 'button', className: 'sm', onClick: () => openPluginDrawer(plugin) }, '配置与控制'),
+            el('button', { type: 'button', className: 'sm', disabled: isDisabled, onClick: () => openPluginDrawer(plugin) }, '配置与控制'),
             el('button', { type: 'button', className: 'sm', onClick: () => copyPluginAiContract(plugin) }, '复制 AI 契约'),
             el('button', { type: 'button', className: 'sm', onClick: () => {
               const owner = plugin.namedomain || plugin.plugin_id;
@@ -1143,7 +1169,7 @@
               $('data-owner').value = owner; updateTopicSuggestions(); navigateToPath('/admin/data');
             } }, '检视数据'),
             isTauriDesktop && el('button', {
-              type: 'button', className: isDesktopOpen ? 'danger sm' : 'sm',
+              type: 'button', className: isDesktopOpen ? 'danger sm' : 'sm', disabled: isDisabled,
               onClick: () => tauriInvoke(isDesktopOpen ? 'close_plugin_desktop' : 'open_plugin_desktop', { pluginName: routeName })
                 .then(() => { showToast(`${isDesktopOpen ? '已关闭' : '已打开'}悬浮窗: ${plugin.name || routeName}`, 'ok'); return syncDesktopPluginStates(); })
                 .catch((e) => showToast('悬浮窗操作失败: ' + (e?.message || e), 'danger'))
