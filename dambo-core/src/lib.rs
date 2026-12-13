@@ -6,6 +6,7 @@ pub(crate) mod collector;
 pub mod config;
 pub(crate) mod contract;
 pub(crate) mod db;
+pub(crate) mod db_init;
 pub(crate) mod event_engine;
 pub(crate) mod hub;
 pub mod model;

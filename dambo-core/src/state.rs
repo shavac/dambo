@@ -83,19 +83,19 @@ impl StateStore {
     }
 
     pub fn from_db(db: Arc<Database>) -> Self {
-        let state = db::read_meta(&db, db::KEY_APP_STATE)
-            .inspect_err(|e| log::warn!("Failed to read app_state from redb ({e}); using defaults"))
-            .ok()
-            .flatten()
-            .and_then(|bytes| {
-                serde_json::from_slice::<AppPersistedState>(&bytes)
-                    .inspect_err(|e| {
-                        log::warn!("Failed to parse app_state from redb ({e}); using defaults")
-                    })
-                    .ok()
-            })
-            .map(Self::sanitize_state)
-            .unwrap_or_default();
+        let state = match db::read_meta(&db, db::KEY_APP_STATE) {
+            Ok(Some(bytes)) => serde_json::from_slice::<AppPersistedState>(&bytes)
+                .inspect_err(|e| {
+                    log::warn!("Failed to parse app_state from redb ({e}); using defaults")
+                })
+                .map(Self::sanitize_state)
+                .unwrap_or_default(),
+            Ok(None) => AppPersistedState::default(),
+            Err(e) => {
+                log::warn!("Failed to read app_state from redb ({e}); using defaults");
+                AppPersistedState::default()
+            }
+        };
         let (state_tx, _) = watch::channel(state);
         Self {
             db,
@@ -424,14 +424,20 @@ mod tests {
                 .window_bounds
                 .contains_key("plugin:stats@0")
         );
+        assert!(store.is_plugin_disabled("scoreboard"));
+        assert!(!store.is_plugin_disabled("guest-radar"));
         assert!(store.set_plugin_disabled("canvas", true).is_err());
         store.set_plugin_disabled("guest-radar", true).unwrap();
         assert!(store.is_plugin_disabled("guest-radar"));
+        for p in crate::db_init::DEFAULT_DISABLED_PLUGINS {
+            store.set_plugin_disabled(p, false).unwrap();
+        }
         drop(store);
 
         let reopened = StateStore::open(&db_path).unwrap();
         assert_eq!(reopened.locale().as_deref(), Some("ja"));
         assert_eq!(reopened.get_window_bounds("plugin:stats", 1), Some(b1));
         assert!(reopened.is_plugin_disabled("guest-radar"));
+        assert!(!reopened.is_plugin_disabled("scoreboard"));
     }
 }

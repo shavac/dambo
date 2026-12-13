@@ -1,5 +1,5 @@
 use crate::active_plugins::{SceneActivePluginDto, compute_global_active_plugins};
-use crate::db::{APP_META_TABLE, KEY_SCENES_PRESETS_SEEDED, SCENE_CONFIGS_TABLE, SCENES_TABLE};
+use crate::db::{SCENE_CONFIGS_TABLE, SCENES_TABLE};
 use crate::model::now_unix_ms;
 use crate::plugin::{PluginApiError, PluginRegistry};
 use crate::plugin_hub::resolve_requester_display;
@@ -141,29 +141,6 @@ impl SceneRecord {
             .as_deref()
             .and_then(|c| validate_scene_color(Some(c)).ok().flatten())
             .unwrap_or_else(|| default_scene_color(self.id, self.preset_key.as_deref()))
-    }
-    pub fn initial_presets(now: u64) -> Vec<Self> {
-        [
-            (1, "后台", "host"),
-            (2, "杂谈", "chat"),
-            (3, "游戏", "game"),
-            (4, "歌回", "sing"),
-            (5, "鉴赏", "watch"),
-        ]
-        .into_iter()
-        .map(|(id, name, key)| Self {
-            id,
-            name: name.into(),
-            description: String::new(),
-            slug: Some(key.into()),
-            is_builtin: false,
-            preset_key: Some(key.into()),
-            color: Some(default_scene_color(id, Some(key))),
-            visible: true,
-            created_at: now,
-            updated_at: now,
-        })
-        .collect()
     }
 }
 
@@ -390,7 +367,6 @@ pub struct SceneStore {
 
 impl SceneStore {
     pub fn from_db(db: Arc<Database>) -> Self {
-        Self::seed_presets(&db);
         let (scenes_tx, _) = watch::channel(Self::load_all(&db));
         let (config_rev_tx, _) = watch::channel(0u64);
         Self {
@@ -453,33 +429,6 @@ impl SceneStore {
             f(sid, dom, key, v.value());
         }
         Ok(())
-    }
-
-    fn seed_presets(db: &Database) {
-        let Ok(txn) = db.begin_write() else { return };
-        let seeded = txn
-            .open_table(APP_META_TABLE)
-            .ok()
-            .is_some_and(|t| t.get(KEY_SCENES_PRESETS_SEEDED).ok().flatten().is_some());
-        {
-            let mut stbl = txn.open_table(SCENES_TABLE).ok();
-            let _ = txn.open_table(SCENE_CONFIGS_TABLE);
-            if !seeded {
-                if let Some(ref mut tbl) = stbl
-                    && tbl.iter().ok().is_none_or(|mut it| it.next().is_none())
-                {
-                    for p in SceneRecord::initial_presets(now_secs()) {
-                        if let Ok(b) = serde_json::to_vec(&p) {
-                            let _ = tbl.insert(p.id, b.as_slice());
-                        }
-                    }
-                }
-                if let Ok(mut meta) = txn.open_table(APP_META_TABLE) {
-                    let _ = meta.insert(KEY_SCENES_PRESETS_SEEDED, b"1".as_slice());
-                }
-            }
-        }
-        let _ = txn.commit();
     }
 
     fn load_all(db: &Database) -> Vec<SceneRecord> {

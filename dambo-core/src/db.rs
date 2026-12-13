@@ -25,13 +25,7 @@ pub fn open_database(db_path: &Path) -> Result<Arc<Database>> {
     let db = open_redb_secure_with_cache(db_path, REDB_CACHE_SIZE_BYTES).map_err(|e| {
         anyhow::anyhow!("Failed to open redb database at {db_path:?} (ensure no other dambo process is using it): {e}")
     })?;
-    let txn = db.begin_write()?;
-    {
-        let _ = txn.open_table(APP_META_TABLE)?;
-        let _ = txn.open_table(SCENES_TABLE)?;
-        let _ = txn.open_table(SCENE_CONFIGS_TABLE)?;
-    }
-    txn.commit()?;
+    crate::db_init::initialize_database(&db)?;
     Ok(db)
 }
 
