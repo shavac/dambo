@@ -15,7 +15,7 @@ const PHRASE_PACKS = {
     game: ['这波操作太帅了！', '666666', '差点就过了！', '下一把必赢！', '求带飞~'],
     debug: ['测试弹幕 [比心]', '8/(3-8/3)', '(6+6)*(1+1)', '跳过', '无解'],
 };
-const DEFAULTS = { default_mode: 'real', quick_phrases: [], sim_uname: '测试观众', sim_medal_name: '星光团', sim_medal_level: 20, sim_guard_level: '0', show_quick_phrases: true, clear_after_send: true, compact_opacity: 0.88 };
+const DEFAULTS = { default_mode: 'real', quick_phrases: [], sim_uname: '测试观众', sim_medal_name: '星光团', sim_medal_level: 20, sim_guard_level: '0', show_quick_phrases: true, clear_after_send: true, compact_opacity: 0.1 };
 const CONFIG_KEYS = Object.keys(DEFAULTS);
 
 const I18N = [
@@ -66,7 +66,7 @@ const t = i18n.t;
 function mountFields() {
     const fields = [
         { key: 'default_mode', group: 'sec_mode', label: 'lbl_default_mode', options: [{ value: 'real', label: t('def_real') }, { value: 'simulate', label: t('def_sim') }] },
-        { key: 'compact_opacity', group: 'sec_mode', label: 'lbl_compact_opacity', type: 'range', min: 0.3, max: 1, step: 0.05 },
+        { key: 'compact_opacity', group: 'sec_mode', label: 'lbl_compact_opacity', type: 'range', min: 0, max: 1, step: 0.05 },
         { key: 'show_quick_phrases', group: 'sec_mode', label: 'lbl_show_quick_phrases', type: 'bool' },
         { key: 'clear_after_send', group: 'sec_mode', label: 'lbl_clear_after_send', type: 'bool' },
         { key: 'sim_uname', group: 'sec_sim', label: 'lbl_sim_uname', type: 'string' },
@@ -77,7 +77,7 @@ function mountFields() {
     formApi = renderSchemaFields($('schema-fields'), fields, draft, {
         overrides: activeOverrides(), translate: t,
         onFieldChange: (k, raw) => {
-            draft[k] = k === 'compact_opacity' ? U.clamp(raw, 0.3, 1, 0.88) : k === 'sim_medal_level' ? Math.floor(U.clamp(raw, 0, 240, 0)) : raw;
+            draft[k] = k === 'compact_opacity' ? U.clamp(raw, 0, 1, 0.1) : k === 'sim_medal_level' ? Math.floor(U.clamp(raw, 0, 240, 0)) : raw;
             dirtyKeys.add(k); dirtyTracker.update(k, draft[k]); formApi.sync({}, activeOverrides());
         },
     });

@@ -16,6 +16,12 @@ const t = (k, v) => tr(locale, k, v);
 
 const SCHEMA_FIELDS = [
     { key: 'bg_opacity', type: 'range', min: 0, max: 1, step: 0.02, group: 'sec_appearance', label: 'lbl_bg_opacity' },
+    { key: 'font_family', type: 'string', group: 'sec_appearance', label: 'lbl_font_family', placeholder: 'PingFang SC, Microsoft YaHei' },
+    { key: 'chart_font_size', type: 'number', widget: 'number', min: 8, max: 16, group: 'sec_appearance', label: 'lbl_chart_fs' },
+    { key: 'pinned_font_size', type: 'number', widget: 'number', min: 9, max: 20, group: 'sec_appearance', label: 'lbl_pinned_fs' },
+    { key: 'history_font_size', type: 'number', widget: 'number', min: 8, max: 18, group: 'sec_appearance', label: 'lbl_history_fs' },
+    { key: 'text_shadow_strength', type: 'enum', group: 'sec_appearance', label: 'lbl_text_shadow_strength', options: [{ value: 'none', label: t('shadow_none') }, { value: 'soft', label: t('shadow_soft') }, { value: 'medium', label: t('shadow_medium') }, { value: 'strong', label: t('shadow_strong') }] },
+    { key: 'text_shadow_color', type: 'color', group: 'sec_appearance', label: 'lbl_text_shadow_color' },
     { key: 'reduce_motion', type: 'bool', group: 'sec_appearance', label: 'lbl_reduce_motion' },
     { key: 'locale', type: 'enum', group: 'sec_appearance', label: 'lbl_locale', options: [{ value: 'auto', label: 'Auto' }, { value: 'zh-CN', label: '简体中文' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }] },
     { key: 'max_pinned_alerts', type: 'number', widget: 'number', min: 1, max: 12, group: 'sec_alert', label: 'lbl_max_pinned' },

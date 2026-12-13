@@ -36,7 +36,7 @@ const normalize = (c) => ({
     goal_next_step: Math.round(clamp(c?.goal_next_step, 0, 100000, 5)),
     scoreboard_bonus: Math.round(clamp(c?.scoreboard_bonus, 1, 100000, 100)),
     bg_style: c?.bg_style === 'transparent' ? 'transparent' : 'glass',
-    bg_opacity: clamp(c?.bg_opacity, 0, 1, 0.86),
+    bg_opacity: clamp(c?.bg_opacity, 0, 1, 0.1),
     locale: c?.locale || 'auto',
 });
 

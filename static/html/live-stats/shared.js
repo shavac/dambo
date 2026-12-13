@@ -11,7 +11,7 @@ export const roomVeteransKey = (r) => (rid(r) > 0 ? `room_${rid(r)}_veterans` : 
 
 export const FALLBACK_CONFIG = {
     hide_amounts: false, show_danmu_in_feed: false, currency_mode: 'cny', default_tab: 'all',
-    max_items: 500, bg_style: 'glass', bg_opacity: 0.88, auto_new_session_on_live: false, vip_medal_min_level: 10, locale: 'auto',
+    max_items: 500, bg_style: 'glass', bg_opacity: 0.1, auto_new_session_on_live: false, vip_medal_min_level: 10, locale: 'auto',
 };
 
 export const I18N = [

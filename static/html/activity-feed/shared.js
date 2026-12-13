@@ -4,7 +4,7 @@ export const roomVeteransKey = (roomId) => `room_${Math.max(0, Math.floor(Number
 
 export const FALLBACK_CONFIG = {
     show_enter: true, show_like: true, show_follow: true, show_share: true, show_medal_upgrade: true,
-    merge_window_ms: 4000, vip_medal_min_level: 10, max_items: 120, bg_style: 'glass', bg_opacity: 0.86, locale: 'auto',
+    merge_window_ms: 4000, vip_medal_min_level: 10, max_items: 120, bg_style: 'glass', bg_opacity: 0.1, locale: 'auto',
 };
 
 const I18N_ROWS = {

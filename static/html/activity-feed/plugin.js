@@ -26,7 +26,7 @@ function applyLocaleAndStyle() {
     document.title = $('ui-title').textContent = t('plugin_title');
     ['enter', 'like', 'follow', 'share', 'vip'].forEach((k) => { $(`lbl-kpi-${k}`).textContent = t(`kpi_${k}`); });
     $('board').className = `board style-${cfg.bg_style === 'transparent' ? 'transparent' : 'glass'}`;
-    $('board').style.setProperty('--af-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.86)));
+    $('board').style.setProperty('--af-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.1)));
 }
 
 function renderFilterBar() {

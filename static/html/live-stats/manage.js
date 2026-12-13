@@ -20,7 +20,7 @@ const normalizeCfg = (raw) => {
         max_items: Math.round(clamp(c.max_items, 50, 3000, 500)),
         vip_medal_min_level: Math.round(clamp(c.vip_medal_min_level, 1, 60, 10)),
         bg_style: c.bg_style === 'transparent' ? 'transparent' : 'glass',
-        bg_opacity: clamp(c.bg_opacity, 0, 1, 0.88),
+        bg_opacity: clamp(c.bg_opacity, 0, 1, 0.1),
         locale: ['auto', 'zh-CN', 'en', 'ja'].includes(c.locale) ? c.locale : 'auto',
     };
 };

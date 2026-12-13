@@ -6,7 +6,7 @@ export const FONT_STACKS = {
     mono: '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace',
 };
 export const DEFAULTS = {
-    bg_opacity: 0.75, font_family: 'system', custom_font: '', font_weight: 'normal', text_color: '#f8fafc',
+    bg_opacity: 0.1, font_family: 'system', custom_font: '', font_weight: 'normal', text_color: '#f8fafc',
     name_color_mode: 'identity', name_color: '#94a3b8', stroke_color: '#000000', stroke_strength: 1,
     font_scale: 1, spacing_scale: 1, max_items: 60, max_pin_cards: 4, show_like: false, show_enter: true, enter_ttl_ms: 3000, show_avatar: true, show_medal: true,
 };
@@ -59,7 +59,7 @@ export function buildTextStrokeAndShadow(strengthRaw, colorHex) {
 
 export function applyVisualStyles(styleTarget, overlayLayout, enterDock, cfg) {
     if (styleTarget) {
-        const a = Dambo.utils.clamp(cfg.bg_opacity, 0, 1, 0.75), bold = cfg.font_weight === 'bold', fx = buildTextStrokeAndShadow(cfg.stroke_strength, cfg.stroke_color);
+        const a = Dambo.utils.clamp(cfg.bg_opacity, 0, 1, 0.1), bold = cfg.font_weight === 'bold', fx = buildTextStrokeAndShadow(cfg.stroke_strength, cfg.stroke_color);
         for (const [k, v] of Object.entries({
             '--capsule-bg': `rgba(18, 20, 26, ${a.toFixed(3)})`, '--capsule-border': `rgba(255, 255, 255, ${Math.min(0.24, a * 0.16).toFixed(3)})`,
             '--hairline-divider': `rgba(255, 255, 255, ${Math.min(0.2, a * (0.1 / 0.75)).toFixed(3)})`, '--capsule-blur': a > 0.001 ? 'blur(8px)' : 'none',

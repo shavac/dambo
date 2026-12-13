@@ -32,7 +32,7 @@
     let locale = U.resolveLocale((() => { try { return localStorage.getItem('dambo_admin_locale'); } catch (_) { return ''; } })());
     const t = U.createTranslator(I18N, () => locale);
 
-    const DEFAULTS = { default_mode: 'real', quick_phrases: [], sim_uname: '测试观众', sim_medal_name: '星光团', sim_medal_level: 20, sim_guard_level: '0', show_quick_phrases: true, clear_after_send: true, compact_opacity: 0.88 };
+    const DEFAULTS = { default_mode: 'real', quick_phrases: [], sim_uname: '测试观众', sim_medal_name: '星光团', sim_medal_level: 20, sim_guard_level: '0', show_quick_phrases: true, clear_after_send: true, compact_opacity: 0.1 };
     const cfg = { ...DEFAULTS };
     const sys = { connected: false, roomId: 0, roomUname: '', isLogin: false, accountUname: '' };
     let mode = 'real', userPickedMode = false, simTouched = false, sending = false, fbTimer = null, lastSceneId = null;
@@ -99,7 +99,7 @@
         cfg.sim_guard_level = ['1', '2', '3'].includes(g) ? g : '0';
         cfg.show_quick_phrases = typeof raw.show_quick_phrases === 'boolean' ? raw.show_quick_phrases : DEFAULTS.show_quick_phrases;
         cfg.clear_after_send = typeof raw.clear_after_send === 'boolean' ? raw.clear_after_send : DEFAULTS.clear_after_send;
-        cfg.compact_opacity = U.clamp(raw.compact_opacity, 0.3, 1, DEFAULTS.compact_opacity);
+        cfg.compact_opacity = U.clamp(raw.compact_opacity, 0, 1, DEFAULTS.compact_opacity);
         document.documentElement.style.setProperty('--ds-card-bg', `rgba(18, 22, 32, ${cfg.compact_opacity.toFixed(2)})`);
         if (!userPickedMode) mode = cfg.default_mode;
         if (!simTouched) { simUname.value = cfg.sim_uname; simMedal.value = cfg.sim_medal_name; simMedalLv.value = String(cfg.sim_medal_level); simGuard.value = cfg.sim_guard_level; }

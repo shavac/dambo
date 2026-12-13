@@ -18,10 +18,12 @@ export const GUEST_CATEGORIES = [
 export const CATEGORY_BY_ID = Object.fromEntries(GUEST_CATEGORIES.map((c) => [c.id, c]));
 
 export const FALLBACK_CONFIG = {
-    bg_opacity: 0.18, max_pinned_alerts: 4, dismiss_on_chat: true,
+    bg_opacity: 0.1, font_family: '', chart_font_size: 9, pinned_font_size: 11, history_font_size: 10,
+    text_shadow_strength: 'medium', text_shadow_color: '#000000',
+    max_pinned_alerts: 4, dismiss_on_chat: true,
     medal_level_min: 10, contribution_threshold: 100,
     cooldown_secs: 0, max_history: 240, reduce_motion: false,
-    show_chart: false, default_chart_window: '5m', enabled_chart_windows: '5m,10m,1h,session',
+    show_chart: true, default_chart_window: '5m', enabled_chart_windows: '5m,10m,1h,session',
     custom_chart_minutes: 30, chart_cycle_secs: 6, locale: 'auto',
     ...Object.fromEntries(GUEST_CATEGORIES.flatMap((c) => [
         [c.pinKey, true], [c.durKey, c.defaultDur], [c.colorKey, c.defaultColor],
@@ -33,7 +35,6 @@ const I18N_ROWS = {
     manage_title: ['访客雷达 · 参数配置', 'Guest Radar · Settings', 'ゲストレーダー · 設定'],
     room_none: ['未连房间', 'No Room', '未接続'],
     room_label: ['当前监听房间', 'Monitoring Room', '監視中のルーム'],
-    pinned_empty: ['等待高价值访客…', 'Waiting for VIP guests…', '注目ゲスト待機中…'],
     history_empty: ['拉长窗口或滚动查看访客记录', 'Expand or scroll for visitor history', '枠を広げるかスクロールで履歴表示'],
     history_label: ['进房历史', 'History', '入室履歴'],
     back_to_top: ['回到顶部最新', 'Back to top', '先頭（最新）へ戻る'],
@@ -71,6 +72,16 @@ const I18N_ROWS = {
     lbl_max_history: ['下方历史流最大保留条数', 'Max History Rows', '下部履歴の最大保持件数'],
     lbl_reduce_motion: ['减弱动态提示（仅静态颜色区分）', 'Reduce Motion (static color only)', 'モーション軽減（静的カラーのみ）'],
     lbl_bg_opacity: ['背景不透明度（越低越通透）', 'Background Opacity', '背景不透明度'],
+    lbl_font_family: ['自定义字体（留空跟随系统）', 'Custom Font Family (blank = system)', 'カスタムフォント（空欄でシステム既定）'],
+    lbl_chart_fs: ['折线图区域字号 (px)', 'Chart Area Font Size (px)', 'グラフ領域フォントサイズ (px)'],
+    lbl_pinned_fs: ['重点关注区字号 (px)', 'Priority Zone Font Size (px)', '注目エリアフォントサイズ (px)'],
+    lbl_history_fs: ['历史流区域字号 (px)', 'History Stream Font Size (px)', '履歴エリアフォントサイズ (px)'],
+    lbl_text_shadow_strength: ['字体阴影强度', 'Text Shadow Strength', '文字影の強さ'],
+    lbl_text_shadow_color: ['字体阴影颜色', 'Text Shadow Color', '文字影の色'],
+    shadow_none: ['无阴影', 'None', 'なし'],
+    shadow_soft: ['柔和', 'Soft', '弱め'],
+    shadow_medium: ['标准', 'Medium', '標準'],
+    shadow_strong: ['强烈', 'Strong', '強め'],
     lbl_locale: ['界面语言', 'Language', '言語'],
     lbl_show_chart: ['显示进房热度折线图', 'Show Entry Heat Chart', '入室ヒートグラフを表示'],
     lbl_default_win: ['默认时间跨度', 'Default Time Window', 'デフォルト時間幅'],
@@ -96,6 +107,14 @@ export function hexToAccent(hex, fallback = '#38bdf8') {
     };
 }
 
+export function buildTextShadow(strength, color) {
+    if (strength === 'none') return 'none';
+    const { rgb } = hexToAccent(color, '#000000');
+    if (strength === 'soft') return `0 1px 2px rgba(${rgb}, 0.55)`;
+    if (strength === 'strong') return `0 1px 2px rgba(${rgb}, 0.96), 0 0 5px rgba(${rgb}, 0.85), 0 0 10px rgba(${rgb}, 0.55)`;
+    return `0 1px 2px rgba(${rgb}, 0.88), 0 0 4px rgba(${rgb}, 0.55)`;
+}
+
 export function parseEnabledWindows(raw) {
     const dedup = [...new Set(String(raw || '').split(',').map((s) => s.trim()).filter((s) => ALL_CHART_WINDOWS.includes(s)))];
     return dedup.length ? dedup : ['5m', '10m', '1h', 'session'];
@@ -111,7 +130,13 @@ export function normalizeConfig(raw) {
     const legacyDur = src.alert_duration_secs !== undefined ? ci(src.alert_duration_secs, 3, 180, 15) : null;
 
     const out = {
-        bg_opacity: clamp(c.bg_opacity, 0, 1, 0.18),
+        bg_opacity: clamp(c.bg_opacity, 0, 1, 0.1),
+        font_family: String(c.font_family || '').trim().slice(0, 120),
+        chart_font_size: ci(c.chart_font_size, 8, 16, 9),
+        pinned_font_size: ci(c.pinned_font_size, 9, 20, 11),
+        history_font_size: ci(c.history_font_size, 8, 18, 10),
+        text_shadow_strength: ['none', 'soft', 'medium', 'strong'].includes(c.text_shadow_strength) ? c.text_shadow_strength : 'medium',
+        text_shadow_color: normalizeHexColor(c.text_shadow_color, '#000000'),
         max_pinned_alerts: ci(c.max_pinned_alerts, 1, 12, 4),
         dismiss_on_chat: Boolean(c.dismiss_on_chat),
         medal_level_min: ci(c.medal_level_min, 1, 60, 10),

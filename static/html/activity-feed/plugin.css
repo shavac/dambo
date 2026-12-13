@@ -1,6 +1,6 @@
 @import url("/sdk/shared/plugin-overlay.css");
 
-.board { --af-opacity: 0.86; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: rgba(15, 23, 42, var(--af-opacity)); border: 1px solid rgba(255, 255, 255, 0.14); backdrop-filter: blur(14px); overflow: hidden; }
+.board { --af-opacity: 0.1; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: rgba(15, 23, 42, var(--af-opacity)); border: 1px solid rgba(255, 255, 255, 0.14); backdrop-filter: blur(14px); overflow: hidden; }
 .board.style-transparent { background: rgba(15, 23, 42, calc(var(--af-opacity) * 0.42)); border-color: rgba(255, 255, 255, 0.1); backdrop-filter: blur(6px); }
 .board-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
 .header-left, .header-right { display: flex; align-items: center; gap: 6px; min-width: 0; }

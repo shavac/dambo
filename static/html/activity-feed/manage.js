@@ -25,7 +25,7 @@ const normalize = (c) => ({
     vip_medal_min_level: Math.round(clamp(c?.vip_medal_min_level, 1, 60, 10)),
     max_items: Math.round(clamp(c?.max_items, 20, 500, 120)),
     bg_style: c?.bg_style === 'transparent' ? 'transparent' : 'glass',
-    bg_opacity: clamp(c?.bg_opacity, 0, 1, 0.86),
+    bg_opacity: clamp(c?.bg_opacity, 0, 1, 0.1),
     locale: c?.locale || 'auto',
 });
 

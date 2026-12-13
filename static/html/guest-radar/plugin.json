@@ -15,8 +15,46 @@
   "defaults": {
     "bg_opacity": {
       "type": "number",
-      "value": 0.18,
+      "value": 0.1,
       "meta": { "min": 0, "max": 1, "step": 0.02, "label": "背景不透明度" }
+    },
+    "font_family": {
+      "type": "string",
+      "value": "",
+      "meta": { "max_length": 120, "label": "自定义字体（留空跟随系统）" }
+    },
+    "chart_font_size": {
+      "type": "number",
+      "value": 9,
+      "meta": { "min": 8, "max": 16, "step": 1, "format": "integer", "label": "折线图区域字号 (px)" }
+    },
+    "pinned_font_size": {
+      "type": "number",
+      "value": 11,
+      "meta": { "min": 9, "max": 20, "step": 1, "format": "integer", "label": "重点关注区字号 (px)" }
+    },
+    "history_font_size": {
+      "type": "number",
+      "value": 10,
+      "meta": { "min": 8, "max": 18, "step": 1, "format": "integer", "label": "历史流区域字号 (px)" }
+    },
+    "text_shadow_strength": {
+      "type": "enum",
+      "value": "medium",
+      "meta": {
+        "label": "字体阴影强度",
+        "options": [
+          { "value": "none", "label": "无阴影" },
+          { "value": "soft", "label": "柔和" },
+          { "value": "medium", "label": "标准" },
+          { "value": "strong", "label": "强烈" }
+        ]
+      }
+    },
+    "text_shadow_color": {
+      "type": "string",
+      "value": "#000000",
+      "meta": { "format": "color", "label": "字体阴影颜色" }
     },
     "max_pinned_alerts": {
       "type": "number",
@@ -57,7 +95,7 @@
     "cooldown_secs": { "type": "number", "value": 0, "meta": { "min": 0, "max": 3600, "step": 10, "format": "integer", "label": "同观众强提醒冷却秒数（0=单场一次）" } },
     "max_history": { "type": "number", "value": 240, "meta": { "min": 30, "max": 1000, "step": 10, "format": "integer", "label": "下方历史流最大保留条数" } },
     "reduce_motion": { "type": "bool", "value": false, "meta": { "label": "减弱动态提示（仅保留静态颜色区分）" } },
-    "show_chart": { "type": "bool", "value": false, "meta": { "label": "显示进房热度折线图" } },
+    "show_chart": { "type": "bool", "value": true, "meta": { "label": "显示进房热度折线图" } },
     "default_chart_window": {
       "type": "enum",
       "value": "5m",

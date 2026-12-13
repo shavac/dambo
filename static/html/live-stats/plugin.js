@@ -53,7 +53,7 @@ function applyLocaleAndStyle() {
     ['revenue', 'sc', 'guard', 'like', 'danmu', 'social'].forEach((k) => { $(`lbl-kpi-${k}`).textContent = t(`kpi_${k}`); });
     TAB_ORDER.forEach((k) => { $(`lbl-tab-${k}`).textContent = t(`tab_${k}`); });
     dom.board.className = `board style-${cfg.bg_style === 'transparent' ? 'transparent' : 'glass'}`;
-    dom.board.style.setProperty('--ss-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.88)));
+    dom.board.style.setProperty('--ss-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.1)));
 }
 
 function updateLiveDuration() {

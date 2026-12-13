@@ -1,5 +1,5 @@
 import {
-    STORAGE_NS, classifyGuest, createBlankRoomState, formatTimeShort, mergeGuestInfo,
+    STORAGE_NS, buildTextShadow, classifyGuest, createBlankRoomState, formatTimeShort, mergeGuestInfo,
     normalizeConfig, parseEnabledWindows, resolveGuestCategory, resolveLocale,
     roomStateKey, roomVeteransKey, sortPinnedAlerts, tr,
 } from './shared.js';
@@ -83,8 +83,14 @@ function applyConfigStyles() {
     locale = resolveLocale(config.locale === 'auto' ? '' : config.locale);
     document.documentElement.lang = locale;
     document.title = t('plugin_title');
-    $('radar-app').style.setProperty('--bg-opacity', String(config.bg_opacity));
-    $('radar-app').classList.toggle('reduce-motion', Boolean(config.reduce_motion));
+    const app = $('radar-app');
+    app.style.setProperty('--bg-opacity', String(config.bg_opacity));
+    app.style.setProperty('--chart-fs', `${config.chart_font_size}px`);
+    app.style.setProperty('--pinned-fs', `${config.pinned_font_size}px`);
+    app.style.setProperty('--history-fs', `${config.history_font_size}px`);
+    app.style.setProperty('--text-shadow', buildTextShadow(config.text_shadow_strength, config.text_shadow_color));
+    app.style.fontFamily = config.font_family ? `${config.font_family}, sans-serif` : '';
+    app.classList.toggle('reduce-motion', Boolean(config.reduce_motion));
     $('radar-chart-box').classList.toggle('hidden', !config.show_chart);
     $('history-label').textContent = t('history_label');
     const backBtn = $('jump-latest-btn');
@@ -165,7 +171,13 @@ function sinkPinnedAlert(alertId) {
 }
 
 function renderPinned() {
-    if (!pinnedAlerts.length) { $('pinned-list').replaceChildren(el('div', 'pinned-empty', t('pinned_empty'))); return; }
+    const zone = $('pinned-zone');
+    if (!pinnedAlerts.length) {
+        zone.classList.add('hidden');
+        $('pinned-list').replaceChildren();
+        return;
+    }
+    zone.classList.remove('hidden');
     const now = Date.now();
     $('pinned-list').replaceChildren(...pinnedAlerts.map((a) => {
         const pct = Math.max(0, Math.min(1, (a.expiresAt - now) / a.durationMs));

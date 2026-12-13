@@ -79,7 +79,7 @@
     },
     "bg_opacity": {
       "type": "number",
-      "value": 0.88,
+      "value": 0.1,
       "meta": {
         "min": 0,
         "max": 1,

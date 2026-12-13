@@ -5,7 +5,7 @@ export const FALLBACK_CONFIG = {
     view_mode: 'host', hide_amounts: false, currency_mode: 'cny', viewer_min_battery: 10,
     goal_enabled: true, goal_type: 'guard', goal_title: '本场舰长目标', goal_gift_name: '',
     goal_target: 5, goal_auto_next: true, goal_next_step: 5, link_scoreboard: false, scoreboard_bonus: 100,
-    bg_style: 'glass', bg_opacity: 0.86, locale: 'auto',
+    bg_style: 'glass', bg_opacity: 0.1, locale: 'auto',
 };
 
 const I18N_ROWS = {

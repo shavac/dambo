@@ -1,5 +1,5 @@
 :root {
-  --ds-card-bg: rgba(18,22,32,0.88); --ds-card-border: rgba(255,255,255,0.14); --ds-surface: rgba(255,255,255,0.06);
+  --ds-card-bg: rgba(18,22,32,0.1); --ds-card-border: rgba(255,255,255,0.14); --ds-surface: rgba(255,255,255,0.06);
   --ds-surface-hover: rgba(255,255,255,0.12); --ds-border: rgba(255,255,255,0.12); --ds-text: #f1f5f9;
   --ds-muted: #94a3b8; --ds-accent: #38bdf8; --ds-sim: #a78bfa; --ds-ok: #22c55e; --ds-warn: #f59e0b; --ds-danger: #ef4444;
 }

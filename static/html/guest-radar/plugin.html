@@ -10,11 +10,7 @@
 <body>
   <div id="app-shell" class="app-shell">
     <div id="radar-app" class="radar-app">
-      <section id="pinned-zone" class="pinned-zone" aria-live="polite">
-        <div id="pinned-list" class="pinned-list"></div>
-      </section>
-
-      <section id="radar-chart-box" class="radar-chart-box hidden">
+      <section id="radar-chart-box" class="radar-chart-box">
         <div class="chart-meta-row">
           <div id="chart-window-tabs" class="chart-tabs" role="tablist"></div>
           <div class="chart-metrics">
@@ -23,6 +19,10 @@
           </div>
         </div>
         <div id="chart-svg-host" class="chart-svg-host" aria-hidden="true"></div>
+      </section>
+
+      <section id="pinned-zone" class="pinned-zone hidden" aria-live="polite">
+        <div id="pinned-list" class="pinned-list"></div>
       </section>
 
       <section id="history-zone" class="history-zone">

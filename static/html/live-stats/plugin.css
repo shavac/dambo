@@ -5,7 +5,7 @@ body { font-size: 13px; -webkit-font-smoothing: antialiased; color: #f8fafc; }
 .hidden { display: none !important; }
 .app-shell { width: 100%; height: 100%; padding: 48px 10px 10px; display: flex; flex-direction: column; }
 .app-shell.no-safe-top { padding: 10px; }
-.board { --ss-opacity: 0.88; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: rgba(15,23,42,var(--ss-opacity)); border: 1px solid rgba(255,255,255,0.14); backdrop-filter: blur(14px); overflow: hidden; }
+.board { --ss-opacity: 0.1; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: rgba(15,23,42,var(--ss-opacity)); border: 1px solid rgba(255,255,255,0.14); backdrop-filter: blur(14px); overflow: hidden; }
 .board.style-transparent { background: rgba(15,23,42,calc(var(--ss-opacity)*0.45)); border-color: rgba(255,255,255,0.1); backdrop-filter: blur(6px); }
 .board-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
 .header-left, .header-right { display: flex; align-items: center; gap: 7px; min-width: 0; }
