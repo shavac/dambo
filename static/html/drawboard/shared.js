@@ -600,7 +600,7 @@ export function exportTransparentPng(items, aspectKey, cfg) {
 }
 
 /**
- * Shared state reducer for incoming `board-ops` topic events (used by both `/whiteboard/` and `/whiteboard/m`).
+ * Shared state reducer for incoming `board-ops` topic events (used by both `/drawboard/` and `/drawboard/m`).
  * Returns `{ changed: boolean, itemsChanged: boolean, items: Array }`.
  */
 export function applyBoardOp(currentItems, liveMap, msg, opts = {}) {
@@ -672,7 +672,7 @@ export const I18N = [
     ['mode_fade', '临时淡出', 'Auto-Fade', '自動フェード'],
     ['btn_saves', '存档 / 导入导出', 'Save / Load', '保存・読込'],
     ['btn_qr', '扫码画板', 'Mobile QR', 'スマホQR'],
-    ['btn_settings', '场景设置', 'Settings', '設定'],
+    ['btn_settings', '背景设置', 'Background', '背景設定'],
     ['btn_copy_locked', '复制本场景源', 'Copy Scene URL', 'シーンURL'],
     ['btn_copy_follow', '复制随动源', 'Copy Follow URL', '連動URL'],
     ['btn_reset', '恢复默认', 'Reset', '既定に戻す'],

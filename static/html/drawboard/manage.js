@@ -992,7 +992,7 @@ function downloadBlob(url, filename) {
 
 function exportBoardJson() {
     const payload = {
-        format: 'dambo-whiteboard',
+        format: 'dambo-drawboard',
         version: 1,
         exportedAt: new Date().toISOString(),
         scene: getEditingSceneLabel(),
@@ -1001,7 +1001,7 @@ function exportBoardJson() {
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    downloadBlob(url, `whiteboard-${Date.now()}.json`);
+    downloadBlob(url, `drawboard-${Date.now()}.json`);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast(t('toast_exported_json'), 'ok');
 }
@@ -1009,7 +1009,7 @@ function exportBoardJson() {
 function exportBoardPng() {
     const dataUrl = exportTransparentPng(items, draft.aspect_ratio, draft);
     if (!dataUrl) return;
-    downloadBlob(dataUrl, `whiteboard-${Date.now()}.png`);
+    downloadBlob(dataUrl, `drawboard-${Date.now()}.png`);
     showToast(t('toast_exported_png'), 'ok');
 }
 
@@ -1051,7 +1051,7 @@ async function openQrModal() {
     currentQrUrl = '';
 
     const sc = getEditingSceneObj();
-    const path = sc ? `/whiteboard/m?scene=${encodeURIComponent(sceneUrlKey(sc))}` : '/whiteboard/m';
+    const path = sc ? `/drawboard/m?scene=${encodeURIComponent(sceneUrlKey(sc))}` : '/drawboard/m';
     try {
         const res = await fetch(`/api/v1/system/lan-urls?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
         const data = await res.json();
@@ -1202,7 +1202,7 @@ async function loadSceneContext(sceneId) {
     syncBgControls();
     mountSettingsFields();
 
-    // Load scene-isolated whiteboard snapshot
+    // Load scene-isolated drawboard snapshot
     remoteLiveStrokes.clear();
     localLive = null;
     undoStack.length = 0;
@@ -1246,7 +1246,7 @@ async function saveConfig(keysToSave = null) {
 async function resetSceneConfig() {
     try {
         const ref = editingSceneId > 0 ? String(editingSceneId) : '';
-        await runWithAuthRetry(() => (ref ? fetch(`/api/v1/plugins/@self/config?scene=${encodeURIComponent(ref)}`, { method: 'DELETE', credentials: 'same-origin', headers: { 'X-Dambo-Plugin': 'whiteboard' } }) : Dambo.config.reset()), authModal);
+        await runWithAuthRetry(() => (ref ? fetch(`/api/v1/plugins/@self/config?scene=${encodeURIComponent(ref)}`, { method: 'DELETE', credentials: 'same-origin', headers: { 'X-Dambo-Plugin': 'drawboard' } }) : Dambo.config.reset()), authModal);
         showToast(t('toast_reset_ok', { scene: getEditingSceneLabel() }), 'ok');
         await loadSceneContext(editingSceneId);
     } catch (err) {
@@ -1330,12 +1330,12 @@ delegateActions(document.body, {
     },
     'copy-locked': async () => {
         const sc = getEditingSceneObj();
-        const url = `${window.location.origin}/whiteboard/${sc ? `?scene=${encodeURIComponent(sceneUrlKey(sc))}` : ''}`;
+        const url = `${window.location.origin}/drawboard/${sc ? `?scene=${encodeURIComponent(sceneUrlKey(sc))}` : ''}`;
         await copyToClipboard(url);
         showToast(t('toast_copied'), 'ok');
     },
     'copy-follow': async () => {
-        await copyToClipboard(`${window.location.origin}/whiteboard/`);
+        await copyToClipboard(`${window.location.origin}/drawboard/`);
         showToast(t('toast_copied'), 'ok');
     },
     'set-bg-mode': (btn) => updateBgDraft({ bg_mode: btn.dataset.bgMode }),

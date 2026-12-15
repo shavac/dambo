@@ -1,5 +1,5 @@
 {
-  "plugin_id": "whiteboard",
+  "plugin_id": "drawboard",
   "version": "1.0.0",
   "name": "互动画板",
   "title_i18n": {
@@ -10,7 +10,7 @@
   "description": "跨端实时透明互动画板：支持桌面、手机与平板触控/手写笔压感绘画、荧光笔、几何标注与可拖拽文字，低延迟同步至 OBS/画布透明输出端，支持透明/纯色/图片背景与透明度调节、画布长宽同步调整、常驻或临时讲解自动淡出，以及跨端存档与 JSON/PNG 导入导出。",
   "description_i18n": {
     "zh-CN": "跨端实时透明互动画板：支持桌面、手机与平板触控/手写笔压感绘画、荧光笔、几何标注与可拖拽文字，低延迟同步至 OBS/画布透明输出端，支持透明/纯色/图片背景与透明度调节、画布长宽同步调整、常驻或临时讲解自动淡出，以及跨端存档与 JSON/PNG 导入导出。",
-    "en": "Cross-device real-time transparent whiteboard for desktop, mobile, and tablet stylus drawing, highlighter, geometric annotations, draggable text, persistent or auto-fade output, plus cross-device save slots and JSON/PNG export.",
+    "en": "Cross-device real-time transparent drawboard for desktop, mobile, and tablet stylus drawing, highlighter, geometric annotations, draggable text, persistent or auto-fade output, plus cross-device save slots and JSON/PNG export.",
     "ja": "PC・スマホ・タブレットのタッチ/スタイラス筆圧対応リアルタイム透過ホワイトボード。蛍光ペン・図形・ドラッグ可能なテキスト、常駐/自動フェード出力、クロスデバイス保存と JSON/PNG 入出力に対応。"
   },
   "obs": {

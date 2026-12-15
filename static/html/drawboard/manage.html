@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <base href="/whiteboard/" />
+  <base href="/drawboard/" />
   <title>互动画板 · 创作与同步控制端</title>
   <link rel="stylesheet" href="./manage.css" />
 </head>
@@ -28,7 +28,7 @@
       <button type="button" class="tb-btn embed-hide" data-action="copy-follow" data-i18n="btn_copy_follow">复制随动源</button>
       <button type="button" id="btn-toggle-settings" class="tb-btn" data-action="toggle-settings">
         <span class="dirty-dot" id="save-dirty-dot"></span>
-        <span data-i18n="btn_settings">场景设置</span>
+        <span data-i18n="btn_settings">背景设置</span>
       </button>
       <select id="locale-select" class="tb-select tb-select-sm" aria-label="Language">
         <option value="zh-CN">中文</option>
@@ -120,7 +120,7 @@
 
     <aside id="settings-drawer" class="wb-settings-drawer hidden">
       <div class="panel-head">
-        <span data-i18n="btn_settings">场景设置</span>
+        <span data-i18n="btn_settings">背景设置</span>
         <div class="row">
           <button type="button" class="tb-btn tb-btn-sm" data-action="reset-scene" data-i18n="btn_reset">恢复默认</button>
           <button type="button" id="btn-save-cfg" class="tb-btn tb-btn-sm tb-btn-primary" data-action="save-cfg" data-i18n="btn_save_cfg">保存配置</button>
