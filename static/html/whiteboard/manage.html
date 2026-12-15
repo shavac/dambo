@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <base href="/whiteboard/" />
+  <title>互动白板 · 创作与同步控制端</title>
+  <link rel="stylesheet" href="./manage.css" />
+</head>
+<body class="wb-manage-body">
+  <header class="topbar wb-topbar">
+    <div class="tb-left">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="tb-title" data-i18n="brand_title">互动白板</span>
+      </div>
+      <label class="tb-label" for="scene-select" data-i18n="scene_label">场景</label>
+      <select id="scene-select" class="tb-select tb-select-sm"></select>
+      <div class="segmented wb-mode-seg" role="group" aria-label="Display Mode">
+        <button type="button" class="seg-btn active" data-action="quick-mode" data-mode="persistent" data-i18n="mode_persistent">常驻保留</button>
+        <button type="button" class="seg-btn" data-action="quick-mode" data-mode="fade" data-i18n="mode_fade">临时淡出</button>
+      </div>
+    </div>
+    <div class="tb-right">
+      <button type="button" class="tb-btn tb-btn-accent" data-action="open-saves" data-i18n="btn_saves">存档 / 导入导出</button>
+      <button type="button" class="tb-btn embed-hide" data-action="open-qr" data-i18n="btn_qr">扫码画板</button>
+      <button type="button" class="tb-btn embed-hide" data-action="copy-locked" data-i18n="btn_copy_locked">复制本场景源</button>
+      <button type="button" class="tb-btn embed-hide" data-action="copy-follow" data-i18n="btn_copy_follow">复制随动源</button>
+      <button type="button" id="btn-toggle-settings" class="tb-btn" data-action="toggle-settings">
+        <span class="dirty-dot" id="save-dirty-dot"></span>
+        <span data-i18n="btn_settings">场景设置</span>
+      </button>
+      <select id="locale-select" class="tb-select tb-select-sm" aria-label="Language">
+        <option value="zh-CN">中文</option>
+        <option value="en">EN</option>
+        <option value="ja">日本語</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="wb-layout">
+    <section class="wb-studio">
+      <div class="wb-stage-bar">
+        <div class="wb-bar-group">
+          <select id="grid-select" class="tb-select tb-select-sm" aria-label="Reference Grid">
+            <option value="dots" data-i18n="grid_dots">深色点阵</option>
+            <option value="lines" data-i18n="grid_lines">浅色网格</option>
+            <option value="checker" data-i18n="grid_checker">透明棋盘</option>
+            <option value="none" data-i18n="grid_none">纯透明</option>
+          </select>
+          <button type="button" class="tb-btn tb-btn-sm" data-action="pick-ref-img" data-i18n="ref_img_load">参考底图</button>
+          <input type="file" id="ref-img-input" class="hidden" accept="image/*" />
+          <div id="ref-img-controls" class="wb-ref-controls hidden">
+            <input type="range" id="ref-opacity-range" min="0.05" max="1" step="0.05" value="0.45" aria-label="Reference Opacity" />
+            <button type="button" class="tb-btn tb-btn-sm tb-btn-danger" data-action="clear-ref-img" data-i18n="ref_img_clear">移除底图</button>
+          </div>
+        </div>
+        <div class="wb-bar-group">
+          <span id="stage-hint" class="hint wb-stage-hint" data-i18n="ref_img_hint">参考底图与网格仅在本控制端显示，绝不输出到直播端</span>
+          <span id="item-count-pill" class="badge mono">0</span>
+        </div>
+      </div>
+
+      <div id="wb-stage" class="wb-stage grid-dots">
+        <canvas id="wb-canvas" class="wb-canvas"></canvas>
+        <div id="wb-text-editor" class="wb-text-editor hidden">
+          <textarea id="wb-text-input" rows="2" maxlength="300" data-i18n-placeholder="text_placeholder"></textarea>
+          <div class="wb-text-editor-actions">
+            <button type="button" class="tb-btn tb-btn-sm tb-btn-primary" data-action="commit-text">OK</button>
+            <button type="button" class="tb-btn tb-btn-sm" data-action="cancel-text">✕</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="wb-dock" class="wb-dock">
+        <div class="wb-dock-group wb-tools-group" role="toolbar" aria-label="Drawing Tools">
+          <button type="button" class="wb-tool-btn active" data-action="set-tool" data-tool="pen" data-i18n="tool_pen">画笔</button>
+          <button type="button" class="wb-tool-btn" data-action="set-tool" data-tool="highlighter" data-i18n="tool_highlighter">荧光笔</button>
+          <button type="button" class="wb-tool-btn" data-action="set-tool" data-tool="line" data-i18n="tool_line">直线</button>
+          <button type="button" class="wb-tool-btn" data-action="set-tool" data-tool="arrow" data-i18n="tool_arrow">箭头</button>
+          <button type="button" class="wb-tool-btn" data-action="set-tool" data-tool="rect" data-i18n="tool_rect">矩形</button>
+          <button type="button" class="wb-tool-btn" data-action="set-tool" data-tool="ellipse" data-i18n="tool_ellipse">圆圈</button>
+          <button type="button" class="wb-tool-btn" data-action="set-tool" data-tool="text" data-i18n="tool_text">文字</button>
+          <button type="button" class="wb-tool-btn" data-action="set-tool" data-tool="eraser" data-i18n="tool_eraser">橡皮</button>
+        </div>
+
+        <div class="wb-dock-sep"></div>
+
+        <div class="wb-dock-group wb-colors-group">
+          <div id="color-swatches" class="wb-swatches"></div>
+          <input type="color" id="custom-color-input" class="wb-color-picker" value="#ffffff" aria-label="Custom Color" />
+        </div>
+
+        <div class="wb-dock-sep"></div>
+
+        <div class="wb-dock-group wb-size-group">
+          <span id="size-dot" class="wb-size-dot"></span>
+          <input type="range" id="size-slider" min="2" max="24" step="1" value="6" aria-label="Stroke Size" />
+          <span id="size-val" class="mono muted-sm">6</span>
+        </div>
+
+        <div class="wb-dock-sep"></div>
+
+        <div class="wb-dock-group wb-actions-group">
+          <button type="button" id="btn-pen-only" class="wb-tool-btn" data-action="toggle-pen-only" data-i18n="pen_only" data-i18n-title="pen_only_title">仅手写笔</button>
+          <button type="button" id="btn-undo" class="wb-tool-btn" data-action="undo" data-i18n="undo" disabled>撤销</button>
+          <button type="button" id="btn-redo" class="wb-tool-btn" data-action="redo" data-i18n="redo" disabled>重做</button>
+          <button type="button" id="btn-clear" class="wb-tool-btn wb-btn-danger" data-action="clear-board" data-i18n="clear">清屏</button>
+        </div>
+      </div>
+    </section>
+
+    <aside id="settings-drawer" class="wb-settings-drawer hidden">
+      <div class="panel-head">
+        <span data-i18n="btn_settings">场景设置</span>
+        <div class="row">
+          <button type="button" class="tb-btn tb-btn-sm" data-action="reset-scene" data-i18n="btn_reset">恢复默认</button>
+          <button type="button" id="btn-save-cfg" class="tb-btn tb-btn-sm tb-btn-primary" data-action="save-cfg" data-i18n="btn_save_cfg">保存配置</button>
+          <button type="button" class="tb-btn tb-btn-sm" data-action="toggle-settings">✕</button>
+        </div>
+      </div>
+      <div id="schema-fields" class="stack wb-settings-scroll"></div>
+    </aside>
+  </main>
+
+  <!-- Saves & Import/Export Modal -->
+  <div id="saves-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wb-modal-wide">
+      <div class="between">
+        <h3 class="modal-title" data-i18n="saves_title">白板存档库与文件导入导出</h3>
+        <button type="button" class="tb-btn tb-btn-sm" data-action="close-saves" data-i18n="close">关闭</button>
+      </div>
+      <form id="save-slot-form" class="row">
+        <input type="text" id="save-slot-name" class="grow" maxlength="48" data-i18n-placeholder="save_name_ph" autocomplete="off" />
+        <button type="submit" class="tb-btn tb-btn-primary" data-i18n="btn_save_slot">保存当前画布</button>
+      </form>
+      <div class="row-wrap wb-file-actions">
+        <button type="button" class="tb-btn tb-btn-sm" data-action="export-json" data-i18n="btn_export_json">导出 JSON</button>
+        <button type="button" class="tb-btn tb-btn-sm" data-action="import-json-replace" data-i18n="import_replace">替换当前画布（可撤销）</button>
+        <button type="button" class="tb-btn tb-btn-sm" data-action="import-json-append" data-i18n="import_append">叠加到当前画布（可撤销）</button>
+        <button type="button" class="tb-btn tb-btn-sm tb-btn-accent" data-action="export-png" data-i18n="btn_export_png">导出透明 PNG</button>
+        <input type="file" id="import-json-input" class="hidden" accept=".json,application/json" />
+      </div>
+      <div id="saves-list" class="wb-saves-list"></div>
+    </div>
+  </div>
+
+  <!-- LAN Mobile/Tablet QR Modal -->
+  <div id="qr-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wb-qr-card">
+      <div class="between">
+        <h3 class="modal-title" data-i18n="qr_title">手机 / 平板扫码创作</h3>
+        <button type="button" class="tb-btn tb-btn-sm" data-action="close-qr" data-i18n="close">关闭</button>
+      </div>
+      <p class="hint" data-i18n="qr_desc"></p>
+      <div id="qr-svg-host" class="wb-qr-host"></div>
+      <div id="qr-url-text" class="mono muted-sm wb-qr-url"></div>
+      <div class="modal-actions">
+        <button type="button" class="tb-btn tb-btn-primary" data-action="copy-qr-url" data-i18n="qr_copy">复制局域网链接</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Strict Mode Auth Modal -->
+  <div id="auth-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3 class="modal-title" data-i18n="auth_title">管理员解锁</h3>
+      <div class="hint" data-i18n="auth_desc"></div>
+      <input type="password" id="auth-token-input" data-i18n-placeholder="auth_placeholder" autocomplete="off" />
+      <div id="auth-error-text" class="hint text-danger"></div>
+      <div class="modal-actions">
+        <button type="button" id="btn-auth-cancel" class="tb-btn" data-i18n="auth_cancel">取消</button>
+        <button type="button" id="btn-auth-submit" class="tb-btn tb-btn-primary" data-i18n="auth_submit">解锁并重试</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./manage.js"></script>
+</body>
+</html>

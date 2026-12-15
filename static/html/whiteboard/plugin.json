@@ -1,0 +1,86 @@
+{
+  "plugin_id": "whiteboard",
+  "version": "1.0.0",
+  "name": "互动白板",
+  "title_i18n": {
+    "zh-CN": "互动白板",
+    "en": "Interactive Whiteboard",
+    "ja": "インタラクティブ白板"
+  },
+  "description": "跨端实时透明互动白板：支持桌面、手机与平板触控/手写笔压感绘画、荧光笔、几何标注与可拖拽文字，低延迟同步至 OBS/画布透明输出端，支持常驻或临时讲解自动淡出，以及跨端存档与 JSON/PNG 导入导出。",
+  "description_i18n": {
+    "zh-CN": "跨端实时透明互动白板：支持桌面、手机与平板触控/手写笔压感绘画、荧光笔、几何标注与可拖拽文字，低延迟同步至 OBS/画布透明输出端，支持常驻或临时讲解自动淡出，以及跨端存档与 JSON/PNG 导入导出。",
+    "en": "Cross-device real-time transparent whiteboard for desktop, mobile, and tablet stylus drawing, highlighter, geometric annotations, draggable text, persistent or auto-fade output, plus cross-device save slots and JSON/PNG export.",
+    "ja": "PC・スマホ・タブレットのタッチ/スタイラス筆圧対応リアルタイム透過ホワイトボード。蛍光ペン・図形・ドラッグ可能なテキスト、常駐/自動フェード出力、クロスデバイス保存と JSON/PNG 入出力に対応。"
+  },
+  "obs": {
+    "width": 1280,
+    "height": 720
+  },
+  "defaults": {
+    "display_mode": {
+      "type": "enum",
+      "value": "persistent",
+      "meta": {
+        "label": "输出端显示模式",
+        "options": [
+          { "value": "persistent", "label": "常驻保留（手动清屏前持续显示）" },
+          { "value": "fade", "label": "临时讲解模式（绘制后自动平滑淡出）" }
+        ]
+      }
+    },
+    "fade_delay_sec": {
+      "type": "number",
+      "value": 6,
+      "meta": { "min": 1, "max": 60, "step": 1, "format": "integer", "label": "临时讲解停留时长 (秒)" }
+    },
+    "fade_duration_sec": {
+      "type": "number",
+      "value": 1.2,
+      "meta": { "min": 0.3, "max": 5, "step": 0.1, "label": "淡出消隐时长 (秒)" }
+    },
+    "aspect_ratio": {
+      "type": "enum",
+      "value": "16:9",
+      "meta": {
+        "label": "逻辑画幅比例（跨端坐标对齐基准）",
+        "options": [
+          { "value": "16:9", "label": "16:9 横屏直播（默认）" },
+          { "value": "9:16", "label": "9:16 竖屏直播" },
+          { "value": "4:3", "label": "4:3 标准画幅" },
+          { "value": "1:1", "label": "1:1 方形画幅" },
+          { "value": "free", "label": "自适应铺满容器" }
+        ]
+      }
+    },
+    "output_bg_opacity": {
+      "type": "number",
+      "value": 0,
+      "meta": { "min": 0, "max": 1, "step": 0.02, "label": "输出端背景不透明度（0=完全透明）" }
+    },
+    "text_outline": {
+      "type": "bool",
+      "value": true,
+      "meta": { "label": "文字深色描边（增强透明背景可读性）" }
+    },
+    "default_color": {
+      "type": "string",
+      "value": "#ffffff",
+      "meta": { "format": "color", "label": "默认画笔颜色" }
+    },
+    "default_size": {
+      "type": "number",
+      "value": 6,
+      "meta": { "min": 2, "max": 24, "step": 1, "format": "integer", "label": "默认笔触粗细 (基准 1080p px)" }
+    }
+  },
+  "exports": {
+    "topics": [
+      {
+        "name": "board-ops",
+        "public": false,
+        "description": "互动白板实时增量绘制与快照同步事件通道"
+      }
+    ]
+  }
+}
