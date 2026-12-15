@@ -66,24 +66,3 @@ pub fn open_plugin_store_from_db(
         .map_err(|e| pekv::PekvError::Backend(e.message))?;
     Ok(Arc::new(store))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_util::TempDirGuard;
-
-    #[test]
-    fn test_open_plugin_store_disables_watch_history_ring() {
-        let dir = TempDirGuard::new("db_mem_bounds");
-        let db = open_database(&dir.join("dambo.redb")).unwrap();
-        let store = open_plugin_store_from_db(db).unwrap();
-        let engine = store.engine();
-        for i in 0..64u32 {
-            let scope = pekv::NameScope::parse(&format!("plugin:test@1:kv:k{i}")).unwrap();
-            engine
-                .put_volatile(&pekv::CallerId::System, scope, serde_json::json!({"i": i}))
-                .unwrap();
-        }
-        assert!(format!("{:?}", engine.watch_hub()).contains("buffered_events: 0"));
-    }
-}

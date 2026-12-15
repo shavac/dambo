@@ -4,7 +4,7 @@ export const roomVeteransKey = (roomId) => `room_${Math.max(0, Math.floor(Number
 
 export const FALLBACK_CONFIG = {
     show_enter: true, show_like: true, show_follow: true, show_share: true, show_medal_upgrade: true,
-    merge_window_ms: 4000, vip_medal_min_level: 10, max_items: 120, bg_style: 'glass', bg_opacity: 0.1, locale: 'auto',
+    merge_window_ms: 4000, vip_medal_min_level: 10, max_items: 120, bg_style: 'glass', bg_opacity: 0.3, locale: 'auto',
 };
 
 const I18N_ROWS = {
@@ -71,7 +71,8 @@ export function ingestActivityEvent(bucket, item, cfg, ctx = {}) {
     const gl = Math.floor(Number(item.guard_level || 0)), guard_level = gl >= 1 && gl <= 3 ? gl : 0;
     const medal_name = String(item.medal_name || '').trim();
     const medal_level = medal_name ? Math.max(0, Math.floor(Number(item.medal_level || 0))) : 0;
-    const is_room_medal = Boolean(medal_name && Math.floor(Number(item.medal_room_id || 0)) === roomId && roomId > 0);
+    const is_room_medal = Dambo.utils.isRoomMedal(item, roomId);
+    const medal_colors = item.medal_colors || null;
     const minMedal = Dambo.utils.clamp(Math.floor(Number(cfg?.vip_medal_min_level ?? 10)), 1, 60, 10);
     const mergeWindowMs = Math.max(0, Number(cfg?.merge_window_ms ?? 4000));
     const cap = Dambo.utils.clamp(Math.floor(Number(cfg?.max_items ?? 120)), 20, 500, 120);
@@ -82,7 +83,7 @@ export function ingestActivityEvent(bucket, item, cfg, ctx = {}) {
     if (cfg?.show_medal_upgrade !== false && uid > 0 && is_room_medal && medal_level > 0) {
         const prevLv = Number(bucket.medal_levels[uid] || 0);
         if (prevLv > 0 && medal_level > prevLv) {
-            bucket.items.unshift({ id: `m_${ts}_${uid}`, type: 'medal_up', uid, uname, face, guard_level, medal_name, medal_level, is_room_medal: true, count: 1, text: t('medal_up_text', { name: medal_name, level: medal_level }), ts });
+            bucket.items.unshift({ id: `m_${ts}_${uid}`, type: 'medal_up', uid, uname, face, guard_level, medal_name, medal_level, medal_colors, is_room_medal: true, count: 1, text: t('medal_up_text', { name: medal_name, level: medal_level }), ts });
             changed = true;
         }
         if (medal_level > prevLv) { bucket.medal_levels[uid] = medal_level; capMap(bucket.medal_levels, 1500); }

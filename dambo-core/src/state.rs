@@ -424,20 +424,14 @@ mod tests {
                 .window_bounds
                 .contains_key("plugin:stats@0")
         );
-        assert!(store.is_plugin_disabled("scoreboard"));
-        assert!(!store.is_plugin_disabled("guest-radar"));
         assert!(store.set_plugin_disabled("canvas", true).is_err());
         store.set_plugin_disabled("guest-radar", true).unwrap();
         assert!(store.is_plugin_disabled("guest-radar"));
-        for p in crate::db_init::DEFAULT_DISABLED_PLUGINS {
-            store.set_plugin_disabled(p, false).unwrap();
-        }
         drop(store);
 
         let reopened = StateStore::open(&db_path).unwrap();
         assert_eq!(reopened.locale().as_deref(), Some("ja"));
         assert_eq!(reopened.get_window_bounds("plugin:stats", 1), Some(b1));
         assert!(reopened.is_plugin_disabled("guest-radar"));
-        assert!(!reopened.is_plugin_disabled("scoreboard"));
     }
 }

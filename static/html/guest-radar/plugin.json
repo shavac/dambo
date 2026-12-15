@@ -15,7 +15,7 @@
   "defaults": {
     "bg_opacity": {
       "type": "number",
-      "value": 0.1,
+      "value": 0.3,
       "meta": { "min": 0, "max": 1, "step": 0.02, "label": "背景不透明度" }
     },
     "font_family": {
@@ -60,6 +60,11 @@
       "type": "bool",
       "value": false,
       "meta": { "label": "显示上方高价值用户提示区" }
+    },
+    "show_other_room_medal": {
+      "type": "bool",
+      "value": false,
+      "meta": { "label": "显示非本房间粉丝牌" }
     },
     "max_pinned_alerts": {
       "type": "number",

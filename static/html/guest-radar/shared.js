@@ -18,9 +18,9 @@ export const GUEST_CATEGORIES = [
 export const CATEGORY_BY_ID = Object.fromEntries(GUEST_CATEGORIES.map((c) => [c.id, c]));
 
 export const FALLBACK_CONFIG = {
-    bg_opacity: 0.1, font_family: '', chart_font_size: 9, pinned_font_size: 11, history_font_size: 10,
+    bg_opacity: 0.3, font_family: '', chart_font_size: 9, pinned_font_size: 11, history_font_size: 10,
     text_shadow_strength: 'medium', text_shadow_color: '#000000',
-    show_pinned_zone: false, max_pinned_alerts: 4, dismiss_on_chat: true,
+    show_pinned_zone: false, show_other_room_medal: false, max_pinned_alerts: 4, dismiss_on_chat: true,
     medal_level_min: 10, contribution_threshold: 100,
     cooldown_secs: 0, max_history: 240, reduce_motion: false,
     show_chart: true, default_chart_window: '5m', enabled_chart_windows: '5m,10m,1h,session',
@@ -67,6 +67,7 @@ const I18N_ROWS = {
     sec_appearance: ['通透度与外观', 'Transparency & Appearance', '透明度と外観'],
     sec_chart: ['进房热度折线图（可选）', 'Entry Heat Sparkline (Optional)', '入室ヒートグラフ（任意）'],
     lbl_show_pinned_zone: ['显示上方高价值用户提示区', 'Show Top High-Value Alert Zone', '上部高価値通知エリアを表示'],
+    lbl_show_other_room_medal: ['显示非本房间粉丝牌', 'Show Other-Room Fan Medals', '他ルームのファンバッジを表示'],
     lbl_max_pinned: ['高价值区最大展示条数', 'Max Priority Rows', '上部最大表示件数'],
     lbl_dismiss_on_chat: ['观众发首条弹幕时提前下沉', 'Sink early on first chat message', '初コメント時に自動で下部へ送る'],
     lbl_cooldown: ['同观众强提醒冷却 (秒，0=单场一次)', 'Per-User Cooldown (sec, 0=once/session)', '同一ユーザー再通知クールダウン (秒)'],
@@ -131,7 +132,7 @@ export function normalizeConfig(raw) {
     const legacyDur = src.alert_duration_secs !== undefined ? ci(src.alert_duration_secs, 3, 180, 15) : null;
 
     const out = {
-        bg_opacity: clamp(c.bg_opacity, 0, 1, 0.1),
+        bg_opacity: clamp(c.bg_opacity, 0, 1, 0.3),
         font_family: String(c.font_family || '').trim().slice(0, 120),
         chart_font_size: ci(c.chart_font_size, 8, 16, 9),
         pinned_font_size: ci(c.pinned_font_size, 9, 20, 11),
@@ -139,6 +140,7 @@ export function normalizeConfig(raw) {
         text_shadow_strength: ['none', 'soft', 'medium', 'strong'].includes(c.text_shadow_strength) ? c.text_shadow_strength : 'medium',
         text_shadow_color: normalizeHexColor(c.text_shadow_color, '#000000'),
         show_pinned_zone: Boolean(c.show_pinned_zone),
+        show_other_room_medal: Boolean(c.show_other_room_medal),
         max_pinned_alerts: ci(c.max_pinned_alerts, 1, 12, 4),
         dismiss_on_chat: Boolean(c.dismiss_on_chat),
         medal_level_min: ci(c.medal_level_min, 1, 60, 10),
@@ -218,11 +220,14 @@ export function resolveGuestCategory(info, cfg = FALLBACK_CONFIG) {
 
 export function classifyGuest(ev, { roomId, veteransSet, config }) {
     const gl = Number(ev.guard_level || 0), mName = String(ev.medal_name || '').trim(), mLv = Number(ev.medal_level || 0);
-    const isRoomMedal = Boolean(mName && mLv > 0 && roomId > 0 && Number(ev.medal_room_id || 0) === roomId);
+    const mRoomId = Number(ev.medal_room_id || 0);
+    const hasMedal = Boolean(mName && mLv > 0);
+    const isRoomMedal = Boolean(hasMedal && roomId > 0 && mRoomId === roomId);
+    const isOtherRoomMedal = Boolean(mRoomId > 0 && roomId > 0 && mRoomId !== roomId);
     const uid = Number(ev.uid || 0);
     const base = {
-        guardLevel: gl >= 1 && gl <= 3 ? gl : 0, isAdmin: Boolean(ev.is_admin),
-        medalName: isRoomMedal ? mName : '', medalLevel: isRoomMedal ? mLv : 0, medalColors: isRoomMedal ? (ev.medal_colors || null) : null, isRoomMedal,
+        guardLevel: (!isOtherRoomMedal && gl >= 1 && gl <= 3) ? gl : 0, isAdmin: Boolean(ev.is_admin),
+        medalName: hasMedal ? mName : '', medalLevel: hasMedal ? mLv : 0, medalColors: hasMedal ? (ev.medal_colors || null) : null, isRoomMedal,
         isReturning: uid > 0 && veteransSet.has(uid),
         isHighValueNewcomer: Number(ev.contribution || 0) >= Number(config.contribution_threshold || 100),
         relationTail: normalizeRelationTail(ev.relation_tail),
@@ -233,12 +238,17 @@ export function classifyGuest(ev, { roomId, veteransSet, config }) {
 export function mergeGuestInfo(prev, next, config) {
     const g = (v) => (v >= 1 && v <= 3 ? v : 0);
     const ga = g(Number(prev.guardLevel || 0)), gb = g(Number(next.guardLevel || 0));
-    const pm = Boolean(prev.isRoomMedal && prev.medalName && prev.medalLevel > 0);
-    const nm = Boolean(next.isRoomMedal && next.medalName && next.medalLevel > 0);
-    const pick = nm && (!pm || next.medalLevel >= prev.medalLevel) ? next : pm ? prev : null;
+    const hasPrev = Boolean(prev.medalName && prev.medalLevel > 0);
+    const hasNext = Boolean(next.medalName && next.medalLevel > 0);
+    const pm = Boolean(hasPrev && prev.isRoomMedal);
+    const nm = Boolean(hasNext && next.isRoomMedal);
+    const pick = nm && (!pm || next.medalLevel >= prev.medalLevel) ? next
+        : pm ? prev
+        : hasNext && (!hasPrev || next.medalLevel >= prev.medalLevel) ? next
+        : hasPrev ? prev : null;
     const base = {
         guardLevel: ga && gb ? Math.min(ga, gb) : (ga || gb), isAdmin: Boolean(prev.isAdmin || next.isAdmin),
-        isRoomMedal: Boolean(pick), medalName: pick ? pick.medalName : '', medalLevel: pick ? pick.medalLevel : 0, medalColors: pick ? (pick.medalColors || null) : null,
+        isRoomMedal: Boolean(pick?.isRoomMedal), medalName: pick ? pick.medalName : '', medalLevel: pick ? pick.medalLevel : 0, medalColors: pick ? (pick.medalColors || null) : null,
         isReturning: Boolean(prev.isReturning || next.isReturning),
         isHighValueNewcomer: Boolean(prev.isHighValueNewcomer || next.isHighValueNewcomer),
         relationTail: next.relationTail || prev.relationTail || null,

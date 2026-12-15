@@ -42,9 +42,7 @@ function buildBadges(ev, { showFirst = false, showVip = true } = {}) {
     if (gl >= 1 && gl <= 3) out.push(el('span', `id-badge guard-b-${gl}`, t(`badge_guard_${gl}`)));
     if (ev?.is_admin) out.push(el('span', 'id-badge admin-b', t('badge_admin')));
     if (ev?.is_room_medal && ev?.medal_name) {
-        const mc = Dambo.utils.getBiliMedalColors(ev.medal_level, ev.medal_colors);
-        out.push(el('span', { className: 'id-badge medal-b is-room', style: { '--medal-bg': mc.bg, '--medal-border': mc.border } },
-            el('span', 'medal-name', ev.medal_name), ev.medal_level > 0 ? el('span', 'medal-lv', String(ev.medal_level)) : null));
+        out.push(Dambo.utils.createMedalBadge(ev, { className: 'id-badge medal-b is-room' }));
     }
     if (showFirst && ev?.is_first_danmu) out.push(el('span', 'id-badge first-b', t('badge_first_danmu')));
     if (showVip && ev?.is_returning_vip) out.push(el('span', 'id-badge vip-b', t('badge_returning_vip')));
@@ -57,7 +55,7 @@ function applyLocaleAndStyle() {
     ['revenue', 'sc', 'guard', 'like', 'danmu', 'social'].forEach((k) => { $(`lbl-kpi-${k}`).textContent = t(`kpi_${k}`); });
     TAB_ORDER.forEach((k) => { $(`lbl-tab-${k}`).textContent = t(`tab_${k}`); });
     dom.board.className = `board style-${cfg.bg_style === 'transparent' ? 'transparent' : 'glass'}`;
-    dom.board.style.setProperty('--ss-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.1)));
+    dom.board.style.setProperty('--ss-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.3)));
 }
 
 function updateLiveDuration() {

@@ -1,14 +1,17 @@
 import {
     DEFAULTS,
-    MAX_BOARD_ITEMS,
+    DEFAULT_VIEW,
     STORE_BOARDS_NS,
     TOPIC_OPS,
+    applyBoardOp,
     boardKeyForScene,
     computeFitRect,
     computeItemFadeAlpha,
+    computeViewRect,
     normalizeConfig,
+    normalizeView,
     renderBoard,
-    sanitizeItem,
+    renderBoardBackground,
     sanitizeItems,
 } from './shared.js';
 
@@ -19,6 +22,7 @@ const ctx = canvas.getContext('2d');
 let cfg = { ...DEFAULTS };
 let currentSceneId = -1;
 let items = [];
+let view = { ...DEFAULT_VIEW };
 const liveStrokes = new Map(); // id -> { item, touchedAt }
 let fitRect = { x: 0, y: 0, width: 1280, height: 720 };
 let viewW = 1280;
@@ -26,6 +30,33 @@ let viewH = 720;
 let dpr = 1;
 let rafId = null;
 let loadSeq = 0;
+let bgImage = null;
+let bgImageSrc = '';
+
+function syncBackgroundImage() {
+    const url = cfg.bg_mode === 'image' ? cfg.bg_image_url : '';
+    if (url === bgImageSrc) return;
+    bgImageSrc = url;
+    if (!url) {
+        bgImage = null;
+        scheduleDraw();
+        return;
+    }
+    const img = new Image();
+    img.onload = () => {
+        if (bgImageSrc === url) {
+            bgImage = img;
+            scheduleDraw();
+        }
+    };
+    img.onerror = () => {
+        if (bgImageSrc === url) {
+            bgImage = null;
+            scheduleDraw();
+        }
+    };
+    img.src = url;
+}
 
 function resizeCanvas() {
     const rect = rootEl.getBoundingClientRect();
@@ -54,15 +85,13 @@ function drawFrame() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, viewW, viewH);
 
-    if (cfg.output_bg_opacity > 0.001) {
-        ctx.fillStyle = `rgba(10, 14, 24, ${cfg.output_bg_opacity})`;
-        ctx.fillRect(fitRect.x, fitRect.y, fitRect.width, fitRect.height);
-    }
+    const viewRect = computeViewRect(fitRect, view);
+    renderBoardBackground(ctx, viewRect, cfg, bgImage);
 
     const activeLive = [];
     for (const entry of liveStrokes.values()) activeLive.push(entry.item);
 
-    const { hasFading } = renderBoard(ctx, items, activeLive, fitRect, {
+    const { hasFading } = renderBoard(ctx, items, activeLive, viewRect, {
         cfg,
         nowMs,
         applyFade: true,
@@ -92,72 +121,21 @@ async function loadSceneBoard(sceneId) {
         if (seq !== loadSeq) return;
         const rawItems = Array.isArray(snap?.items) ? snap.items : [];
         items = sanitizeItems(rawItems);
+        view = normalizeView(snap?.view);
     } catch (_) {
         if (seq !== loadSeq) return;
         items = [];
+        view = { ...DEFAULT_VIEW };
     }
     scheduleDraw();
 }
 
 function handleBoardOp(msg) {
-    const payload = msg && typeof msg === 'object' && msg.payload && typeof msg.payload === 'object' ? msg.payload : msg;
-    if (!payload || typeof payload !== 'object') return;
-    const evScene = Math.max(0, Math.floor(Number(payload.sceneId) || 0));
-    if (currentSceneId >= 0 && evScene !== currentSceneId) return;
-
-    const op = payload.op;
-    const nowMs = Date.now();
-
-    if (op === 'stroke-live') {
-        const clean = sanitizeItem(payload.item, nowMs);
-        if (clean) {
-            liveStrokes.set(clean.id, { item: clean, touchedAt: nowMs });
-            scheduleDraw();
-        }
-        return;
-    }
-
-    if (op === 'stroke-cancel' && payload.id) {
-        liveStrokes.delete(String(payload.id));
-        scheduleDraw();
-        return;
-    }
-
-    if (op === 'item-add') {
-        const clean = sanitizeItem(payload.item, nowMs);
-        if (!clean) return;
-        liveStrokes.delete(clean.id);
-        const idx = items.findIndex((it) => it.id === clean.id);
-        if (idx >= 0) items[idx] = clean;
-        else items.push(clean);
-        if (items.length > MAX_BOARD_ITEMS) items = items.slice(items.length - MAX_BOARD_ITEMS);
-        scheduleDraw();
-        return;
-    }
-
-    if (op === 'item-update' && payload.id) {
-        const idx = items.findIndex((it) => it.id === payload.id);
-        if (idx >= 0) {
-            const merged = sanitizeItem({ ...items[idx], ...(payload.patch || {}), updatedAt: nowMs }, nowMs);
-            if (merged) items[idx] = merged;
-            scheduleDraw();
-        }
-        return;
-    }
-
-    if (op === 'item-remove' && Array.isArray(payload.ids)) {
-        const del = new Set(payload.ids.map(String));
-        items = items.filter((it) => !del.has(it.id));
-        del.forEach((id) => liveStrokes.delete(id));
-        scheduleDraw();
-        return;
-    }
-
-    if (op === 'board-replace') {
-        liveStrokes.clear();
-        items = sanitizeItems(payload.items || []);
-        scheduleDraw();
-    }
+    const res = applyBoardOp(items, liveStrokes, msg, { sceneId: currentSceneId });
+    if (!res.changed) return;
+    items = res.items;
+    if (res.view) view = res.view;
+    scheduleDraw();
 }
 
 const ro = new ResizeObserver(() => resizeCanvas());
@@ -179,6 +157,7 @@ Dambo.config.followActive(
         if (prevRatio !== cfg.aspect_ratio) {
             fitRect = computeFitRect(viewW, viewH, cfg.aspect_ratio);
         }
+        syncBackgroundImage();
         if (sid !== currentSceneId) {
             currentSceneId = sid;
             loadSceneBoard(sid);
@@ -207,9 +186,10 @@ try {
         }
         if (ev.values && Object.prototype.hasOwnProperty.call(ev.values, key)) {
             const snap = ev.values[key];
-            if (snap && Array.isArray(snap.items)) {
+            if (snap && typeof snap === 'object') {
                 liveStrokes.clear();
-                items = sanitizeItems(snap.items);
+                if (Array.isArray(snap.items)) items = sanitizeItems(snap.items);
+                if (snap.view) view = normalizeView(snap.view);
                 scheduleDraw();
             }
         } else if (Array.isArray(ev.keys) && ev.keys.includes(key)) {

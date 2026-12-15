@@ -26,7 +26,11 @@ export const DEFAULTS = {
     fade_delay_sec: 6,
     fade_duration_sec: 1.2,
     aspect_ratio: '16:9',
-    output_bg_opacity: 0,
+    bg_mode: 'transparent',
+    bg_color: '#0f172a',
+    bg_opacity: 0.3,
+    bg_image_url: '',
+    bg_image_fit: 'contain',
     text_outline: true,
     default_color: '#ffffff',
     default_size: 6,
@@ -56,16 +60,62 @@ export function normalizeConfig(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const mode = src.display_mode === 'fade' ? 'fade' : 'persistent';
     const ratio = Object.prototype.hasOwnProperty.call(ASPECT_RATIOS, src.aspect_ratio) ? src.aspect_ratio : DEFAULTS.aspect_ratio;
+    const bgMode = ['transparent', 'color', 'image'].includes(src.bg_mode) ? src.bg_mode : DEFAULTS.bg_mode;
+    const bgFit = ['contain', 'cover', 'fill'].includes(src.bg_image_fit) ? src.bg_image_fit : DEFAULTS.bg_image_fit;
+    const rawBgUrl = typeof src.bg_image_url === 'string' ? src.bg_image_url.trim().slice(0, 256) : '';
+    const safeBgUrl = typeof globalThis !== 'undefined' && globalThis.Dambo?.assets?.url
+        ? globalThis.Dambo.assets.url(rawBgUrl)
+        : rawBgUrl;
     return {
         display_mode: mode,
         fade_delay_sec: Math.round(clampNum(src.fade_delay_sec, 1, 60, DEFAULTS.fade_delay_sec)),
         fade_duration_sec: Math.round(clampNum(src.fade_duration_sec, 0.3, 5, DEFAULTS.fade_duration_sec) * 10) / 10,
         aspect_ratio: ratio,
-        output_bg_opacity: clampNum(src.output_bg_opacity, 0, 1, DEFAULTS.output_bg_opacity),
+        bg_mode: bgMode,
+        bg_color: normHex(src.bg_color, DEFAULTS.bg_color),
+        bg_opacity: clampNum(src.bg_opacity, 0, 1, DEFAULTS.bg_opacity),
+        bg_image_url: safeBgUrl,
+        bg_image_fit: bgFit,
         text_outline: src.text_outline !== undefined ? Boolean(src.text_outline) : DEFAULTS.text_outline,
         default_color: normHex(src.default_color, DEFAULTS.default_color),
         default_size: Math.round(clampNum(src.default_size, 2, 24, DEFAULTS.default_size)),
     };
+}
+
+export function renderBoardBackground(ctx, fitRect, cfg, bgImg) {
+    if (!ctx || !fitRect || !cfg) return;
+    const opacity = clampNum(cfg.bg_opacity, 0, 1, DEFAULTS.bg_opacity);
+    if (opacity <= 0.001) return;
+    const { x, y, width, height } = fitRect;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.clip();
+    ctx.globalAlpha = opacity;
+    if (cfg.bg_mode === 'transparent') {
+        ctx.fillStyle = '#0a0e18';
+        ctx.fillRect(x, y, width, height);
+    } else if (cfg.bg_mode === 'color') {
+        ctx.fillStyle = normHex(cfg.bg_color, DEFAULTS.bg_color);
+        ctx.fillRect(x, y, width, height);
+    } else if (cfg.bg_mode === 'image' && bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
+        const iw = bgImg.naturalWidth, ih = bgImg.naturalHeight;
+        if (cfg.bg_image_fit === 'fill') {
+            ctx.drawImage(bgImg, x, y, width, height);
+        } else {
+            const ir = iw / ih, fr = width / height;
+            let dw, dh;
+            if (cfg.bg_image_fit === 'cover') {
+                if (ir > fr) { dh = height; dw = height * ir; }
+                else { dw = width; dh = width / ir; }
+            } else {
+                if (ir > fr) { dw = width; dh = width / ir; }
+                else { dh = height; dw = height * ir; }
+            }
+            ctx.drawImage(bgImg, x + (width - dw) / 2, y + (height - dh) / 2, dw, dh);
+        }
+    }
+    ctx.restore();
 }
 
 export function boardKeyForScene(sceneId) {
@@ -91,6 +141,29 @@ export function computeFitRect(containerW, containerH, aspectKey) {
         y: Math.round((ch - h) / 2),
         width: Math.max(1, Math.round(w)),
         height: Math.max(1, Math.round(h)),
+    };
+}
+
+export const DEFAULT_VIEW = { scale: 1, offsetX: 0, offsetY: 0 };
+
+export function normalizeView(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    return {
+        scale: round4(clampNum(src.scale, 0.25, 4, 1)),
+        offsetX: round4(clampNum(src.offsetX, -1.5, 1.5, 0)),
+        offsetY: round4(clampNum(src.offsetY, -1.5, 1.5, 0)),
+    };
+}
+
+export function computeViewRect(fitRect, view) {
+    const v = normalizeView(view);
+    const w = Math.max(1, fitRect.width * v.scale);
+    const h = Math.max(1, fitRect.height * v.scale);
+    return {
+        x: fitRect.x + (fitRect.width - w) / 2 + v.offsetX * fitRect.width,
+        y: fitRect.y + (fitRect.height - h) / 2 + v.offsetY * fitRect.height,
+        width: w,
+        height: h,
     };
 }
 
@@ -524,6 +597,71 @@ export function exportTransparentPng(items, aspectKey, cfg) {
     return canvas.toDataURL('image/png');
 }
 
+/**
+ * Shared state reducer for incoming `board-ops` topic events (used by both `/whiteboard/` and `/whiteboard/m`).
+ * Returns `{ changed: boolean, itemsChanged: boolean, items: Array }`.
+ */
+export function applyBoardOp(currentItems, liveMap, msg, opts = {}) {
+    const payload = msg && typeof msg === 'object' && msg.payload && typeof msg.payload === 'object' ? msg.payload : msg;
+    if (!payload || typeof payload !== 'object') return { changed: false, itemsChanged: false, items: currentItems };
+    if (opts.ignoreClientId && payload.clientId === opts.ignoreClientId) {
+        return { changed: false, itemsChanged: false, items: currentItems };
+    }
+    const evScene = Math.max(0, Math.floor(Number(payload.sceneId) || 0));
+    if (typeof opts.sceneId === 'number' && opts.sceneId >= 0 && evScene !== opts.sceneId) {
+        return { changed: false, itemsChanged: false, items: currentItems };
+    }
+
+    const op = payload.op;
+    const now = opts.nowMs ?? Date.now();
+    let nextItems = currentItems;
+
+    if (op === 'stroke-live') {
+        const clean = sanitizeItem(payload.item, now);
+        if (!clean) return { changed: false, itemsChanged: false, items: currentItems };
+        liveMap.set(clean.id, { item: clean, touchedAt: now });
+        return { changed: true, itemsChanged: false, items: currentItems };
+    }
+    if (op === 'stroke-cancel' && payload.id) {
+        liveMap.delete(String(payload.id));
+        return { changed: true, itemsChanged: false, items: currentItems };
+    }
+    if (op === 'item-add') {
+        const clean = sanitizeItem(payload.item, now);
+        if (!clean) return { changed: false, itemsChanged: false, items: currentItems };
+        liveMap.delete(clean.id);
+        const idx = nextItems.findIndex((it) => it.id === clean.id);
+        if (idx >= 0) nextItems[idx] = clean;
+        else nextItems.push(clean);
+        if (nextItems.length > MAX_BOARD_ITEMS) nextItems = nextItems.slice(nextItems.length - MAX_BOARD_ITEMS);
+        return { changed: true, itemsChanged: true, items: nextItems };
+    }
+    if (op === 'item-update' && payload.id) {
+        const idx = nextItems.findIndex((it) => it.id === payload.id);
+        if (idx < 0) return { changed: false, itemsChanged: false, items: currentItems };
+        const merged = sanitizeItem({ ...nextItems[idx], ...(payload.patch || {}), updatedAt: now }, now);
+        if (merged) nextItems[idx] = merged;
+        return { changed: true, itemsChanged: false, items: nextItems };
+    }
+    if (op === 'item-remove' && Array.isArray(payload.ids)) {
+        const del = new Set(payload.ids.map(String));
+        nextItems = nextItems.filter((it) => !del.has(it.id));
+        del.forEach((id) => liveMap.delete(id));
+        return { changed: true, itemsChanged: true, items: nextItems };
+    }
+    if (op === 'view-update') {
+        return { changed: true, itemsChanged: false, items: currentItems, view: normalizeView(payload.view) };
+    }
+    if (op === 'board-replace') {
+        liveMap.clear();
+        nextItems = sanitizeItems(payload.items || []);
+        const out = { changed: true, itemsChanged: true, items: nextItems };
+        if (payload.view) out.view = normalizeView(payload.view);
+        return out;
+    }
+    return { changed: false, itemsChanged: false, items: currentItems };
+}
+
 export const I18N = [
     ['page_title', '互动白板 · 创作与同步控制端', 'Interactive Whiteboard · Studio & Sync', 'インタラクティブ白板 · 作成＆同期'],
     ['brand_title', '互动白板', 'Whiteboard', 'インタラクティブ白板'],
@@ -558,6 +696,8 @@ export const I18N = [
     ['grid_none', '纯透明', 'Blank', 'なし'],
     ['ref_img_load', '参考底图', 'Ref Image', '下絵読込'],
     ['ref_img_clear', '移除底图', 'Clear Ref', '下絵消去'],
+    ['zoom_reset', '复位', 'Reset', 'リセット'],
+    ['zoom_hint', '拖动四角手柄 / 滚轮 / 双指缩放并实时同步至展示端', 'Drag corners / wheel / pinch to resize & sync to output', '四隅ドラッグ・ホイール・ピンチで拡縮して出力へ同期'],
     ['ref_img_hint', '参考底图与网格仅在本控制端显示，绝不输出到直播端', 'Reference image & grid are local only and never appear on stream output', '下絵とグリッドは操作画面のみ表示され、配信画面には出力されません'],
     ['text_placeholder', '输入标注文字（Enter 确认，Shift+Enter 换行）…', 'Type text (Enter to confirm, Shift+Enter newline)…', 'テキストを入力（Enterで確定、Shift+Enterで改行）…'],
     ['text_hint', '点击空白处新建文字，点击已有文字可编辑或拖动位置', 'Click empty area to add text; click or drag existing text', '空白クリックで新規作成、既存テキストはクリック編集・ドラッグ移動'],
@@ -585,7 +725,20 @@ export const I18N = [
     ['lbl_fade_delay', '临时讲解停留时长 (秒)', 'Fade Hold Duration (s)', 'フェード待機時間 (秒)'],
     ['lbl_fade_dur', '淡出消隐时长 (秒)', 'Fade-Out Duration (s)', 'フェード時間 (秒)'],
     ['lbl_aspect', '逻辑画幅比例', 'Logical Aspect Ratio', '論理アスペクト比'],
-    ['lbl_output_bg', '输出端背景不透明度', 'Output Background Opacity', '出力背景の不透明度'],
+    ['sec_bg', '白板背景（同步输出端）', 'Board Background (Synced)', '白板背景（出力同期）'],
+    ['bg_transparent', '透明', 'Transparent', '透過'],
+    ['bg_color', '纯色', 'Color', '単色'],
+    ['bg_image', '背景图', 'Image', '画像'],
+    ['lbl_bg_color', '背景颜色', 'Background Color', '背景色'],
+    ['lbl_bg_opacity', '背景不透明度', 'Background Opacity', '背景の不透明度'],
+    ['lbl_bg_fit', '背景图填充方式', 'Image Fit', '画像フィット'],
+    ['fit_contain', '完整显示（留边）', 'Contain', '全体表示'],
+    ['fit_cover', '铺满画幅（裁剪）', 'Cover', '全面表示（トリミング）'],
+    ['fit_fill', '拉伸铺满', 'Stretch', '引き伸ばし'],
+    ['btn_upload_bg', '上传背景图', 'Upload Image', '画像をアップロード'],
+    ['btn_clear_bg', '清除背景图', 'Clear Image', '画像をクリア'],
+    ['toast_bg_uploaded', '背景图已上传，点击「保存配置」生效', 'Background uploaded (click Save Config to sync)', '背景画像をアップロードしました'],
+    ['toast_bg_upload_failed', '背景图上传失败：{{error}}', 'Upload failed: {{error}}', 'アップロード失敗：{{error}}'],
     ['lbl_text_outline', '文字深色描边', 'Text Dark Outline', 'テキスト黒縁取り'],
     ['lbl_default_color', '默认画笔颜色', 'Default Brush Color', '既定ブラシ色'],
     ['lbl_default_size', '默认笔触粗细', 'Default Brush Size', '既定ブラシ太さ'],

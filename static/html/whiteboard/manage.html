@@ -40,38 +40,6 @@
 
   <main class="wb-layout">
     <section class="wb-studio">
-      <div class="wb-stage-bar">
-        <div class="wb-bar-group">
-          <select id="grid-select" class="tb-select tb-select-sm" aria-label="Reference Grid">
-            <option value="dots" data-i18n="grid_dots">深色点阵</option>
-            <option value="lines" data-i18n="grid_lines">浅色网格</option>
-            <option value="checker" data-i18n="grid_checker">透明棋盘</option>
-            <option value="none" data-i18n="grid_none">纯透明</option>
-          </select>
-          <button type="button" class="tb-btn tb-btn-sm" data-action="pick-ref-img" data-i18n="ref_img_load">参考底图</button>
-          <input type="file" id="ref-img-input" class="hidden" accept="image/*" />
-          <div id="ref-img-controls" class="wb-ref-controls hidden">
-            <input type="range" id="ref-opacity-range" min="0.05" max="1" step="0.05" value="0.45" aria-label="Reference Opacity" />
-            <button type="button" class="tb-btn tb-btn-sm tb-btn-danger" data-action="clear-ref-img" data-i18n="ref_img_clear">移除底图</button>
-          </div>
-        </div>
-        <div class="wb-bar-group">
-          <span id="stage-hint" class="hint wb-stage-hint" data-i18n="ref_img_hint">参考底图与网格仅在本控制端显示，绝不输出到直播端</span>
-          <span id="item-count-pill" class="badge mono">0</span>
-        </div>
-      </div>
-
-      <div id="wb-stage" class="wb-stage grid-dots">
-        <canvas id="wb-canvas" class="wb-canvas"></canvas>
-        <div id="wb-text-editor" class="wb-text-editor hidden">
-          <textarea id="wb-text-input" rows="2" maxlength="300" data-i18n-placeholder="text_placeholder"></textarea>
-          <div class="wb-text-editor-actions">
-            <button type="button" class="tb-btn tb-btn-sm tb-btn-primary" data-action="commit-text">OK</button>
-            <button type="button" class="tb-btn tb-btn-sm" data-action="cancel-text">✕</button>
-          </div>
-        </div>
-      </div>
-
       <div id="wb-dock" class="wb-dock">
         <div class="wb-dock-group wb-tools-group" role="toolbar" aria-label="Drawing Tools">
           <button type="button" class="wb-tool-btn active" data-action="set-tool" data-tool="pen" data-i18n="tool_pen">画笔</button>
@@ -108,6 +76,44 @@
           <button type="button" id="btn-clear" class="wb-tool-btn wb-btn-danger" data-action="clear-board" data-i18n="clear">清屏</button>
         </div>
       </div>
+
+      <div class="wb-stage-bar">
+        <div class="wb-bar-group">
+          <select id="grid-select" class="tb-select tb-select-sm" aria-label="Reference Grid">
+            <option value="dots" data-i18n="grid_dots">深色点阵</option>
+            <option value="lines" data-i18n="grid_lines">浅色网格</option>
+            <option value="checker" data-i18n="grid_checker">透明棋盘</option>
+            <option value="none" data-i18n="grid_none">纯透明</option>
+          </select>
+          <button type="button" class="tb-btn tb-btn-sm" data-action="pick-ref-img" data-i18n="ref_img_load">参考底图</button>
+          <input type="file" id="ref-img-input" class="hidden" accept="image/*" />
+          <div id="ref-img-controls" class="wb-ref-controls hidden">
+            <input type="range" id="ref-opacity-range" min="0.05" max="1" step="0.05" value="0.45" aria-label="Reference Opacity" />
+            <button type="button" class="tb-btn tb-btn-sm tb-btn-danger" data-action="clear-ref-img" data-i18n="ref_img_clear">移除底图</button>
+          </div>
+          <div class="wb-zoom-group" data-i18n-title="zoom_hint">
+            <button type="button" class="tb-btn tb-btn-sm" data-action="zoom-out" aria-label="Zoom Out">−</button>
+            <span id="zoom-val" class="mono muted-sm wb-zoom-val">100%</span>
+            <button type="button" class="tb-btn tb-btn-sm" data-action="zoom-in" aria-label="Zoom In">+</button>
+            <button type="button" class="tb-btn tb-btn-sm" data-action="zoom-reset" data-i18n="zoom_reset">复位</button>
+          </div>
+        </div>
+        <div class="wb-bar-group">
+          <span id="stage-hint" class="hint wb-stage-hint" data-i18n="zoom_hint">拖动四角手柄 / 滚轮 / 双指缩放并实时同步至展示端</span>
+          <span id="item-count-pill" class="badge mono">0</span>
+        </div>
+      </div>
+
+      <div id="wb-stage" class="wb-stage grid-dots">
+        <canvas id="wb-canvas" class="wb-canvas"></canvas>
+        <div id="wb-text-editor" class="wb-text-editor hidden">
+          <textarea id="wb-text-input" rows="2" maxlength="300" data-i18n-placeholder="text_placeholder"></textarea>
+          <div class="wb-text-editor-actions">
+            <button type="button" class="tb-btn tb-btn-sm tb-btn-primary" data-action="commit-text">OK</button>
+            <button type="button" class="tb-btn tb-btn-sm" data-action="cancel-text">✕</button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <aside id="settings-drawer" class="wb-settings-drawer hidden">
@@ -119,7 +125,49 @@
           <button type="button" class="tb-btn tb-btn-sm" data-action="toggle-settings">✕</button>
         </div>
       </div>
-      <div id="schema-fields" class="stack wb-settings-scroll"></div>
+      <div class="stack wb-settings-scroll">
+        <section class="cfg-section wb-bg-section">
+          <div class="cfg-section-title" data-i18n="sec_bg">白板背景（同步输出端）</div>
+          <div class="segmented wb-bg-mode-seg" role="group">
+            <button type="button" class="seg-btn active" data-action="set-bg-mode" data-bg-mode="transparent" data-i18n="bg_transparent">透明</button>
+            <button type="button" class="seg-btn" data-action="set-bg-mode" data-bg-mode="color" data-i18n="bg_color">纯色</button>
+            <button type="button" class="seg-btn" data-action="set-bg-mode" data-bg-mode="image" data-i18n="bg_image">背景图</button>
+          </div>
+          <div id="bg-color-controls" class="stack hidden">
+            <div class="row-wrap wb-bg-presets">
+              <button type="button" class="wb-swatch" style="background:#ffffff" data-action="set-bg-color" data-color="#ffffff" title="#ffffff"></button>
+              <button type="button" class="wb-swatch" style="background:#0f172a" data-action="set-bg-color" data-color="#0f172a" title="#0f172a"></button>
+              <button type="button" class="wb-swatch" style="background:#14532d" data-action="set-bg-color" data-color="#14532d" title="#14532d"></button>
+              <button type="button" class="wb-swatch" style="background:#1e293b" data-action="set-bg-color" data-color="#1e293b" title="#1e293b"></button>
+              <input type="color" id="bg-color-input" class="wb-color-picker" value="#0f172a" aria-label="Background Color" />
+            </div>
+          </div>
+          <div id="bg-image-controls" class="stack hidden">
+            <div class="row">
+              <button type="button" class="tb-btn tb-btn-sm tb-btn-accent" data-action="pick-bg-image" data-i18n="btn_upload_bg">上传背景图</button>
+              <button type="button" id="btn-clear-bg-image" class="tb-btn tb-btn-sm tb-btn-danger hidden" data-action="clear-bg-image" data-i18n="btn_clear_bg">清除背景图</button>
+              <input type="file" id="bg-image-input" class="hidden" accept="image/*" />
+            </div>
+            <img id="bg-image-preview" class="wb-bg-preview hidden" alt="" />
+            <label class="field">
+              <span class="field-label" data-i18n="lbl_bg_fit">背景图填充方式</span>
+              <select id="bg-fit-select" class="tb-select tb-select-sm">
+                <option value="contain" data-i18n="fit_contain">完整显示（留边）</option>
+                <option value="cover" data-i18n="fit_cover">铺满画幅（裁剪）</option>
+                <option value="fill" data-i18n="fit_fill">拉伸铺满</option>
+              </select>
+            </label>
+          </div>
+          <label id="bg-opacity-field" class="field">
+            <div class="field-head">
+              <span class="field-label" data-i18n="lbl_bg_opacity">背景不透明度</span>
+              <span id="bg-opacity-val" class="mono muted-sm">0.30</span>
+            </div>
+            <input type="range" id="bg-opacity-slider" min="0" max="1" step="0.02" value="0.3" />
+          </label>
+        </section>
+        <div id="schema-fields" class="stack"></div>
+      </div>
     </aside>
   </main>
 

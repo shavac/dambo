@@ -234,6 +234,27 @@
         };
     }
 
+    function isRoomMedal(item, roomId) {
+        const name = String(item?.medal_name ?? item?.medalName ?? '').trim();
+        const mRid = Math.max(0, Math.floor(Number(item?.medal_room_id || 0)));
+        const cur = Math.max(0, Math.floor(Number(roomId || item?.room_id || 0)));
+        return Boolean(name && mRid > 0 && cur > 0 && mRid === cur);
+    }
+    function createMedalBadge(item, opts) {
+        if (!item || typeof item !== 'object') return null;
+        const o = opts || {};
+        const name = String(o.name ?? item.medal_name ?? item.medalName ?? '').trim();
+        if (!name) return null;
+        const lv = Math.max(0, Math.floor(Number(o.level ?? item.medal_level ?? item.medalLevel ?? 0)));
+        const mc = getBiliMedalColors(lv, o.colors ?? item.medal_colors ?? item.medalColors);
+        return el('span', {
+            className: o.className || 'medal-badge',
+            style: { '--medal-bg': mc.bg, '--medal-border': mc.border, '--medal-text': mc.text || '#ffffff' },
+        },
+        el('span', o.nameClass || 'medal-name', name),
+        lv > 0 ? el('span', o.levelClass || 'medal-lv', String(lv)) : null);
+    }
+
     function formatGuard(item) {
         const levelNum = Number(item?.guard_level) || 0;
         const resolvedName = guardLevelName(levelNum);
@@ -1225,7 +1246,7 @@
             DEFAULT_AVATAR_SVG, normalizeUrl, clamp, roundTo, normalizeHexColor, hexToRgba, fnv1aHex, sanitizeKvKey,
             el, resolveLocale, createTranslator, formatClockTime, formatMoney, computeContrastVars, encodeQr, bindRoomFeed,
             isSuperChat, formatPrice, formatGift, guardLevelName, formatGuard, formatInteract, superChatDurationMs,
-            getBiliMedalColors, remainingDurationMs, createAvatar, createGiftComboTracker, createAutoScroll, createTimerBag, renderContent,
+            getBiliMedalColors, isRoomMedal, createMedalBadge, remainingDurationMs, createAvatar, createGiftComboTracker, createAutoScroll, createTimerBag, renderContent,
             getQueryParam, getQueryBool,
         },
     };

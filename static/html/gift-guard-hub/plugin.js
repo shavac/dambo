@@ -29,7 +29,7 @@ function applyLocaleAndStyle() {
     [['lbl-kpi-total', 'kpi_total'], ['lbl-kpi-guard', 'kpi_guard'], ['lbl-kpi-paid', 'kpi_paid_gift'], ['lbl-kpi-free', 'kpi_free_gift']].forEach(([id, k]) => { $(id).textContent = t(k); });
     $('btn-mode-toggle').textContent = t(currentMode === 'viewer' ? 'mode_viewer' : 'mode_host');
     $('board').className = `board style-${cfg.bg_style === 'transparent' ? 'transparent' : 'glass'} mode-${currentMode}`;
-    $('board').style.setProperty('--gg-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.1)));
+    $('board').style.setProperty('--gg-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.3)));
 }
 
 function renderGoal() {

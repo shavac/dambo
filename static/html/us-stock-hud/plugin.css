@@ -1,6 +1,6 @@
 @import url("/sdk/shared/plugin-overlay.css");
 :root {
-  --bg-opacity: 0.1; --border-subtle: rgba(148, 163, 184, 0.16); --border-strong: rgba(148, 163, 184, 0.30);
+  --bg-opacity: 0.3; --border-subtle: rgba(148, 163, 184, 0.16); --border-strong: rgba(148, 163, 184, 0.30);
   --text-main: #F1F5F9; --text-sub: #CBD5E1; --text-muted: #94A3B8; --color-up: #00E676; --color-down: #FF3B30; --color-gold: #F59E0B; --color-cyan: #38BDF8;
   --panel-alpha-bg: rgba(17, 24, 39, var(--bg-opacity)); --card-alpha-bg: rgba(22, 31, 49, var(--bg-opacity)); --shell-alpha-bg: rgba(9, 13, 22, var(--bg-opacity));
 }

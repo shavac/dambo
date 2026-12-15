@@ -6,7 +6,7 @@ h1, p, ol { margin: 0; padding: 0; }
 .app-shell.no-safe-top { padding: 12px; }
 .board {
   --sb-accent: #38bdf8; --sb-accent-rgb: 56, 189, 248; --sb-gold: #f59e0b; --sb-gold-rgb: 245, 158, 11;
-  --sb-text: #f8fafc; --sb-text-rgb: 248, 250, 252; --sb-bg-opacity: 0.1; --sb-font-scale: 1; --sb-radius: 16px; --sb-gap: 8px;
+  --sb-text: #f8fafc; --sb-text-rgb: 248, 250, 252; --sb-bg-opacity: 0.3; --sb-font-scale: 1; --sb-radius: 16px; --sb-gap: 8px;
   --sb-surface: rgba(15, 23, 42, var(--sb-bg-opacity)); --sb-row-bg: rgba(30, 41, 59, 0.72);
   --sb-row-border: rgba(148, 163, 184, 0.16); --sb-muted: rgba(203, 213, 225, 0.78); --sb-shadow: 0 14px 34px rgba(2, 6, 23, 0.44);
   width: 100%; max-height: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; padding: 14px;

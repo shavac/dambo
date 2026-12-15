@@ -27,7 +27,7 @@
     function applyVisualConfig() {
         document.body.className = `bg-${cfg.bg_mode === 'glass' || cfg.bg_mode === 'transparent' ? cfg.bg_mode : 'solid'}`;
         const st = document.documentElement.style;
-        st.setProperty('--bg-opacity', String(Engine.clampNum(cfg.bg_opacity, 0, 1, 0.1)));
+        st.setProperty('--bg-opacity', String(Engine.clampNum(cfg.bg_opacity, 0, 1, 0.3)));
         st.setProperty('--color-up', cfg.color_up || '#00E676'); st.setProperty('--color-down', cfg.color_down || '#FF3B30');
         st.setProperty('--color-gold', cfg.color_gold || '#F59E0B'); st.setProperty('--marquee-sec', `${Engine.clampNum(cfg.marquee_speed_sec, 12, 90, 38)}s`);
         $('hud-title').textContent = cfg.hud_title || Engine.DEFAULT_CONFIG.hud_title;

@@ -45,19 +45,14 @@ function buildBadgesList(rec, { isHistory = false, maxBadges = 3 } = {}) {
             el('img', { className: 'tail-icon', src: rt.icon, alt: '', referrerPolicy: 'no-referrer', loading: 'lazy' })));
     } else if (rec.isReturning && rec.guardLevel === 0) out.push(el('span', 'guest-badge vip', t('badge_vip')));
     if (rec.isHighValueNewcomer && rec.guardLevel === 0 && !rec.isAdmin) out.push(el('span', 'guest-badge newcomer', t('badge_high_value')));
-    let medal = null;
-    if (rec.isRoomMedal && rec.medalName && rec.medalLevel > 0) {
-        const mc = Dambo.utils.getBiliMedalColors?.(rec.medalLevel, rec.medalColors) || { bg: '#5c968e', border: '#5c968e', text: '#ffffff' };
-        medal = el('span', {
-            className: 'bili-medal',
-            style: { '--medal-bg': mc.bg, '--medal-border': mc.border, '--medal-text': mc.text || '#ffffff' },
-        }, el('span', 'bili-medal-name', rec.medalName), el('span', 'bili-medal-lv', String(rec.medalLevel)));
-    }
+    const medal = (rec.medalName && rec.medalLevel > 0 && (rec.isRoomMedal || config.show_other_room_medal))
+        ? Dambo.utils.createMedalBadge(rec, { className: 'bili-medal', nameClass: 'bili-medal-name', levelClass: 'bili-medal-lv' })
+        : null;
     const left = out.slice(0, medal ? Math.max(0, maxBadges - 1) : maxBadges);
     return medal ? [...left, medal] : left;
 }
 
-const buildGuestTooltip = (rec, extra) => [rec.relationTail?.text, rec.isRoomMedal && rec.medalName && rec.medalLevel > 0 && `${rec.medalName} Lv.${rec.medalLevel}`, extra].filter(Boolean).join(' · ') || undefined;
+const buildGuestTooltip = (rec, extra) => [rec.relationTail?.text, (rec.isRoomMedal || config.show_other_room_medal) && rec.medalName && rec.medalLevel > 0 && `${rec.medalName} Lv.${rec.medalLevel}`, extra].filter(Boolean).join(' · ') || undefined;
 
 function syncBackToTopVisibility() {
     const sc = $('history-scroll');

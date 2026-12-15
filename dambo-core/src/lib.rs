@@ -318,13 +318,18 @@ impl DamboRuntime {
         self.start_with_room_override(None).await
     }
 
+    fn is_self_enter_event(ev: &crate::model::RawBiliEvent, self_mid: u64) -> bool {
+        self_mid > 0 && ev.uid == self_mid && matches!(ev.kind.as_str(), "enter" | "guard_enter")
+    }
+
     fn spawn_event_dispatcher(&self) -> tokio::task::JoinHandle<()> {
         let mut rx = self.collector.subscribe();
-        let (rec, hub, ee, ss, cancel) = (
+        let (rec, hub, ee, ss, auth, cancel) = (
             self.recorder.clone(),
             self.hub.clone(),
             self.event_engine.clone(),
             self.state_store.clone(),
+            self.auth.clone(),
             self.cancel.child_token(),
         );
         tokio::spawn(async move {
@@ -358,6 +363,9 @@ impl DamboRuntime {
                                 && let Err(e) = ss.record_room_visit(ev.room_id, &ev.room_uname, title)
                             {
                                 log::warn!("Persist room_change failed: {e}");
+                            }
+                            if Self::is_self_enter_event(&ev, auth.current_state().mid) {
+                                continue;
                             }
                             hub.push_event_with_meta(&ev, contribution, relation_tail, medal_colors);
                             ee.enqueue(std_ev);

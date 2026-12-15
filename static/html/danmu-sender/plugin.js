@@ -32,7 +32,7 @@
     let locale = U.resolveLocale((() => { try { return localStorage.getItem('dambo_admin_locale'); } catch (_) { return ''; } })());
     const t = U.createTranslator(I18N, () => locale);
 
-    const DEFAULTS = { default_mode: 'real', quick_phrases: [], sim_uname: '测试观众', sim_medal_name: '星光团', sim_medal_level: 20, sim_guard_level: '0', show_quick_phrases: true, clear_after_send: true, compact_opacity: 0.1 };
+    const DEFAULTS = { default_mode: 'real', quick_phrases: [], sim_uname: '测试观众', sim_medal_name: '星光团', sim_medal_level: 20, sim_guard_level: '0', show_quick_phrases: true, clear_after_send: true, compact_opacity: 0.3 };
     const cfg = { ...DEFAULTS };
     const sys = { connected: false, roomId: 0, roomUname: '', isLogin: false, accountUname: '' };
     let mode = 'real', userPickedMode = false, simTouched = false, sending = false, fbTimer = null, lastSceneId = null;

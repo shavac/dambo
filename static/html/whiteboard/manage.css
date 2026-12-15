@@ -66,6 +66,17 @@ html, body.wb-manage-body {
   width: 78px;
 }
 
+.wb-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wb-zoom-val {
+  min-width: 40px;
+  text-align: center;
+}
+
 .wb-stage-hint {
   max-width: 380px;
   white-space: nowrap;
@@ -138,16 +149,16 @@ html, body.wb-manage-body {
   gap: 6px;
 }
 
-/* Ergonomic Bottom Tool Dock */
+/* Ergonomic Top Tool Dock */
 .wb-dock {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   background: var(--panel);
-  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: thin;
 }
@@ -264,6 +275,36 @@ html, body.wb-manage-body {
   min-height: 0;
   overflow-y: auto;
   padding-right: 4px;
+}
+
+.wb-bg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-bg-mode-seg {
+  display: flex;
+  width: 100%;
+}
+
+.wb-bg-mode-seg .seg-btn {
+  flex: 1;
+}
+
+.wb-bg-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-bg-preview {
+  width: 100%;
+  max-height: 110px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #0b1120;
+  border: 1px solid var(--border);
 }
 
 /* Modals */

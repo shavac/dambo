@@ -202,7 +202,7 @@
     },
     "card_opacity": {
       "type": "number",
-      "value": 0.1,
+      "value": 0.3,
       "meta": {
         "label": "卡片不透明度",
         "description": "紧凑卡片背景不透明度（0 为全透明，1 为实色）",

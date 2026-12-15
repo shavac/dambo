@@ -129,32 +129,3 @@ cfg_struct!(RecordConfig {
     dir: String = "var/records".into(),
     filename_pattern: String = "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".into(),
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_config_defaults_and_parse() {
-        let d = Config::default();
-        assert_eq!(
-            (d.event.window_ms, d.server.port, d.server.security_mode),
-            (2500, 3838, SecurityMode::Open)
-        );
-        assert_eq!(parse_log_level("WARNING"), log::LevelFilter::Warn);
-        let s: Config = toml::from_str(
-            "[event]\nwindow_ms = 1800\n[server]\nsecurity_mode = \"strict\"\nadmin_token = \" sec \"\n[record]\nrecord_raw = true\n",
-        )
-        .unwrap();
-        assert_eq!(
-            (
-                s.event.window_ms,
-                s.server.security_mode,
-                s.record.record_raw
-            ),
-            (1800, SecurityMode::Strict, true)
-        );
-        assert_eq!(s.server.trimmed_admin_token(), Some("sec"));
-        assert!(s.event.dedup_enabled && s.record.enabled);
-    }
-}

@@ -25,6 +25,7 @@ const SCHEMA_FIELDS = [
     { key: 'reduce_motion', type: 'bool', group: 'sec_appearance', label: 'lbl_reduce_motion' },
     { key: 'locale', type: 'enum', group: 'sec_appearance', label: 'lbl_locale', options: [{ value: 'auto', label: 'Auto' }, { value: 'zh-CN', label: '简体中文' }, { value: 'en', label: 'English' }, { value: 'ja', label: '日本語' }] },
     { key: 'show_pinned_zone', type: 'bool', group: 'sec_alert', label: 'lbl_show_pinned_zone' },
+    { key: 'show_other_room_medal', type: 'bool', group: 'sec_alert', label: 'lbl_show_other_room_medal' },
     { key: 'max_pinned_alerts', type: 'number', widget: 'number', min: 1, max: 12, group: 'sec_alert', label: 'lbl_max_pinned' },
     { key: 'dismiss_on_chat', type: 'bool', group: 'sec_alert', label: 'lbl_dismiss_on_chat' },
     { key: 'cooldown_secs', type: 'number', widget: 'number', min: 0, max: 3600, group: 'sec_alert', label: 'lbl_cooldown' },

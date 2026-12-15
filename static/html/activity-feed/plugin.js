@@ -26,7 +26,7 @@ function applyLocaleAndStyle() {
     document.title = $('ui-title').textContent = t('plugin_title');
     ['enter', 'like', 'follow', 'share', 'vip'].forEach((k) => { $(`lbl-kpi-${k}`).textContent = t(`kpi_${k}`); });
     $('board').className = `board style-${cfg.bg_style === 'transparent' ? 'transparent' : 'glass'}`;
-    $('board').style.setProperty('--af-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.1)));
+    $('board').style.setProperty('--af-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.3)));
 }
 
 function renderFilterBar() {
@@ -48,11 +48,7 @@ function renderFeed() {
                 el('div', 'act-head',
                     el('span', `tag t-${it.type}`, t(`type_${it.type}`)),
                     it.guard_level >= 1 && it.guard_level <= 3 && el('span', `tag g-${it.guard_level}`, t(`badge_guard_${it.guard_level}`)),
-                    it.is_room_medal && it.medal_name && (() => {
-                        const mc = U.getBiliMedalColors(it.medal_level, it.medal_colors);
-                        return el('span', { className: 'tag medal-room', style: { '--medal-bg': mc.bg, '--medal-border': mc.border } },
-                            el('span', 'medal-name', it.medal_name), it.medal_level > 0 ? el('span', 'medal-lv', String(it.medal_level)) : null);
-                    })(),
+                    it.is_room_medal && it.medal_name && U.createMedalBadge(it, { className: 'tag medal-room' }),
                     it.is_returning_vip && el('span', 'tag vip', t('badge_vip')),
                     el('span', 'act-user', it.uname)),
                 el('span', 'act-time', formatClockTime(it.ts))),

@@ -448,3 +448,26 @@ export async function mountDataBrowser(container, { authModal, showToast } = {})
     await loadNs();
     return loadNs;
 }
+
+/**
+ * Consume `#t=<admin_token>` from `window.location.hash` (e.g. LAN QR links),
+ * clean the hash from the URL bar, and invoke `unlockFn(token)` to mint the manage cookie.
+ * Returns `'none'` | `'unlocked'` | `'failed'`.
+ */
+export async function consumeHashUnlockToken(unlockFn, { onSuccess, onError } = {}) {
+    if (typeof window === 'undefined' || !window.location?.hash || window.location.hash.length <= 1) return 'none';
+    try {
+        const hp = new URLSearchParams(window.location.hash.slice(1));
+        const tok = hp.get('t');
+        if (!tok) return 'none';
+        hp.delete('t');
+        const nextHash = hp.toString() ? `#${hp}` : '';
+        try { window.history.replaceState(null, '', window.location.pathname + window.location.search + nextHash); } catch (_) {}
+        await unlockFn(tok);
+        onSuccess?.();
+        return 'unlocked';
+    } catch (err) {
+        onError?.(err);
+        return 'failed';
+    }
+}

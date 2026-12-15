@@ -6,7 +6,7 @@ export const FONT_STACKS = {
     mono: '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace',
 };
 export const DEFAULTS = {
-    bg_opacity: 0.1, font_family: 'system', custom_font: '', font_weight: 'normal', text_color: '#f8fafc',
+    bg_opacity: 0.3, font_family: 'system', custom_font: '', font_weight: 'normal', text_color: '#f8fafc',
     name_color_mode: 'identity', name_color: '#94a3b8', stroke_color: '#000000', stroke_strength: 1,
     font_scale: 1, spacing_scale: 1, max_items: 60, max_pin_cards: 4, show_like: false, show_enter: true, enter_ttl_ms: 3000, show_avatar: true, show_medal: true,
 };
@@ -59,7 +59,7 @@ export function buildTextStrokeAndShadow(strengthRaw, colorHex) {
 
 export function applyVisualStyles(styleTarget, overlayLayout, enterDock, cfg) {
     if (styleTarget) {
-        const a = Dambo.utils.clamp(cfg.bg_opacity, 0, 1, 0.1), bold = cfg.font_weight === 'bold', fx = buildTextStrokeAndShadow(cfg.stroke_strength, cfg.stroke_color);
+        const a = Dambo.utils.clamp(cfg.bg_opacity, 0, 1, 0.3), bold = cfg.font_weight === 'bold', fx = buildTextStrokeAndShadow(cfg.stroke_strength, cfg.stroke_color);
         for (const [k, v] of Object.entries({
             '--capsule-bg': `rgba(18, 20, 26, ${a.toFixed(3)})`, '--capsule-border': `rgba(255, 255, 255, ${Math.min(0.24, a * 0.16).toFixed(3)})`,
             '--hairline-divider': `rgba(255, 255, 255, ${Math.min(0.2, a * (0.1 / 0.75)).toFixed(3)})`, '--capsule-blur': a > 0.001 ? 'blur(8px)' : 'none',
@@ -89,10 +89,7 @@ export function buildUserIdentity(item, cfg, opts = {}) {
     }
     const mRid = Number(item.medal_room_id || 0), iRid = Number(item.room_id || 0);
     if (opts.showMedal !== false && cfg.show_medal && item.medal_name && !(mRid > 0 && iRid > 0 && mRid !== iRid)) {
-        const mc = Dambo.utils.getBiliMedalColors(item.medal_level, item.medal_colors);
-        children.push(el('span', { className: 'medal-badge', style: { '--medal-bg': mc.bg, '--medal-border': mc.border, '--medal-text': mc.text || '#ffffff' } },
-            el('span', 'medal-name', String(item.medal_name)),
-            Number(item.medal_level || 0) > 0 && el('span', 'medal-lv', String(item.medal_level))));
+        children.push(Dambo.utils.createMedalBadge(item));
     }
     if (opts.extraBadge?.text) children.push(el('span', opts.extraBadge.className, opts.extraBadge.text));
     children.push(el('span', 'sender-name', item.uname || item.username || 'Viewer'), createGuardAnchorSlot(opts.showGuard !== false ? item?.guard_level : 0), opts.showColon && el('span', 'name-colon', '：'));

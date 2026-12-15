@@ -13,25 +13,31 @@ import {
     delegateActions,
     runWithAuthRetry,
     renderSchemaFields,
+    consumeHashUnlockToken,
 } from '/sdk/shared/manage-kit.js';
 import {
     BASE_REF_HEIGHT,
     COLOR_PALETTE,
     CONFIG_KEYS,
     DEFAULTS,
+    DEFAULT_VIEW,
     I18N,
     MAX_BOARD_ITEMS,
     MAX_SAVE_SLOTS,
     STORE_BOARDS_NS,
     STORE_SAVES_NS,
     TOPIC_OPS,
+    applyBoardOp,
     boardKeyForScene,
     computeFitRect,
+    computeViewRect,
     exportTransparentPng,
     fromNormPoint,
     hitTestItem,
     normalizeConfig,
+    normalizeView,
     renderBoard,
+    renderBoardBackground,
     renderThumbnailDataUrl,
     round4,
     sanitizeItem,
@@ -70,6 +76,7 @@ let savingCfg = false;
 let formApi = null;
 
 let items = [];
+let view = { ...DEFAULT_VIEW };
 const undoStack = [];
 const redoStack = [];
 const MAX_HISTORY = 60;
@@ -84,16 +91,21 @@ let gridStyle = 'dots';
 let refImage = null;
 let refImageUrl = '';
 let refOpacity = 0.45;
+let bgImage = null;
+let bgImageSrc = '';
 let clearConfirmTimer = null;
 let importMode = 'replace';
 let currentQrUrl = '';
 
-// Drawing & Text interaction state
+// Drawing, Resize & Text interaction state
 let activePointerId = null;
 let lastLiveSendAt = 0;
 let erasedIdsInDrag = new Set();
 let draggingText = null; // { id, offsetNx, offsetNy, moved, origX, origY }
 let editingTextTarget = null; // { id|null, nx, ny }
+let resizingHandle = null; // { corner, startDist, startScale, cx, cy }
+const touchPointers = new Map(); // pointerId -> { x, y }
+let pinchSession = null; // { startDist, startScale, startMidX, startMidY, startOffX, startOffY }
 let persistTimer = null;
 
 // Canvas metrics
@@ -167,10 +179,31 @@ function publishOp(payload) {
     }).catch(handleWriteError);
 }
 
+function getViewRect() {
+    return computeViewRect(fitRect, view);
+}
+
+function updateZoomReadout() {
+    const elZoom = $('zoom-val');
+    if (elZoom) elZoom.textContent = `${Math.round(view.scale * 100)}%`;
+}
+
+function applyViewChange(next, { immediatePersist = false } = {}) {
+    view = normalizeView(next);
+    updateZoomReadout();
+    const now = Date.now();
+    if (immediatePersist || now - lastLiveSendAt >= 33) {
+        lastLiveSendAt = now;
+        publishOp({ op: 'view-update', view });
+    }
+    schedulePersistBoard(immediatePersist);
+    scheduleDraw();
+}
+
 function schedulePersistBoard(immediate = false) {
     clearTimeout(persistTimer);
     const sid = editingSceneId;
-    const snap = { version: 1, updatedAt: Date.now(), items: cloneItems(items) };
+    const snap = { version: 1, updatedAt: Date.now(), view: { ...view }, items: cloneItems(items) };
     const run = () => {
         persistTimer = null;
         Dambo.storage.set(STORE_BOARDS_NS, boardKeyForScene(sid), snap).catch(handleWriteError);
@@ -251,13 +284,58 @@ function drawControlBackdrop() {
     }
     ctx.restore();
 
-    // Control-side safe frame border (never rendered on /whiteboard/)
+    // Synced output background (transparent / color / uploaded image)
+    const vr = getViewRect();
+    renderBoardBackground(ctx, vr, draft, bgImage);
+
+    // Outer 16:9 safe frame reference (control-side only)
     ctx.save();
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
+    ctx.restore();
+}
+
+function drawResizeOverlay(vr) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.68)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 4]);
-    ctx.strokeRect(x + 0.75, y + 0.75, width - 1.5, height - 1.5);
+    ctx.strokeRect(vr.x + 0.75, vr.y + 0.75, vr.width - 1.5, vr.height - 1.5);
+    ctx.setLineDash([]);
+    const corners = [
+        [vr.x, vr.y],
+        [vr.x + vr.width, vr.y],
+        [vr.x, vr.y + vr.height],
+        [vr.x + vr.width, vr.y + vr.height],
+    ];
+    for (const [cx, cy] of corners) {
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+    }
     ctx.restore();
+}
+
+function hitTestResizeHandle(clientX, clientY, rect) {
+    const lx = clientX - rect.left;
+    const ly = clientY - rect.top;
+    const vr = getViewRect();
+    const corners = [
+        { id: 'nw', x: vr.x, y: vr.y, cursor: 'nwse-resize' },
+        { id: 'ne', x: vr.x + vr.width, y: vr.y, cursor: 'nesw-resize' },
+        { id: 'sw', x: vr.x, y: vr.y + vr.height, cursor: 'nesw-resize' },
+        { id: 'se', x: vr.x + vr.width, y: vr.y + vr.height, cursor: 'nwse-resize' },
+    ];
+    for (const c of corners) {
+        if (Math.hypot(lx - c.x, ly - c.y) <= 20) return c;
+    }
+    return null;
 }
 
 function drawFrame() {
@@ -269,16 +347,18 @@ function drawFrame() {
 
     drawControlBackdrop();
 
+    const vr = getViewRect();
     const liveList = [];
     for (const entry of remoteLiveStrokes.values()) liveList.push(entry.item);
     if (localLive) liveList.push(localLive);
 
-    const { hasFading } = renderBoard(ctx, items, liveList, fitRect, {
+    const { hasFading } = renderBoard(ctx, items, liveList, vr, {
         cfg: draft,
         nowMs: Date.now(),
         applyFade: draft.display_mode === 'fade',
         selectedId: draggingText?.id || editingTextTarget?.id || null,
     });
+    drawResizeOverlay(vr);
     ctx.restore();
 
     if (draft.display_mode === 'fade' && hasFading) {
@@ -321,7 +401,7 @@ function setTool(tool) {
 }
 
 function updateStageHint() {
-    $('stage-hint').textContent = activeTool === 'text' ? t('text_hint') : t('ref_img_hint');
+    $('stage-hint').textContent = activeTool === 'text' ? t('text_hint') : t('zoom_hint');
 }
 
 function setColor(hex) {
@@ -346,7 +426,7 @@ function updateClearButtonLabel(confirming) {
 // Inline Text Editor
 function openTextEditor(nx, ny, existingItem = null) {
     editingTextTarget = { id: existingItem ? existingItem.id : null, nx, ny };
-    const [px, py] = fromNormPoint(nx, ny, fitRect);
+    const [px, py] = fromNormPoint(nx, ny, getViewRect());
     const ed = $('wb-text-editor');
     const inp = $('wb-text-input');
     inp.value = existingItem ? existingItem.text : '';
@@ -410,9 +490,9 @@ function closeTextEditor(commit) {
     scheduleDraw();
 }
 
-// Pointer Events (Desktop Mouse + Mobile Touch + Stylus Pressure)
+// Pointer Events (Desktop Mouse + Mobile Touch + Stylus Pressure + Resize/Pinch)
 function eraseAt(nx, ny) {
-    const hit = hitTestItem(items, nx, ny, fitRect, ctx, { tolerancePx: Math.max(14, activeSize * 2) });
+    const hit = hitTestItem(items, nx, ny, getViewRect(), ctx, { tolerancePx: Math.max(14, activeSize * 2) });
     if (!hit) return;
     if (erasedIdsInDrag.size === 0) pushUndoSnapshot();
     erasedIdsInDrag.add(hit.id);
@@ -425,8 +505,58 @@ function eraseAt(nx, ny) {
 
 canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    const rect = canvas.getBoundingClientRect();
+
+    // Track touch pointers for two-finger pinch-to-zoom & pan
+    if (e.pointerType === 'touch') {
+        touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touchPointers.size === 2) {
+            e.preventDefault();
+            if (localLive) {
+                publishOp({ op: 'stroke-cancel', id: localLive.id });
+                localLive = null;
+            }
+            activePointerId = null;
+            resizingHandle = null;
+            draggingText = null;
+            const [p1, p2] = Array.from(touchPointers.values());
+            pinchSession = {
+                startDist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+                startScale: view.scale,
+                startMidX: (p1.x + p2.x) / 2,
+                startMidY: (p1.y + p2.y) / 2,
+                startOffX: view.offsetX,
+                startOffY: view.offsetY,
+            };
+            scheduleDraw();
+            return;
+        }
+    }
+
+    // Corner resize handles work with mouse, touch, AND stylus!
+    const handle = hitTestResizeHandle(e.clientX, e.clientY, rect);
+    if (handle) {
+        e.preventDefault();
+        activePointerId = e.pointerId;
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        const vr = getViewRect();
+        const cx = vr.x + vr.width / 2;
+        const cy = vr.y + vr.height / 2;
+        const lx = e.clientX - rect.left;
+        const ly = e.clientY - rect.top;
+        resizingHandle = {
+            corner: handle.id,
+            cx,
+            cy,
+            startDist: Math.max(20, Math.hypot(lx - cx, ly - cy)),
+            startScale: view.scale,
+        };
+        return;
+    }
+
     if (penOnly && e.pointerType === 'touch') return;
-    if (activePointerId !== null) return;
+    if (activePointerId !== null || pinchSession) return;
 
     if (!$('wb-text-editor').classList.contains('hidden')) {
         closeTextEditor(true);
@@ -436,10 +566,10 @@ canvas.addEventListener('pointerdown', (e) => {
     activePointerId = e.pointerId;
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
 
-    const rect = canvas.getBoundingClientRect();
+    const vr = getViewRect();
     const isPen = e.pointerType === 'pen';
     const pressure = isPen && e.pressure > 0 ? e.pressure : 0.5;
-    const pt = toNormPoint(e.clientX, e.clientY, rect, fitRect, pressure);
+    const pt = toNormPoint(e.clientX, e.clientY, rect, vr, pressure);
 
     if (activeTool === 'eraser') {
         erasedIdsInDrag = new Set();
@@ -448,7 +578,7 @@ canvas.addEventListener('pointerdown', (e) => {
     }
 
     if (activeTool === 'text') {
-        const hitText = hitTestItem(items, pt[0], pt[1], fitRect, ctx, { kind: 'text' });
+        const hitText = hitTestItem(items, pt[0], pt[1], vr, ctx, { kind: 'text' });
         if (hitText) {
             draggingText = {
                 id: hitText.id,
@@ -499,13 +629,48 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+
+    if (e.pointerType === 'touch' && touchPointers.has(e.pointerId)) {
+        touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pinchSession && touchPointers.size === 2) {
+            e.preventDefault();
+            const [p1, p2] = Array.from(touchPointers.values());
+            const curDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+            const midX = (p1.x + p2.x) / 2;
+            const midY = (p1.y + p2.y) / 2;
+            applyViewChange({
+                scale: pinchSession.startScale * (curDist / pinchSession.startDist),
+                offsetX: pinchSession.startOffX + (midX - pinchSession.startMidX) / fitRect.width,
+                offsetY: pinchSession.startOffY + (midY - pinchSession.startMidY) / fitRect.height,
+            });
+            return;
+        }
+    }
+
+    if (activePointerId === null && e.pointerType === 'mouse') {
+        const h = hitTestResizeHandle(e.clientX, e.clientY, rect);
+        canvas.style.cursor = h ? h.cursor : '';
+        return;
+    }
+
     if (e.pointerId !== activePointerId) return;
     e.preventDefault();
 
-    const rect = canvas.getBoundingClientRect();
+    if (resizingHandle) {
+        const lx = e.clientX - rect.left;
+        const ly = e.clientY - rect.top;
+        const curDist = Math.max(10, Math.hypot(lx - resizingHandle.cx, ly - resizingHandle.cy));
+        applyViewChange({
+            ...view,
+            scale: resizingHandle.startScale * (curDist / resizingHandle.startDist),
+        });
+        return;
+    }
+
     const isPen = e.pointerType === 'pen';
     const pressure = isPen && e.pressure > 0 ? e.pressure : 0.5;
-    const pt = toNormPoint(e.clientX, e.clientY, rect, fitRect, pressure);
+    const pt = toNormPoint(e.clientX, e.clientY, rect, getViewRect(), pressure);
 
     if (activeTool === 'eraser') {
         eraseAt(pt[0], pt[1]);
@@ -554,9 +719,23 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 function finishPointer(e, canceled = false) {
+    if (e.pointerType === 'touch') {
+        touchPointers.delete(e.pointerId);
+        if (pinchSession && touchPointers.size < 2) {
+            pinchSession = null;
+            applyViewChange(view, { immediatePersist: true });
+            return;
+        }
+    }
     if (e.pointerId !== activePointerId) return;
     activePointerId = null;
     try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+
+    if (resizingHandle) {
+        resizingHandle = null;
+        applyViewChange(view, { immediatePersist: true });
+        return;
+    }
 
     if (activeTool === 'eraser') {
         erasedIdsInDrag.clear();
@@ -611,6 +790,11 @@ function finishPointer(e, canceled = false) {
 
 canvas.addEventListener('pointerup', (e) => finishPointer(e, false));
 canvas.addEventListener('pointercancel', (e) => finishPointer(e, true));
+canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
+    applyViewChange({ ...view, scale: view.scale * factor });
+}, { passive: false });
 
 // Undo / Redo / Clear
 function doUndo() {
@@ -857,6 +1041,60 @@ function syncModeButtons() {
     });
 }
 
+function syncBgControls() {
+    const m = draft.bg_mode || 'transparent';
+    document.querySelectorAll('[data-action="set-bg-mode"]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.bgMode === m);
+    });
+    $('bg-color-controls').classList.toggle('hidden', m !== 'color');
+    $('bg-image-controls').classList.toggle('hidden', m !== 'image');
+    $('bg-color-input').value = draft.bg_color;
+    $('bg-opacity-slider').value = String(draft.bg_opacity);
+    $('bg-opacity-val').textContent = Number(draft.bg_opacity).toFixed(2);
+    $('bg-fit-select').value = draft.bg_image_fit;
+    const hasImg = Boolean(draft.bg_image_url);
+    $('btn-clear-bg-image').classList.toggle('hidden', !hasImg);
+    const prev = $('bg-image-preview');
+    prev.classList.toggle('hidden', !hasImg);
+    if (hasImg && prev.getAttribute('src') !== draft.bg_image_url) prev.src = draft.bg_image_url;
+    syncBgImageLoader();
+}
+
+function syncBgImageLoader() {
+    const url = draft.bg_mode === 'image' ? draft.bg_image_url : '';
+    if (url === bgImageSrc) return;
+    bgImageSrc = url;
+    if (!url) {
+        bgImage = null;
+        scheduleDraw();
+        return;
+    }
+    const img = new Image();
+    img.onload = () => {
+        if (bgImageSrc === url) {
+            bgImage = img;
+            scheduleDraw();
+        }
+    };
+    img.onerror = () => {
+        if (bgImageSrc === url) {
+            bgImage = null;
+            scheduleDraw();
+        }
+    };
+    img.src = url;
+}
+
+function updateBgDraft(patch) {
+    draft = normalizeConfig({ ...draft, ...patch });
+    Object.keys(patch).forEach((k) => {
+        dirtyKeys.add(k);
+        dirtyTracker.update(k, draft[k]);
+    });
+    syncBgControls();
+    scheduleDraw();
+}
+
 function mountSettingsFields() {
     const fields = [
         {
@@ -875,7 +1113,6 @@ function mountSettingsFields() {
                 { value: 'free', label: t('aspect_free') },
             ],
         },
-        { key: 'output_bg_opacity', group: 'sec_output', label: 'lbl_output_bg', type: 'range', min: 0, max: 1, step: 0.02 },
         { key: 'text_outline', group: 'sec_output', label: 'lbl_text_outline', type: 'bool' },
         { key: 'default_color', group: 'sec_brush', label: 'lbl_default_color', type: 'color' },
         { key: 'default_size', group: 'sec_brush', label: 'lbl_default_size', type: 'range', min: 2, max: 24, step: 1 },
@@ -917,6 +1154,7 @@ async function loadSceneContext(sceneId) {
     setColor(draft.default_color);
     setSize(draft.default_size);
     syncModeButtons();
+    syncBgControls();
     mountSettingsFields();
 
     // Load scene-isolated whiteboard snapshot
@@ -927,10 +1165,13 @@ async function loadSceneContext(sceneId) {
     try {
         const snap = await Dambo.storage.get(STORE_BOARDS_NS, boardKeyForScene(editingSceneId));
         items = sanitizeItems(Array.isArray(snap?.items) ? snap.items : []);
+        view = normalizeView(snap?.view);
     } catch (_) {
         items = [];
+        view = { ...DEFAULT_VIEW };
     }
     fitRect = computeFitRect(viewW, viewH, draft.aspect_ratio);
+    updateZoomReadout();
     updateHistoryButtons();
     scheduleDraw();
 }
@@ -970,48 +1211,15 @@ async function resetSceneConfig() {
 
 // Remote collaborator sync
 function handleRemoteOp(msg) {
-    const payload = msg && typeof msg === 'object' && msg.payload && typeof msg.payload === 'object' ? msg.payload : msg;
-    if (!payload || payload.clientId === clientId) return;
-    const evScene = Math.max(0, Math.floor(Number(payload.sceneId) || 0));
-    if (evScene !== editingSceneId) return;
-    const now = Date.now();
-
-    if (payload.op === 'stroke-live') {
-        const clean = sanitizeItem(payload.item, now);
-        if (clean) {
-            remoteLiveStrokes.set(clean.id, { item: clean, touchedAt: now });
-            scheduleDraw();
-        }
-    } else if (payload.op === 'stroke-cancel' && payload.id) {
-        remoteLiveStrokes.delete(String(payload.id));
-        scheduleDraw();
-    } else if (payload.op === 'item-add') {
-        const clean = sanitizeItem(payload.item, now);
-        if (!clean) return;
-        remoteLiveStrokes.delete(clean.id);
-        const idx = items.findIndex((it) => it.id === clean.id);
-        if (idx >= 0) items[idx] = clean;
-        else items.push(clean);
-        updateHistoryButtons();
-        scheduleDraw();
-    } else if (payload.op === 'item-update' && payload.id) {
-        const idx = items.findIndex((it) => it.id === payload.id);
-        if (idx >= 0) {
-            const merged = sanitizeItem({ ...items[idx], ...(payload.patch || {}), updatedAt: now }, now);
-            if (merged) items[idx] = merged;
-            scheduleDraw();
-        }
-    } else if (payload.op === 'item-remove' && Array.isArray(payload.ids)) {
-        const del = new Set(payload.ids.map(String));
-        items = items.filter((it) => !del.has(it.id));
-        updateHistoryButtons();
-        scheduleDraw();
-    } else if (payload.op === 'board-replace') {
-        remoteLiveStrokes.clear();
-        items = sanitizeItems(payload.items || []);
-        updateHistoryButtons();
-        scheduleDraw();
+    const res = applyBoardOp(items, remoteLiveStrokes, msg, { sceneId: editingSceneId, ignoreClientId: clientId });
+    if (!res.changed) return;
+    items = res.items;
+    if (res.view) {
+        view = res.view;
+        updateZoomReadout();
     }
+    if (res.itemsChanged) updateHistoryButtons();
+    scheduleDraw();
 }
 
 // Event bindings
@@ -1085,6 +1293,13 @@ delegateActions(document.body, {
         await copyToClipboard(`${window.location.origin}/whiteboard/`);
         showToast(t('toast_copied'), 'ok');
     },
+    'set-bg-mode': (btn) => updateBgDraft({ bg_mode: btn.dataset.bgMode }),
+    'set-bg-color': (btn) => updateBgDraft({ bg_mode: 'color', bg_color: btn.dataset.color }),
+    'pick-bg-image': () => $('bg-image-input').click(),
+    'clear-bg-image': () => updateBgDraft({ bg_image_url: '' }),
+    'zoom-in': () => applyViewChange({ ...view, scale: view.scale * 1.15 }, { immediatePersist: true }),
+    'zoom-out': () => applyViewChange({ ...view, scale: view.scale / 1.15 }, { immediatePersist: true }),
+    'zoom-reset': () => applyViewChange({ ...DEFAULT_VIEW }, { immediatePersist: true }),
     'pick-ref-img': () => $('ref-img-input').click(),
     'clear-ref-img': () => {
         if (refImageUrl) URL.revokeObjectURL(refImageUrl);
@@ -1110,6 +1325,23 @@ $('grid-select').addEventListener('change', (e) => {
 
 $('custom-color-input').addEventListener('input', (e) => setColor(e.target.value));
 $('size-slider').addEventListener('input', (e) => setSize(e.target.value));
+$('bg-color-input').addEventListener('input', (e) => updateBgDraft({ bg_mode: 'color', bg_color: e.target.value }));
+$('bg-opacity-slider').addEventListener('input', (e) => updateBgDraft({ bg_opacity: Number(e.target.value) }));
+$('bg-fit-select').addEventListener('change', (e) => updateBgDraft({ bg_image_fit: e.target.value }));
+$('bg-image-input').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+        const res = await runWithAuthRetry(() => Dambo.assets.upload(file, { name: file.name }), authModal);
+        const safeUrl = Dambo.assets.url(res?.asset?.url || res?.url || '');
+        if (!safeUrl) throw new Error('Invalid asset URL');
+        updateBgDraft({ bg_mode: 'image', bg_image_url: safeUrl });
+        showToast(t('toast_bg_uploaded'), 'ok');
+    } catch (err) {
+        showToast(t('toast_bg_upload_failed', { error: err?.message || String(err) }), 'err');
+    }
+});
 
 $('ref-img-input').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
@@ -1192,20 +1424,9 @@ async function init() {
     resizeCanvas();
 
     // Auto-unlock via LAN QR hash token (#t=...) in Strict mode
-    if (window.location.hash && window.location.hash.length > 1) {
-        try {
-            const hp = new URLSearchParams(window.location.hash.slice(1));
-            const tok = hp.get('t');
-            if (tok) {
-                hp.delete('t');
-                const nextHash = hp.toString() ? `#${hp}` : '';
-                window.history.replaceState(null, '', window.location.pathname + window.location.search + nextHash);
-                await Dambo.plugin.unlockManage(tok);
-            }
-        } catch (err) {
-            authModal.open(err?.message || '');
-        }
-    }
+    await consumeHashUnlockToken((tok) => Dambo.plugin.unlockManage(tok), {
+        onError: (err) => authModal.open(err?.message || ''),
+    });
 
     try {
         const res = await Dambo.scene.list();

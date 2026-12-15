@@ -12,7 +12,7 @@ export const FALLBACK_CONFIG = {
   logo_url: '', logo_scale: 0.22, logo_radius: 18,
   fg_color: '#0f172a', bg_color: '#ffffff', module_style: 'rounded',
   container_mode: 'card', caption_position: 'bottom',
-  card_bg_color: '#0f172a', card_opacity: 0.1, card_padding: 14, card_radius: 18, locale: 'auto',
+  card_bg_color: '#0f172a', card_opacity: 0.3, card_padding: 14, card_radius: 18, locale: 'auto',
 };
 
 const I18N_ROWS = {
@@ -161,7 +161,7 @@ export function normalizeConfig(raw) {
     container_mode: cfg.container_mode === 'minimal' ? 'minimal' : 'card',
     caption_position: cfg.caption_position === 'top' ? 'top' : 'bottom',
     card_bg_color: normalizeHexColor(cfg.card_bg_color, '#0f172a'),
-    card_opacity: Math.round(clamp(cfg.card_opacity, 0, 1, 0.1) * 100) / 100,
+    card_opacity: Math.round(clamp(cfg.card_opacity, 0, 1, 0.3) * 100) / 100,
     card_padding: Math.round(clamp(cfg.card_padding, 4, 36, 14)),
     card_radius: Math.round(clamp(cfg.card_radius, 0, 36, 18)),
     locale: ['auto', 'zh-CN', 'en', 'ja'].includes(cfg.locale) ? cfg.locale : 'auto',

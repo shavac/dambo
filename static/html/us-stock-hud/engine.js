@@ -12,7 +12,7 @@
         focus_auto_rotate_sec: 10, focus_lock_lv0_sec: 8, focus_lock_lv1_sec: 12, focus_lock_lv2_sec: 20, focus_lock_lv3_sec: 25, pos_card_duration_sec: 6,
         initial_balance: 100000, min_trade_usd: 100, allow_fractional_shares: true, short_leverage: 2, liquidation_maint_ratio: 0.2,
         commission_bps: 0, trade_cooldown_ms: 1500, whale_threshold_usd: 25000, banner_duration_sec: 5,
-        hud_title: 'US.TERM // 美股弹幕实盘', bg_mode: 'solid', bg_opacity: 0.1, color_up: '#00E676', color_down: '#FF3B30', color_gold: '#F59E0B',
+        hud_title: 'US.TERM // 美股弹幕实盘', bg_mode: 'solid', bg_opacity: 0.3, color_up: '#00E676', color_down: '#FF3B30', color_gold: '#F59E0B',
         leaderboard_top_n: 6, leaderboard_sort: 'equity', holding_rotate_sec: 3.5, marquee_speed_sec: 38,
     };
     const STOCK_DIRECTORY = {};

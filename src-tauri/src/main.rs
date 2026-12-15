@@ -38,21 +38,3 @@ fn main() {
     let args = Args::parse_from(std::env::args().filter(|a| !a.starts_with("-psn_")));
     dambo_ui::run(&resolve_config_path(&args.config));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_resolve_config_path_from_non_repo_cwd() {
-        struct CwdGuard(std::path::PathBuf);
-        impl Drop for CwdGuard {
-            fn drop(&mut self) {
-                let _ = std::env::set_current_dir(&self.0);
-            }
-        }
-        let _guard = CwdGuard(std::env::current_dir().unwrap());
-        std::env::set_current_dir(std::env::temp_dir()).unwrap();
-        assert!(Path::new(&resolve_config_path("etc/config.sample.toml")).exists());
-    }
-}

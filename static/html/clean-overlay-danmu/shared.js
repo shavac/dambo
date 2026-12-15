@@ -62,10 +62,7 @@ export function buildDanmuElement(item, cfg, renderContentFn = Dambo.utils.rende
     if (cfg.show_avatar) meta.push(createAvatar(item, 'cod-avatar'));
     if (cfg.show_guard && gName && GUARD_ICONS[lvl]) meta.push(el('span', `cod-guard guard-level-${lvl}`, `${GUARD_ICONS[lvl]} ${gName}`));
     if (cfg.show_medal && item.medal_name && !(mRid > 0 && iRid > 0 && mRid !== iRid)) {
-        const mc = Dambo.utils.getBiliMedalColors(mLvl, item.medal_colors);
-        meta.push(el('span', { className: 'cod-medal', style: { '--medal-bg': mc.bg, '--medal-border': mc.border } },
-            el('span', 'cod-medal-name', String(item.medal_name)),
-            mLvl > 0 && el('span', 'cod-medal-lvl', String(mLvl))));
+        meta.push(Dambo.utils.createMedalBadge(item, { className: 'cod-medal', nameClass: 'cod-medal-name', levelClass: 'cod-medal-lvl' }));
     }
     if (isSuperChat(item.kind)) { const cny = formatPrice(item.price); if (cny) meta.push(el('span', 'cod-sc-tag', `SC ${cny}`)); }
     meta.push(el('span', 'cod-uname', String(item.uname || item.username || 'Viewer')));

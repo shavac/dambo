@@ -9,7 +9,7 @@ const LAYOUTS = ['list', 'podium', 'compact', 'ticker'];
 const FALLBACK_CONFIG = {
     title: '实时积分榜', subtitle: '多插件联动排名', empty_text: '等待积分推送…', score_prefix: '', score_unit: '分', score_decimals: 0,
     theme: 'glass-dark', layout: 'list', accent_color: '#38bdf8', gold_color: '#f59e0b', text_color: '#f8fafc',
-    bg_opacity: 0.1, font_scale: 1, border_radius: 16, row_gap: 8, max_width: 0, show_header: true, show_footer: true,
+    bg_opacity: 0.3, font_scale: 1, border_radius: 16, row_gap: 8, max_width: 0, show_header: true, show_footer: true,
     show_medals: true, show_avatar: true, show_progress_bar: true, show_delta: true, show_source_tag: true, show_empty_state: true,
     show_dimension_badge: true, use_scene_color: true, delta_ttl_ms: 2800, top_n: 8, sort_order: 'desc', tie_breaker: 'recent',
     rank_mode: 'sequential', min_score: 0, hide_zero_scores: true, auto_paginate: false, page_interval_sec: 8, storage_mode: 'persist',
@@ -68,7 +68,7 @@ function applyVisualStyles() {
     for (const [name, raw, fb] of [['accent', cfg.accent_color, '#38bdf8'], ['gold', cfg.gold_color, '#f59e0b'], ['text', cfg.text_color, '#f8fafc']]) {
         const c = U.computeContrastVars(normalizeHexColorSafe(raw, fb)); sv(`--sb-${name}`, c.hex); sv(`--sb-${name}-rgb`, c.rgb);
     }
-    sv('--sb-bg-opacity', clamp(cfg.bg_opacity, 0, 1, 0.1)); sv('--sb-font-scale', clamp(cfg.font_scale, 0.7, 1.6, 1));
+    sv('--sb-bg-opacity', clamp(cfg.bg_opacity, 0, 1, 0.3)); sv('--sb-font-scale', clamp(cfg.font_scale, 0.7, 1.6, 1));
     sv('--sb-radius', `${clamp(cfg.border_radius, 0, 28, 16)}px`); sv('--sb-gap', `${clamp(cfg.row_gap, 2, 20, 8)}px`);
     const maxW = clamp(cfg.max_width, 0, 1920, 0); dom.board.style.maxWidth = maxW > 0 ? `${maxW}px` : '';
     dom.boardTitle.textContent = cfg.title || ''; dom.boardSubtitle.textContent = cfg.subtitle || '';

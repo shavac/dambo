@@ -5,7 +5,7 @@ import {
 } from './shared.js';
 import {
     copyToClipboard, createArmedConfirmButton, createAuthModalController, createToast, createTypedInput,
-    delegateActions, findSceneByRef, mountAclPanel, mountDataBrowser, mountTopicsPanel, sceneUrlKey,
+    delegateActions, findSceneByRef, mountAclPanel, mountDataBrowser, mountTopicsPanel, sceneUrlKey, consumeHashUnlockToken,
 } from '/sdk/shared/manage-kit.js';
 
 const { el, clamp } = Dambo.utils, $ = (id) => document.getElementById(id);
@@ -380,12 +380,10 @@ async function initManagePage() {
 (async () => {
     const qTab = urlParams.get('tab') || (window.location.hash.startsWith('#') ? new URLSearchParams(window.location.hash.slice(1)).get('tab') : null);
     if (qTab) switchMainTab(qTab);
-    if (window.location.hash) {
-        const p = new URLSearchParams(window.location.hash.slice(1)), tok = p.get('t');
-        if (tok) {
-            p.delete('t'); try { window.history.replaceState(null, '', window.location.pathname + window.location.search + (p.toString() ? `#${p}` : '')); } catch (_) {}
-            try { await Dambo.plugin.unlockManage(tok); showToast('已通过二维码口令自动解锁'); } catch (e) { authModal.open(e?.message || '二维码口令无效'); return; }
-        }
-    }
+    const unlocked = await consumeHashUnlockToken((tok) => Dambo.plugin.unlockManage(tok), {
+        onSuccess: () => showToast('已通过二维码口令自动解锁'),
+        onError: (e) => authModal.open(e?.message || '二维码口令无效'),
+    });
+    if (unlocked === 'failed') return;
     await initManagePage();
 })();

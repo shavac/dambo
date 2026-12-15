@@ -11,7 +11,7 @@ export const roomVeteransKey = (r) => (rid(r) > 0 ? `room_${rid(r)}_veterans` : 
 
 export const FALLBACK_CONFIG = {
     hide_amounts: false, show_danmu_in_feed: false, currency_mode: 'cny', default_tab: 'all',
-    max_items: 500, bg_style: 'glass', bg_opacity: 0.1, auto_new_session_on_live: false, vip_medal_min_level: 10, locale: 'auto',
+    max_items: 500, bg_style: 'glass', bg_opacity: 0.3, auto_new_session_on_live: false, vip_medal_min_level: 10, locale: 'auto',
 };
 
 export const I18N = [
@@ -145,8 +145,8 @@ export const makeEventFingerprint = (it) => `${it?.kind || ''}|${Number(it?.uid 
 export function extractIdentityMeta(item, roomId = 0) {
     const gl = Math.floor(Number(item?.guard_level || 0)), guard_level = gl >= 1 && gl <= 3 ? gl : 0;
     const medal_name = String(item?.medal_name || '').trim(), medal_level = medal_name ? Math.max(0, Math.floor(Number(item?.medal_level || 0))) : 0;
-    const medal_room_id = Math.max(0, Math.floor(Number(item?.medal_room_id || 0))), cur = Math.max(0, Math.floor(Number(roomId || item?.room_id || 0)));
-    return { guard_level, medal_name, medal_level, medal_room_id, is_room_medal: Boolean(medal_name && medal_room_id > 0 && cur > 0 && medal_room_id === cur), is_admin: Boolean(item?.is_admin) };
+    const medal_room_id = Math.max(0, Math.floor(Number(item?.medal_room_id || 0)));
+    return { guard_level, medal_name, medal_level, medal_room_id, medal_colors: item?.medal_colors || null, is_room_medal: Dambo.utils.isRoomMedal(item, roomId), is_admin: Boolean(item?.is_admin) };
 }
 
 export function evaluateReturningVip(id, uid, minLvl = 10, vets = null) {
@@ -164,7 +164,7 @@ export function ingestEventIntoSession(sess, item, maxItems = 500, ctx = {}) {
     const uKey = Number.isFinite(uid) && uid > 0 ? `u:${Math.floor(uid)}` : (uname ? `n:${uname}` : 'anon');
     const cap = Math.round(Dambo.utils.clamp(maxItems, 50, 3000, 500)), evId = `e_${ts}_${Math.random().toString(36).slice(2, 7)}`;
     const id = extractIdentityMeta(item, Number(ctx.roomId || sess.room_id || item.room_id || 0));
-    const idF = { ...(id.guard_level ? { guard_level: id.guard_level } : {}), ...(id.medal_name ? { medal_name: id.medal_name, medal_level: id.medal_level, medal_room_id: id.medal_room_id, is_room_medal: id.is_room_medal } : {}), ...(id.is_admin ? { is_admin: true } : {}) };
+    const idF = { ...(id.guard_level ? { guard_level: id.guard_level } : {}), ...(id.medal_name ? { medal_name: id.medal_name, medal_level: id.medal_level, medal_room_id: id.medal_room_id, is_room_medal: id.is_room_medal, ...(id.medal_colors ? { medal_colors: id.medal_colors } : {}) } : {}), ...(id.is_admin ? { is_admin: true } : {}) };
     const push = (arr, rec, lim) => { arr.unshift(rec); if (arr.length > lim) arr.length = lim; };
     const capMap = (obj, lim) => { const ks = Object.keys(obj); if (ks.length > lim) for (let i = 0; i < ks.length - lim; i++) delete obj[ks[i]]; };
     const ensureInter = () => {
