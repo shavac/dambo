@@ -89,7 +89,7 @@ export function buildUserIdentity(item, cfg, opts = {}) {
     }
     const mRid = Number(item.medal_room_id || 0), iRid = Number(item.room_id || 0);
     if (opts.showMedal !== false && cfg.show_medal && item.medal_name && !(mRid > 0 && iRid > 0 && mRid !== iRid)) {
-        const mc = Dambo.utils.getBiliMedalColors(item.medal_level);
+        const mc = Dambo.utils.getBiliMedalColors(item.medal_level, item.medal_colors);
         children.push(el('span', { className: 'medal-badge', style: { '--medal-bg': mc.bg, '--medal-border': mc.border } },
             el('span', 'medal-name', String(item.medal_name)),
             Number(item.medal_level || 0) > 0 && el('span', 'medal-lv', String(item.medal_level))));

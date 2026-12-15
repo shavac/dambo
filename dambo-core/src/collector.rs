@@ -2,7 +2,7 @@ use crate::{
     auth::AuthManager,
     event_engine::EventEngine,
     hub::StateHub,
-    model::{RawBiliEvent, RelationTail, RoomInfoSnapshot, now_unix_ms},
+    model::{MedalColors, RawBiliEvent, RelationTail, RoomInfoSnapshot, now_unix_ms},
     recorder::Recorder,
 };
 pub use blive_proto::commands::{EventNormalizer as CollectorNormalizer, parse_room_input};
@@ -49,6 +49,7 @@ pub struct CollectorPacket {
     pub event: RawBiliEvent,
     pub contribution: Option<u64>,
     pub relation_tail: Option<RelationTail>,
+    pub medal_colors: Option<MedalColors>,
 }
 
 impl From<RawBiliEvent> for CollectorPacket {
@@ -57,6 +58,7 @@ impl From<RawBiliEvent> for CollectorPacket {
             event,
             contribution: None,
             relation_tail: None,
+            medal_colors: None,
         }
     }
 }
@@ -126,6 +128,115 @@ pub fn extract_interact_meta(
     }
     raw.get("data")
         .map_or_else(InteractMeta::default, extract_meta_from_obj)
+}
+
+fn norm_medal_color(v: Option<&serde_json::Value>) -> Option<String> {
+    let v = v?;
+    if let Some(s) = v.as_str() {
+        let t = s.trim();
+        if let Some(hex) = t.strip_prefix('#')
+            && matches!(hex.len(), 3 | 6 | 8)
+            && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Some(t.to_ascii_lowercase());
+        }
+        return None;
+    }
+    v.as_u64()
+        .filter(|&n| n > 0 && n <= 0x00ff_ffff)
+        .map(|n| format!("#{n:06x}"))
+}
+
+fn extract_medal_colors_from_obj(obj: &serde_json::Value) -> Option<MedalColors> {
+    let v2_start = norm_medal_color(obj.get("v2_medal_color_start"));
+    let v2_end = norm_medal_color(obj.get("v2_medal_color_end"));
+    let v2_border = norm_medal_color(obj.get("v2_medal_color_border"));
+    if v2_start.is_some() || v2_end.is_some() || v2_border.is_some() {
+        let start = v2_start
+            .or_else(|| v2_end.clone())
+            .or_else(|| v2_border.clone())?;
+        let end = v2_end.unwrap_or_else(|| start.clone());
+        let border = v2_border.unwrap_or_else(|| start.clone());
+        return Some(MedalColors {
+            start,
+            end,
+            border,
+            text: norm_medal_color(
+                obj.get("v2_medal_color_text")
+                    .or_else(|| obj.get("color_v2")),
+            ),
+            level: norm_medal_color(obj.get("v2_medal_color_level")),
+        });
+    }
+    let start = norm_medal_color(
+        obj.get("color_start")
+            .or_else(|| obj.get("medal_color_start")),
+    );
+    let end = norm_medal_color(obj.get("color_end").or_else(|| obj.get("medal_color_end")));
+    let border = norm_medal_color(
+        obj.get("color_border")
+            .or_else(|| obj.get("medal_color_border")),
+    );
+    let base = norm_medal_color(obj.get("color").or_else(|| obj.get("medal_color")));
+    let start = start.or_else(|| base.clone()).or_else(|| border.clone())?;
+    let end = end.or(base).unwrap_or_else(|| start.clone());
+    let border = border.unwrap_or_else(|| start.clone());
+    Some(MedalColors {
+        start,
+        end,
+        border,
+        text: None,
+        level: None,
+    })
+}
+
+pub fn extract_medal_colors(
+    cmd: &str,
+    raw: &serde_json::Value,
+    enriched: Option<&serde_json::Value>,
+) -> Option<MedalColors> {
+    let base = cmd.split(':').next().unwrap_or(cmd).trim();
+    if base == "DANMU_MSG" {
+        if let Some(m) = raw.pointer("/info/0/15/user/medal")
+            && let Some(c) = extract_medal_colors_from_obj(m)
+        {
+            return Some(c);
+        }
+        if let Some(arr) = raw.pointer("/info/3").and_then(|v| v.as_array()) {
+            let start = norm_medal_color(arr.get(8));
+            let end = norm_medal_color(arr.get(9));
+            let border = norm_medal_color(arr.get(7));
+            let base_c = norm_medal_color(arr.get(4));
+            if let Some(s) = start.or_else(|| base_c.clone()).or_else(|| border.clone()) {
+                return Some(MedalColors {
+                    end: end.or(base_c).unwrap_or_else(|| s.clone()),
+                    border: border.unwrap_or_else(|| s.clone()),
+                    start: s,
+                    text: None,
+                    level: None,
+                });
+            }
+        }
+        return None;
+    }
+    for root in [enriched, Some(raw)].into_iter().flatten() {
+        for ptr in [
+            "/data/pb_decoded/uinfo/medal",
+            "/data/pb_decoded/fans_medal",
+            "/data/pb_decoded/medal_info",
+            "/data/sender_uinfo/medal",
+            "/data/uinfo/medal",
+            "/data/fans_medal",
+            "/data/medal_info",
+        ] {
+            if let Some(m) = root.pointer(ptr)
+                && let Some(c) = extract_medal_colors_from_obj(m)
+            {
+                return Some(c);
+            }
+        }
+    }
+    None
 }
 
 pub struct CollectorManager {
@@ -463,6 +574,7 @@ fn run_ws_session(
                         st.normalizer
                             .process_payload(cmd, val, st.meta.room_id, &st.meta.uname);
                     let meta = extract_interact_meta(cmd, val, enriched.as_ref());
+                    let medal_colors = extract_medal_colors(cmd, val, enriched.as_ref());
                     for mut ev in events {
                         ev.timestamp = sanitize_live_timestamp(ev.timestamp, now_ms);
                         if ev.kind == "live" && ev.start_time.is_none() {
@@ -477,10 +589,12 @@ fn run_ws_session(
                             &mut ev,
                         );
                         let is_enter = matches!(ev.kind.as_str(), "enter" | "guard_enter");
+                        let has_medal = ev.medal_name.is_some();
                         let _ = raw_tx.send(CollectorPacket {
                             event: ev,
                             contribution: is_enter.then_some(meta.contribution).flatten(),
                             relation_tail: is_enter.then(|| meta.relation_tail.clone()).flatten(),
+                            medal_colors: has_medal.then(|| medal_colors.clone()).flatten(),
                         });
                     }
                 }
@@ -529,6 +643,46 @@ mod tests {
         assert_eq!(
             extract_interact_meta("INTERACT_WORD_V2", &v2, Some(&v2)).contribution,
             Some(88)
+        );
+
+        let dm_v2 = json!({
+            "cmd": "DANMU_MSG",
+            "info": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {
+                "user": {
+                    "medal": {
+                        "v2_medal_color_start": "#4775EFCC",
+                        "v2_medal_color_end": "#4775EFCC",
+                        "v2_medal_color_border": "#58A1F8FF",
+                        "v2_medal_color_text": "#FFFFFFFF",
+                        "v2_medal_color_level": "#000B7099"
+                    }
+                }
+            }]]
+        });
+        assert_eq!(
+            extract_medal_colors("DANMU_MSG", &dm_v2, None),
+            Some(MedalColors {
+                start: "#4775efcc".into(),
+                end: "#4775efcc".into(),
+                border: "#58a1f8ff".into(),
+                text: Some("#ffffffff".into()),
+                level: Some("#000b7099".into()),
+            })
+        );
+
+        let dm_v1 = json!({
+            "cmd": "DANMU_MSG",
+            "info": [[], "", [], [24, "团", "主播", 123, 0x1a544b, "", 0, 0x1a544b, 0x1a544b, 0x529d92]]
+        });
+        assert_eq!(
+            extract_medal_colors("DANMU_MSG", &dm_v1, None),
+            Some(MedalColors {
+                start: "#1a544b".into(),
+                end: "#529d92".into(),
+                border: "#1a544b".into(),
+                text: None,
+                level: None,
+            })
         );
     }
 }

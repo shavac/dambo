@@ -222,7 +222,7 @@ export function classifyGuest(ev, { roomId, veteransSet, config }) {
     const uid = Number(ev.uid || 0);
     const base = {
         guardLevel: gl >= 1 && gl <= 3 ? gl : 0, isAdmin: Boolean(ev.is_admin),
-        medalName: isRoomMedal ? mName : '', medalLevel: isRoomMedal ? mLv : 0, isRoomMedal,
+        medalName: isRoomMedal ? mName : '', medalLevel: isRoomMedal ? mLv : 0, medalColors: isRoomMedal ? (ev.medal_colors || null) : null, isRoomMedal,
         isReturning: uid > 0 && veteransSet.has(uid),
         isHighValueNewcomer: Number(ev.contribution || 0) >= Number(config.contribution_threshold || 100),
         relationTail: normalizeRelationTail(ev.relation_tail),
@@ -238,7 +238,7 @@ export function mergeGuestInfo(prev, next, config) {
     const pick = nm && (!pm || next.medalLevel >= prev.medalLevel) ? next : pm ? prev : null;
     const base = {
         guardLevel: ga && gb ? Math.min(ga, gb) : (ga || gb), isAdmin: Boolean(prev.isAdmin || next.isAdmin),
-        isRoomMedal: Boolean(pick), medalName: pick ? pick.medalName : '', medalLevel: pick ? pick.medalLevel : 0,
+        isRoomMedal: Boolean(pick), medalName: pick ? pick.medalName : '', medalLevel: pick ? pick.medalLevel : 0, medalColors: pick ? (pick.medalColors || null) : null,
         isReturning: Boolean(prev.isReturning || next.isReturning),
         isHighValueNewcomer: Boolean(prev.isHighValueNewcomer || next.isHighValueNewcomer),
         relationTail: next.relationTail || prev.relationTail || null,

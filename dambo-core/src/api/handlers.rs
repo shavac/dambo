@@ -392,7 +392,7 @@ async fn sys_simulate(_: AdminGuard, State(st): St, Json(b): J<SimulateBody>) ->
         ..Default::default()
     };
     st.hub
-        .push_event_with_meta(&ev, b.contribution, b.relation_tail);
+        .push_event_with_meta(&ev, b.contribution, b.relation_tail, None);
     st.event_engine.enqueue(ev.sanitized_for_standard_stream());
     Ok(Json(json!({
         "ok": true,

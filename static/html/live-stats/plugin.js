@@ -42,7 +42,7 @@ function buildBadges(ev, { showFirst = false, showVip = true } = {}) {
     if (gl >= 1 && gl <= 3) out.push(el('span', `id-badge guard-b-${gl}`, t(`badge_guard_${gl}`)));
     if (ev?.is_admin) out.push(el('span', 'id-badge admin-b', t('badge_admin')));
     if (ev?.is_room_medal && ev?.medal_name) {
-        const mc = Dambo.utils.getBiliMedalColors(ev.medal_level);
+        const mc = Dambo.utils.getBiliMedalColors(ev.medal_level, ev.medal_colors);
         out.push(el('span', { className: 'id-badge medal-b is-room', style: { '--medal-bg': mc.bg, '--medal-border': mc.border } },
             el('span', 'medal-name', ev.medal_name), ev.medal_level > 0 ? el('span', 'medal-lv', String(ev.medal_level)) : null));
     }

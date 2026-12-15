@@ -332,7 +332,7 @@ impl DamboRuntime {
                 tokio::select! {
                     _ = cancel.cancelled() => break,
                     recv = rx.recv() => match recv {
-                        Ok(CollectorPacket { event: ev, contribution, relation_tail }) => {
+                        Ok(CollectorPacket { event: ev, contribution, relation_tail, medal_colors }) => {
                             if ev.kind == "combo_end" {
                                 ee.enqueue(ev);
                                 continue;
@@ -359,7 +359,7 @@ impl DamboRuntime {
                             {
                                 log::warn!("Persist room_change failed: {e}");
                             }
-                            hub.push_event_with_meta(&ev, contribution, relation_tail);
+                            hub.push_event_with_meta(&ev, contribution, relation_tail, medal_colors);
                             ee.enqueue(std_ev);
                         }
                         Err(broadcast::error::RecvError::Lagged(n)) => log::warn!("Dispatcher lagged {n}"),

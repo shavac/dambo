@@ -21,6 +21,17 @@ pub struct RelationTail {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MedalColors {
+    pub start: String,
+    pub end: String,
+    pub border: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct SnapshotItem {
     pub id: u64,
@@ -40,6 +51,8 @@ pub struct SnapshotItem {
     pub medal_level: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub medal_room_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub medal_colors: Option<MedalColors>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_admin: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

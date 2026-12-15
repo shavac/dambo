@@ -198,11 +198,38 @@
         [40, '#ff6212', '#ffbb00'],
         [Infinity, '#c2185b', '#ff9800'],
     ];
-    function getBiliMedalColors(level) {
+    function normalizeMedalHex(raw) {
+        if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0 && raw <= 0xffffff) {
+            return '#' + Math.floor(raw).toString(16).padStart(6, '0');
+        }
+        if (typeof raw !== 'string') return '';
+        const s = raw.trim();
+        return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(s) ? s.toLowerCase() : '';
+    }
+    function stripHexAlpha(hex) {
+        return typeof hex === 'string' && hex.length === 9 ? hex.slice(0, 7) : hex;
+    }
+    function getBiliMedalColors(levelOrItem, rawColors) {
+        const isObj = levelOrItem && typeof levelOrItem === 'object';
+        const level = isObj ? levelOrItem.medal_level : levelOrItem;
+        const src = rawColors && typeof rawColors === 'object' ? rawColors : (isObj ? levelOrItem.medal_colors : null);
+        if (src) {
+            const start = normalizeMedalHex(src.start);
+            const end = normalizeMedalHex(src.end) || start;
+            const borderRaw = normalizeMedalHex(src.border) || start;
+            if (start) {
+                const border = stripHexAlpha(borderRaw);
+                const text = normalizeMedalHex(src.text) || '#ffffff';
+                return {
+                    start, end, border, solid: stripHexAlpha(start), text,
+                    bg: start === end ? start : `linear-gradient(45deg, ${start}, ${end})`,
+                };
+            }
+        }
         const lv = Math.max(1, Math.floor(Number(level) || 1));
         const [, start, end] = BILI_MEDAL_TIERS.find(([max]) => lv <= max) || BILI_MEDAL_TIERS[0];
         return {
-            start, end, border: start, solid: start,
+            start, end, border: start, solid: start, text: '#ffffff',
             bg: start === end ? start : `linear-gradient(45deg, ${start}, ${end})`,
         };
     }

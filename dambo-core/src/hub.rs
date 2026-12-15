@@ -1,7 +1,7 @@
 use crate::config::FeedConfig;
 use crate::model::{
-    ChannelAMessage, RawBiliEvent, RelationTail, RoomInfoSnapshot, RoomStateSnapshot, SnapshotData,
-    SnapshotItem, now_unix_ms,
+    ChannelAMessage, MedalColors, RawBiliEvent, RelationTail, RoomInfoSnapshot, RoomStateSnapshot,
+    SnapshotData, SnapshotItem, now_unix_ms,
 };
 use std::collections::VecDeque;
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -67,11 +67,17 @@ impl SnapshotItem {
         show_medal: bool,
         contribution: Option<u64>,
         relation_tail: Option<RelationTail>,
+        medal_colors: Option<MedalColors>,
     ) -> Self {
-        let (medal_name, medal_level, medal_room_id) = if show_medal {
-            (e.medal_name.clone(), e.medal_level, e.medal_room_id)
+        let (medal_name, medal_level, medal_room_id, medal_colors) = if show_medal {
+            (
+                e.medal_name.clone(),
+                e.medal_level,
+                e.medal_room_id,
+                medal_colors,
+            )
         } else {
-            (None, None, None)
+            (None, None, None, None)
         };
         Self {
             id: 0,
@@ -85,6 +91,7 @@ impl SnapshotItem {
             medal_name,
             medal_level,
             medal_room_id,
+            medal_colors,
             is_admin: e.is_admin,
             contribution,
             relation_tail,
@@ -276,7 +283,7 @@ impl StateHub {
     }
 
     pub fn push_event(&self, event: &RawBiliEvent) {
-        self.push_event_with_meta(event, None, None);
+        self.push_event_with_meta(event, None, None, None);
     }
 
     pub fn push_event_with_meta(
@@ -284,6 +291,7 @@ impl StateHub {
         event: &RawBiliEvent,
         contribution: Option<u64>,
         relation_tail: Option<RelationTail>,
+        medal_colors: Option<MedalColors>,
     ) {
         if event.kind == "like_update" {
             if let Some(c) = event.room_like_count {
@@ -297,8 +305,15 @@ impl StateHub {
         ) {
             return;
         }
-        let mut item_opt = (event.kind != "enter" || self.show_enter)
-            .then(|| SnapshotItem::from_raw(event, self.show_medal, contribution, relation_tail));
+        let mut item_opt = (event.kind != "enter" || self.show_enter).then(|| {
+            SnapshotItem::from_raw(
+                event,
+                self.show_medal,
+                contribution,
+                relation_tail,
+                medal_colors,
+            )
+        });
         let keep = self.max_history > 0
             && matches!(
                 event.kind.as_str(),

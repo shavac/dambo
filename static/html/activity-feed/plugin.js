@@ -49,7 +49,7 @@ function renderFeed() {
                     el('span', `tag t-${it.type}`, t(`type_${it.type}`)),
                     it.guard_level >= 1 && it.guard_level <= 3 && el('span', `tag g-${it.guard_level}`, t(`badge_guard_${it.guard_level}`)),
                     it.is_room_medal && it.medal_name && (() => {
-                        const mc = U.getBiliMedalColors(it.medal_level);
+                        const mc = U.getBiliMedalColors(it.medal_level, it.medal_colors);
                         return el('span', { className: 'tag medal-room', style: { '--medal-bg': mc.bg, '--medal-border': mc.border } },
                             el('span', 'medal-name', it.medal_name), it.medal_level > 0 ? el('span', 'medal-lv', String(it.medal_level)) : null);
                     })(),

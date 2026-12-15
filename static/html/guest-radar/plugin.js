@@ -6,6 +6,7 @@ import {
 
 const { el } = Dambo.utils;
 const $ = (id) => document.getElementById(id);
+if (Dambo.utils.getQueryBool('safe_top', true) === false) $('app-shell').classList.add('no-safe-top');
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs, ...ch) => {
     const n = document.createElementNS(SVG_NS, tag);
@@ -46,7 +47,7 @@ function buildBadgesList(rec, { isHistory = false, maxBadges = 3 } = {}) {
     if (rec.isHighValueNewcomer && rec.guardLevel === 0 && !rec.isAdmin) out.push(el('span', 'guest-badge newcomer', t('badge_high_value')));
     let medal = null;
     if (rec.isRoomMedal && rec.medalName && rec.medalLevel > 0) {
-        const mc = Dambo.utils.getBiliMedalColors?.(rec.medalLevel) || { bg: '#5c968e', border: '#5c968e' };
+        const mc = Dambo.utils.getBiliMedalColors?.(rec.medalLevel, rec.medalColors) || { bg: '#5c968e', border: '#5c968e' };
         medal = el('span', {
             className: 'bili-medal',
             style: { '--medal-bg': mc.bg, '--medal-border': mc.border },
@@ -157,7 +158,7 @@ function pushHistoryRecord(rec) {
     roomState.history.unshift({
         id: rec.id, uid: rec.uid, uname: rec.uname, ts: rec.ts,
         tier: rec.tier, categoryId: rec.categoryId || null, priority: Number(rec.priority || 0),
-        guardLevel: rec.guardLevel, isAdmin: rec.isAdmin, medalName: rec.medalName, medalLevel: rec.medalLevel,
+        guardLevel: rec.guardLevel, isAdmin: rec.isAdmin, medalName: rec.medalName, medalLevel: rec.medalLevel, medalColors: rec.medalColors || null,
         isRoomMedal: rec.isRoomMedal, isReturning: rec.isReturning, isHighValueNewcomer: rec.isHighValueNewcomer,
         relationTail: rec.relationTail || null, accent: rec.accent || null, sunk: Boolean(rec.sunk),
     });

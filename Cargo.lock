@@ -287,9 +287,9 @@ dependencies = [
 
 [[package]]
 name = "blive-proto"
-version = "0.2.4"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39e3284a988d1a4b8397728ead24033e9ff56a6b60a5f2d27dc9531d07e3f803"
+checksum = "184a4cc7920c1b47ba0dc32c932e08c83e03a7736e5e07d1564f0960e0e74bc1"
 dependencies = [
  "base64 0.22.1",
  "brotlic",
