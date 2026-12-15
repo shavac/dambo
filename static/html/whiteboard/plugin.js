@@ -99,7 +99,8 @@ async function loadSceneBoard(sceneId) {
     scheduleDraw();
 }
 
-function handleBoardOp(payload) {
+function handleBoardOp(msg) {
+    const payload = msg && typeof msg === 'object' && msg.payload && typeof msg.payload === 'object' ? msg.payload : msg;
     if (!payload || typeof payload !== 'object') return;
     const evScene = Math.max(0, Math.floor(Number(payload.sceneId) || 0));
     if (currentSceneId >= 0 && evScene !== currentSceneId) return;
@@ -165,10 +166,16 @@ window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 
 Dambo.config.followActive(
-    (nextCfg, meta) => {
+    async (nextCfg, meta) => {
         const prevRatio = cfg.aspect_ratio;
         cfg = normalizeConfig(nextCfg);
-        const sid = Math.max(0, Math.floor(Number(meta?.sceneId) || 0));
+        let sid = Math.max(0, Math.floor(Number(meta?.sceneId) || 0));
+        if (meta?.isStaticLocked && sid === 0 && Dambo.scene?.key) {
+            try {
+                const pm = await Dambo.plugin.meta();
+                sid = Math.max(0, Math.floor(Number(pm?.scene) || 0));
+            } catch (_) {}
+        }
         if (prevRatio !== cfg.aspect_ratio) {
             fitRect = computeFitRect(viewW, viewH, cfg.aspect_ratio);
         }
@@ -184,6 +191,31 @@ Dambo.config.followActive(
 
 try {
     Dambo.topics.subscribe('@self', TOPIC_OPS, handleBoardOp);
+} catch (_) {
+    // Preview mode or unavailable SSE
+}
+
+try {
+    Dambo.storage.watch(STORE_BOARDS_NS, (ev) => {
+        if (currentSceneId < 0 || !ev) return;
+        const key = boardKeyForScene(currentSceneId);
+        if (ev.op === 'clear' || (ev.op === 'delete' && Array.isArray(ev.keys) && ev.keys.includes(key))) {
+            liveStrokes.clear();
+            items = [];
+            scheduleDraw();
+            return;
+        }
+        if (ev.values && Object.prototype.hasOwnProperty.call(ev.values, key)) {
+            const snap = ev.values[key];
+            if (snap && Array.isArray(snap.items)) {
+                liveStrokes.clear();
+                items = sanitizeItems(snap.items);
+                scheduleDraw();
+            }
+        } else if (Array.isArray(ev.keys) && ev.keys.includes(key)) {
+            loadSceneBoard(currentSceneId);
+        }
+    });
 } catch (_) {
     // Preview mode or unavailable SSE
 }

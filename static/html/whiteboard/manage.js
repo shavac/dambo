@@ -151,12 +151,20 @@ function updateHistoryButtons() {
     $('item-count-pill').textContent = t('items_count', { n: items.length });
 }
 
+let authPrompted = false;
+function handleWriteError(err) {
+    if (err && (err.status === 401 || err.status === 403) && !authPrompted) {
+        authPrompted = true;
+        authModal.open(err.message || '').finally(() => { authPrompted = false; });
+    }
+}
+
 function publishOp(payload) {
     Dambo.topics.publish(TOPIC_OPS, {
         ...payload,
         sceneId: editingSceneId,
         clientId,
-    }).catch(() => {});
+    }).catch(handleWriteError);
 }
 
 function schedulePersistBoard(immediate = false) {
@@ -165,7 +173,7 @@ function schedulePersistBoard(immediate = false) {
     const snap = { version: 1, updatedAt: Date.now(), items: cloneItems(items) };
     const run = () => {
         persistTimer = null;
-        Dambo.storage.set(STORE_BOARDS_NS, boardKeyForScene(sid), snap).catch(() => {});
+        Dambo.storage.set(STORE_BOARDS_NS, boardKeyForScene(sid), snap).catch(handleWriteError);
     };
     if (immediate) run();
     else persistTimer = setTimeout(run, 400);
@@ -649,9 +657,12 @@ function handleClearBoard() {
 async function listSaveSlots() {
     try {
         const res = await Dambo.storage.list(STORE_SAVES_NS);
-        const entries = Array.isArray(res?.entries) ? res.entries : [];
-        return entries
-            .map((e) => ({ key: e.key, ...(e.value && typeof e.value === 'object' ? e.value : {}) }))
+        const rows = Array.isArray(res?.entries)
+            ? res.entries.map((e) => ({ key: e.key, ...(e.value && typeof e.value === 'object' ? e.value : {}) }))
+            : (res && typeof res === 'object'
+                ? Object.entries(res).map(([key, value]) => ({ key, ...(value && typeof value === 'object' ? value : {}) }))
+                : []);
+        return rows
             .filter((s) => s.key && Array.isArray(s.items))
             .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
     } catch (_) {
@@ -958,7 +969,8 @@ async function resetSceneConfig() {
 }
 
 // Remote collaborator sync
-function handleRemoteOp(payload) {
+function handleRemoteOp(msg) {
+    const payload = msg && typeof msg === 'object' && msg.payload && typeof msg.payload === 'object' ? msg.payload : msg;
     if (!payload || payload.clientId === clientId) return;
     const evScene = Math.max(0, Math.floor(Number(payload.sceneId) || 0));
     if (evScene !== editingSceneId) return;
@@ -1178,6 +1190,22 @@ async function init() {
     const ro = new ResizeObserver(() => resizeCanvas());
     ro.observe(stageEl);
     resizeCanvas();
+
+    // Auto-unlock via LAN QR hash token (#t=...) in Strict mode
+    if (window.location.hash && window.location.hash.length > 1) {
+        try {
+            const hp = new URLSearchParams(window.location.hash.slice(1));
+            const tok = hp.get('t');
+            if (tok) {
+                hp.delete('t');
+                const nextHash = hp.toString() ? `#${hp}` : '';
+                window.history.replaceState(null, '', window.location.pathname + window.location.search + nextHash);
+                await Dambo.plugin.unlockManage(tok);
+            }
+        } catch (err) {
+            authModal.open(err?.message || '');
+        }
+    }
 
     try {
         const res = await Dambo.scene.list();
