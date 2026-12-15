@@ -47,10 +47,10 @@ function buildBadgesList(rec, { isHistory = false, maxBadges = 3 } = {}) {
     if (rec.isHighValueNewcomer && rec.guardLevel === 0 && !rec.isAdmin) out.push(el('span', 'guest-badge newcomer', t('badge_high_value')));
     let medal = null;
     if (rec.isRoomMedal && rec.medalName && rec.medalLevel > 0) {
-        const mc = Dambo.utils.getBiliMedalColors?.(rec.medalLevel, rec.medalColors) || { bg: '#5c968e', border: '#5c968e' };
+        const mc = Dambo.utils.getBiliMedalColors?.(rec.medalLevel, rec.medalColors) || { bg: '#5c968e', border: '#5c968e', text: '#ffffff' };
         medal = el('span', {
             className: 'bili-medal',
-            style: { '--medal-bg': mc.bg, '--medal-border': mc.border },
+            style: { '--medal-bg': mc.bg, '--medal-border': mc.border, '--medal-text': mc.text || '#ffffff' },
         }, el('span', 'bili-medal-name', rec.medalName), el('span', 'bili-medal-lv', String(rec.medalLevel)));
     }
     const left = out.slice(0, medal ? Math.max(0, maxBadges - 1) : maxBadges);

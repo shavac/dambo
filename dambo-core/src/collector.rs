@@ -219,9 +219,20 @@ pub fn extract_medal_colors(
         }
         return None;
     }
-    for root in [enriched, Some(raw)].into_iter().flatten() {
+    let decoded_owned;
+    let decoded_ref = if enriched.is_some() {
+        enriched
+    } else if raw.pointer("/data/pb").is_some() {
+        decoded_owned = enrich_raw_json_with_pb_decoded(raw);
+        Some(&decoded_owned)
+    } else {
+        None
+    };
+    for root in [decoded_ref, Some(raw)].into_iter().flatten() {
         for ptr in [
             "/data/pb_decoded/uinfo/medal",
+            "/data/pb_decoded/sender_uinfo/medal",
+            "/data/pb_decoded/medal",
             "/data/pb_decoded/fans_medal",
             "/data/pb_decoded/medal_info",
             "/data/sender_uinfo/medal",
@@ -542,9 +553,11 @@ fn run_ws_session(
             Ok(LiveWsPoll::Packets) => {
                 let record_raw = rec.is_record_raw_enabled();
                 for val in &jsons {
-                    let enriched = record_raw.then(|| {
+                    let cmd = val.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
+                    let needs_pb = val.pointer("/data/pb").is_some();
+                    let enriched = (record_raw || needs_pb).then(|| {
                         let e = enrich_raw_json_with_pb_decoded(val);
-                        if let Err(err) = rec.record_raw_value(e.clone()) {
+                        if record_raw && let Err(err) = rec.record_raw_value(e.clone()) {
                             log::error!("Raw packet capture write failed: {err}");
                         }
                         e
@@ -569,7 +582,6 @@ fn run_ws_session(
                         }
                     }
 
-                    let cmd = val.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
                     let events =
                         st.normalizer
                             .process_payload(cmd, val, st.meta.room_id, &st.meta.uname);
@@ -676,6 +688,30 @@ mod tests {
         });
         assert_eq!(
             extract_medal_colors("DANMU_MSG", &dm_v1, None),
+            Some(MedalColors {
+                start: "#1a544b".into(),
+                end: "#529d92".into(),
+                border: "#1a544b".into(),
+                text: None,
+                level: None,
+            })
+        );
+
+        let iw_v2 = json!({
+            "cmd": "INTERACT_WORD_V2",
+            "data": {
+                "pb_decoded": {
+                    "medal": {
+                        "color": 0x1a544b,
+                        "color_start": 0x1a544b,
+                        "color_end": 0x529d92,
+                        "color_border": 0x1a544b
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            extract_medal_colors("INTERACT_WORD_V2", &iw_v2, Some(&iw_v2)),
             Some(MedalColors {
                 start: "#1a544b".into(),
                 end: "#529d92".into(),

@@ -37,7 +37,7 @@ html, body { background: transparent !important; user-select: none; }
 .guest-badge.guard-1 { color: #fb7185; } .guest-badge.guard-2 { color: #c084fc; } .guest-badge.guard-3 { color: #38bdf8; }
 .bili-medal { display: inline-flex; align-items: center; overflow: hidden; border-radius: 3px; border: 1px solid var(--medal-border, #5c968e); font-size: calc(var(--pinned-fs) * 0.8); font-weight: 600; line-height: 1.15; white-space: nowrap; text-shadow: none; }
 .history-row .bili-medal { font-size: calc(var(--history-fs) * 0.85); }
-.bili-medal-name { padding: 0.5px 4px; background: var(--medal-bg, #5c968e); color: #fff; }
+.bili-medal-name { padding: 0.5px 4px; background: var(--medal-bg, #5c968e); color: var(--medal-text, #fff); }
 .bili-medal-lv { padding: 0.5px 3.5px; background: rgba(255, 255, 255, 0.94); color: var(--medal-border, #5c968e); font-weight: 700; font-variant-numeric: tabular-nums; }
 .history-row .guest-badge { font-size: calc(var(--history-fs) * 0.88); }
 .guest-badge.tail-icon-only { padding: 0 1px; background: transparent !important; border-color: transparent !important; }
