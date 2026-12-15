@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <base href="/whiteboard/" />
-  <title>互动白板 · 创作与同步控制端</title>
+  <title>互动画板 · 创作与同步控制端</title>
   <link rel="stylesheet" href="./manage.css" />
 </head>
 <body class="wb-manage-body">
@@ -12,7 +12,7 @@
     <div class="tb-left">
       <div class="brand">
         <span class="brand-dot"></span>
-        <span class="tb-title" data-i18n="brand_title">互动白板</span>
+        <span class="tb-title" data-i18n="brand_title">互动画板</span>
       </div>
       <label class="tb-label" for="scene-select" data-i18n="scene_label">场景</label>
       <select id="scene-select" class="tb-select tb-select-sm"></select>
@@ -93,13 +93,15 @@
           </div>
           <div class="wb-zoom-group" data-i18n-title="zoom_hint">
             <button type="button" class="tb-btn tb-btn-sm" data-action="zoom-out" aria-label="Zoom Out">−</button>
-            <span id="zoom-val" class="mono muted-sm wb-zoom-val">100%</span>
+            <label class="wb-dim-input"><span>W</span><input type="number" id="view-w-input" min="15" max="400" step="5" value="100" aria-label="Width %" /><span>%</span></label>
+            <span class="muted-sm">×</span>
+            <label class="wb-dim-input"><span>H</span><input type="number" id="view-h-input" min="15" max="400" step="5" value="100" aria-label="Height %" /><span>%</span></label>
             <button type="button" class="tb-btn tb-btn-sm" data-action="zoom-in" aria-label="Zoom In">+</button>
             <button type="button" class="tb-btn tb-btn-sm" data-action="zoom-reset" data-i18n="zoom_reset">复位</button>
           </div>
         </div>
         <div class="wb-bar-group">
-          <span id="stage-hint" class="hint wb-stage-hint" data-i18n="zoom_hint">拖动四角手柄 / 滚轮 / 双指缩放并实时同步至展示端</span>
+          <span id="stage-hint" class="hint wb-stage-hint" data-i18n="zoom_hint">拖动四边/四角手柄或输入宽高调整画布尺寸并同步至展示端</span>
           <span id="item-count-pill" class="badge mono">0</span>
         </div>
       </div>
@@ -127,10 +129,10 @@
       </div>
       <div class="stack wb-settings-scroll">
         <section class="cfg-section wb-bg-section">
-          <div class="cfg-section-title" data-i18n="sec_bg">白板背景（同步输出端）</div>
+          <div class="cfg-section-title" data-i18n="sec_bg">画板背景（同步输出端）</div>
           <div class="segmented wb-bg-mode-seg" role="group">
             <button type="button" class="seg-btn active" data-action="set-bg-mode" data-bg-mode="transparent" data-i18n="bg_transparent">透明</button>
-            <button type="button" class="seg-btn" data-action="set-bg-mode" data-bg-mode="color" data-i18n="bg_color">纯色</button>
+            <button type="button" class="seg-btn" data-action="set-bg-mode" data-bg-mode="color" data-i18n="bg_color">颜色填充</button>
             <button type="button" class="seg-btn" data-action="set-bg-mode" data-bg-mode="image" data-i18n="bg_image">背景图</button>
           </div>
           <div id="bg-color-controls" class="stack hidden">
@@ -175,7 +177,7 @@
   <div id="saves-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-card wb-modal-wide">
       <div class="between">
-        <h3 class="modal-title" data-i18n="saves_title">白板存档库与文件导入导出</h3>
+        <h3 class="modal-title" data-i18n="saves_title">画板存档库与文件导入导出</h3>
         <button type="button" class="tb-btn tb-btn-sm" data-action="close-saves" data-i18n="close">关闭</button>
       </div>
       <form id="save-slot-form" class="row">

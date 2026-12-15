@@ -72,9 +72,28 @@ html, body.wb-manage-body {
   gap: 4px;
 }
 
-.wb-zoom-val {
-  min-width: 40px;
-  text-align: center;
+.wb-dim-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.wb-dim-input input {
+  width: 42px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  text-align: right;
+  outline: none;
 }
 
 .wb-stage-hint {

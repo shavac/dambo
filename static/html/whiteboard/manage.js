@@ -184,8 +184,10 @@ function getViewRect() {
 }
 
 function updateZoomReadout() {
-    const elZoom = $('zoom-val');
-    if (elZoom) elZoom.textContent = `${Math.round(view.scale * 100)}%`;
+    const wEl = $('view-w-input');
+    const hEl = $('view-h-input');
+    if (wEl && document.activeElement !== wEl) wEl.value = String(Math.round(view.scaleX * 100));
+    if (hEl && document.activeElement !== hEl) hEl.value = String(Math.round(view.scaleY * 100));
 }
 
 function applyViewChange(next, { immediatePersist = false } = {}) {
@@ -304,6 +306,8 @@ function drawResizeOverlay(vr) {
     ctx.setLineDash([6, 4]);
     ctx.strokeRect(vr.x + 0.75, vr.y + 0.75, vr.width - 1.5, vr.height - 1.5);
     ctx.setLineDash([]);
+    const mx = vr.x + vr.width / 2;
+    const my = vr.y + vr.height / 2;
     const corners = [
         [vr.x, vr.y],
         [vr.x + vr.width, vr.y],
@@ -319,6 +323,19 @@ function drawResizeOverlay(vr) {
         ctx.fill();
         ctx.stroke();
     }
+    const edges = [
+        [mx, vr.y, 16, 5],
+        [mx, vr.y + vr.height, 16, 5],
+        [vr.x, my, 5, 16],
+        [vr.x + vr.width, my, 5, 16],
+    ];
+    for (const [ex, ey, ew, eh] of edges) {
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(ex - ew / 2, ey - eh / 2, ew, eh);
+        ctx.strokeRect(ex - ew / 2, ey - eh / 2, ew, eh);
+    }
     ctx.restore();
 }
 
@@ -326,14 +343,20 @@ function hitTestResizeHandle(clientX, clientY, rect) {
     const lx = clientX - rect.left;
     const ly = clientY - rect.top;
     const vr = getViewRect();
-    const corners = [
+    const mx = vr.x + vr.width / 2;
+    const my = vr.y + vr.height / 2;
+    const handles = [
         { id: 'nw', x: vr.x, y: vr.y, cursor: 'nwse-resize' },
         { id: 'ne', x: vr.x + vr.width, y: vr.y, cursor: 'nesw-resize' },
         { id: 'sw', x: vr.x, y: vr.y + vr.height, cursor: 'nesw-resize' },
         { id: 'se', x: vr.x + vr.width, y: vr.y + vr.height, cursor: 'nwse-resize' },
+        { id: 'n', x: mx, y: vr.y, cursor: 'ns-resize' },
+        { id: 's', x: mx, y: vr.y + vr.height, cursor: 'ns-resize' },
+        { id: 'w', x: vr.x, y: my, cursor: 'ew-resize' },
+        { id: 'e', x: vr.x + vr.width, y: my, cursor: 'ew-resize' },
     ];
-    for (const c of corners) {
-        if (Math.hypot(lx - c.x, ly - c.y) <= 20) return c;
+    for (const h of handles) {
+        if (Math.hypot(lx - h.x, ly - h.y) <= 20) return h;
     }
     return null;
 }
@@ -523,7 +546,8 @@ canvas.addEventListener('pointerdown', (e) => {
             const [p1, p2] = Array.from(touchPointers.values());
             pinchSession = {
                 startDist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
-                startScale: view.scale,
+                startScaleX: view.scaleX,
+                startScaleY: view.scaleY,
                 startMidX: (p1.x + p2.x) / 2,
                 startMidY: (p1.y + p2.y) / 2,
                 startOffX: view.offsetX,
@@ -534,23 +558,19 @@ canvas.addEventListener('pointerdown', (e) => {
         }
     }
 
-    // Corner resize handles work with mouse, touch, AND stylus!
+    // Edge & corner resize handles work with mouse, touch, AND stylus!
     const handle = hitTestResizeHandle(e.clientX, e.clientY, rect);
     if (handle) {
         e.preventDefault();
         activePointerId = e.pointerId;
         try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
         const vr = getViewRect();
-        const cx = vr.x + vr.width / 2;
-        const cy = vr.y + vr.height / 2;
-        const lx = e.clientX - rect.left;
-        const ly = e.clientY - rect.top;
         resizingHandle = {
-            corner: handle.id,
-            cx,
-            cy,
-            startDist: Math.max(20, Math.hypot(lx - cx, ly - cy)),
-            startScale: view.scale,
+            kind: handle.id,
+            cx: vr.x + vr.width / 2,
+            cy: vr.y + vr.height / 2,
+            startScaleX: view.scaleX,
+            startScaleY: view.scaleY,
         };
         return;
     }
@@ -639,8 +659,10 @@ canvas.addEventListener('pointermove', (e) => {
             const curDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
             const midX = (p1.x + p2.x) / 2;
             const midY = (p1.y + p2.y) / 2;
+            const ratio = curDist / pinchSession.startDist;
             applyViewChange({
-                scale: pinchSession.startScale * (curDist / pinchSession.startDist),
+                scaleX: pinchSession.startScaleX * ratio,
+                scaleY: pinchSession.startScaleY * ratio,
                 offsetX: pinchSession.startOffX + (midX - pinchSession.startMidX) / fitRect.width,
                 offsetY: pinchSession.startOffY + (midY - pinchSession.startMidY) / fitRect.height,
             });
@@ -660,11 +682,25 @@ canvas.addEventListener('pointermove', (e) => {
     if (resizingHandle) {
         const lx = e.clientX - rect.left;
         const ly = e.clientY - rect.top;
-        const curDist = Math.max(10, Math.hypot(lx - resizingHandle.cx, ly - resizingHandle.cy));
-        applyViewChange({
-            ...view,
-            scale: resizingHandle.startScale * (curDist / resizingHandle.startDist),
-        });
+        const k = resizingHandle.kind;
+        let nextSX = view.scaleX;
+        let nextSY = view.scaleY;
+        const halfW = Math.max(12, Math.abs(lx - resizingHandle.cx));
+        const halfH = Math.max(12, Math.abs(ly - resizingHandle.cy));
+        if (k === 'w' || k === 'e') {
+            nextSX = (halfW * 2) / fitRect.width;
+        } else if (k === 'n' || k === 's') {
+            nextSY = (halfH * 2) / fitRect.height;
+        } else {
+            nextSX = (halfW * 2) / fitRect.width;
+            nextSY = (halfH * 2) / fitRect.height;
+            if (e.shiftKey) {
+                const factor = Math.max(nextSX / resizingHandle.startScaleX, nextSY / resizingHandle.startScaleY);
+                nextSX = resizingHandle.startScaleX * factor;
+                nextSY = resizingHandle.startScaleY * factor;
+            }
+        }
+        applyViewChange({ ...view, scaleX: nextSX, scaleY: nextSY });
         return;
     }
 
@@ -793,8 +829,17 @@ canvas.addEventListener('pointercancel', (e) => finishPointer(e, true));
 canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
-    applyViewChange({ ...view, scale: view.scale * factor });
+    applyViewChange({ ...view, scaleX: view.scaleX * factor, scaleY: view.scaleY * factor });
 }, { passive: false });
+
+$('view-w-input').addEventListener('change', (e) => {
+    const v = Number(e.target.value);
+    if (Number.isFinite(v)) applyViewChange({ ...view, scaleX: v / 100 }, { immediatePersist: true });
+});
+$('view-h-input').addEventListener('change', (e) => {
+    const v = Number(e.target.value);
+    if (Number.isFinite(v)) applyViewChange({ ...view, scaleY: v / 100 }, { immediatePersist: true });
+});
 
 // Undo / Redo / Clear
 function doUndo() {
@@ -1297,8 +1342,8 @@ delegateActions(document.body, {
     'set-bg-color': (btn) => updateBgDraft({ bg_mode: 'color', bg_color: btn.dataset.color }),
     'pick-bg-image': () => $('bg-image-input').click(),
     'clear-bg-image': () => updateBgDraft({ bg_image_url: '' }),
-    'zoom-in': () => applyViewChange({ ...view, scale: view.scale * 1.15 }, { immediatePersist: true }),
-    'zoom-out': () => applyViewChange({ ...view, scale: view.scale / 1.15 }, { immediatePersist: true }),
+    'zoom-in': () => applyViewChange({ ...view, scaleX: view.scaleX * 1.15, scaleY: view.scaleY * 1.15 }, { immediatePersist: true }),
+    'zoom-out': () => applyViewChange({ ...view, scaleX: view.scaleX / 1.15, scaleY: view.scaleY / 1.15 }, { immediatePersist: true }),
     'zoom-reset': () => applyViewChange({ ...DEFAULT_VIEW }, { immediatePersist: true }),
     'pick-ref-img': () => $('ref-img-input').click(),
     'clear-ref-img': () => {

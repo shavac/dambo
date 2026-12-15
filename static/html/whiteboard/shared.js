@@ -144,12 +144,14 @@ export function computeFitRect(containerW, containerH, aspectKey) {
     };
 }
 
-export const DEFAULT_VIEW = { scale: 1, offsetX: 0, offsetY: 0 };
+export const DEFAULT_VIEW = { scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 };
 
 export function normalizeView(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
+    const legacy = src.scale !== undefined ? src.scale : 1;
     return {
-        scale: round4(clampNum(src.scale, 0.25, 4, 1)),
+        scaleX: round4(clampNum(src.scaleX ?? legacy, 0.15, 4, 1)),
+        scaleY: round4(clampNum(src.scaleY ?? legacy, 0.15, 4, 1)),
         offsetX: round4(clampNum(src.offsetX, -1.5, 1.5, 0)),
         offsetY: round4(clampNum(src.offsetY, -1.5, 1.5, 0)),
     };
@@ -157,8 +159,8 @@ export function normalizeView(raw) {
 
 export function computeViewRect(fitRect, view) {
     const v = normalizeView(view);
-    const w = Math.max(1, fitRect.width * v.scale);
-    const h = Math.max(1, fitRect.height * v.scale);
+    const w = Math.max(1, fitRect.width * v.scaleX);
+    const h = Math.max(1, fitRect.height * v.scaleY);
     return {
         x: fitRect.x + (fitRect.width - w) / 2 + v.offsetX * fitRect.width,
         y: fitRect.y + (fitRect.height - h) / 2 + v.offsetY * fitRect.height,
@@ -663,8 +665,8 @@ export function applyBoardOp(currentItems, liveMap, msg, opts = {}) {
 }
 
 export const I18N = [
-    ['page_title', '互动白板 · 创作与同步控制端', 'Interactive Whiteboard · Studio & Sync', 'インタラクティブ白板 · 作成＆同期'],
-    ['brand_title', '互动白板', 'Whiteboard', 'インタラクティブ白板'],
+    ['page_title', '互动画板 · 创作与同步控制端', 'Interactive Canvas Board · Studio & Sync', 'インタラクティブ画板 · 作成＆同期'],
+    ['brand_title', '互动画板', 'Canvas Board', 'インタラクティブ画板'],
     ['scene_label', '场景', 'Scene', 'シーン'],
     ['mode_persistent', '常驻保留', 'Persistent', '常駐表示'],
     ['mode_fade', '临时淡出', 'Auto-Fade', '自動フェード'],
@@ -697,11 +699,11 @@ export const I18N = [
     ['ref_img_load', '参考底图', 'Ref Image', '下絵読込'],
     ['ref_img_clear', '移除底图', 'Clear Ref', '下絵消去'],
     ['zoom_reset', '复位', 'Reset', 'リセット'],
-    ['zoom_hint', '拖动四角手柄 / 滚轮 / 双指缩放并实时同步至展示端', 'Drag corners / wheel / pinch to resize & sync to output', '四隅ドラッグ・ホイール・ピンチで拡縮して出力へ同期'],
+    ['zoom_hint', '拖动四边/四角手柄或输入宽高调整画布尺寸并同步至展示端', 'Drag edges/corners or enter W×H to resize & sync to output', '四辺/四隅ドラッグや数値入力でサイズ変更し出力へ同期'],
     ['ref_img_hint', '参考底图与网格仅在本控制端显示，绝不输出到直播端', 'Reference image & grid are local only and never appear on stream output', '下絵とグリッドは操作画面のみ表示され、配信画面には出力されません'],
     ['text_placeholder', '输入标注文字（Enter 确认，Shift+Enter 换行）…', 'Type text (Enter to confirm, Shift+Enter newline)…', 'テキストを入力（Enterで確定、Shift+Enterで改行）…'],
     ['text_hint', '点击空白处新建文字，点击已有文字可编辑或拖动位置', 'Click empty area to add text; click or drag existing text', '空白クリックで新規作成、既存テキストはクリック編集・ドラッグ移動'],
-    ['saves_title', '白板存档库与文件导入导出', 'Whiteboard Saves & Import / Export', '白板アーカイブと入出力'],
+    ['saves_title', '画板存档库与文件导入导出', 'Board Saves & Import / Export', '画板アーカイブと入出力'],
     ['save_name_ph', '输入存档名称（如：BOSS 机制讲解图）…', 'Save slot name (e.g. Boss Mechanics)…', '保存名を入力（例：ボスギミック図）…'],
     ['btn_save_slot', '保存当前画布', 'Save Board', '現在を保存'],
     ['btn_export_json', '导出 JSON', 'Export JSON', 'JSON書出'],
@@ -725,9 +727,9 @@ export const I18N = [
     ['lbl_fade_delay', '临时讲解停留时长 (秒)', 'Fade Hold Duration (s)', 'フェード待機時間 (秒)'],
     ['lbl_fade_dur', '淡出消隐时长 (秒)', 'Fade-Out Duration (s)', 'フェード時間 (秒)'],
     ['lbl_aspect', '逻辑画幅比例', 'Logical Aspect Ratio', '論理アスペクト比'],
-    ['sec_bg', '白板背景（同步输出端）', 'Board Background (Synced)', '白板背景（出力同期）'],
+    ['sec_bg', '画板背景（同步输出端）', 'Board Background (Synced)', '画板背景（出力同期）'],
     ['bg_transparent', '透明', 'Transparent', '透過'],
-    ['bg_color', '纯色', 'Color', '単色'],
+    ['bg_color', '颜色填充', 'Color Fill', '単色'],
     ['bg_image', '背景图', 'Image', '画像'],
     ['lbl_bg_color', '背景颜色', 'Background Color', '背景色'],
     ['lbl_bg_opacity', '背景不透明度', 'Background Opacity', '背景の不透明度'],
@@ -762,9 +764,9 @@ export const I18N = [
     ['toast_slot_appended', '已叠加「{{name}}」（可撤销）', 'Overlaid "{{name}}" (undoable)', '「{{name}}」を重ねました'],
     ['toast_slot_deleted', '已删除存档「{{name}}」', 'Deleted "{{name}}"', '「{{name}}」を削除しました'],
     ['toast_cleared', '已清屏（可撤销）', 'Board cleared (undoable)', '全消去しました（元に戻せます）'],
-    ['toast_exported_json', '已导出白板 JSON 文件', 'Exported whiteboard JSON', 'JSONファイルを書き出しました'],
+    ['toast_exported_json', '已导出画板 JSON 文件', 'Exported board JSON', 'JSONファイルを書き出しました'],
     ['toast_exported_png', '已导出透明 PNG 图片', 'Exported transparent PNG', '透過PNGを書き出しました'],
-    ['toast_invalid_json', '文件格式无效，请选择互动白板 JSON 文件', 'Invalid whiteboard JSON file', '無効なJSONファイルです'],
+    ['toast_invalid_json', '文件格式无效，请选择互动画板 JSON 文件', 'Invalid board JSON file', '無効なJSONファイルです'],
     ['toast_slot_name_req', '请输入存档名称', 'Please enter a save name', '保存名を入力してください'],
     ['toast_slot_limit', '存档数量已达上限（40），请先删除旧存档', 'Max 40 save slots reached', '保存枠の上限(40)に達しました'],
     ['items_count', '{{n}} 项', '{{n}} items', '{{n}} 件'],
