@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <base href="/gift-log/" />
+  <title>礼物流水</title>
+  <link rel="stylesheet" href="./plugin.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <section id="board" class="board">
+      <header class="top-bar">
+        <nav id="tab-bar" class="tab-bar" role="tablist"></nav>
+        <div class="top-meta">
+          <span id="live-dot" class="live-dot" aria-hidden="true"></span>
+          <span id="room-pill" class="room-pill hidden"></span>
+        </div>
+      </header>
+
+      <main class="view-area">
+        <div id="panel-flow" class="tab-panel active">
+          <div id="flow-top-hint" class="scroll-hint hidden"></div>
+          <div id="flow-list" class="record-list"></div>
+        </div>
+
+        <div id="panel-sc" class="tab-panel">
+          <div id="sc-top-hint" class="scroll-hint hidden"></div>
+          <div id="sc-list" class="record-list"></div>
+        </div>
+
+        <div id="panel-summary" class="tab-panel">
+          <div class="summary-head">
+            <div class="kpi-main">
+              <div class="kpi-box">
+                <span id="lbl-kpi-total" class="kpi-lbl"></span>
+                <strong id="val-kpi-total" class="kpi-val accent">¥0</strong>
+              </div>
+              <div class="kpi-box">
+                <span id="lbl-kpi-users" class="kpi-lbl"></span>
+                <strong id="val-kpi-users" class="kpi-val">0</strong>
+              </div>
+            </div>
+            <div class="kpi-sub">
+              <span class="sub-chip"><i id="lbl-kpi-gift"></i><b id="val-kpi-gift">¥0</b></span>
+              <span class="sub-chip guard"><i id="lbl-kpi-guard"></i><b id="val-kpi-guard">¥0</b></span>
+              <span class="sub-chip sc"><i id="lbl-kpi-sc"></i><b id="val-kpi-sc">¥0</b></span>
+            </div>
+          </div>
+          <div id="summary-list" class="record-list"></div>
+        </div>
+      </main>
+    </section>
+  </div>
+
+  <script src="/sdk/dambo.js"></script>
+  <script type="module" src="./plugin.js"></script>
+</body>
+</html>

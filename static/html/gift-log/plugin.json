@@ -1,0 +1,66 @@
+{
+  "plugin_id": "gift-log",
+  "version": "1.0.0",
+  "name": "礼物流水",
+  "title_i18n": {
+    "zh-CN": "礼物流水",
+    "en": "Gift Log",
+    "ja": "ギフト履歴"
+  },
+  "description": "按场次隔离的极简三 Tab 礼物流水插件：支持实时礼物/上舰/SC 流水（同人连击原地刷新 + 50 条热窗口 + 向上翻页读库）、SC 独立清单（点击标记已读）与内存增量消费汇总。",
+  "obs": {
+    "width": 360,
+    "height": 540
+  },
+  "defaults": {
+    "min_price_cny": {
+      "type": "number",
+      "value": 0,
+      "meta": {
+        "min": 0,
+        "max": 100000,
+        "step": 0.1,
+        "label": "最低显示金额 (¥)",
+        "description": "过滤低于该人民币金额的消费记录（0 表示不过滤）"
+      }
+    },
+    "show_free_gift": {
+      "type": "bool",
+      "value": false,
+      "meta": {
+        "label": "显示免费礼物",
+        "description": "开启后且最低金额为 0 时展示 0 元免费礼物"
+      }
+    },
+    "bg_opacity": {
+      "type": "number",
+      "value": 0.3,
+      "meta": {
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "format": "percent",
+        "label": "背景不透明度"
+      }
+    },
+    "locale": {
+      "type": "enum",
+      "value": "auto",
+      "meta": {
+        "label": "界面语言",
+        "options": [
+          { "value": "auto", "label": "跟随系统 / 浏览器" },
+          { "value": "zh-CN", "label": "简体中文" },
+          { "value": "en", "label": "English" },
+          { "value": "ja", "label": "日本語" }
+        ]
+      }
+    }
+  },
+  "storage_namespaces": [
+    {
+      "name": "gift_log_session",
+      "description": "场次切换与清空的轻量实时同步信号"
+    }
+  ]
+}

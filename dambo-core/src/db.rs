@@ -15,6 +15,7 @@ pub const SCENE_CONFIGS_TABLE: TableDefinition<(u32, &str, &str), &[u8]> =
 pub const KEY_AUTH_SESSION: &str = "auth_session";
 pub const KEY_APP_STATE: &str = "app_state";
 pub const KEY_SCENES_PRESETS_SEEDED: &str = "scenes_presets_seeded";
+pub const KEY_SESSION_REGISTRY: &str = "session_registry";
 
 pub const PLUGIN_SCOPE_PREFIX: &str = "plugin";
 pub const PLUGIN_TOPIC_PREFIX: &str = "shared";

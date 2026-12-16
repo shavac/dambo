@@ -18,6 +18,7 @@ use crate::{
         merge_config_for_scene,
     },
     server::{AppState, referer_segments},
+    session_store::{DEFAULT_FETCH_LIMIT, FetchBeforeQuery, UpsertGiftInput},
 };
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::response::{IntoResponse, Response};
@@ -391,9 +392,15 @@ async fn sys_simulate(_: AdminGuard, State(st): St, Json(b): J<SimulateBody>) ->
         raw_cmd: "DAMBO_SIMULATE".into(),
         ..Default::default()
     };
+    let std_ev = ev.sanitized_for_standard_stream();
+    if ev.room_id > 0
+        && let Err(e) = st.session_store.record_event(&std_ev)
+    {
+        log::warn!("SessionEventStore record simulated event failed: {e}");
+    }
     st.hub
         .push_event_with_meta(&ev, b.contribution, b.relation_tail, None);
-    st.event_engine.enqueue(ev.sanitized_for_standard_stream());
+    st.event_engine.enqueue(std_ev);
     Ok(Json(json!({
         "ok": true,
         "event": {"seq": seq, "kind": kind, "uid": uid, "uname": uname, "content": eff_content, "timestamp": ts},
@@ -1041,6 +1048,119 @@ async fn qr_matrix(Query(q): Q) -> Res {
     Ok(Json(json!({"size": size, "modules": mods})))
 }
 
+#[derive(Deserialize, Default)]
+struct GiftLogBeforeQuery {
+    room_id: Option<u64>,
+    session_id: Option<u64>,
+    kind: Option<String>,
+    before_ts: Option<u64>,
+    before_id: Option<u64>,
+    limit: Option<usize>,
+    min_price_cny: Option<f64>,
+    show_free_gift: Option<bool>,
+    include_summary: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+struct SessionRoomQuery {
+    room_id: Option<u64>,
+}
+
+#[derive(Deserialize, Default)]
+struct SessionRoomBody {
+    room_id: Option<u64>,
+}
+
+fn resolve_target_room_id(st: &AppState, explicit: Option<u64>) -> u64 {
+    explicit
+        .filter(|&id| id > 0)
+        .unwrap_or_else(|| st.hub.room_state().room_id)
+}
+
+async fn gift_log_upsert(State(st): St, Json(mut body): J<UpsertGiftInput>) -> Res {
+    if body.room_id == 0 {
+        body.room_id = st.hub.room_state().room_id;
+    }
+    if body.room_id == 0 {
+        return Err(bad_req("Missing room_id and no active room connected"));
+    }
+    let store = st.session_store.clone();
+    let rec = tokio::task::spawn_blocking(move || store.upsert_gift(body))
+        .await
+        .map_err(internal)?
+        .map_err(|e| bad_req(e.to_string()))?;
+    Ok(Json(json!({ "ok": true, "record": rec })))
+}
+
+async fn gift_log_before(State(st): St, Query(q): Query<GiftLogBeforeQuery>) -> Res {
+    let room_id = resolve_target_room_id(&st, q.room_id);
+    let min_cny = q
+        .min_price_cny
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(0.0);
+    let query = FetchBeforeQuery {
+        room_id,
+        session_id: q.session_id.filter(|&id| id > 0),
+        kind: q.kind,
+        before_ts: q.before_ts,
+        before_id: q.before_id,
+        limit: q.limit.unwrap_or(DEFAULT_FETCH_LIMIT),
+        min_price_milli: (min_cny * 1000.0).round() as u64,
+        show_free_gift: q.show_free_gift.unwrap_or(false),
+        include_summary: q.include_summary.unwrap_or(false),
+    };
+    let store = st.session_store.clone();
+    let resp = tokio::task::spawn_blocking(move || store.fetch_before(query))
+        .await
+        .map_err(internal)?
+        .map_err(internal)?;
+    Ok(Json(serde_json::to_value(resp).map_err(internal)?))
+}
+
+async fn sessions_current(State(st): St, Query(q): Query<SessionRoomQuery>) -> Res {
+    let room_id = resolve_target_room_id(&st, q.room_id);
+    if room_id == 0 {
+        return Ok(Json(json!({
+            "room_id": 0,
+            "session_id": 0,
+            "started_at": 0,
+            "archived": [],
+        })));
+    }
+    let store = st.session_store.clone();
+    let info = tokio::task::spawn_blocking(move || store.current_session(room_id))
+        .await
+        .map_err(internal)?
+        .map_err(internal)?;
+    Ok(Json(serde_json::to_value(info).map_err(internal)?))
+}
+
+async fn sessions_new(_: AdminGuard, State(st): St, body: Option<Json<SessionRoomBody>>) -> Res {
+    let room_id = resolve_target_room_id(&st, body.and_then(|b| b.0.room_id));
+    if room_id == 0 {
+        return Err(bad_req("Missing room_id and no active room connected"));
+    }
+    let store = st.session_store.clone();
+    let info = tokio::task::spawn_blocking(move || store.new_session(room_id))
+        .await
+        .map_err(internal)?
+        .map_err(internal)?;
+    Ok(Json(serde_json::to_value(info).map_err(internal)?))
+}
+
+async fn sessions_clear(_: AdminGuard, State(st): St, Query(q): Query<SessionRoomQuery>) -> Res {
+    let room_id = resolve_target_room_id(&st, q.room_id);
+    if room_id == 0 {
+        return Err(bad_req("Missing room_id and no active room connected"));
+    }
+    let store = st.session_store.clone();
+    let info = tokio::task::spawn_blocking(move || store.clear_session(room_id))
+        .await
+        .map_err(internal)?
+        .map_err(internal)?;
+    Ok(Json(serde_json::to_value(info).map_err(internal)?))
+}
+
 pub fn api_router(state: Arc<AppState>) -> Router {
     let web_cfg = Arc::new(dambo_web_config(&state.config.server));
     let rs = DamboRouterState::new(state, web_cfg.clone());
@@ -1062,6 +1182,13 @@ pub fn api_router(state: Arc<AppState>) -> Router {
         .route("/system/auth/qr/poll", post(auth_qr_poll))
         .route("/system/auth/logout", post(auth_logout))
         .route("/active-plugins", get(active_plugins))
+        .route("/gift-log/upsert", post(gift_log_upsert))
+        .route("/gift-log/before", get(gift_log_before))
+        .route(
+            "/sessions/current",
+            get(sessions_current).delete(sessions_clear),
+        )
+        .route("/sessions/new", post(sessions_new))
         .route("/qr", get(qr_matrix))
         .route("/scenes", get(scenes_list).post(scenes_create))
         .route(

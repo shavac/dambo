@@ -1,0 +1,14 @@
+@import url('/sdk/shared/manage-kit.css');
+
+.session-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

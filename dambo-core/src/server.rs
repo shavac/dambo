@@ -10,6 +10,7 @@ use crate::plugin::{PluginRegistry, is_valid_plugin_name};
 use crate::presence::{InstanceGuard, InstanceRegistry, PresenceQuery, classify_web_client};
 use crate::recorder::Recorder;
 use crate::scene::{DEFAULT_SCENE_ID, SceneStore};
+use crate::session_store::SessionEventStore;
 use crate::state::StateStore;
 use anyhow::{Context, Result};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -73,6 +74,7 @@ pub struct AppState {
     pub event_engine: Arc<EventEngine>,
     pub state_store: Arc<StateStore>,
     pub scene_store: Arc<SceneStore>,
+    pub session_store: Arc<SessionEventStore>,
     pub last_danmaku_sent_at: Arc<Mutex<Option<Instant>>>,
     pub started_at: Instant,
     pub started_at_ms: u64,

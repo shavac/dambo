@@ -17,6 +17,7 @@ pub mod presence;
 pub(crate) mod recorder;
 pub mod scene;
 pub mod server;
+pub mod session_store;
 pub mod state;
 #[cfg(test)]
 pub(crate) mod test_util;
@@ -38,6 +39,7 @@ use crate::{
     recorder::Recorder,
     scene::{SceneRecord, SceneStore, append_scene_query_ref},
     server::AppState,
+    session_store::SessionEventStore,
     state::{AppPersistedState, RoomHistoryEntry, StateStore},
 };
 use anyhow::{Context, Result, anyhow};
@@ -95,6 +97,7 @@ pub struct DamboRuntime {
     pub config: Arc<Config>,
     pub state_store: Arc<StateStore>,
     pub scene_store: Arc<SceneStore>,
+    pub session_store: Arc<SessionEventStore>,
     pub plugin_store: Arc<WebStateStore>,
     pub asset_store: Arc<AssetStore>,
     pub plugins: Arc<PluginRegistry>,
@@ -139,8 +142,13 @@ impl DamboRuntime {
         let rec_dir = resolve_path(&base_dir, &cfg.record.dir);
         let log_dir = resolve_path(&base_dir, &cfg.log.path);
         let db = db::open_database(&db_path)?;
+        let sessions_dir = db_path
+            .parent()
+            .unwrap_or(base_dir.as_path())
+            .join("sessions");
         let state_store = Arc::new(StateStore::from_db(db.clone()));
         let scene_store = Arc::new(SceneStore::from_db(db.clone()));
+        let session_store = Arc::new(SessionEventStore::new(db.clone(), sessions_dir)?);
         let saved = state_store.active_scene();
         if saved == scene::DEFAULT_SCENE_ID || !scene_store.contains(saved) {
             let def = scene_store
@@ -178,6 +186,7 @@ impl DamboRuntime {
             log_dir,
             state_store,
             scene_store,
+            session_store,
             plugin_store,
             asset_store: Arc::new(AssetStore::new(assets_dir, quota)),
             plugins: Arc::new(PluginRegistry::new(html_dir)),
@@ -216,6 +225,7 @@ impl DamboRuntime {
             event_engine: self.event_engine.clone(),
             state_store: self.state_store.clone(),
             scene_store: self.scene_store.clone(),
+            session_store: self.session_store.clone(),
             last_danmaku_sent_at: self.last_danmaku_sent_at.clone(),
             started_at: self.started_at,
             started_at_ms: self.started_at_ms,
@@ -324,11 +334,12 @@ impl DamboRuntime {
 
     fn spawn_event_dispatcher(&self) -> tokio::task::JoinHandle<()> {
         let mut rx = self.collector.subscribe();
-        let (rec, hub, ee, ss, auth, cancel) = (
+        let (rec, hub, ee, ss, sess, auth, cancel) = (
             self.recorder.clone(),
             self.hub.clone(),
             self.event_engine.clone(),
             self.state_store.clone(),
+            self.session_store.clone(),
             self.auth.clone(),
             self.cancel.child_token(),
         );
@@ -367,6 +378,9 @@ impl DamboRuntime {
                             if Self::is_self_enter_event(&ev, auth.current_state().mid) {
                                 continue;
                             }
+                            if let Err(e) = sess.record_event(&std_ev) {
+                                log::warn!("SessionEventStore record failed: {e}");
+                            }
                             hub.push_event_with_meta(&ev, contribution, relation_tail, medal_colors);
                             ee.enqueue(std_ev);
                         }
@@ -375,6 +389,7 @@ impl DamboRuntime {
                     },
                 }
             }
+            sess.flush_all();
         })
     }
 
@@ -409,8 +424,20 @@ impl DamboRuntime {
             .plugin_store
             .engine()
             .spawn_lease_reaper(Duration::from_millis(250), self.cancel.child_token());
+        let (sess_cp, sess_cancel) = (self.session_store.clone(), self.cancel.child_token());
+        let session_cp_h = tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_millis(250));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = sess_cancel.cancelled() => break,
+                    _ = ticker.tick() => sess_cp.poll_checkpoint(),
+                }
+            }
+            sess_cp.flush_all();
+        });
         if let Ok(mut tasks) = self.service_tasks.lock() {
-            tasks.extend([dispatch_h, engine_h, server_h, lease_h]);
+            tasks.extend([dispatch_h, engine_h, server_h, lease_h, session_cp_h]);
         }
 
         let res = if let Some(raw) = room_override {
@@ -533,6 +560,7 @@ impl DamboRuntime {
     pub fn shutdown(&self) {
         self.cancel.cancel();
         self.collector.shutdown();
+        self.session_store.flush_all();
         if let Err(e) = self.recorder.finish_session() {
             log::warn!("Finish recorder session during shutdown failed: {e}");
         }
