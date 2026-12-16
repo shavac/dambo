@@ -1,18 +1,29 @@
 {
   "plugin_id": "gift-log",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "礼物流水",
   "title_i18n": {
     "zh-CN": "礼物流水",
     "en": "Gift Log",
     "ja": "ギフト履歴"
   },
-  "description": "按场次隔离的极简三 Tab 礼物流水插件：支持实时礼物/上舰/SC 流水（同人连击原地刷新 + 50 条热窗口 + 向上翻页读库）、SC 独立清单（点击标记已读）与内存增量消费汇总。",
+  "description": "与访客雷达同源的极简窄条高通透 HUD 礼物流水插件：支持单行高密度流水（HH:MM + 身份微标 + 连击聚合 + 高价值置顶）、SC 活跃置顶与原色灰化过期态核销，以及单行汇总面板（含消费人数/总进房人数分式统计）。",
   "obs": {
-    "width": 360,
-    "height": 540
+    "width": 276,
+    "height": 420
   },
   "defaults": {
+    "bg_opacity": {
+      "type": "number",
+      "value": 0.3,
+      "meta": {
+        "min": 0,
+        "max": 1,
+        "step": 0.02,
+        "format": "percent",
+        "label": "背景不透明度"
+      }
+    },
     "min_price_cny": {
       "type": "number",
       "value": 0,
@@ -32,15 +43,47 @@
         "description": "开启后且最低金额为 0 时展示 0 元免费礼物"
       }
     },
-    "bg_opacity": {
+    "highlight_min_cny": {
       "type": "number",
-      "value": 0.3,
+      "value": 30,
       "meta": {
         "min": 0,
-        "max": 1,
-        "step": 0.05,
-        "format": "percent",
-        "label": "背景不透明度"
+        "max": 100000,
+        "step": 1,
+        "label": "高价值置顶门槛 (¥)",
+        "description": "上舰、SC 及达到该金额的礼物在流水顶部瞬时置顶"
+      }
+    },
+    "highlight_stay_sec": {
+      "type": "number",
+      "value": 15,
+      "meta": {
+        "min": 3,
+        "max": 120,
+        "step": 1,
+        "format": "integer",
+        "label": "高价值置顶时长 (秒)"
+      }
+    },
+    "text_shadow_strength": {
+      "type": "enum",
+      "value": "medium",
+      "meta": {
+        "label": "字体阴影强度",
+        "options": [
+          { "value": "none", "label": "无阴影" },
+          { "value": "soft", "label": "柔和" },
+          { "value": "medium", "label": "标准" },
+          { "value": "strong", "label": "强烈" }
+        ]
+      }
+    },
+    "text_shadow_color": {
+      "type": "string",
+      "value": "#000000",
+      "meta": {
+        "format": "color",
+        "label": "字体阴影颜色"
       }
     },
     "locale": {

@@ -1,13 +1,15 @@
 import {
     FALLBACK_CONFIG, HOT_WINDOW_LIMIT, PAGE_LIMIT, SESSION_SIGNAL_NS,
-    applySummaryDelta, createEmptySummary, createTranslator, fetchBefore,
-    formatMilliCny, formatMilliCnyAlways, hydrateSummaryFromApi,
-    normalizeIncomingEvent, recordMatchesFilter, resolveLocale, roomSignalKey,
-    sortedSummaryUsers, upsertGift,
+    applySummaryDelta, buildTextShadow, countPaidUsers, createEmptySummary,
+    createTranslator, fetchBefore, formatCountdown, formatHHMM, formatMilliCny,
+    formatMilliCnyAlways, getHighlightAccent, getScTier, hydrateSummaryFromApi,
+    isScActive, normalizeIncomingEvent, recordLiveEnter, recordMatchesFilter,
+    resolveLocale, roomSignalKey, shouldHighlightRecord, sortedSummaryUsers,
+    upsertGift,
 } from './shared.js';
 
 const U = Dambo.utils;
-const { el, clamp, formatClockTime } = U;
+const { el, clamp } = U;
 const $ = (id) => document.getElementById(id);
 
 if (U.getQueryBool('safe_top', true) === false) {
@@ -18,34 +20,93 @@ let cfg = { ...FALLBACK_CONFIG };
 let t = createTranslator(resolveLocale(cfg.locale));
 let activeTab = 'flow';
 let activeRoomId = 0;
+let activeRoomName = '';
+let activeIsLive = false;
+let wsConnected = false;
 let activeSessionId = 0;
 let hydrateSeq = 0;
 
-// In-memory state per tab
-let flowItems = [];          // oldest -> newest
-const flowNodes = new Map(); // key -> { rec, node, detailEl, priceEl, timeEl }
-const flowComboMap = new Map(); // batch_combo_id -> key
+// Tab 1 (Flow): newest -> oldest (index 0 is newest, rendered at TOP)
+let flowItems = [];
+const flowNodes = new Map();     // key -> { rec, node, timeEl, contentEl, priceEl }
+const flowComboMap = new Map();  // batch_combo_id -> key
 let flowHasMore = false;
-let flowCursor = null;       // { ts, id }
+let flowCursor = null;
 let flowLoading = false;
 
-let scItems = [];            // oldest -> newest
-const scNodes = new Map();   // key -> { rec, node, readEl }
+// High-value instant pins at top of Flow tab
+const MAX_PINS = 3;
+let pinnedItems = []; // [{ key, rec, expiresAt, durationMs, node, barEl, contentEl, priceEl }]
+
+// Tab 2 (SC): active pinned first (newest -> oldest), then expired (newest -> oldest)
+let scItems = [];
+const scNodes = new Map();       // key -> { rec, node, countdownEl, barEl, readEl, progressWrap }
 let scHasMore = false;
 let scCursor = null;
 let scLoading = false;
 let scHydrated = false;
 
+// Tab 3 (Summary)
 let summary = createEmptySummary();
 
-const itemKey = (rec) => rec.id > 0 ? `id:${rec.id}` : `live:${rec.ts}:${rec.uid}:${rec.kind}:${rec.batch_combo_id || Math.random().toString(36).slice(2, 7)}`;
+const itemKey = (rec) => rec.id > 0
+    ? `id:${rec.id}`
+    : `live:${rec.ts}:${rec.uid}:${rec.kind}:${rec.batch_combo_id || Math.random().toString(36).slice(2, 7)}`;
 
-function isNearBottom(box) {
-    return (box.scrollHeight - box.scrollTop - box.clientHeight) <= 36;
+function isCurrentRoomGuard(rec) {
+    const lv = Number(rec.guard_level || 0);
+    if (lv < 1 || lv > 3) return false;
+    if (rec.kind === 'guard') return true;
+    if (rec.medal_room_id && activeRoomId > 0) {
+        return Number(rec.medal_room_id) === activeRoomId;
+    }
+    return true;
 }
 
-function scrollToBottom(box) {
-    box.scrollTop = box.scrollHeight;
+function userIdentityClass(rec) {
+    if (isCurrentRoomGuard(rec)) return `id-guard-${Number(rec.guard_level)}`;
+    if (rec.is_admin) return 'id-admin';
+    return '';
+}
+
+function buildIdentityBadges(rec) {
+    const nodes = [];
+    if (isCurrentRoomGuard(rec)) {
+        const lv = Number(rec.guard_level);
+        nodes.push(el('span', `gl-guard-icon guard-${lv}`, '⚓'));
+    }
+    if (rec.is_admin) {
+        nodes.push(el('span', 'gl-admin-badge', t('admin_badge')));
+    }
+    if (rec.medal_name && rec.medal_level > 0 && U.isRoomMedal?.(rec, activeRoomId) && U.createMedalBadge) {
+        const medal = U.createMedalBadge(rec);
+        if (medal) nodes.push(medal);
+    }
+    return nodes.length ? el('span', 'gl-badges', ...nodes) : null;
+}
+
+function describeFlowContent(rec) {
+    if (rec.kind === 'superchat') return rec.content || 'SC';
+    if (rec.kind === 'guard') return rec.num > 1 ? `${rec.gift_name} ×${rec.num}` : rec.gift_name;
+    return `${rec.gift_name} ×${rec.num}`;
+}
+
+function updateLivePill() {
+    const pill = $('live-pill');
+    const lbl = $('live-label');
+    if (!wsConnected) {
+        pill.className = 'live-pill state-off';
+        lbl.textContent = t('status_off');
+    } else if (activeIsLive) {
+        pill.className = 'live-pill state-live';
+        lbl.textContent = t('status_live');
+    } else {
+        pill.className = 'live-pill state-idle';
+        lbl.textContent = t('status_idle');
+    }
+    pill.title = activeRoomId > 0
+        ? (activeRoomName ? `${activeRoomName} (#${activeRoomId})` : `#${activeRoomId}`)
+        : t('room_none');
 }
 
 function applyLocaleAndStyle() {
@@ -53,12 +114,20 @@ function applyLocaleAndStyle() {
     document.documentElement.lang = loc;
     t = createTranslator(loc);
     document.title = t('plugin_title');
-    $('board').style.setProperty('--gl-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.3)));
+
+    const root = document.documentElement.style;
+    root.setProperty('--bg-opacity', String(clamp(cfg.bg_opacity, 0, 1, 0.3)));
+    root.setProperty('--text-shadow', buildTextShadow(cfg.text_shadow_strength, cfg.text_shadow_color));
+
     $('lbl-kpi-total').textContent = t('kpi_total');
-    $('lbl-kpi-users').textContent = t('kpi_users');
-    $('lbl-kpi-gift').textContent = t('kpi_gift');
-    $('lbl-kpi-guard').textContent = t('kpi_guard');
+    $('lbl-kpi-payers').textContent = t('kpi_payers');
     $('lbl-kpi-sc').textContent = t('kpi_sc');
+    $('lbl-kpi-guard').textContent = t('kpi_guard');
+    $('lbl-kpi-gift').textContent = t('kpi_gift');
+    $('flow-top-btn').title = t('back_to_top');
+    $('sc-top-btn').title = t('back_to_top');
+
+    updateLivePill();
     renderTabs();
     renderSummary();
 }
@@ -93,56 +162,217 @@ function switchTab(next) {
     }
 }
 
-function describeRecord(rec) {
-    if (rec.kind === 'superchat') return rec.content || 'SC';
-    if (rec.kind === 'guard') {
-        const suffix = rec.num > 1 ? ` ×${rec.num}` : '';
-        return `${rec.gift_name}${suffix}`;
+/* ==================== High-Value Instant Pin Zone ==================== */
+
+function renderPinZone() {
+    const zone = $('pin-zone');
+    zone.classList.toggle('hidden', pinnedItems.length === 0);
+    if (!pinnedItems.length) {
+        zone.replaceChildren();
+        return;
     }
-    return `${rec.gift_name} ×${rec.num}`;
+    zone.replaceChildren(...pinnedItems.map((p) => p.node));
 }
+
+function dismissPin(key) {
+    const idx = pinnedItems.findIndex((p) => p.key === key);
+    if (idx === -1) return;
+    pinnedItems.splice(idx, 1);
+    renderPinZone();
+}
+
+function upsertPin(key, rec) {
+    if (!shouldHighlightRecord(rec, cfg)) return;
+    const stayMs = Math.round(clamp(cfg.highlight_stay_sec, 3, 120, 15)) * 1000;
+    const now = Date.now();
+    const existing = pinnedItems.find((p) => p.key === key);
+    if (existing) {
+        existing.rec = rec;
+        existing.expiresAt = now + stayMs;
+        existing.durationMs = stayMs;
+        existing.contentEl.textContent = describeFlowContent(rec);
+        existing.priceEl.textContent = formatMilliCny(rec.total_price, t);
+        existing.barEl.style.width = '100%';
+        return;
+    }
+
+    const accent = getHighlightAccent(rec);
+    const contentEl = el('span', 'gl-content-inline', describeFlowContent(rec));
+    const priceEl = el('span', 'gl-price', formatMilliCny(rec.total_price, t));
+    const barEl = el('div', 'pin-progress-bar');
+    const idCls = userIdentityClass(rec);
+    const badges = buildIdentityBadges(rec);
+
+    const node = el('div', {
+        className: 'pin-capsule is-pulsing',
+        title: t('dismiss_pin_tip'),
+        onClick: () => dismissPin(key),
+    },
+        el('span', 'gl-time', formatHHMM(rec.ts)),
+        el('span', 'gl-inline-main',
+            badges,
+            el('span', 'gl-text-flow',
+                el('span', `gl-uname${idCls ? ` ${idCls}` : ''}`, rec.uname),
+                el('span', 'gl-sep', '·'),
+                contentEl,
+            ),
+        ),
+        priceEl,
+        el('div', 'pin-progress', barEl),
+    );
+    node.style.setProperty('--pin-color', accent.color);
+    node.style.setProperty('--pin-rgb', accent.rgb);
+
+    pinnedItems.unshift({ key, rec, expiresAt: now + stayMs, durationMs: stayMs, node, barEl, contentEl, priceEl });
+    if (pinnedItems.length > MAX_PINS) pinnedItems.length = MAX_PINS;
+    renderPinZone();
+}
+
+function tickPins() {
+    if (!pinnedItems.length) return;
+    const now = Date.now();
+    let changed = false;
+    for (let i = pinnedItems.length - 1; i >= 0; i -= 1) {
+        const p = pinnedItems[i];
+        const rem = p.expiresAt - now;
+        if (rem <= 0) {
+            pinnedItems.splice(i, 1);
+            changed = true;
+        } else {
+            const pct = Math.max(0, Math.min(100, (rem / p.durationMs) * 100));
+            p.barEl.style.width = `${pct.toFixed(1)}%`;
+        }
+    }
+    if (changed) renderPinZone();
+}
+
+/* ==================== Tab 1: Single-Line Flow ==================== */
 
 function buildFlowRow(rec) {
-    const tagText = rec.kind === 'guard' ? rec.gift_name : rec.kind === 'superchat' ? t('sc_tag') : t('gift_tag');
-    const detailEl = el('div', 'gl-detail', describeRecord(rec));
+    const timeEl = el('span', 'gl-time', formatHHMM(rec.ts));
+    const contentEl = el('span', 'gl-content-inline', describeFlowContent(rec));
     const priceEl = el('span', 'gl-price', formatMilliCny(rec.total_price, t));
-    const timeEl = el('span', 'gl-time', formatClockTime(rec.ts));
-    const node = el('div', `gl-row k-${rec.kind}`,
-        U.createAvatar(rec.face, 'gl-avatar'),
-        el('div', 'gl-body',
-            el('div', 'gl-head',
-                el('span', `gl-tag k-${rec.kind}`, tagText),
-                el('span', 'gl-user', rec.uname),
+    const idCls = userIdentityClass(rec);
+    const badges = buildIdentityBadges(rec);
+
+    const node = el('div', {
+        className: `flow-row k-${rec.kind}`,
+        title: `${formatHHMM(rec.ts)} ${rec.uname}: ${describeFlowContent(rec)} (${formatMilliCny(rec.total_price, t)})`,
+    },
+        timeEl,
+        el('span', 'gl-inline-main',
+            badges,
+            el('span', 'gl-text-flow',
+                el('span', `gl-uname${idCls ? ` ${idCls}` : ''}`, rec.uname),
+                el('span', 'gl-sep', '·'),
+                contentEl,
             ),
-            detailEl,
         ),
-        el('div', 'gl-right', priceEl, timeEl),
+        priceEl,
     );
-    return { rec, node, detailEl, priceEl, timeEl };
+    return { rec, node, timeEl, contentEl, priceEl };
 }
 
-function buildScRow(rec, key) {
-    const readEl = el('span', `gl-tag read-pill${rec.is_read ? '' : ' hidden'}`, `✓ ${t('read_tag')}`);
+function setHint(id, text) {
+    const node = $(id);
+    node.textContent = text || '';
+    node.classList.toggle('hidden', !text);
+}
+
+function renderFlowFull() {
+    const list = $('flow-list');
+    flowNodes.clear();
+    flowComboMap.clear();
+    if (!flowItems.length) {
+        list.replaceChildren(el('div', 'empty-box', t('empty_flow')));
+        setHint('flow-bottom-hint', '');
+        $('flow-top-btn').classList.add('hidden');
+        return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const rec of flowItems) {
+        const key = itemKey(rec);
+        const built = buildFlowRow(rec);
+        flowNodes.set(key, built);
+        if (rec.kind === 'gift' && rec.batch_combo_id) {
+            flowComboMap.set(rec.batch_combo_id, key);
+        }
+        frag.appendChild(built.node);
+    }
+    list.replaceChildren(frag);
+    list.scrollTop = 0;
+    $('flow-top-btn').classList.add('hidden');
+    setHint('flow-bottom-hint', '');
+}
+
+function trimFlowHotWindow() {
+    const list = $('flow-list');
+    if (list.scrollTop > 24) return;
+    while (flowItems.length > HOT_WINDOW_LIMIT) {
+        const removed = flowItems.pop();
+        if (!removed) break;
+        const key = itemKey(removed);
+        const entry = flowNodes.get(key);
+        if (entry) {
+            entry.node.remove();
+            flowNodes.delete(key);
+        }
+        if (removed.batch_combo_id && flowComboMap.get(removed.batch_combo_id) === key) {
+            flowComboMap.delete(removed.batch_combo_id);
+        }
+        flowHasMore = true;
+    }
+    if (flowItems.length > 0) {
+        const oldest = flowItems[flowItems.length - 1];
+        flowCursor = { ts: oldest.ts, id: oldest.id };
+    }
+}
+
+/* ==================== Tab 2: SC Active Pinned + Dimmed Expired ==================== */
+
+function sortScItems(nowMs = Date.now()) {
+    scItems.sort((a, b) => {
+        const aAct = isScActive(a, nowMs) ? 1 : 0;
+        const bAct = isScActive(b, nowMs) ? 1 : 0;
+        if (aAct !== bAct) return bAct - aAct;
+        return (b.ts - a.ts) || (b.id - a.id);
+    });
+}
+
+function buildScCard(rec, key, nowMs = Date.now()) {
+    const tier = getScTier(rec.total_price);
+    const remMs = (rec.ts + tier.durationMs) - nowMs;
+    const active = remMs > 0;
+    const idCls = userIdentityClass(rec);
+    const badges = buildIdentityBadges(rec);
+
+    const countdownEl = el('span', `sc-countdown${active ? '' : ' hidden'}`, active ? formatCountdown(remMs) : '');
+    const readEl = el('span', `sc-read-check${rec.is_read ? '' : ' hidden'}`, '✓');
+    const barEl = el('div', 'sc-progress-bar');
+    if (active) barEl.style.width = `${Math.max(0, Math.min(100, (remMs / tier.durationMs) * 100)).toFixed(1)}%`;
+    const progressWrap = el('div', `sc-progress${active ? '' : ' hidden'}`, barEl);
+
     const node = el('div', {
-        className: `gl-row k-superchat is-sc-clickable${rec.is_read ? ' is-read' : ''}`,
+        className: `sc-card${active ? '' : ' is-expired'}${rec.is_read ? ' is-read' : ''}`,
         title: t('mark_read_tip'),
         onClick: () => toggleScRead(key),
     },
-        U.createAvatar(rec.face, 'gl-avatar'),
-        el('div', 'gl-body',
-            el('div', 'gl-head',
-                el('span', 'gl-tag k-superchat', t('sc_tag')),
-                el('span', 'gl-user', rec.uname),
-                readEl,
+        el('div', 'sc-head',
+            el('span', 'gl-time', formatHHMM(rec.ts)),
+            el('span', 'gl-inline-main',
+                badges,
+                el('span', `gl-text-flow gl-uname${idCls ? ` ${idCls}` : ''}`, rec.uname),
             ),
-            el('div', 'gl-detail', rec.content || 'SC'),
-        ),
-        el('div', 'gl-right',
+            countdownEl,
+            readEl,
             el('span', 'gl-price', formatMilliCnyAlways(rec.total_price)),
-            el('span', 'gl-time', formatClockTime(rec.ts)),
         ),
+        el('div', 'sc-body', rec.content || 'SC'),
+        progressWrap,
     );
-    return { rec, node, readEl };
+    node.style.setProperty('--sc-color', tier.color);
+    node.style.setProperty('--sc-rgb', tier.rgb);
+    return { rec, node, countdownEl, barEl, readEl, progressWrap, wasActive: active };
 }
 
 async function toggleScRead(key) {
@@ -173,62 +403,77 @@ async function toggleScRead(key) {
     }
 }
 
-function setHint(id, text) {
-    const node = $(id);
-    node.textContent = text || '';
-    node.classList.toggle('hidden', !text);
-}
-
-function renderFlowFull() {
-    const list = $('flow-list');
-    flowNodes.clear();
-    flowComboMap.clear();
-    if (!flowItems.length) {
-        list.replaceChildren(el('div', 'empty-box', t('empty_flow')));
-        setHint('flow-top-hint', '');
-        return;
-    }
-    const frag = document.createDocumentFragment();
-    for (const rec of flowItems) {
-        const key = itemKey(rec);
-        const built = buildFlowRow(rec);
-        flowNodes.set(key, built);
-        if (rec.kind === 'gift' && rec.batch_combo_id) {
-            flowComboMap.set(rec.batch_combo_id, key);
-        }
-        frag.appendChild(built.node);
-    }
-    list.replaceChildren(frag);
-    setHint('flow-top-hint', flowHasMore ? '' : '');
-    scrollToBottom(list);
-}
-
 function renderScFull() {
     const list = $('sc-list');
     scNodes.clear();
     if (!scItems.length) {
         list.replaceChildren(el('div', 'empty-box', t('empty_sc')));
-        setHint('sc-top-hint', '');
+        setHint('sc-bottom-hint', '');
+        $('sc-top-btn').classList.add('hidden');
         return;
     }
+    const nowMs = Date.now();
+    sortScItems(nowMs);
     const frag = document.createDocumentFragment();
     for (const rec of scItems) {
         const key = itemKey(rec);
-        const built = buildScRow(rec, key);
+        const built = buildScCard(rec, key, nowMs);
         scNodes.set(key, built);
         frag.appendChild(built.node);
     }
     list.replaceChildren(frag);
-    setHint('sc-top-hint', '');
-    scrollToBottom(list);
+    setHint('sc-bottom-hint', '');
 }
 
+function tickScActiveStates() {
+    if (!scNodes.size) return;
+    const nowMs = Date.now();
+    let needsResort = false;
+    for (const entry of scNodes.values()) {
+        const tier = getScTier(entry.rec.total_price);
+        const remMs = (entry.rec.ts + tier.durationMs) - nowMs;
+        const active = remMs > 0;
+        if (active) {
+            entry.countdownEl.textContent = formatCountdown(remMs);
+            entry.barEl.style.width = `${Math.max(0, Math.min(100, (remMs / tier.durationMs) * 100)).toFixed(1)}%`;
+        } else if (entry.wasActive) {
+            entry.wasActive = false;
+            entry.node.classList.add('is-expired');
+            entry.countdownEl.classList.add('hidden');
+            entry.progressWrap.classList.add('hidden');
+            needsResort = true;
+        }
+    }
+    if (needsResort) {
+        const list = $('sc-list');
+        const prevTop = list.scrollTop;
+        renderScFull();
+        list.scrollTop = prevTop;
+    }
+}
+
+/* ==================== Tab 3: Single-Line Summary ==================== */
+
 function renderSummary() {
+    const paidUsers = countPaidUsers(summary);
+    const totalViewers = Math.max(summary.total_enter_users, paidUsers);
+
     $('val-kpi-total').textContent = formatMilliCnyAlways(summary.total_price);
-    $('val-kpi-users').textContent = String(summary.users.size);
-    $('val-kpi-gift').textContent = formatMilliCnyAlways(summary.gift_total);
-    $('val-kpi-guard').textContent = formatMilliCnyAlways(summary.guard_total);
-    $('val-kpi-sc').textContent = formatMilliCnyAlways(summary.sc_total);
+    $('val-kpi-payers').textContent = `${paidUsers} / ${totalViewers}`;
+    $('val-kpi-sc').textContent = t('sc_summary_val', {
+        amount: formatMilliCnyAlways(summary.sc_total),
+        n: summary.sc_count,
+    });
+    $('val-kpi-guard').textContent = t('guard_breakdown', {
+        g1: summary.guard_governor_count,
+        g2: summary.guard_admiral_count,
+        g3: summary.guard_captain_count,
+    });
+    $('row-kpi-guard').title = `${t('kpi_guard')}: ${formatMilliCnyAlways(summary.guard_total)}`;
+    $('val-kpi-gift').textContent = t('gift_summary_val', {
+        amount: formatMilliCnyAlways(summary.gift_total),
+        n: summary.gift_count,
+    });
 
     const list = $('summary-list');
     const ranked = sortedSummaryUsers(summary);
@@ -240,7 +485,6 @@ function renderSummary() {
     ranked.forEach((u, idx) => {
         frag.appendChild(el('div', 'rank-row',
             el('span', `rank-no${idx < 3 ? ' top' : ''}`, String(idx + 1)),
-            U.createAvatar(u.face, 'gl-avatar'),
             el('span', 'rank-name', u.uname),
             el('span', 'rank-count', t('count_unit', { n: u.count })),
             el('span', 'rank-total', formatMilliCnyAlways(u.total_price)),
@@ -249,34 +493,13 @@ function renderSummary() {
     list.replaceChildren(frag);
 }
 
-function trimFlowHotWindow() {
-    const list = $('flow-list');
-    if (!isNearBottom(list)) return;
-    while (flowItems.length > HOT_WINDOW_LIMIT) {
-        const removed = flowItems.shift();
-        if (!removed) break;
-        const key = itemKey(removed);
-        const entry = flowNodes.get(key);
-        if (entry) {
-            entry.node.remove();
-            flowNodes.delete(key);
-        }
-        if (removed.batch_combo_id && flowComboMap.get(removed.batch_combo_id) === key) {
-            flowComboMap.delete(removed.batch_combo_id);
-        }
-        flowHasMore = true;
-    }
-    if (flowItems.length > 0) {
-        const oldest = flowItems[0];
-        flowCursor = { ts: oldest.ts, id: oldest.id };
-    }
-}
+/* ==================== Live Ingestion & Hydration ==================== */
 
 function appendLiveRecord(rawItem) {
     const rec = normalizeIncomingEvent(rawItem, activeRoomId, activeSessionId);
     if (!rec) return;
 
-    // 1. Check in-place combo update in hot window first
+    // 1. In-place combo update
     if (rec.kind === 'gift' && rec.batch_combo_id && flowComboMap.has(rec.batch_combo_id)) {
         const key = flowComboMap.get(rec.batch_combo_id);
         const entry = flowNodes.get(key);
@@ -285,9 +508,11 @@ function appendLiveRecord(rawItem) {
             entry.rec.num += rec.num;
             entry.rec.total_price += addedPrice;
             entry.rec.ts = Math.max(entry.rec.ts, rec.ts);
-            entry.detailEl.textContent = describeRecord(entry.rec);
+            entry.timeEl.textContent = formatHHMM(entry.rec.ts);
+            entry.contentEl.textContent = describeFlowContent(entry.rec);
             entry.priceEl.textContent = formatMilliCny(entry.rec.total_price, t);
-            entry.timeEl.textContent = formatClockTime(entry.rec.ts);
+            entry.node.title = `${formatHHMM(entry.rec.ts)} ${entry.rec.uname}: ${describeFlowContent(entry.rec)} (${formatMilliCny(entry.rec.total_price, t)})`;
+            upsertPin(key, entry.rec);
             applySummaryDelta(summary, entry.rec, addedPrice, 0);
             if (activeTab === 'summary') renderSummary();
             return;
@@ -296,33 +521,24 @@ function appendLiveRecord(rawItem) {
 
     if (!recordMatchesFilter(rec, cfg)) return;
 
-    // 2. Append to flow list
+    // 2. Prepend to TOP of flow list (newest first)
     const list = $('flow-list');
-    const stick = isNearBottom(list);
     if (!flowItems.length) list.replaceChildren();
     const key = itemKey(rec);
     const built = buildFlowRow(rec);
-    flowItems.push(rec);
+    flowItems.unshift(rec);
     flowNodes.set(key, built);
     if (rec.kind === 'gift' && rec.batch_combo_id) {
         flowComboMap.set(rec.batch_combo_id, key);
     }
-    list.appendChild(built.node);
-    if (stick) {
-        trimFlowHotWindow();
-        scrollToBottom(list);
-    }
+    list.prepend(built.node);
+    trimFlowHotWindow();
+    upsertPin(key, rec);
 
-    // 3. If SC, also append to SC tab
+    // 3. If SC, insert into SC tab (active pinned at top)
     if (rec.kind === 'superchat' && scHydrated) {
-        const scList = $('sc-list');
-        const stickSc = isNearBottom(scList);
-        if (!scItems.length) scList.replaceChildren();
-        const scBuilt = buildScRow(rec, key);
-        scItems.push(rec);
-        scNodes.set(key, scBuilt);
-        scList.appendChild(scBuilt.node);
-        if (stickSc) scrollToBottom(scList);
+        scItems.unshift(rec);
+        renderScFull();
     }
 
     // 4. Incremental summary update
@@ -335,6 +551,8 @@ async function hydrateSession() {
     flowItems = [];
     flowHasMore = false;
     flowCursor = null;
+    pinnedItems = [];
+    renderPinZone();
     scItems = [];
     scHasMore = false;
     scCursor = null;
@@ -358,8 +576,7 @@ async function hydrateSession() {
         });
         if (seq !== hydrateSeq) return;
         activeSessionId = Number(resp.session_id || 0);
-        const list = Array.isArray(resp.items) ? resp.items.slice().reverse() : [];
-        flowItems = list;
+        flowItems = Array.isArray(resp.items) ? resp.items.slice() : [];
         flowHasMore = Boolean(resp.has_more);
         flowCursor = resp.next_before_ts ? { ts: resp.next_before_ts, id: resp.next_before_id } : null;
         summary = hydrateSummaryFromApi(resp.summary);
@@ -392,7 +609,7 @@ async function hydrateScTab() {
             show_free_gift: cfg.show_free_gift,
         });
         if (seq !== hydrateSeq) return;
-        scItems = Array.isArray(resp.items) ? resp.items.slice().reverse() : [];
+        scItems = Array.isArray(resp.items) ? resp.items.slice() : [];
         scHasMore = Boolean(resp.has_more);
         scCursor = resp.next_before_ts ? { ts: resp.next_before_ts, id: resp.next_before_id } : null;
         scHydrated = true;
@@ -407,11 +624,9 @@ async function hydrateScTab() {
 async function loadMoreFlow() {
     if (flowLoading || !flowHasMore || !flowCursor || activeRoomId <= 0) return;
     flowLoading = true;
-    setHint('flow-top-hint', t('loading_more'));
+    setHint('flow-bottom-hint', t('loading_more'));
     const seq = hydrateSeq;
     const list = $('flow-list');
-    const prevHeight = list.scrollHeight;
-    const prevTop = list.scrollTop;
     try {
         const resp = await fetchBefore({
             room_id: activeRoomId,
@@ -423,12 +638,11 @@ async function loadMoreFlow() {
             show_free_gift: cfg.show_free_gift,
         });
         if (seq !== hydrateSeq) return;
-        const older = Array.isArray(resp.items) ? resp.items.slice().reverse() : [];
+        const older = Array.isArray(resp.items) ? resp.items : [];
         flowHasMore = Boolean(resp.has_more);
         flowCursor = resp.next_before_ts ? { ts: resp.next_before_ts, id: resp.next_before_id } : null;
         if (older.length) {
             const frag = document.createDocumentFragment();
-            const added = [];
             for (const rec of older) {
                 const key = itemKey(rec);
                 if (flowNodes.has(key)) continue;
@@ -437,18 +651,14 @@ async function loadMoreFlow() {
                 if (rec.kind === 'gift' && rec.batch_combo_id && !flowComboMap.has(rec.batch_combo_id)) {
                     flowComboMap.set(rec.batch_combo_id, key);
                 }
-                added.push(rec);
+                flowItems.push(rec);
                 frag.appendChild(built.node);
             }
-            if (added.length) {
-                flowItems = added.concat(flowItems);
-                list.prepend(frag);
-                list.scrollTop = list.scrollHeight - prevHeight + prevTop;
-            }
+            list.appendChild(frag);
         }
-        setHint('flow-top-hint', flowHasMore ? '' : t('no_more'));
+        setHint('flow-bottom-hint', flowHasMore ? '' : t('no_more'));
     } catch {
-        setHint('flow-top-hint', '');
+        setHint('flow-bottom-hint', '');
     } finally {
         flowLoading = false;
     }
@@ -457,11 +667,8 @@ async function loadMoreFlow() {
 async function loadMoreSc() {
     if (scLoading || !scHasMore || !scCursor || activeRoomId <= 0) return;
     scLoading = true;
-    setHint('sc-top-hint', t('loading_more'));
+    setHint('sc-bottom-hint', t('loading_more'));
     const seq = hydrateSeq;
-    const list = $('sc-list');
-    const prevHeight = list.scrollHeight;
-    const prevTop = list.scrollTop;
     try {
         const resp = await fetchBefore({
             room_id: activeRoomId,
@@ -474,40 +681,58 @@ async function loadMoreSc() {
             show_free_gift: cfg.show_free_gift,
         });
         if (seq !== hydrateSeq) return;
-        const older = Array.isArray(resp.items) ? resp.items.slice().reverse() : [];
+        const older = Array.isArray(resp.items) ? resp.items : [];
         scHasMore = Boolean(resp.has_more);
         scCursor = resp.next_before_ts ? { ts: resp.next_before_ts, id: resp.next_before_id } : null;
         if (older.length) {
-            const frag = document.createDocumentFragment();
-            const added = [];
+            const existingKeys = new Set(scItems.map(itemKey));
             for (const rec of older) {
-                const key = itemKey(rec);
-                if (scNodes.has(key)) continue;
-                const built = buildScRow(rec, key);
-                scNodes.set(key, built);
-                added.push(rec);
-                frag.appendChild(built.node);
+                const k = itemKey(rec);
+                if (!existingKeys.has(k)) {
+                    existingKeys.add(k);
+                    scItems.push(rec);
+                }
             }
-            if (added.length) {
-                scItems = added.concat(scItems);
-                list.prepend(frag);
-                list.scrollTop = list.scrollHeight - prevHeight + prevTop;
-            }
+            const list = $('sc-list');
+            const prevTop = list.scrollTop;
+            renderScFull();
+            list.scrollTop = prevTop;
         }
-        setHint('sc-top-hint', scHasMore ? '' : t('no_more'));
+        setHint('sc-bottom-hint', scHasMore ? '' : t('no_more'));
     } catch {
-        setHint('sc-top-hint', '');
+        setHint('sc-bottom-hint', '');
     } finally {
         scLoading = false;
     }
 }
 
+/* ==================== Scroll & Back-to-Top ==================== */
+
 $('flow-list').addEventListener('scroll', () => {
-    if ($('flow-list').scrollTop <= 24) loadMoreFlow();
+    const box = $('flow-list');
+    $('flow-top-btn').classList.toggle('hidden', box.scrollTop <= 24);
+    if ((box.scrollHeight - box.scrollTop - box.clientHeight) <= 36) {
+        loadMoreFlow();
+    }
 });
+
 $('sc-list').addEventListener('scroll', () => {
-    if ($('sc-list').scrollTop <= 24) loadMoreSc();
+    const box = $('sc-list');
+    $('sc-top-btn').classList.toggle('hidden', box.scrollTop <= 24);
+    if ((box.scrollHeight - box.scrollTop - box.clientHeight) <= 36) {
+        loadMoreSc();
+    }
 });
+
+$('flow-top-btn').addEventListener('click', () => {
+    $('flow-list').scrollTo({ top: 0, behavior: 'smooth' });
+});
+
+$('sc-top-btn').addEventListener('click', () => {
+    $('sc-list').scrollTo({ top: 0, behavior: 'smooth' });
+});
+
+/* ==================== Config & Boot ==================== */
 
 async function loadConfig(rehydrateIfFilterChanged = false) {
     const prevMin = Number(cfg.min_price_cny || 0);
@@ -525,9 +750,10 @@ async function boot() {
     const srv = await Dambo.system?.currentSession?.().catch(() => null);
     if (srv?.room_id > 0) {
         activeRoomId = Math.floor(Number(srv.room_id));
-        $('room-pill').classList.remove('hidden');
-        $('room-pill').textContent = srv.room_uname ? `${srv.room_uname}` : `#${activeRoomId}`;
-        $('live-dot').classList.toggle('live', Boolean(srv.is_live));
+        activeRoomName = String(srv.room_uname || '');
+        activeIsLive = Boolean(srv.is_live);
+        wsConnected = Boolean(srv.connected);
+        updateLivePill();
     }
     await hydrateSession();
 
@@ -539,25 +765,42 @@ async function boot() {
         }
     });
 
-    const client = Dambo.connect({ channel: 'feed', showLike: false, replaySnapshot: false });
+    const client = Dambo.connect({ channel: 'feed', showEnter: true, showLike: false, replaySnapshot: false });
+    const syncConn = (st) => {
+        wsConnected = st === 'open' || st === 'connected';
+        updateLivePill();
+    };
+    syncConn(client.getState?.() || 'connecting');
+    client.on('open', () => syncConn('open'));
+    client.on('state', syncConn);
+
     client.on('room_state', async (rs) => {
-        $('live-dot').classList.toggle('live', Boolean(rs?.is_live));
+        activeIsLive = Boolean(rs?.is_live);
+        if (typeof rs?.connected === 'boolean') wsConnected = rs.connected;
         const nextId = Math.floor(Number(rs?.room_id || 0));
-        $('room-pill').classList.toggle('hidden', nextId <= 0);
-        if (nextId > 0) {
-            $('room-pill').textContent = rs.room_uname ? `${rs.room_uname}` : `#${nextId}`;
-        }
+        activeRoomName = String(rs?.room_uname || '');
+        updateLivePill();
         if (nextId > 0 && nextId !== activeRoomId) {
             activeRoomId = nextId;
             await hydrateSession();
         }
     });
+
     client.on('event', (item) => {
         if (!item?.kind) return;
         const evRoom = Math.floor(Number(item.room_id || 0));
         if (evRoom > 0 && activeRoomId > 0 && evRoom !== activeRoomId) return;
+        if (item.kind === 'enter' || item.kind === 'guard_enter') {
+            if (recordLiveEnter(summary, item.uid) && activeTab === 'summary') {
+                renderSummary();
+            }
+            return;
+        }
         appendLiveRecord(item);
     });
+
+    setInterval(tickPins, 250);
+    setInterval(tickScActiveStates, 1000);
 }
 
 boot();

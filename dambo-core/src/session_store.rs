@@ -1,5 +1,5 @@
 use crate::db::{KEY_SESSION_REGISTRY, read_meta, write_meta};
-use crate::model::{RawBiliEvent, now_unix_ms};
+use crate::model::{MedalColors, RawBiliEvent, now_unix_ms};
 use anyhow::{Context, Result, anyhow};
 use pekv::redb::{CheckpointConfig, Database, ReadableTable, TableCacheConfig, TableDefinition};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ const SESSION_REDB_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const EVENTS_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const GIFTS_CACHE_BYTES: usize = 1024 * 1024;
 const COMBOS_CACHE_BYTES: usize = 512 * 1024;
+const ENTER_UIDS_CACHE_BYTES: usize = 512 * 1024;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_ARCHIVED_SESSIONS_PER_ROOM: usize = 50;
 pub const DEFAULT_FETCH_LIMIT: usize = 50;
@@ -26,6 +27,8 @@ pub const GIFT_EVENTS_TABLE: TableDefinition<(u64, u64), &[u8]> =
 /// Combo lookup table mapping `batch_combo_id` -> `(ts_ms, event_id)` in `GIFT_EVENTS_TABLE`.
 pub const COMBO_INDEX_TABLE: TableDefinition<&str, (u64, u64)> =
     TableDefinition::new("gift_combos");
+/// Deduplicated entered viewer UIDs in the current session (`uid -> 1`) for O(1) total audience count.
+pub const ENTER_UIDS_TABLE: TableDefinition<u64, u8> = TableDefinition::new("enter_uids");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionEventRecord {
@@ -52,6 +55,16 @@ pub struct GiftLogRecord {
     pub total_price: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guard_level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_admin: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub medal_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub medal_level: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub medal_room_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub medal_colors: Option<MedalColors>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_combo_id: Option<String>,
     pub is_read: bool,
@@ -109,9 +122,17 @@ pub struct GiftSessionSummary {
     pub total_price: u64,
     pub total_count: u64,
     pub unique_uids: usize,
+    pub paid_unique_uids: usize,
+    pub total_enter_users: u64,
     pub gift_total: u64,
+    pub gift_count: u64,
     pub guard_total: u64,
+    pub guard_count: u64,
+    pub guard_governor_count: u64,
+    pub guard_admiral_count: u64,
+    pub guard_captain_count: u64,
     pub sc_total: u64,
+    pub sc_count: u64,
     pub users: Vec<UserSpendSummary>,
 }
 
@@ -199,7 +220,13 @@ fn strip_gift_count_suffix(content: &str) -> String {
     content.trim().to_string()
 }
 
-fn gift_record_from_raw(ev: &RawBiliEvent, id: u64, session_id: u64, kind: &str) -> GiftLogRecord {
+fn gift_record_from_raw(
+    ev: &RawBiliEvent,
+    id: u64,
+    session_id: u64,
+    kind: &str,
+    medal_colors: Option<MedalColors>,
+) -> GiftLogRecord {
     let ts = if ev.timestamp > 0 {
         ev.timestamp
     } else {
@@ -237,6 +264,11 @@ fn gift_record_from_raw(ev: &RawBiliEvent, id: u64, session_id: u64, kind: &str)
         num,
         total_price: ev.price,
         guard_level: ev.guard_level,
+        is_admin: ev.is_admin,
+        medal_name: ev.medal_name.clone(),
+        medal_level: ev.medal_level,
+        medal_room_id: ev.medal_room_id,
+        medal_colors,
         batch_combo_id,
         is_read: false,
         ts,
@@ -280,6 +312,10 @@ fn open_session_redb(path: &Path) -> Result<Arc<Database>> {
         .configure_table(
             "gift_combos",
             TableCacheConfig::write_back(COMBOS_CACHE_BYTES),
+        )
+        .configure_table(
+            "enter_uids",
+            TableCacheConfig::write_back(ENTER_UIDS_CACHE_BYTES),
         );
     let db = builder
         .create(path)
@@ -290,6 +326,7 @@ fn open_session_redb(path: &Path) -> Result<Arc<Database>> {
         let _ = wtx.open_table(EVENTS_TABLE)?;
         let _ = wtx.open_table(GIFT_EVENTS_TABLE)?;
         let _ = wtx.open_table(COMBO_INDEX_TABLE)?;
+        let _ = wtx.open_table(ENTER_UIDS_TABLE)?;
     }
     wtx.commit()?;
     db.flush()?;
@@ -512,8 +549,16 @@ impl SessionEventStore {
 
     /// Record any live event into the room's active session `.redb`.
     /// Monetary events (`gift` / `guard` / `superchat`) are also indexed into `GIFT_EVENTS_TABLE`
-    /// with in-place `batch_combo_id` coalescing.
+    /// with in-place `batch_combo_id` coalescing; enter events update `ENTER_UIDS_TABLE`.
     pub fn record_event(&self, ev: &RawBiliEvent) -> Result<Option<GiftLogRecord>> {
+        self.record_event_with_meta(ev, None)
+    }
+
+    pub fn record_event_with_meta(
+        &self,
+        ev: &RawBiliEvent,
+        medal_colors: Option<MedalColors>,
+    ) -> Result<Option<GiftLogRecord>> {
         if ev.room_id == 0 {
             return Ok(None);
         }
@@ -542,10 +587,15 @@ impl SessionEventStore {
             let mut events_tbl = wtx.open_table(EVENTS_TABLE)?;
             events_tbl.insert((ts, id), ev_bytes.as_slice())?;
 
+            if matches!(ev.kind.as_str(), "enter" | "guard_enter") && ev.uid > 0 {
+                let mut enter_tbl = wtx.open_table(ENTER_UIDS_TABLE)?;
+                enter_tbl.insert(ev.uid, 1u8)?;
+            }
+
             if let Some(norm_kind) = normalize_gift_kind(&ev.kind) {
                 let mut gifts_tbl = wtx.open_table(GIFT_EVENTS_TABLE)?;
                 let mut combos_tbl = wtx.open_table(COMBO_INDEX_TABLE)?;
-                let incoming = gift_record_from_raw(ev, id, session_id, norm_kind);
+                let incoming = gift_record_from_raw(ev, id, session_id, norm_kind, medal_colors);
                 let saved =
                     upsert_gift_in_tables(&mut gifts_tbl, &mut combos_tbl, incoming, false)?;
                 Some(saved)
@@ -680,6 +730,11 @@ impl SessionEventStore {
             num,
             total_price: input.total_price.unwrap_or(0),
             guard_level: input.guard_level,
+            is_admin: None,
+            medal_name: None,
+            medal_level: None,
+            medal_room_id: None,
+            medal_colors: None,
             batch_combo_id: input
                 .batch_combo_id
                 .as_deref()
@@ -824,8 +879,14 @@ impl SessionEventStore {
             let mut total_price = 0u64;
             let mut total_count = 0u64;
             let mut gift_total = 0u64;
+            let mut gift_count = 0u64;
             let mut guard_total = 0u64;
+            let mut guard_count = 0u64;
+            let mut guard_governor_count = 0u64;
+            let mut guard_admiral_count = 0u64;
+            let mut guard_captain_count = 0u64;
             let mut sc_total = 0u64;
+            let mut sc_count = 0u64;
             let mut user_map: HashMap<u64, UserSpendSummary> = HashMap::new();
 
             for entry in tbl.iter()? {
@@ -839,9 +900,24 @@ impl SessionEventStore {
                 total_price = total_price.saturating_add(rec.total_price);
                 total_count = total_count.saturating_add(1);
                 match rec.kind.as_str() {
-                    "guard" => guard_total = guard_total.saturating_add(rec.total_price),
-                    "superchat" => sc_total = sc_total.saturating_add(rec.total_price),
-                    _ => gift_total = gift_total.saturating_add(rec.total_price),
+                    "guard" => {
+                        guard_total = guard_total.saturating_add(rec.total_price);
+                        let n = u64::from(rec.num.max(1));
+                        guard_count = guard_count.saturating_add(n);
+                        match rec.guard_level.unwrap_or(3) {
+                            1 => guard_governor_count = guard_governor_count.saturating_add(n),
+                            2 => guard_admiral_count = guard_admiral_count.saturating_add(n),
+                            _ => guard_captain_count = guard_captain_count.saturating_add(n),
+                        }
+                    }
+                    "superchat" => {
+                        sc_total = sc_total.saturating_add(rec.total_price);
+                        sc_count = sc_count.saturating_add(1);
+                    }
+                    _ => {
+                        gift_total = gift_total.saturating_add(rec.total_price);
+                        gift_count = gift_count.saturating_add(1);
+                    }
                 }
                 let u = user_map.entry(rec.uid).or_insert_with(|| UserSpendSummary {
                     uid: rec.uid,
@@ -860,7 +936,14 @@ impl SessionEventStore {
                 u.count = u.count.saturating_add(1);
             }
 
+            let total_enter_users = rtx
+                .open_table(ENTER_UIDS_TABLE)
+                .ok()
+                .and_then(|t| t.iter().ok().map(|it| it.count() as u64))
+                .unwrap_or(0);
+
             let mut users: Vec<UserSpendSummary> = user_map.into_values().collect();
+            let paid_unique_uids = users.iter().filter(|u| u.total_price > 0).count();
             users.sort_by(|a, b| {
                 b.total_price
                     .cmp(&a.total_price)
@@ -871,9 +954,17 @@ impl SessionEventStore {
                 total_price,
                 total_count,
                 unique_uids: users.len(),
+                paid_unique_uids,
+                total_enter_users,
                 gift_total,
+                gift_count,
                 guard_total,
+                guard_count,
+                guard_governor_count,
+                guard_admiral_count,
+                guard_captain_count,
                 sc_total,
+                sc_count,
                 users,
             })
         } else {
@@ -992,11 +1083,19 @@ mod tests {
     fn records_all_events_coalesces_combos_and_paginates_reverse() {
         let (_dir, store) = make_store();
 
-        // 1. Non-monetary event (chat) is recorded into EVENTS_TABLE, not GIFT_EVENTS_TABLE.
+        // 1. Non-monetary events (chat + deduplicated enters) are recorded into EVENTS_TABLE & ENTER_UIDS_TABLE.
         let mut chat = sample_event(1, "chat", "hello world");
         chat.room_id = 1001;
         chat.timestamp = 1_700_000_001_000;
         assert!(store.record_event(&chat).unwrap().is_none());
+
+        for (seq, uid) in [(11, 42), (12, 42), (13, 77), (14, 99)] {
+            let mut ent = sample_event(seq, "enter", "进入了直播间");
+            ent.room_id = 1001;
+            ent.uid = uid;
+            ent.timestamp = 1_700_000_001_000 + seq;
+            assert!(store.record_event(&ent).unwrap().is_none());
+        }
 
         // 2. Two combo gift packets with same batch_combo_id coalesce in place.
         let mut g1 = sample_event(2, "gift", "小花花 x1");
@@ -1079,9 +1178,14 @@ mod tests {
         let sum = page1.summary.unwrap();
         assert_eq!(sum.total_price, 138_000 + 30_000 + 300);
         assert_eq!(sum.gift_total, 300);
+        assert_eq!(sum.gift_count, 1);
         assert_eq!(sum.guard_total, 138_000);
+        assert_eq!(sum.guard_captain_count, 1);
         assert_eq!(sum.sc_total, 30_000);
+        assert_eq!(sum.sc_count, 1);
         assert_eq!(sum.unique_uids, 2);
+        assert_eq!(sum.paid_unique_uids, 2);
+        assert_eq!(sum.total_enter_users, 3);
         assert_eq!(sum.users[0].uid, 42);
         assert_eq!(sum.users[0].total_price, 138_300);
 

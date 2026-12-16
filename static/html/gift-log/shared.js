@@ -3,35 +3,45 @@ export const HOT_WINDOW_LIMIT = 50;
 export const PAGE_LIMIT = 50;
 
 export const FALLBACK_CONFIG = {
+    bg_opacity: 0.3,
     min_price_cny: 0,
     show_free_gift: false,
-    bg_opacity: 0.3,
+    highlight_min_cny: 30,
+    highlight_stay_sec: 15,
+    text_shadow_strength: 'medium',
+    text_shadow_color: '#000000',
     locale: 'auto',
 };
 
 const I18N_ROWS = {
     plugin_title: ['礼物流水', 'Gift Log', 'ギフト履歴'],
     manage_title: ['礼物流水 · 过滤与场次管理', 'Gift Log · Filter & Session', 'ギフト履歴 · フィルタ＆配信回管理'],
-    tab_flow: ['流水记录', 'Feed', '履歴'],
+    tab_flow: ['流水', 'Feed', '履歴'],
     tab_sc: ['SC', 'SC', 'SC'],
-    tab_summary: ['消费汇总', 'Summary', '集計'],
-    empty_flow: ['暂无符合条件的消费记录', 'No matching gift records yet', '該当するギフト記録はありません'],
-    empty_sc: ['本场暂无醒目留言', 'No Super Chats in this session', 'この配信回のスパチャはありません'],
-    empty_summary: ['本场暂无消费统计', 'No spend summary yet', 'この配信回の集計はまだありません'],
-    loading_more: ['加载更早记录…', 'Loading earlier…', '過去の記録を読み込み中…'],
-    no_more: ['已到本场最早记录', 'Beginning of session', 'この配信回の先頭です'],
+    tab_summary: ['汇总', 'Stats', '集計'],
+    status_live: ['LIVE', 'LIVE', 'LIVE'],
+    status_idle: ['IDLE', 'IDLE', '待機'],
+    status_off: ['OFF', 'OFF', '切断'],
+    empty_flow: ['暂无消费记录', 'No records yet', '記録なし'],
+    empty_sc: ['暂无醒目留言', 'No Super Chats', 'スパチャなし'],
+    empty_summary: ['暂无消费排行', 'No spenders yet', '集計なし'],
+    loading_more: ['加载更早记录…', 'Loading earlier…', '読み込み中…'],
+    no_more: ['已到本场最早', 'End of session', '先頭まで表示済'],
+    back_to_top: ['回到顶部', 'Back to top', '先頭へ戻る'],
     free_tag: ['免费', 'Free', '無料'],
-    guard_tag: ['大航海', 'Guard', '大航海'],
-    gift_tag: ['礼物', 'Gift', 'ギフト'],
-    sc_tag: ['SC', 'SC', 'SC'],
+    admin_badge: ['房', 'M', '管'],
     read_tag: ['已读', 'Read', '既読'],
-    mark_read_tip: ['点击标记已读/未读', 'Click to toggle read', 'クリックで既読切替'],
-    kpi_total: ['本场总额', 'Session Total', '合計金額'],
-    kpi_users: ['消费人数', 'Payers', '人数'],
-    kpi_gift: ['礼物', 'Gifts', 'ギフト'],
+    mark_read_tip: ['点击标记已读/已感谢', 'Click to toggle read', 'クリックで既読切替'],
+    dismiss_pin_tip: ['点击沉降', 'Click to dismiss', 'クリックで解除'],
+    kpi_total: ['本场总流水', 'Total Revenue', '合計金額'],
+    kpi_payers: ['消费 / 总人数', 'Payers / Viewers', '課金 / 来場'],
+    kpi_sc: ['SC 汇总', 'Super Chats', 'スパチャ'],
     kpi_guard: ['大航海', 'Guards', '大航海'],
-    kpi_sc: ['SC', 'SC', 'SC'],
-    count_unit: ['{n} 笔', '{n}', '{n}件'],
+    kpi_gift: ['付费礼物', 'Paid Gifts', '有料ギフト'],
+    guard_breakdown: ['总{g1} · 提{g2} · 舰{g3}', 'G{g1} · A{g2} · C{g3}', '総{g1} · 提{g2} · 艦{g3}'],
+    sc_summary_val: ['{amount} · {n}条', '{amount} · {n}', '{amount} · {n}件'],
+    gift_summary_val: ['{amount} · {n}笔', '{amount} · {n}', '{amount} · {n}件'],
+    count_unit: ['{n}笔', '{n}', '{n}件'],
     room_none: ['未连接直播间', 'No Room', '未接続'],
     session_label: ['当前场次', 'Current Session', '現在の配信回'],
     btn_new_session: ['开启新场次（归档本场）', 'Start New Session (Archive)', '新しい配信回を開始（アーカイブ）'],
@@ -43,7 +53,11 @@ const I18N_ROWS = {
     toast_err: ['操作失败：{msg}', 'Action failed: {msg}', '操作に失敗しました: {msg}'],
     field_min_price: ['最低显示金额 (¥)', 'Min Amount (¥)', '最低表示金額 (¥)'],
     field_show_free: ['显示免费礼物', 'Show Free Gifts', '無料ギフトを表示'],
+    field_highlight_min: ['高价值置顶门槛 (¥)', 'Highlight Min (¥)', 'ハイライト閾値 (¥)'],
+    field_highlight_sec: ['高价值置顶时长 (秒)', 'Highlight Stay (s)', 'ハイライト表示秒数'],
     field_bg_opacity: ['背景不透明度', 'Background Opacity', '背景の不透明度'],
+    field_shadow_strength: ['字体阴影强度', 'Text Shadow Strength', '文字影の強さ'],
+    field_shadow_color: ['字体阴影颜色', 'Text Shadow Color', '文字影の色'],
     field_locale: ['界面语言', 'Language', '表示言語'],
 };
 
@@ -100,6 +114,23 @@ export function guardNameForLevel(level) {
     return '舰长';
 }
 
+/** Format timestamp as HH:MM (no seconds, zero-padded). */
+export function formatHHMM(ts) {
+    const d = new Date(Number(ts || Date.now()));
+    const h = String(d.getHours()).padStart(2, '0');
+    const m = String(d.getMinutes()).padStart(2, '0');
+    return `${h}:${m}`;
+}
+
+export function formatCountdown(ms) {
+    const secs = Math.max(0, Math.ceil(Number(ms || 0) / 1000));
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 export function formatMilliCny(milli, t) {
     const v = Math.max(0, Math.floor(Number(milli || 0)));
     if (v <= 0) return t ? t('free_tag') : '免费';
@@ -113,6 +144,57 @@ export function formatMilliCnyAlways(milli) {
     const cny = v / 1000;
     const text = Number.isInteger(cny) ? cny.toLocaleString() : Number(cny.toFixed(2)).toLocaleString();
     return `¥${text}`;
+}
+
+/** Standard Bilibili SC tier color & active duration (ms). */
+export function getScTier(totalPriceMilli) {
+    const cny = Math.max(0, Number(totalPriceMilli || 0)) / 1000;
+    if (cny >= 2000) return { tier: 6, color: '#e11d48', rgb: '225, 29, 72', durationMs: 7200_000 };
+    if (cny >= 1000) return { tier: 5, color: '#ef4444', rgb: '239, 68, 68', durationMs: 3600_000 };
+    if (cny >= 500) return { tier: 4, color: '#f97316', rgb: '249, 115, 22', durationMs: 1800_000 };
+    if (cny >= 100) return { tier: 3, color: '#eab308', rgb: '234, 179, 8', durationMs: 300_000 };
+    if (cny >= 50) return { tier: 2, color: '#06b6d4', rgb: '6, 182, 212', durationMs: 120_000 };
+    return { tier: 1, color: '#3b82f6', rgb: '59, 130, 246', durationMs: 60_000 };
+}
+
+export function isScActive(rec, nowMs = Date.now()) {
+    if (!rec || rec.kind !== 'superchat') return false;
+    const { durationMs } = getScTier(rec.total_price);
+    return (Number(rec.ts || 0) + durationMs) > nowMs;
+}
+
+export function getHighlightAccent(rec) {
+    if (rec.kind === 'guard') {
+        const lv = Number(rec.guard_level || 3);
+        if (lv === 1) return { color: '#fb7185', rgb: '251, 113, 133' };
+        if (lv === 2) return { color: '#c084fc', rgb: '192, 132, 252' };
+        return { color: '#38bdf8', rgb: '56, 189, 248' };
+    }
+    if (rec.kind === 'superchat') {
+        const tier = getScTier(rec.total_price);
+        return { color: tier.color, rgb: tier.rgb };
+    }
+    return { color: '#fbbf24', rgb: '251, 191, 36' };
+}
+
+export function shouldHighlightRecord(rec, cfg) {
+    if (!rec) return false;
+    if (rec.kind === 'guard' || rec.kind === 'superchat') return true;
+    const minCny = Math.max(0, Number(cfg?.highlight_min_cny ?? 30));
+    const minMilli = Math.round(minCny * 1000);
+    return rec.total_price >= minMilli && rec.total_price > 0;
+}
+
+export function buildTextShadow(strength, hexColor = '#000000') {
+    const s = String(strength || 'medium');
+    if (s === 'none') return 'none';
+    const clean = /^#[0-9a-fA-F]{6}$/.test(String(hexColor || '')) ? hexColor : '#000000';
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    if (s === 'soft') return `0 1px 2px rgba(${r}, ${g}, ${b}, 0.65)`;
+    if (s === 'strong') return `0 1px 2px rgba(${r}, ${g}, ${b}, 0.96), 0 0 6px rgba(${r}, ${g}, ${b}, 0.85)`;
+    return `0 1px 2px rgba(${r}, ${g}, ${b}, 0.88), 0 0 4px rgba(${r}, ${g}, ${b}, 0.55)`;
 }
 
 export function minPriceToMilli(cfg) {
@@ -162,6 +244,11 @@ export function normalizeIncomingEvent(item, roomId, sessionId) {
         num,
         total_price,
         guard_level,
+        is_admin: Boolean(item.is_admin),
+        medal_name: item.medal_name ? String(item.medal_name) : null,
+        medal_level: item.medal_level ? Number(item.medal_level) : null,
+        medal_room_id: item.medal_room_id ? Number(item.medal_room_id) : null,
+        medal_colors: item.medal_colors || null,
         batch_combo_id,
         is_read: Boolean(item.is_read),
         ts,
@@ -172,10 +259,18 @@ export function createEmptySummary() {
     return {
         total_price: 0,
         total_count: 0,
+        total_enter_users: 0,
         gift_total: 0,
+        gift_count: 0,
         guard_total: 0,
+        guard_count: 0,
+        guard_governor_count: 0,
+        guard_admiral_count: 0,
+        guard_captain_count: 0,
         sc_total: 0,
+        sc_count: 0,
         users: new Map(),
+        liveEnterUids: new Set(),
     };
 }
 
@@ -184,9 +279,16 @@ export function hydrateSummaryFromApi(apiSummary) {
     if (!apiSummary || typeof apiSummary !== 'object') return s;
     s.total_price = Math.max(0, Math.floor(Number(apiSummary.total_price || 0)));
     s.total_count = Math.max(0, Math.floor(Number(apiSummary.total_count || 0)));
+    s.total_enter_users = Math.max(0, Math.floor(Number(apiSummary.total_enter_users || 0)));
     s.gift_total = Math.max(0, Math.floor(Number(apiSummary.gift_total || 0)));
+    s.gift_count = Math.max(0, Math.floor(Number(apiSummary.gift_count || 0)));
     s.guard_total = Math.max(0, Math.floor(Number(apiSummary.guard_total || 0)));
+    s.guard_count = Math.max(0, Math.floor(Number(apiSummary.guard_count || 0)));
+    s.guard_governor_count = Math.max(0, Math.floor(Number(apiSummary.guard_governor_count || 0)));
+    s.guard_admiral_count = Math.max(0, Math.floor(Number(apiSummary.guard_admiral_count || 0)));
+    s.guard_captain_count = Math.max(0, Math.floor(Number(apiSummary.guard_captain_count || 0)));
     s.sc_total = Math.max(0, Math.floor(Number(apiSummary.sc_total || 0)));
+    s.sc_count = Math.max(0, Math.floor(Number(apiSummary.sc_count || 0)));
     if (Array.isArray(apiSummary.users)) {
         for (const u of apiSummary.users) {
             const uid = Math.max(0, Math.floor(Number(u.uid || 0)));
@@ -202,9 +304,27 @@ export function hydrateSummaryFromApi(apiSummary) {
     return s;
 }
 
+export function countPaidUsers(summary) {
+    if (!summary?.users) return 0;
+    let n = 0;
+    for (const u of summary.users.values()) {
+        if (u.total_price > 0) n += 1;
+    }
+    return n;
+}
+
+export function recordLiveEnter(summary, uid) {
+    const id = Math.floor(Number(uid || 0));
+    if (!summary || id <= 0) return false;
+    if (summary.liveEnterUids.has(id)) return false;
+    summary.liveEnterUids.add(id);
+    summary.total_enter_users = Math.max(summary.total_enter_users, summary.liveEnterUids.size);
+    return true;
+}
+
 /**
  * Incrementally update the in-memory summary by exact delta.
- * For combo in-place updates, pass deltaPrice = added/diff milli-CNY and deltaCount = 0.
+ * For combo in-place updates, pass deltaPrice = added milli-CNY and deltaCount = 0.
  */
 export function applySummaryDelta(summary, rec, deltaPrice, deltaCount = 1) {
     if (!summary || !rec) return;
@@ -212,9 +332,23 @@ export function applySummaryDelta(summary, rec, deltaPrice, deltaCount = 1) {
     const dc = Math.floor(Number(deltaCount || 0));
     summary.total_price = Math.max(0, summary.total_price + dp);
     summary.total_count = Math.max(0, summary.total_count + dc);
-    if (rec.kind === 'guard') summary.guard_total = Math.max(0, summary.guard_total + dp);
-    else if (rec.kind === 'superchat') summary.sc_total = Math.max(0, summary.sc_total + dp);
-    else summary.gift_total = Math.max(0, summary.gift_total + dp);
+    if (rec.kind === 'guard') {
+        summary.guard_total = Math.max(0, summary.guard_total + dp);
+        const addNum = dc > 0 ? Math.max(1, Math.floor(Number(rec.num || 1))) : 0;
+        summary.guard_count = Math.max(0, summary.guard_count + addNum);
+        if (addNum > 0) {
+            const lv = Number(rec.guard_level || 3);
+            if (lv === 1) summary.guard_governor_count += addNum;
+            else if (lv === 2) summary.guard_admiral_count += addNum;
+            else summary.guard_captain_count += addNum;
+        }
+    } else if (rec.kind === 'superchat') {
+        summary.sc_total = Math.max(0, summary.sc_total + dp);
+        summary.sc_count = Math.max(0, summary.sc_count + dc);
+    } else {
+        summary.gift_total = Math.max(0, summary.gift_total + dp);
+        summary.gift_count = Math.max(0, summary.gift_count + dc);
+    }
 
     const uid = Math.max(0, Math.floor(Number(rec.uid || 0)));
     let user = summary.users.get(uid);

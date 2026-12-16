@@ -378,7 +378,7 @@ impl DamboRuntime {
                             if Self::is_self_enter_event(&ev, auth.current_state().mid) {
                                 continue;
                             }
-                            if let Err(e) = sess.record_event(&std_ev) {
+                            if let Err(e) = sess.record_event_with_meta(&std_ev, medal_colors.clone()) {
                                 log::warn!("SessionEventStore record failed: {e}");
                             }
                             hub.push_event_with_meta(&ev, contribution, relation_tail, medal_colors);

@@ -12,9 +12,23 @@ let activeRoomName = '';
 let activeSessionId = 0;
 
 const FIELDS = [
+    { key: 'bg_opacity', type: 'range', min: 0, max: 1, step: 0.02, label: t('field_bg_opacity') },
     { key: 'min_price_cny', type: 'number', widget: 'number', min: 0, max: 100000, step: 0.1, label: t('field_min_price') },
     { key: 'show_free_gift', type: 'bool', label: t('field_show_free') },
-    { key: 'bg_opacity', type: 'range', min: 0, max: 1, step: 0.05, label: t('field_bg_opacity') },
+    { key: 'highlight_min_cny', type: 'number', widget: 'number', min: 0, max: 100000, step: 1, label: t('field_highlight_min') },
+    { key: 'highlight_stay_sec', type: 'number', widget: 'number', min: 3, max: 120, step: 1, label: t('field_highlight_sec') },
+    {
+        key: 'text_shadow_strength',
+        type: 'enum',
+        label: t('field_shadow_strength'),
+        options: [
+            { value: 'none', label: '无阴影' },
+            { value: 'soft', label: '柔和' },
+            { value: 'medium', label: '标准' },
+            { value: 'strong', label: '强烈' },
+        ],
+    },
+    { key: 'text_shadow_color', type: 'color', label: t('field_shadow_color') },
     {
         key: 'locale',
         type: 'enum',
@@ -31,9 +45,13 @@ const FIELDS = [
 const normalize = (c) => ({
     ...FALLBACK_CONFIG,
     ...(c || {}),
+    bg_opacity: clamp(c?.bg_opacity, 0, 1, 0.3),
     min_price_cny: Math.round(clamp(c?.min_price_cny, 0, 100000, 0) * 100) / 100,
     show_free_gift: Boolean(c?.show_free_gift),
-    bg_opacity: clamp(c?.bg_opacity, 0, 1, 0.3),
+    highlight_min_cny: Math.round(clamp(c?.highlight_min_cny, 0, 100000, 30)),
+    highlight_stay_sec: Math.round(clamp(c?.highlight_stay_sec, 3, 120, 15)),
+    text_shadow_strength: ['none', 'soft', 'medium', 'strong'].includes(c?.text_shadow_strength) ? c.text_shadow_strength : 'medium',
+    text_shadow_color: /^#[0-9a-fA-F]{6}$/.test(String(c?.text_shadow_color || '')) ? c.text_shadow_color : '#000000',
     locale: c?.locale || 'auto',
 });
 
