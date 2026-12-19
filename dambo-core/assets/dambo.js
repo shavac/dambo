@@ -1163,6 +1163,296 @@
         url: sanitizePluginAssetUrl,
     };
 
+    const buildSessionQs = (opts = {}) => {
+        const qs = new URLSearchParams();
+        for (const [k, v] of Object.entries(opts || {})) {
+            if (v === undefined || v === null || v === '') continue;
+            if (Array.isArray(v)) {
+                const joined = v.map((x) => String(x || '').trim()).filter(Boolean).join(',');
+                if (joined) qs.set(k, joined);
+            } else if (typeof v === 'boolean') {
+                qs.set(k, v ? 'true' : 'false');
+            } else {
+                qs.set(k, String(v));
+            }
+        }
+        const s = qs.toString();
+        return s ? `?${s}` : '';
+    };
+
+    const roomPart = (roomId) => {
+        const rid = Math.max(0, Math.floor(Number(roomId || 0)));
+        if (rid <= 0) throw rejectError('room_id must be > 0', 'INVALID_ARGUMENT', 400);
+        return `room_${rid}`;
+    };
+
+    const sessionsRest = {
+        current: (roomId) => apiFetch('GET', `/api/v1/streams/${roomPart(roomId)}/sessions`, undefined, { skipPluginHeader: true }),
+        startNew: (roomId, reason = 'new') => apiFetch('POST', `/api/v1/streams/${roomPart(roomId)}/sessions`, { reason }, { skipPluginHeader: true }),
+        clear: (roomId) => apiFetch('DELETE', `/api/v1/streams/${roomPart(roomId)}/sessions/current`, undefined, { skipPluginHeader: true }),
+        events: (opts = {}) => {
+            const { room_id, ...rest } = opts || {};
+            return apiFetch('GET', `/api/v1/streams/${roomPart(room_id)}/events${buildSessionQs(rest)}`, undefined, { skipPluginHeader: true });
+        },
+        gifts: (opts = {}) => {
+            const { room_id, ...rest } = opts || {};
+            const rid = Math.max(0, Math.floor(Number(room_id || 0)));
+            return apiFetch('GET', `/api/v1/rooms/${rid}/gifts${buildSessionQs(rest)}`, undefined, { skipPluginHeader: true });
+        },
+        upsertGift: (payload = {}) => {
+            const rid = Math.max(0, Math.floor(Number(payload?.room_id || 0)));
+            return apiFetch('POST', `/api/v1/rooms/${rid}/gifts`, payload && typeof payload === 'object' ? payload : {}, { skipPluginHeader: true });
+        },
+        enters: async (opts = {}) => {
+            const { room_id, ...rest } = opts || {};
+            const rid = Math.max(0, Math.floor(Number(room_id || 0)));
+            const raw = await apiFetch('GET', `/api/v1/streams/${roomPart(rid)}/indexes/enters/events${buildSessionQs(rest)}`, undefined, { skipPluginHeader: true });
+            const items = Array.isArray(raw?.items)
+                ? raw.items.map((ev) => ({ ...(ev?.payload && typeof ev.payload === 'object' ? ev.payload : {}), id: ev.id, ts: ev.ts, session_id: ev.session_id, room_id: rid }))
+                : [];
+            const hist = raw?.histogram || null;
+            return {
+                room_id: rid,
+                session_id: Number(raw?.session_id || 0),
+                started_at: Number(raw?.started_at || 0),
+                total_enters: Number(hist?.total_entries ?? items.length),
+                items,
+                has_more: Boolean(raw?.has_more),
+                next_before_ts: raw?.next_before_ts ?? null,
+                next_before_id: raw?.next_before_id ?? null,
+                buckets: hist?.buckets ?? null,
+                bucket_total: hist?.window_total ?? null,
+                bucket_span_ms: hist?.span_ms ?? null,
+            };
+        },
+    };
+
+    class LiveSession {
+        constructor(opts = {}) {
+            this._listeners = new Map();
+            this._roomId = Math.max(0, Math.floor(Number(opts.roomId || 0)));
+            this._roomName = '';
+            this._sessionId = 0;
+            this._startedAt = 0;
+            this._liveStartTime = 0;
+            this._isLive = false;
+            this._connected = false;
+            this._archived = [];
+            this._booted = false;
+            this._closed = false;
+            this._metaSeq = 0;
+            this._readyResolve = null;
+            this.ready = new Promise((resolve) => { this._readyResolve = resolve; });
+
+            const client = connect({
+                channel: 'feed',
+                showLike: opts.showLike === true,
+                replaySnapshot: false,
+            });
+            this._client = client;
+
+            const syncConn = (st) => {
+                const ok = st === 'open' || st === 'connected';
+                if (ok !== this._connected) {
+                    this._connected = ok;
+                    this._emitRoomState();
+                }
+            };
+            syncConn(client.getState?.() || 'connecting');
+            client.on('open', () => syncConn('open'));
+            client.on('state', syncConn);
+
+            client.on('room_state', (rs) => {
+                if (this._closed || !rs) return;
+                const nextRoom = Math.floor(Number(rs.room_id || 0));
+                if (typeof rs.room_uname === 'string') this._roomName = rs.room_uname;
+                this._isLive = Boolean(rs.is_live);
+                if (typeof rs.connected === 'boolean') this._connected = rs.connected;
+                if (Number(rs.live_start_time || 0) > 0) this._liveStartTime = Number(rs.live_start_time);
+
+                if (nextRoom > 0 && nextRoom !== this._roomId) {
+                    const hadRoom = this._booted && this._roomId > 0;
+                    this._roomId = nextRoom;
+                    this._sessionId = 0;
+                    this._emitRoomState();
+                    this.refreshMeta(nextRoom).then(() => {
+                        if (!this._closed && hadRoom) {
+                            this._emit('reset', { reason: 'room_switch', room_id: this._roomId, session_id: this._sessionId });
+                        }
+                    }).catch(() => {});
+                    return;
+                }
+                this._emitRoomState();
+            });
+
+            client.on('session_reset', (ev) => {
+                if (this._closed || !ev) return;
+                const evRoom = Math.floor(Number(ev.room_id || 0));
+                if (evRoom > 0 && this._roomId > 0 && evRoom !== this._roomId) return;
+                const nextSid = Number(ev.ids?.[0] || 0);
+                if (nextSid > 0) this._sessionId = nextSid;
+                this._startedAt = Number(ev.timestamp || Date.now());
+                const reason = String(ev.content || 'reset');
+                if (reason === 'live') {
+                    this._isLive = true;
+                    this._liveStartTime = Math.floor(this._startedAt / 1000);
+                    this._emitRoomState();
+                }
+                this._emit('reset', { reason, room_id: this._roomId, session_id: this._sessionId, event: ev });
+            });
+
+            client.on('event', (ev, meta) => {
+                if (this._closed || !ev?.kind || ev.kind === 'session_reset') return;
+                const evRoom = Math.floor(Number(ev.room_id || 0));
+                if (evRoom > 0 && this._roomId > 0 && evRoom !== this._roomId) return;
+                this._emit('event', ev, meta);
+                this._emit(ev.kind, ev, meta);
+                if (ev.kind === 'super_chat') this._emit('superchat', ev, meta);
+            });
+
+            this._init();
+        }
+
+        get roomId() { return this._roomId; }
+        get roomName() { return this._roomName; }
+        get sessionId() { return this._sessionId; }
+        get startedAt() { return this._startedAt; }
+        get liveStartTime() { return this._liveStartTime; }
+        get isLive() { return this._isLive; }
+        get connected() { return this._connected; }
+        get archived() { return this._archived; }
+
+        _snapshotMeta() {
+            return {
+                room_id: this._roomId,
+                room_uname: this._roomName,
+                session_id: this._sessionId,
+                started_at: this._startedAt,
+                live_start_time: this._liveStartTime || null,
+                is_live: this._isLive,
+                connected: this._connected,
+                archived: this._archived,
+            };
+        }
+
+        _emit(name, ...args) {
+            const set = this._listeners.get(name);
+            if (!set || !set.size) return;
+            for (const fn of [...set]) {
+                try { fn(...args); } catch (e) { console.error(`[dambo-sdk] session listener error on "${name}":`, e); }
+            }
+        }
+
+        _emitRoomState() {
+            this._emit('room_state', this._snapshotMeta());
+        }
+
+        on(name, fn) {
+            if (typeof fn !== 'function') return () => {};
+            if (!this._listeners.has(name)) this._listeners.set(name, new Set());
+            this._listeners.get(name).add(fn);
+            return () => this.off(name, fn);
+        }
+
+        off(name, fn) {
+            this._listeners.get(name)?.delete(fn);
+        }
+
+        async _init() {
+            try {
+                const srv = await systemApi.currentSession().catch(() => null);
+                if (!this._closed && srv) {
+                    if (this._roomId <= 0 && Number(srv.room_id || 0) > 0) {
+                        this._roomId = Math.floor(Number(srv.room_id));
+                    }
+                    if (!this._roomName && typeof srv.room_uname === 'string') this._roomName = srv.room_uname;
+                    if (typeof srv.is_live === 'boolean') this._isLive = srv.is_live;
+                    if (typeof srv.connected === 'boolean') this._connected = srv.connected;
+                    if (Number(srv.live_start_time || 0) > 0) this._liveStartTime = Number(srv.live_start_time);
+                }
+                if (!this._closed && this._roomId > 0) {
+                    await this.refreshMeta(this._roomId).catch(() => {});
+                }
+            } finally {
+                this._booted = true;
+                const snap = this._snapshotMeta();
+                this._readyResolve?.(snap);
+                if (!this._closed) {
+                    this._emitRoomState();
+                    this._emit('ready', snap);
+                }
+            }
+        }
+
+        async refreshMeta(roomId = this._roomId) {
+            const rid = Math.max(0, Math.floor(Number(roomId || 0)));
+            if (rid <= 0) return this._snapshotMeta();
+            const seq = ++this._metaSeq;
+            const info = await sessionsRest.current(rid);
+            if (this._closed || seq !== this._metaSeq) return this._snapshotMeta();
+            this._sessionId = Number(info?.session_id || 0);
+            this._startedAt = Number(info?.started_at || 0);
+            if (Number(info?.live_start_time || 0) > 0) this._liveStartTime = Number(info.live_start_time);
+            this._archived = Array.isArray(info?.archived) ? info.archived : [];
+            return this._snapshotMeta();
+        }
+
+        _bindScope(opts = {}) {
+            const room_id = opts.room_id !== undefined ? opts.room_id : (this._roomId > 0 ? this._roomId : undefined);
+            const session_id = opts.session_id !== undefined ? opts.session_id : (this._sessionId > 0 ? this._sessionId : undefined);
+            return { ...opts, room_id, session_id };
+        }
+
+        async events(opts = {}) {
+            const resp = await sessionsRest.events(this._bindScope(opts));
+            if (!opts.session_id && Number(resp?.session_id || 0) > 0) this._sessionId = Number(resp.session_id);
+            return resp;
+        }
+
+        async gifts(opts = {}) {
+            const resp = await sessionsRest.gifts(this._bindScope(opts));
+            if (!opts.session_id && Number(resp?.session_id || 0) > 0) this._sessionId = Number(resp.session_id);
+            return resp;
+        }
+
+        async enters(opts = {}) {
+            const resp = await sessionsRest.enters(this._bindScope(opts));
+            if (!opts.session_id && Number(resp?.session_id || 0) > 0) this._sessionId = Number(resp.session_id);
+            if (!opts.session_id && Number(resp?.started_at || 0) > 0) this._startedAt = Number(resp.started_at);
+            return resp;
+        }
+
+        async upsertGift(payload = {}) {
+            return sessionsRest.upsertGift(this._bindScope(payload));
+        }
+
+        async startNew() {
+            const info = await sessionsRest.startNew(this._roomId);
+            if (Number(info?.session_id || 0) > 0) this._sessionId = Number(info.session_id);
+            if (Number(info?.started_at || 0) > 0) this._startedAt = Number(info.started_at);
+            this._archived = Array.isArray(info?.archived) ? info.archived : this._archived;
+            return info;
+        }
+
+        async clear() {
+            const info = await sessionsRest.clear(this._roomId);
+            if (Number(info?.session_id || 0) > 0) this._sessionId = Number(info.session_id);
+            return info;
+        }
+
+        close() {
+            if (this._closed) return;
+            this._closed = true;
+            this._listeners.clear();
+            this._client?.close?.();
+        }
+    }
+
+    const sessionsApi = {
+        getCurrent: (opts = {}) => new LiveSession(opts),
+        ...sessionsRest,
+    };
+
     const systemApi = {
         status: () => apiFetch('GET', '/api/v1/system/status', undefined, { skipPluginHeader: true }),
         currentSession: () => apiFetch('GET', '/api/v1/system/session/current', undefined, { skipPluginHeader: true }),
@@ -1240,7 +1530,7 @@
     return {
         VERSION: '2.0.0', DamboClient, DamboError, connect,
         plugin: pluginApi, plugins: pluginsApi, scene: sceneApi, config: configApi,
-        storage: storageApi, memory: memoryApi, topics: topicsApi, acl: aclApi, assets: assetsApi, system: systemApi,
+        storage: storageApi, memory: memoryApi, topics: topicsApi, acl: aclApi, assets: assetsApi, sessions: sessionsApi, system: systemApi,
         i18n: { getLocale: resolveLocale, createTranslator },
         utils: {
             DEFAULT_AVATAR_SVG, normalizeUrl, clamp, roundTo, normalizeHexColor, hexToRgba, fnv1aHex, sanitizeKvKey,

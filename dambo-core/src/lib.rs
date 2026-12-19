@@ -31,8 +31,8 @@ use crate::{
     event_engine::EventEngine,
     hub::StateHub,
     model::{
-        AuthState, ChannelBMessage, InitialUiState, RoomInfoSnapshot, RoomOptionsPayload,
-        RoomStateSnapshot, now_unix_ms,
+        AuthState, ChannelBMessage, InitialUiState, RoomOptionsPayload, RoomStateSnapshot,
+        now_unix_ms,
     },
     plugin::{PluginInfo, PluginRegistry},
     presence::InstanceRegistry,
@@ -361,7 +361,19 @@ impl DamboRuntime {
                             }
                             if ev.kind == "room_info" {
                                 let conn = hub.room_state().connected;
-                                let snap = RoomInfoSnapshot::from_raw_event(&ev, ev.room_id, &ev.room_uname);
+                                let snap = ev.to_room_info(ev.room_id, &ev.room_uname);
+                                let room_name = if !snap.title.trim().is_empty() {
+                                    snap.title.as_str()
+                                } else {
+                                    snap.uname.as_str()
+                                };
+                                sess.update_room_meta(snap.room_id, snap.uid, room_name);
+                                if snap.live_status == 1
+                                    && let Some(start_sec) = snap.start_time.filter(|&t| t > 0)
+                                    && let Err(e) = sess.sync_live_start(snap.room_id, start_sec)
+                                {
+                                    log::warn!("SessionEventStore sync_live_start failed: {e}");
+                                }
                                 if let Err(e) = ss.record_room_info(&snap) {
                                     log::warn!("Persist room_info failed: {e}");
                                 }
@@ -369,16 +381,33 @@ impl DamboRuntime {
                                 ee.emit_room_info(std_ev);
                                 continue;
                             }
+                            if ev.kind == "live" && ev.room_id > 0 {
+                                let start_sec = if ev.timestamp > 0 {
+                                    ev.timestamp / 1000
+                                } else {
+                                    now_unix_ms() / 1000
+                                };
+                                if let Err(e) = sess.on_live_started(ev.room_id, start_sec) {
+                                    log::warn!("SessionEventStore on_live_started failed: {e}");
+                                }
+                            }
                             if ev.kind == "room_change" && ev.room_id > 0
                                 && let Some(ref title) = ev.title
-                                && let Err(e) = ss.record_room_visit(ev.room_id, &ev.room_uname, title)
                             {
-                                log::warn!("Persist room_change failed: {e}");
+                                sess.update_room_meta(ev.room_id, 0, title);
+                                if let Err(e) = ss.record_room_visit(ev.room_id, &ev.room_uname, title) {
+                                    log::warn!("Persist room_change failed: {e}");
+                                }
                             }
                             if Self::is_self_enter_event(&ev, auth.current_state().mid) {
                                 continue;
                             }
-                            if let Err(e) = sess.record_event_with_meta(&std_ev, medal_colors.clone()) {
+                            if let Err(e) = sess.record_event_with_meta(
+                                &std_ev,
+                                contribution,
+                                relation_tail.clone(),
+                                medal_colors.clone(),
+                            ) {
                                 log::warn!("SessionEventStore record failed: {e}");
                             }
                             hub.push_event_with_meta(&ev, contribution, relation_tail, medal_colors);
@@ -424,20 +453,39 @@ impl DamboRuntime {
             .plugin_store
             .engine()
             .spawn_lease_reaper(Duration::from_millis(250), self.cancel.child_token());
-        let (sess_cp, sess_cancel) = (self.session_store.clone(), self.cancel.child_token());
-        let session_cp_h = tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_millis(250));
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let session_cp_h = self
+            .session_store
+            .spawn_checkpoint_task(self.cancel.child_token());
+        let (mut stream_rx, hub_bridge, bridge_cancel) = (
+            self.session_store.stream_store().subscribe(),
+            self.hub.clone(),
+            self.cancel.child_token(),
+        );
+        let stream_bridge_h = tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = sess_cancel.cancelled() => break,
-                    _ = ticker.tick() => sess_cp.poll_checkpoint(),
+                    _ = bridge_cancel.cancelled() => break,
+                    recv = stream_rx.recv() => match recv {
+                        Ok(pekv::StreamFrame::SessionReset { partition, session_id, reason, .. }) => {
+                            if let Some(rid) = partition.strip_prefix("room_").and_then(|s| s.parse::<u64>().ok()) {
+                                hub_bridge.broadcast_session_reset(rid, session_id, &reason);
+                            }
+                        }
+                        Ok(pekv::StreamFrame::Event(_)) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
                 }
             }
-            sess_cp.flush_all();
         });
         if let Ok(mut tasks) = self.service_tasks.lock() {
-            tasks.extend([dispatch_h, engine_h, server_h, lease_h, session_cp_h]);
+            tasks.extend([
+                dispatch_h,
+                engine_h,
+                server_h,
+                lease_h,
+                session_cp_h,
+                stream_bridge_h,
+            ]);
         }
 
         let res = if let Some(raw) = room_override {

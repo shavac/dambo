@@ -2,17 +2,14 @@ use crate::{
     auth::AuthManager,
     event_engine::EventEngine,
     hub::StateHub,
-    model::{MedalColors, RawBiliEvent, RelationTail, RoomInfoSnapshot, now_unix_ms},
+    model::{MedalColors, RawBiliEvent, RelationTail, RoomContext, RoomInfoSnapshot, now_unix_ms},
     recorder::Recorder,
 };
 pub use blive_proto::commands::{EventNormalizer as CollectorNormalizer, parse_room_input};
 pub use blive_proto::pb::enrich_raw_json_with_pb_decoded;
 use blive_proto::{
     api::BiliApiClient,
-    commands::{
-        append_cookie_kv, apply_room_meta_cmd, normalize_current_room_guard_level,
-        sanitize_live_timestamp,
-    },
+    commands::{append_cookie_kv, apply_room_meta_cmd, sanitize_live_timestamp},
     models::RoomMetaUpdate,
     websocket::{LiveWsPoll, LiveWsSession},
 };
@@ -404,22 +401,29 @@ async fn run_collector_loop(
                 }
                 ctx.event_engine.set_room(meta.room_id, meta.uname.clone());
                 ctx.hub.set_room_info(meta.clone(), false);
-                let _ = raw_tx.send(CollectorPacket::from(meta.to_raw_event(now_ms)));
+                let _ = raw_tx.send(CollectorPacket::from(RawBiliEvent::from_room_info(
+                    &meta, now_ms,
+                )));
                 session = Some(CollectorSessionState::new(
                     meta.clone(),
                     ctx.avatar_cache_size,
                 ));
 
+                let room_ctx = RoomContext::new(meta.room_id, meta.uid, &meta.uname);
                 let (scs, likes) = tokio::select! {
                     _ = cancel.cancelled() => break,
                     pair = async {
                         tokio::join!(
-                            api.fetch_active_super_chats(meta.room_id, &meta.uname, opt_ck),
+                            api.fetch_active_super_chats(&room_ctx, opt_ck),
                             api.fetch_room_like_total(meta.room_id, opt_ck),
                         )
                     } => pair,
                 };
-                scs.iter().for_each(|sc| ctx.hub.push_event(sc));
+                for env in scs {
+                    if let Some(sc) = RawBiliEvent::from_envelope(env) {
+                        ctx.hub.push_event(&sc);
+                    }
+                }
                 if let Some(likes) = likes {
                     ctx.hub.update_room_like_count(likes);
                 }
@@ -433,7 +437,9 @@ async fn run_collector_loop(
                 if !same && meta.live_status == 1 {
                     st.active_live_start_time = meta.start_time;
                     st.normalizer.reset_session();
-                    let _ = raw_tx.send(CollectorPacket::from(meta.to_raw_event(now_ms)));
+                    let _ = raw_tx.send(CollectorPacket::from(RawBiliEvent::from_room_info(
+                        &meta, now_ms,
+                    )));
                 } else {
                     if !same {
                         st.active_live_start_time = None;
@@ -453,37 +459,58 @@ async fn run_collector_loop(
             }
         }
 
+        let ws_sess = tokio::select! {
+            _ = cancel.cancelled() => break,
+            res = LiveWsSession::connect_with_cookie(
+                &api,
+                meta.room_id,
+                &eff_ck,
+                Duration::from_millis(250),
+            ) => match res {
+                Ok(s) => s,
+                Err(e) => {
+                    log::warn!("Bilibili WS connect error for room {}: {e}", meta.room_id);
+                    ctx.hub
+                        .update_room_state(ctx.hub.room_state().is_live, false, None, None);
+                    let wait = backoff_delay_secs(attempt);
+                    log::info!(
+                        "Reconnecting to room {} in {wait}s (attempt {})",
+                        meta.room_id,
+                        attempt + 1
+                    );
+                    attempt = attempt.saturating_add(1);
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = tokio::time::sleep(Duration::from_secs(wait)) => continue,
+                    }
+                }
+            }
+        };
+
         let st = session.take().expect("session initialized");
-        let (b3, c, hub, rec, tx) = (
-            cached_b3.clone(),
+        let (c, hub, rec, tx) = (
             cancel.clone(),
             ctx.hub.clone(),
             ctx.recorder.clone(),
             raw_tx.clone(),
         );
-        match tokio::task::spawn_blocking(move || {
-            run_ws_session(st, &eff_ck, &b3, &c, &hub, &rec, &tx)
-        })
-        .await
+        match tokio::task::spawn_blocking(move || run_ws_session(ws_sess, st, &c, &hub, &rec, &tx))
+            .await
         {
             Ok((res, ret)) => {
                 session = Some(ret);
                 if cancel.is_cancelled() {
                     break;
                 }
-                let ok = match res {
-                    Ok(ok) => {
+                match res {
+                    Ok(()) => {
                         log::info!("Bilibili WS stream ended for room {}", meta.room_id);
-                        ok
                     }
-                    Err((e, ok)) => {
+                    Err(e) => {
                         log::warn!("Bilibili WS error for room {}: {e}", meta.room_id);
-                        ok
                     }
-                };
-                if ok {
-                    attempt = 0;
                 }
+                attempt = 0;
             }
             Err(e) => {
                 log::error!("Collector blocking task join error: {e}");
@@ -515,28 +542,13 @@ async fn run_collector_loop(
 }
 
 fn run_ws_session(
+    mut sess: LiveWsSession,
     mut st: CollectorSessionState,
-    cookie_str: &str,
-    buvid3: &str,
     cancel: &CancellationToken,
     hub: &Arc<StateHub>,
     rec: &Arc<Recorder>,
     raw_tx: &broadcast::Sender<CollectorPacket>,
-) -> (
-    std::result::Result<bool, (String, bool)>,
-    CollectorSessionState,
-) {
-    let mut sess = match LiveWsSession::connect_with_cancel(
-        st.meta.room_id,
-        cookie_str,
-        buvid3,
-        Duration::from_millis(250),
-        || cancel.is_cancelled(),
-    ) {
-        Ok(Some(s)) => s,
-        Ok(None) => return (Ok(false), st),
-        Err(e) => return (Err((e, false)), st),
-    };
+) -> (std::result::Result<(), String>, CollectorSessionState) {
     hub.set_room_info(st.meta.clone(), true);
     log::info!(
         "🟢 Connected room {}({}) live={} seq={} buvid={}",
@@ -577,29 +589,24 @@ fn run_ws_session(
                         }
                         hub.set_room_info(st.meta.clone(), true);
                         if started {
-                            let _ =
-                                raw_tx.send(CollectorPacket::from(st.meta.to_raw_event(now_ms)));
+                            let _ = raw_tx.send(CollectorPacket::from(
+                                RawBiliEvent::from_room_info(&st.meta, now_ms),
+                            ));
                         }
                     }
 
-                    let events =
-                        st.normalizer
-                            .process_payload(cmd, val, st.meta.room_id, &st.meta.uname);
+                    let room_ctx = RoomContext::new(st.meta.room_id, st.meta.uid, &st.meta.uname);
+                    let events = st.normalizer.process_payload(cmd, val, &room_ctx);
                     let meta = extract_interact_meta(cmd, val, enriched.as_ref());
                     let medal_colors = extract_medal_colors(cmd, val, enriched.as_ref());
-                    for mut ev in events {
+                    for env in events {
+                        let Some(mut ev) = RawBiliEvent::from_envelope(env) else {
+                            continue;
+                        };
                         ev.timestamp = sanitize_live_timestamp(ev.timestamp, now_ms);
                         if ev.kind == "live" && ev.start_time.is_none() {
                             ev.start_time = st.meta.start_time;
                         }
-                        normalize_current_room_guard_level(
-                            cmd,
-                            val,
-                            enriched.as_ref(),
-                            st.meta.room_id,
-                            st.meta.uid,
-                            &mut ev,
-                        );
                         let is_enter = matches!(ev.kind.as_str(), "enter" | "guard_enter");
                         let has_medal = ev.medal_name.is_some();
                         let _ = raw_tx.send(CollectorPacket {
@@ -616,12 +623,12 @@ fn run_ws_session(
                 }
             }
             Ok(LiveWsPoll::Timeout) => continue,
-            Ok(LiveWsPoll::Closed) => return (Ok(true), st),
-            Err(e) => return (Err((e, true)), st),
+            Ok(LiveWsPoll::Closed) => return (Ok(()), st),
+            Err(e) => return (Err(e.to_string()), st),
         }
     }
     sess.close();
-    (Ok(true), st)
+    (Ok(()), st)
 }
 
 #[cfg(test)]

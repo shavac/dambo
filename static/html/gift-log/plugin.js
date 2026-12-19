@@ -1,11 +1,10 @@
 import {
-    FALLBACK_CONFIG, HOT_WINDOW_LIMIT, PAGE_LIMIT, SESSION_SIGNAL_NS,
+    FALLBACK_CONFIG, HOT_WINDOW_LIMIT, PAGE_LIMIT,
     applySummaryDelta, buildTextShadow, countPaidUsers, createEmptySummary,
-    createTranslator, fetchBefore, formatCountdown, formatHHMM, formatMilliCny,
+    createTranslator, formatCountdown, formatHHMM, formatMilliCny,
     formatMilliCnyAlways, getHighlightAccent, getScTier, hydrateSummaryFromApi,
     isScActive, normalizeIncomingEvent, recordLiveEnter, recordMatchesFilter,
-    resolveLocale, roomSignalKey, shouldHighlightRecord, sortedSummaryUsers,
-    upsertGift,
+    resolveLocale, shouldHighlightRecord, sortedSummaryUsers,
 } from './shared.js';
 
 const U = Dambo.utils;
@@ -19,12 +18,8 @@ if (U.getQueryBool('safe_top', true) === false) {
 let cfg = { ...FALLBACK_CONFIG };
 let t = createTranslator(resolveLocale(cfg.locale));
 let activeTab = 'flow';
-let activeRoomId = 0;
-let activeRoomName = '';
-let activeIsLive = false;
-let wsConnected = false;
-let activeSessionId = 0;
 let hydrateSeq = 0;
+let session = null;
 
 // Tab 1 (Flow): newest -> oldest (index 0 is newest, rendered at TOP)
 let flowItems = [];
@@ -57,8 +52,9 @@ function isCurrentRoomGuard(rec) {
     const lv = Number(rec.guard_level || 0);
     if (lv < 1 || lv > 3) return false;
     if (rec.kind === 'guard') return true;
-    if (rec.medal_room_id && activeRoomId > 0) {
-        return Number(rec.medal_room_id) === activeRoomId;
+    const rid = session?.roomId || 0;
+    if (rec.medal_room_id && rid > 0) {
+        return Number(rec.medal_room_id) === rid;
     }
     return true;
 }
@@ -78,7 +74,7 @@ function buildIdentityBadges(rec) {
     if (rec.is_admin) {
         nodes.push(el('span', 'gl-admin-badge', t('admin_badge')));
     }
-    if (rec.medal_name && rec.medal_level > 0 && U.isRoomMedal?.(rec, activeRoomId) && U.createMedalBadge) {
+    if (rec.medal_name && rec.medal_level > 0 && U.isRoomMedal?.(rec, session?.roomId || 0) && U.createMedalBadge) {
         const medal = U.createMedalBadge(rec);
         if (medal) nodes.push(medal);
     }
@@ -94,19 +90,19 @@ function describeFlowContent(rec) {
 function updateLivePill() {
     const pill = $('live-pill');
     const lbl = $('live-label');
-    if (!wsConnected) {
+    if (!session?.connected) {
         pill.className = 'live-pill state-off';
         lbl.textContent = t('status_off');
-    } else if (activeIsLive) {
+    } else if (session.isLive) {
         pill.className = 'live-pill state-live';
         lbl.textContent = t('status_live');
     } else {
         pill.className = 'live-pill state-idle';
         lbl.textContent = t('status_idle');
     }
-    pill.title = activeRoomId > 0
-        ? (activeRoomName ? `${activeRoomName} (#${activeRoomId})` : `#${activeRoomId}`)
-        : t('room_none');
+    const rid = session?.roomId || 0;
+    const rname = session?.roomName || '';
+    pill.title = rid > 0 ? (rname ? `${rname} (#${rid})` : `#${rid}`) : t('room_none');
 }
 
 function applyLocaleAndStyle() {
@@ -155,7 +151,7 @@ function switchTab(next) {
     ['flow', 'sc', 'summary'].forEach((name) => {
         $(`panel-${name}`).classList.toggle('active', activeTab === name);
     });
-    if (activeTab === 'sc' && !scHydrated && activeRoomId > 0) {
+    if (activeTab === 'sc' && !scHydrated && (session?.roomId || 0) > 0) {
         hydrateScTab();
     } else if (activeTab === 'summary') {
         renderSummary();
@@ -377,16 +373,14 @@ function buildScCard(rec, key, nowMs = Date.now()) {
 
 async function toggleScRead(key) {
     const entry = scNodes.get(key);
-    if (!entry || activeRoomId <= 0) return;
+    if (!entry || !session || session.roomId <= 0) return;
     const prev = Boolean(entry.rec.is_read);
     const next = !prev;
     entry.rec.is_read = next;
     entry.node.classList.toggle('is-read', next);
     entry.readEl.classList.toggle('hidden', !next);
     try {
-        const res = await upsertGift({
-            room_id: activeRoomId,
-            session_id: activeSessionId || undefined,
+        const res = await session.upsertGift({
             id: entry.rec.id || undefined,
             ts: entry.rec.ts,
             uid: entry.rec.uid,
@@ -496,7 +490,7 @@ function renderSummary() {
 /* ==================== Live Ingestion & Hydration ==================== */
 
 function appendLiveRecord(rawItem) {
-    const rec = normalizeIncomingEvent(rawItem, activeRoomId, activeSessionId);
+    const rec = normalizeIncomingEvent(rawItem, session?.roomId || 0, session?.sessionId || 0);
     if (!rec) return;
 
     // 1. In-place combo update
@@ -546,8 +540,7 @@ function appendLiveRecord(rawItem) {
     if (activeTab === 'summary') renderSummary();
 }
 
-async function hydrateSession() {
-    const seq = ++hydrateSeq;
+function clearLocalView() {
     flowItems = [];
     flowHasMore = false;
     flowCursor = null;
@@ -558,24 +551,24 @@ async function hydrateSession() {
     scCursor = null;
     scHydrated = false;
     summary = createEmptySummary();
+    renderFlowFull();
+    renderScFull();
+    renderSummary();
+}
 
-    if (activeRoomId <= 0) {
-        renderFlowFull();
-        renderScFull();
-        renderSummary();
-        return;
-    }
+async function hydrateSession() {
+    const seq = ++hydrateSeq;
+    clearLocalView();
+    if (!session || session.roomId <= 0) return;
 
     try {
-        const resp = await fetchBefore({
-            room_id: activeRoomId,
+        const resp = await session.gifts({
             limit: PAGE_LIMIT,
             min_price_cny: cfg.min_price_cny,
             show_free_gift: cfg.show_free_gift,
             include_summary: true,
         });
         if (seq !== hydrateSeq) return;
-        activeSessionId = Number(resp.session_id || 0);
         flowItems = Array.isArray(resp.items) ? resp.items.slice() : [];
         flowHasMore = Boolean(resp.has_more);
         flowCursor = resp.next_before_ts ? { ts: resp.next_before_ts, id: resp.next_before_id } : null;
@@ -594,15 +587,13 @@ async function hydrateSession() {
 
 async function hydrateScTab() {
     const seq = hydrateSeq;
-    if (activeRoomId <= 0) {
+    if (!session || session.roomId <= 0) {
         scHydrated = true;
         renderScFull();
         return;
     }
     try {
-        const resp = await fetchBefore({
-            room_id: activeRoomId,
-            session_id: activeSessionId,
+        const resp = await session.gifts({
             kind: 'superchat',
             limit: PAGE_LIMIT,
             min_price_cny: cfg.min_price_cny,
@@ -622,15 +613,13 @@ async function hydrateScTab() {
 }
 
 async function loadMoreFlow() {
-    if (flowLoading || !flowHasMore || !flowCursor || activeRoomId <= 0) return;
+    if (flowLoading || !flowHasMore || !flowCursor || !session || session.roomId <= 0) return;
     flowLoading = true;
     setHint('flow-bottom-hint', t('loading_more'));
     const seq = hydrateSeq;
     const list = $('flow-list');
     try {
-        const resp = await fetchBefore({
-            room_id: activeRoomId,
-            session_id: activeSessionId,
+        const resp = await session.gifts({
             before_ts: flowCursor.ts,
             before_id: flowCursor.id,
             limit: PAGE_LIMIT,
@@ -665,14 +654,12 @@ async function loadMoreFlow() {
 }
 
 async function loadMoreSc() {
-    if (scLoading || !scHasMore || !scCursor || activeRoomId <= 0) return;
+    if (scLoading || !scHasMore || !scCursor || !session || session.roomId <= 0) return;
     scLoading = true;
     setHint('sc-bottom-hint', t('loading_more'));
     const seq = hydrateSeq;
     try {
-        const resp = await fetchBefore({
-            room_id: activeRoomId,
-            session_id: activeSessionId,
+        const resp = await session.gifts({
             kind: 'superchat',
             before_ts: scCursor.ts,
             before_id: scCursor.id,
@@ -747,49 +734,15 @@ async function loadConfig(rehydrateIfFilterChanged = false) {
 
 async function boot() {
     await loadConfig(false);
-    const srv = await Dambo.system?.currentSession?.().catch(() => null);
-    if (srv?.room_id > 0) {
-        activeRoomId = Math.floor(Number(srv.room_id));
-        activeRoomName = String(srv.room_uname || '');
-        activeIsLive = Boolean(srv.is_live);
-        wsConnected = Boolean(srv.connected);
-        updateLivePill();
-    }
-    await hydrateSession();
-
     Dambo.config.watch(() => loadConfig(true));
-    Dambo.storage.watch(SESSION_SIGNAL_NS, (ev) => {
-        const key = roomSignalKey(activeRoomId);
-        if (ev?.values && key in ev.values) {
-            hydrateSession();
-        }
+
+    session = Dambo.sessions.getCurrent({ showEnter: true, showLike: false });
+    session.on('room_state', updateLivePill);
+    session.on('reset', ({ reason }) => {
+        if (reason === 'room_switch') hydrateSession();
+        else clearLocalView();
     });
-
-    const client = Dambo.connect({ channel: 'feed', showEnter: true, showLike: false, replaySnapshot: false });
-    const syncConn = (st) => {
-        wsConnected = st === 'open' || st === 'connected';
-        updateLivePill();
-    };
-    syncConn(client.getState?.() || 'connecting');
-    client.on('open', () => syncConn('open'));
-    client.on('state', syncConn);
-
-    client.on('room_state', async (rs) => {
-        activeIsLive = Boolean(rs?.is_live);
-        if (typeof rs?.connected === 'boolean') wsConnected = rs.connected;
-        const nextId = Math.floor(Number(rs?.room_id || 0));
-        activeRoomName = String(rs?.room_uname || '');
-        updateLivePill();
-        if (nextId > 0 && nextId !== activeRoomId) {
-            activeRoomId = nextId;
-            await hydrateSession();
-        }
-    });
-
-    client.on('event', (item) => {
-        if (!item?.kind) return;
-        const evRoom = Math.floor(Number(item.room_id || 0));
-        if (evRoom > 0 && activeRoomId > 0 && evRoom !== activeRoomId) return;
+    session.on('event', (item) => {
         if (item.kind === 'enter' || item.kind === 'guard_enter') {
             if (recordLiveEnter(summary, item.uid) && activeTab === 'summary') {
                 renderSummary();
@@ -799,8 +752,13 @@ async function boot() {
         appendLiveRecord(item);
     });
 
+    await session.ready;
+    updateLivePill();
+    await hydrateSession();
+
     setInterval(tickPins, 250);
     setInterval(tickScActiveStates, 1000);
+    window.addEventListener('beforeunload', () => session?.close?.());
 }
 
 boot();

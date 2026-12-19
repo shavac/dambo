@@ -37,7 +37,7 @@ async fn test_runtime_pipeline_persistence_and_combo_end() {
 
     let info = sample_room_info(21452505, "主播A", 1, Some(1_763_280_000));
     rt.collector
-        .inject_event(info.to_raw_event(1_763_280_000_500));
+        .inject_event(RawBiliEvent::from_room_info(&info, 1_763_280_000_500));
     let mut like_ev = sample_event(1, "like", "点赞");
     like_ev.raw_cmd = "LIKE_INFO_V3_CLICK".into();
     rt.collector.inject_event(like_ev);

@@ -366,7 +366,7 @@ impl RecorderInner {
         let anchor = self.session_start_ms;
         if self.enabled {
             self.open_main_and_raw(info.room_id, &info.uname, anchor)?;
-            let mut ev = info.to_raw_event(now_ms);
+            let mut ev = RawBiliEvent::from_room_info(info, now_ms);
             self.write_event(&mut ev, true)?;
         } else if self.record_raw {
             let base = self.filename_for_ts(info.room_id, &info.uname, anchor);
@@ -385,11 +385,7 @@ impl RecorderInner {
             now_unix_ms()
         };
         if ev.kind == "room_info" {
-            let snap = RoomInfoSnapshot::from_raw_event(
-                &ev,
-                self.current_room_id,
-                &self.current_room_uname,
-            );
+            let snap = ev.to_room_info(self.current_room_id, &self.current_room_uname);
             self.open_or_continue_session(&snap, ts)?;
             return Ok(true);
         }

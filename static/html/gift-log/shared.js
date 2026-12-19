@@ -1,4 +1,3 @@
-export const SESSION_SIGNAL_NS = 'gift_log_session';
 export const HOT_WINDOW_LIMIT = 50;
 export const PAGE_LIMIT = 50;
 
@@ -67,8 +66,6 @@ for (const [k, [zh, en, ja]] of Object.entries(I18N_ROWS)) {
     I18N.en[k] = en;
     I18N.ja[k] = ja;
 }
-
-export const roomSignalKey = (roomId) => `room_${Math.max(0, Math.floor(Number(roomId || 0)))}`;
 
 export function resolveLocale(cfgLocale) {
     if (typeof Dambo !== 'undefined' && Dambo.utils?.resolveLocale) {
@@ -370,66 +367,4 @@ export function sortedSummaryUsers(summary) {
     return Array.from(summary.users.values()).sort((a, b) =>
         (b.total_price - a.total_price) || (b.count - a.count) || (a.uid - b.uid)
     );
-}
-
-async function apiJson(url, options = {}) {
-    const headers = { ...(options.headers || {}) };
-    if (options.body !== undefined && !headers['Content-Type']) {
-        headers['Content-Type'] = 'application/json';
-    }
-    const res = await fetch(url, { credentials: 'same-origin', ...options, headers });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-        const msg = data?.error?.message || data?.message || `HTTP ${res.status}`;
-        throw new Error(msg);
-    }
-    return data;
-}
-
-export async function fetchBefore({
-    room_id,
-    session_id = 0,
-    kind = '',
-    before_ts = null,
-    before_id = null,
-    limit = PAGE_LIMIT,
-    min_price_cny = 0,
-    show_free_gift = false,
-    include_summary = false,
-}) {
-    const qs = new URLSearchParams();
-    if (room_id > 0) qs.set('room_id', String(room_id));
-    if (session_id > 0) qs.set('session_id', String(session_id));
-    if (kind) qs.set('kind', kind);
-    if (before_ts !== null && before_ts !== undefined) qs.set('before_ts', String(before_ts));
-    if (before_id !== null && before_id !== undefined) qs.set('before_id', String(before_id));
-    qs.set('limit', String(limit));
-    qs.set('min_price_cny', String(Math.max(0, Number(min_price_cny || 0))));
-    qs.set('show_free_gift', show_free_gift ? 'true' : 'false');
-    if (include_summary) qs.set('include_summary', 'true');
-    return apiJson(`/api/v1/gift-log/before?${qs.toString()}`);
-}
-
-export async function upsertGift(payload) {
-    return apiJson('/api/v1/gift-log/upsert', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-    });
-}
-
-export async function fetchCurrentSession(roomId = 0) {
-    const qs = roomId > 0 ? `?room_id=${encodeURIComponent(String(roomId))}` : '';
-    return apiJson(`/api/v1/sessions/current${qs}`);
-}
-
-export async function startNewSession(roomId = 0) {
-    return apiJson('/api/v1/sessions/new', {
-        method: 'POST',
-        body: JSON.stringify(roomId > 0 ? { room_id: roomId } : {}),
-    });
-}
-
-export async function clearCurrentSession(roomId = 0) {
-    const qs = roomId > 0 ? `?room_id=${encodeURIComponent(String(roomId))}` : '';
-    return apiJson(`/api/v1/sessions/current${qs}`, { method: 'DELETE' });
 }

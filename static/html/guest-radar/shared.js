@@ -2,6 +2,9 @@ export const STORAGE_NS = 'radar_rooms';
 export const roomStateKey = (roomId) => `room_${Math.max(0, Math.floor(Number(roomId || 0)))}_state`;
 export const roomVeteransKey = (roomId) => `room_${Math.max(0, Math.floor(Number(roomId || 0)))}_veterans`;
 export const ALL_CHART_WINDOWS = ['5m', '10m', '1h', 'session', 'custom'];
+export const HOT_HISTORY_LIMIT = 60;
+export const PAGE_LIMIT = 50;
+export const MAX_COOLDOWN_ENTRIES = 512;
 
 /** Priority-ordered customer categories (higher priority renders closer to top). */
 export const GUEST_CATEGORIES = [

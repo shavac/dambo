@@ -11,7 +11,7 @@ file-watcher = ["dep:notify"]
 
 [dependencies]
 pekv = { workspace = true }
-pekv-web = { workspace = true, default-features = false, features = ["js-sdk", "assets"] }
+pekv-web = { workspace = true, default-features = false, features = ["js-sdk", "assets", "stream"] }
 anyhow = { workspace = true }
 chrono = { workspace = true, default-features = false, features = ["clock", "std"] }
 log = { workspace = true }
@@ -22,7 +22,7 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", 
 tokio-util = { workspace = true, features = ["io"] }
 http = "1.5.0"
 toml = { version = "1.1.8", default-features = false, features = ["parse", "serde", "std"] }
-blive-proto = "0.2.5"
+blive-proto = "0.3.0"
 qrcode = { version = "0.15.0", default-features = false, features = ["std", "svg"] }
 notify = { version = "8", optional = true }
 if-addrs = "0.13"

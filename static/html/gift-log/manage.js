@@ -1,15 +1,8 @@
-import {
-    FALLBACK_CONFIG, SESSION_SIGNAL_NS, clearCurrentSession, createTranslator,
-    fetchCurrentSession, resolveLocale, roomSignalKey, startNewSession,
-} from './shared.js';
+import { FALLBACK_CONFIG, createTranslator, resolveLocale } from './shared.js';
 import { mountSchemaManagePage } from '/sdk/shared/manage-kit.js';
 
 const { el, clamp } = Dambo.utils;
 const t = createTranslator(resolveLocale('auto'));
-
-let activeRoomId = 0;
-let activeRoomName = '';
-let activeSessionId = 0;
 
 const FIELDS = [
     { key: 'bg_opacity', type: 'range', min: 0, max: 1, step: 0.02, label: t('field_bg_opacity') },
@@ -57,32 +50,13 @@ const normalize = (c) => ({
 
 const roomBadge = el('span', 'badge mono', t('room_none'));
 const sessionBadge = el('span', 'badge mono', '-');
+const session = Dambo.sessions.getCurrent({ showEnter: false, showLike: false });
 
 function renderSessionMeta() {
-    roomBadge.textContent = activeRoomId > 0
-        ? (activeRoomName ? `${activeRoomName} (${activeRoomId})` : `#${activeRoomId}`)
+    roomBadge.textContent = session.roomId > 0
+        ? (session.roomName ? `${session.roomName} (${session.roomId})` : `#${session.roomId}`)
         : t('room_none');
-    sessionBadge.textContent = activeSessionId > 0 ? `#${activeSessionId}` : '-';
-}
-
-async function refreshSessionMeta() {
-    if (activeRoomId <= 0) {
-        activeSessionId = 0;
-        renderSessionMeta();
-        return;
-    }
-    const info = await fetchCurrentSession(activeRoomId).catch(() => null);
-    activeSessionId = Number(info?.session_id || 0);
-    renderSessionMeta();
-}
-
-async function notifySessionChange(action, sessionId) {
-    if (activeRoomId <= 0) return;
-    await Dambo.storage.set(SESSION_SIGNAL_NS, roomSignalKey(activeRoomId), {
-        action,
-        session_id: Number(sessionId || 0),
-        ts: Date.now(),
-    }).catch(() => {});
+    sessionBadge.textContent = session.sessionId > 0 ? `#${session.sessionId}` : '-';
 }
 
 await mountSchemaManagePage({
@@ -95,15 +69,13 @@ await mountSchemaManagePage({
             id: 'btn-new-session',
             label: t('btn_new_session'),
             onClick: async ({ showToast }) => {
-                if (activeRoomId <= 0) {
+                if (session.roomId <= 0) {
                     showToast(t('toast_no_room'), 'err');
                     return;
                 }
                 try {
-                    const info = await startNewSession(activeRoomId);
-                    activeSessionId = Number(info?.session_id || 0);
+                    await session.startNew();
                     renderSessionMeta();
-                    await notifySessionChange('new', activeSessionId);
                     showToast(t('toast_new_session'), 'ok');
                 } catch (e) {
                     showToast(t('toast_err', { msg: e.message }), 'err');
@@ -116,15 +88,13 @@ await mountSchemaManagePage({
             label: t('btn_clear_session'),
             armedText: t('btn_clear_armed'),
             onClick: async ({ showToast }) => {
-                if (activeRoomId <= 0) {
+                if (session.roomId <= 0) {
                     showToast(t('toast_no_room'), 'err');
                     return;
                 }
                 try {
-                    const info = await clearCurrentSession(activeRoomId);
-                    activeSessionId = Number(info?.session_id || activeSessionId);
+                    await session.clear();
                     renderSessionMeta();
-                    await notifySessionChange('clear', activeSessionId);
                     showToast(t('toast_cleared'), 'ok');
                 } catch (e) {
                     showToast(t('toast_err', { msg: e.message }), 'err');
@@ -137,21 +107,10 @@ await mountSchemaManagePage({
             el('div', 'session-row', el('span', 'muted', '当前监听房间'), roomBadge),
             el('div', 'session-row', el('span', 'muted', t('session_label')), sessionBadge),
         ));
-        const srv = await Dambo.system?.currentSession?.().catch(() => null);
-        if (srv?.room_id > 0) {
-            activeRoomId = Math.floor(Number(srv.room_id));
-            activeRoomName = srv.room_uname || '';
-            await refreshSessionMeta();
-        }
-        Dambo.connect({ channel: 'feed', replaySnapshot: false }).on('room_state', async (rs) => {
-            const nextId = Math.floor(Number(rs?.room_id || 0));
-            activeRoomName = rs?.room_uname || '';
-            if (nextId !== activeRoomId) {
-                activeRoomId = nextId;
-                await refreshSessionMeta();
-            } else {
-                renderSessionMeta();
-            }
-        });
+        session.on('ready', renderSessionMeta);
+        session.on('room_state', renderSessionMeta);
+        session.on('reset', renderSessionMeta);
+        await session.ready;
+        renderSessionMeta();
     },
 });

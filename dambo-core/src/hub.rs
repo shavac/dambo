@@ -156,7 +156,7 @@ impl StateHub {
         self.read().room_info.clone()
     }
     pub fn room_info_event(&self) -> RawBiliEvent {
-        self.room_info().to_raw_event(now_unix_ms())
+        RawBiliEvent::from_room_info(&self.room_info(), now_unix_ms())
     }
     pub fn subscribe_ws(&self) -> broadcast::Receiver<ChannelAMessage> {
         self.ws_tx.subscribe()
@@ -284,6 +284,20 @@ impl StateHub {
 
     pub fn push_event(&self, event: &RawBiliEvent) {
         self.push_event_with_meta(event, None, None, None);
+    }
+
+    /// Broadcast a transient `session_reset` event (`reason`: `"new" | "clear" | "live"`)
+    /// on the real-time WebSocket stream without polluting `history`.
+    pub fn broadcast_session_reset(&self, room_id: u64, session_id: u64, reason: &str) {
+        let item = SnapshotItem {
+            room_id,
+            kind: "session_reset".into(),
+            content: reason.into(),
+            ids: (session_id > 0).then(|| vec![session_id]),
+            timestamp: now_unix_ms(),
+            ..Default::default()
+        };
+        let _ = self.ws_tx.send(ChannelAMessage::Event(Box::new(item)));
     }
 
     pub fn push_event_with_meta(

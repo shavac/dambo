@@ -1,6 +1,6 @@
 import {
-    FALLBACK_CONFIG, GUEST_CATEGORIES, STORAGE_NS, createBlankRoomState,
-    normalizeConfig, resolveLocale, roomStateKey, tr,
+    FALLBACK_CONFIG, GUEST_CATEGORIES,
+    normalizeConfig, resolveLocale, tr,
 } from './shared.js';
 import {
     copyToClipboard, createArmedConfirmButton, createAuthModalController,
@@ -10,7 +10,7 @@ import {
 
 const { el, clamp, normalizeHexColor } = Dambo.utils;
 const D = window.Dambo;
-let currentRoomId = 0;
+const session = D.sessions.getCurrent({ showEnter: false, showLike: false });
 let locale = resolveLocale('auto');
 const t = (k, v) => tr(locale, k, v);
 
@@ -160,8 +160,8 @@ async function loadScene(sid) {
 createArmedConfirmButton(clearBtn, {
     armedText: () => t('btn_clear_armed'),
     onConfirm: () => runWithAuthRetry(async () => {
-        if (currentRoomId <= 0) return;
-        await D.storage.set(STORAGE_NS, roomStateKey(currentRoomId), createBlankRoomState(currentRoomId));
+        if (session.roomId <= 0) return;
+        await session.clear();
         showToast(t('toast_cleared'), 'ok');
     }, authModal),
 });
@@ -201,9 +201,8 @@ const matched = findSceneByRef(scenes, D.scene?.key || curSceneId);
 if (matched) curSceneId = Number(matched.id || 0);
 await loadScene(curSceneId);
 
-const syncRoom = (id) => { currentRoomId = Math.floor(Number(id || 0)); roomBadge.textContent = currentRoomId > 0 ? `Room #${currentRoomId}` : t('room_none'); };
-const srv = await D.system?.currentSession?.().catch(() => null);
-if (srv?.room_id) syncRoom(srv.room_id);
-const client = D.connect({ channel: 'feed', showLike: false, replaySnapshot: false });
-client.on('snapshot', (s) => syncRoom(s?.room_id));
-client.on('room_state', (rs) => syncRoom(rs?.room_id));
+const syncRoom = () => { roomBadge.textContent = session.roomId > 0 ? `Room #${session.roomId}` : t('room_none'); };
+session.on('ready', syncRoom);
+session.on('room_state', syncRoom);
+await session.ready;
+syncRoom();

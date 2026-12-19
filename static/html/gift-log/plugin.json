@@ -99,11 +99,5 @@
         ]
       }
     }
-  },
-  "storage_namespaces": [
-    {
-      "name": "gift_log_session",
-      "description": "场次切换与清空的轻量实时同步信号"
-    }
-  ]
+  }
 }

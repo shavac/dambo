@@ -79,6 +79,24 @@ impl FromRef<DamboRouterState> for Arc<WebRouterState> {
     }
 }
 
+impl pekv_web::StreamRouterState for DamboRouterState {
+    fn stream_store(&self) -> &Arc<pekv::StreamStore> {
+        self.app.session_store.stream_store()
+    }
+
+    fn stream_web_config(&self) -> &WebConfig {
+        &self.web.config
+    }
+
+    fn stream_admin_sessions(&self) -> &AdminSessionStore {
+        &self.app.admin_sessions
+    }
+
+    fn stream_cancel_token(&self) -> tokio_util::sync::CancellationToken {
+        self.app.cancel.child_token()
+    }
+}
+
 pub fn authorize_and_maybe_mint_manage_cookie(
     h: &HeaderMap,
     ip: Option<IpAddr>,

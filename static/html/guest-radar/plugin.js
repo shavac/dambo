@@ -1,7 +1,8 @@
 import {
-    STORAGE_NS, buildTextShadow, classifyGuest, createBlankRoomState, formatTimeShort, mergeGuestInfo,
+    HOT_HISTORY_LIMIT, MAX_COOLDOWN_ENTRIES, PAGE_LIMIT, STORAGE_NS,
+    buildTextShadow, classifyGuest, formatTimeShort, mergeGuestInfo,
     normalizeConfig, parseEnabledWindows, resolveGuestCategory, resolveLocale,
-    roomStateKey, roomVeteransKey, sortPinnedAlerts, tr,
+    roomVeteransKey, sortPinnedAlerts, tr,
 } from './shared.js';
 
 const { el } = Dambo.utils;
@@ -15,10 +16,14 @@ const svgEl = (tag, attrs, ...ch) => {
     return n;
 };
 
-let config = normalizeConfig({}), locale = resolveLocale('auto'), currentRoomId = 0;
-let roomState = createBlankRoomState(0), veteransSet = new Set(), pinnedAlerts = [];
+let config = normalizeConfig({}), locale = resolveLocale('auto'), session = null;
+let sessionStartedAt = Date.now(), totalEnters = 0;
+let history = [], historyHasMore = false, historyCursor = null, historyLoading = false;
+let chartBuckets = new Array(24).fill(0), chartBucketTotal = 0, chartSpanMs = 300000, chartLastShiftMs = Date.now();
+let veteransSet = new Set(), veteransDirty = false, veteransTimer = null;
+let pinnedAlerts = [];
 const cooldownByUid = new Map(), recentEnterByUid = new Map(), ENTER_DEDUP_MS = 5000;
-let activeChartWindow = '5m', cycleTimer = null, saveTimer = null, userScrolledHistory = false, recordSeq = 0;
+let activeChartWindow = '5m', cycleTimer = null, userScrolledHistory = false, recordSeq = 0;
 const t = (k, v) => tr(locale, k, v);
 
 function buildUpArrowIcon() {
@@ -27,7 +32,7 @@ function buildUpArrowIcon() {
         svgEl('polyline', { points: '5 12 12 5 19 12' }));
 }
 
-function buildBadgesList(rec, { isHistory = false, maxBadges = 3 } = {}) {
+function buildBadgesList(rec, { maxBadges = 3 } = {}) {
     const out = [];
     if (rec.guardLevel >= 1 && rec.guardLevel <= 3) {
         const gLabel = t(`badge_guard_${rec.guardLevel}`);
@@ -52,7 +57,11 @@ function buildBadgesList(rec, { isHistory = false, maxBadges = 3 } = {}) {
     return medal ? [...left, medal] : left;
 }
 
-const buildGuestTooltip = (rec, extra) => [rec.relationTail?.text, (rec.isRoomMedal || config.show_other_room_medal) && rec.medalName && rec.medalLevel > 0 && `${rec.medalName} Lv.${rec.medalLevel}`, extra].filter(Boolean).join(' · ') || undefined;
+const buildGuestTooltip = (rec, extra) => [
+    rec.relationTail?.text,
+    (rec.isRoomMedal || config.show_other_room_medal) && rec.medalName && rec.medalLevel > 0 && `${rec.medalName} Lv.${rec.medalLevel}`,
+    extra,
+].filter(Boolean).join(' · ') || undefined;
 
 function syncBackToTopVisibility() {
     const sc = $('history-scroll');
@@ -62,13 +71,23 @@ function syncBackToTopVisibility() {
     $('jump-latest-btn').classList.toggle('hidden', !show);
 }
 
+const windowDurationMs = (k, now) => ({
+    '5m': 300000,
+    '10m': 600000,
+    '1h': 3600000,
+    custom: Math.max(1, Number(config.custom_chart_minutes || 30)) * 60000,
+})[k] || Math.max(60000, now - Number(sessionStartedAt || now));
+
 function restartChartCycle() {
     if (cycleTimer !== null) { clearInterval(cycleTimer); cycleTimer = null; }
     const secs = Number(config.chart_cycle_secs || 0), enabled = parseEnabledWindows(config.enabled_chart_windows);
     if (!config.show_chart || secs <= 0 || enabled.length <= 1) return;
     cycleTimer = setInterval(() => {
         const list = parseEnabledWindows(config.enabled_chart_windows);
-        if (list.length > 1) { activeChartWindow = list[(list.indexOf(activeChartWindow) + 1) % list.length]; renderChart(); }
+        if (list.length > 1) {
+            activeChartWindow = list[(list.indexOf(activeChartWindow) + 1) % list.length];
+            refreshChartBuckets();
+        }
     }, secs * 1000);
 }
 
@@ -112,33 +131,52 @@ function applyConfigStyles() {
     backBtn.title = t('back_to_top');
     backBtn.setAttribute('aria-label', t('back_to_top'));
     const enabled = parseEnabledWindows(config.enabled_chart_windows);
-    if (!enabled.includes(activeChartWindow)) activeChartWindow = enabled.includes(config.default_chart_window) ? config.default_chart_window : enabled[0];
+    if (!enabled.includes(activeChartWindow)) {
+        activeChartWindow = enabled.includes(config.default_chart_window) ? config.default_chart_window : enabled[0];
+    }
     refreshPinnedForConfig();
     restartChartCycle();
     renderAll();
 }
 
-const windowDurationMs = (k, now) => ({ '5m': 300000, '10m': 600000, '1h': 3600000, custom: Math.max(1, Number(config.custom_chart_minutes || 30)) * 60000 })[k] || Math.max(60000, now - Number(roomState.started_at || now));
+function shiftChartBucketsTo(nowMs = Date.now()) {
+    if (activeChartWindow === 'session') {
+        chartSpanMs = Math.max(60000, nowMs - Number(sessionStartedAt || nowMs));
+        chartLastShiftMs = nowMs;
+        return;
+    }
+    const spanMs = Math.max(60000, chartSpanMs || windowDurationMs(activeChartWindow, nowMs));
+    const bucketMs = Math.max(1000, spanMs / 24);
+    const steps = Math.floor((nowMs - chartLastShiftMs) / bucketMs);
+    if (steps <= 0) return;
+    if (steps >= 24) {
+        chartBuckets = new Array(24).fill(0);
+        chartBucketTotal = 0;
+    } else {
+        let dropped = 0;
+        for (let i = 0; i < steps; i += 1) dropped += chartBuckets[i] || 0;
+        chartBuckets = chartBuckets.slice(steps).concat(new Array(steps).fill(0));
+        chartBucketTotal = Math.max(0, chartBucketTotal - dropped);
+    }
+    chartLastShiftMs += steps * bucketMs;
+}
 
 function renderChart() {
     if (!config.show_chart) return;
+    shiftChartBucketsTo(Date.now());
     const enabled = parseEnabledWindows(config.enabled_chart_windows);
     if (!enabled.includes(activeChartWindow)) activeChartWindow = enabled[0];
     $('chart-window-tabs').replaceChildren(...enabled.map((k) => el('button', {
         type: 'button', className: `chart-tab-btn${k === activeChartWindow ? ' active' : ''}`, role: 'tab', 'aria-selected': String(k === activeChartWindow),
-        onClick: () => { activeChartWindow = k; restartChartCycle(); renderChart(); },
+        onClick: () => { activeChartWindow = k; restartChartCycle(); refreshChartBuckets(); },
     }, k === 'custom' ? t('win_custom', { m: config.custom_chart_minutes }) : t(`win_${k}`))));
 
-    const nowMs = Date.now(), spanMs = windowDurationMs(activeChartWindow, nowMs), startMs = nowMs - spanMs;
-    const count = 24, bucketMs = Math.max(1000, spanMs / count), buckets = new Array(count).fill(0);
-    let total = 0;
-    for (const ts of roomState.entry_timestamps) {
-        if (ts >= startMs && ts <= nowMs + 1000) { buckets[Math.min(count - 1, Math.max(0, Math.floor((ts - startMs) / bucketMs)))] += 1; total += 1; }
-    }
+    const buckets = chartBuckets.length === 24 ? chartBuckets : new Array(24).fill(0);
+    const spanMs = Math.max(60000, chartSpanMs || windowDurationMs(activeChartWindow, Date.now()));
     const peak = Math.max(0, ...buckets), maxVal = Math.max(1, peak), w = 220, h = 22, padY = 2.5;
     $('chart-peak').textContent = t('chart_peak', { n: peak });
-    $('chart-rate').textContent = t('chart_rate', { n: Math.round((total / Math.max(1, spanMs / 60000)) * 10) / 10 });
-    const pts = buckets.map((v, i) => [((i / (count - 1)) * w).toFixed(1), (h - padY - (v / maxVal) * (h - padY * 2)).toFixed(1)]);
+    $('chart-rate').textContent = t('chart_rate', { n: Math.round((chartBucketTotal / Math.max(1, spanMs / 60000)) * 10) / 10 });
+    const pts = buckets.map((v, i) => [((i / (buckets.length - 1)) * w).toFixed(1), (h - padY - (v / maxVal) * (h - padY * 2)).toFixed(1)]);
     const last = pts[pts.length - 1];
     $('chart-svg-host').replaceChildren(svgEl('svg', { viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: 'none' },
         svgEl('defs', {}, svgEl('linearGradient', { id: 'radar-spark-grad', x1: 0, y1: 0, x2: 0, y2: 1 },
@@ -149,16 +187,26 @@ function renderChart() {
         last && peak > 0 ? svgEl('circle', { cx: last[0], cy: last[1], r: 2, fill: '#7dd3fc' }) : null));
 }
 
-function pushHistoryRecord(rec) {
-    roomState.history.unshift({
-        id: rec.id, uid: rec.uid, uname: rec.uname, ts: rec.ts,
+function toHistoryRecord(rec) {
+    return {
+        id: rec.id, dbId: Number(rec.dbId || 0), uid: rec.uid, uname: rec.uname, ts: rec.ts,
         tier: rec.tier, categoryId: rec.categoryId || null, priority: Number(rec.priority || 0),
-        guardLevel: rec.guardLevel, isAdmin: rec.isAdmin, medalName: rec.medalName, medalLevel: rec.medalLevel, medalColors: rec.medalColors || null,
-        isRoomMedal: rec.isRoomMedal, isReturning: rec.isReturning, isHighValueNewcomer: rec.isHighValueNewcomer,
-        relationTail: rec.relationTail || null, accent: rec.accent || null, sunk: Boolean(rec.sunk),
-    });
-    const cap = Math.max(30, Number(config.max_history || 240));
-    if (roomState.history.length > cap) roomState.history.length = cap;
+        guardLevel: rec.guardLevel, isAdmin: rec.isAdmin, medalName: rec.medalName, medalLevel: rec.medalLevel,
+        medalColors: rec.medalColors || null, isRoomMedal: rec.isRoomMedal, isReturning: rec.isReturning,
+        isHighValueNewcomer: rec.isHighValueNewcomer, relationTail: rec.relationTail || null,
+        accent: rec.accent || null, sunk: Boolean(rec.sunk),
+    };
+}
+
+function pushHistoryRecord(rec) {
+    history.unshift(toHistoryRecord(rec));
+    const hotCap = Math.min(Math.max(30, Number(config.max_history || 240)), HOT_HISTORY_LIMIT);
+    if (!userScrolledHistory && history.length > hotCap) {
+        history.length = hotCap;
+        historyHasMore = true;
+        const oldest = history[history.length - 1];
+        if (oldest) historyCursor = { ts: oldest.ts, id: oldest.dbId || undefined };
+    }
 }
 
 function pinAlert(rec) {
@@ -181,8 +229,7 @@ function sinkPinnedAlert(alertId) {
     pushHistoryRecord({ ...pinnedAlerts.splice(idx, 1)[0], sunk: true });
     renderPinned();
     renderHistory();
-    $('history-count').textContent = String(roomState.history.length);
-    schedulePersistRoomState();
+    $('history-count').textContent = String(Math.max(totalEnters, history.length));
 }
 
 function renderPinned() {
@@ -202,7 +249,7 @@ function renderPinned() {
             onClick: () => sinkPinnedAlert(a.id),
         },
             el('span', 'capsule-name', a.uname),
-            el('span', 'capsule-badges', buildBadgesList(a, { isHistory: false })),
+            el('span', 'capsule-badges', buildBadgesList(a)),
             el('button', { type: 'button', className: 'capsule-dismiss', 'aria-label': t('click_to_sink'), onClick: (e) => { e.stopPropagation(); sinkPinnedAlert(a.id); } }, '×'),
             el('div', 'capsule-progress', el('div', { className: 'capsule-progress-bar', style: { width: `${(pct * 100).toFixed(1)}%` } })),
         );
@@ -211,27 +258,37 @@ function renderPinned() {
     }));
 }
 
+function buildHistoryRow(rec) {
+    const hasAccent = Boolean(rec.accent && (rec.tier === 'S' || rec.tier === 'A' || rec.sunk));
+    const row = el('div', { className: `history-row tier-${rec.tier}${hasAccent ? ' has-accent' : ''}`, title: buildGuestTooltip(rec) },
+        el('span', 'history-time', formatTimeShort(rec.ts)),
+        el('span', 'history-name', rec.uname),
+        el('span', 'capsule-badges', buildBadgesList(rec)),
+    );
+    if (hasAccent && rec.accent) {
+        row.style.setProperty('--accent-color', rec.accent.hex);
+        row.style.setProperty('--accent-rgb', rec.accent.rgb);
+    }
+    return row;
+}
+
 function renderHistory() {
-    if (!roomState.history.length) {
+    if (!history.length) {
         $('history-list').replaceChildren(el('div', 'history-empty', t('history_empty')));
         syncBackToTopVisibility();
         return;
     }
-    $('history-list').replaceChildren(...roomState.history.map((rec) => {
-        const hasAccent = Boolean(rec.accent && (rec.tier === 'S' || rec.tier === 'A' || rec.sunk));
-        const row = el('div', { className: `history-row tier-${rec.tier}${hasAccent ? ' has-accent' : ''}`, title: buildGuestTooltip(rec) },
-            el('span', 'history-time', formatTimeShort(rec.ts)),
-            el('span', 'history-name', rec.uname),
-            el('span', 'capsule-badges', buildBadgesList(rec, { isHistory: true })),
-        );
-        if (hasAccent && rec.accent) { row.style.setProperty('--accent-color', rec.accent.hex); row.style.setProperty('--accent-rgb', rec.accent.rgb); }
-        return row;
-    }));
+    $('history-list').replaceChildren(...history.map(buildHistoryRow));
     if (!userScrolledHistory) $('history-scroll').scrollTop = 0;
     syncBackToTopVisibility();
 }
 
-const renderAll = () => { $('history-count').textContent = String(roomState.history.length); renderChart(); renderPinned(); renderHistory(); };
+const renderAll = () => {
+    $('history-count').textContent = String(Math.max(totalEnters, history.length));
+    renderChart();
+    renderPinned();
+    renderHistory();
+};
 
 function tickPinnedCountdowns() {
     if (!pinnedAlerts.length) return;
@@ -251,6 +308,30 @@ const canTriggerTopAlert = (uid, nowMs) => {
     return cd > 0 && nowMs - prev >= cd * 1000;
 };
 
+function recordCooldown(uid, nowMs) {
+    if (!uid || uid <= 0) return;
+    cooldownByUid.set(uid, nowMs);
+    if (cooldownByUid.size > MAX_COOLDOWN_ENTRIES) {
+        const firstKey = cooldownByUid.keys().next().value;
+        if (firstKey !== undefined) cooldownByUid.delete(firstKey);
+    }
+}
+
+function schedulePersistVeterans() {
+    if (!session || session.roomId <= 0 || !veteransDirty || veteransTimer !== null) return;
+    veteransTimer = setTimeout(() => { veteransTimer = null; persistVeteransNow(); }, 10000);
+}
+
+async function persistVeteransNow(roomId = session?.roomId || 0) {
+    if (roomId <= 0 || !veteransDirty) return;
+    veteransDirty = false;
+    try {
+        await Dambo.storage.set(STORAGE_NS, roomVeteransKey(roomId), [...veteransSet].slice(-2000));
+    } catch (_) {
+        veteransDirty = true;
+    }
+}
+
 function tryMergeRecentEnter(uid, uname, info, nowMs) {
     if (!uid || uid <= 0) return false;
     const wallNow = Date.now(), recent = recentEnterByUid.get(uid);
@@ -260,113 +341,238 @@ function tryMergeRecentEnter(uid, uname, info, nowMs) {
         const merged = mergeGuestInfo(pinned, info, config);
         Object.assign(pinned, merged, { uname: uname || pinned.uname });
         sortPinnedAlerts(pinnedAlerts);
-        recent.ts = wallNow; renderPinned(); schedulePersistRoomState(); return true;
+        recent.ts = wallNow;
+        renderPinned();
+        return true;
     }
-    const idx = roomState.history.findIndex((r) => r.id === recent.recordId);
+    const idx = history.findIndex((r) => r.id === recent.recordId);
     if (idx === -1) return false;
-    const prev = roomState.history[idx], merged = mergeGuestInfo(prev, info, config);
+    const prev = history[idx], merged = mergeGuestInfo(prev, info, config);
     const updated = { ...prev, ...merged, uname: uname || prev.uname };
     recent.ts = wallNow;
     if (!(prev.priority > 0) && merged.priority > 0) {
-        roomState.key_enters += 1; if (!veteransSet.has(uid)) { veteransSet.add(uid); veteransDirty = true; }
+        if (!veteransSet.has(uid)) { veteransSet.add(uid); veteransDirty = true; schedulePersistVeterans(); }
         if (config.show_pinned_zone && canTriggerTopAlert(uid, nowMs)) {
-            roomState.history.splice(idx, 1); cooldownByUid.set(uid, nowMs); pinAlert(updated);
-            renderPinned(); renderHistory(); $('history-count').textContent = String(roomState.history.length); schedulePersistRoomState(); return true;
+            history.splice(idx, 1);
+            recordCooldown(uid, nowMs);
+            pinAlert(updated);
+            renderPinned();
+            renderHistory();
+            return true;
         }
     }
-    roomState.history[idx] = updated; renderHistory(); $('history-count').textContent = String(roomState.history.length); schedulePersistRoomState(); return true;
+    history[idx] = updated;
+    renderHistory();
+    return true;
 }
 
 function handleEnterEvent(ev) {
     const nowMs = Number(ev.timestamp || Date.now()), uid = Number(ev.uid || 0);
     const uname = String(ev.uname || '').trim() || (uid > 0 ? `UID:${uid}` : 'Guest');
-    const info = classifyGuest(ev, { roomId: currentRoomId, veteransSet, config });
+    const info = classifyGuest(ev, { roomId: session?.roomId || 0, veteransSet, config });
     if (tryMergeRecentEnter(uid, uname, info, nowMs)) return;
-    roomState.total_enters += 1; roomState.entry_timestamps.push(nowMs);
-    if (roomState.entry_timestamps.length > 12000) roomState.entry_timestamps.splice(0, roomState.entry_timestamps.length - 12000);
-    const rec = { id: `gr-${++recordSeq}-${nowMs}`, uid, uname, ts: nowMs, ...info };
+
+    totalEnters += 1;
+    shiftChartBucketsTo(nowMs);
+    if (chartBuckets.length === 24) {
+        chartBuckets[23] += 1;
+        chartBucketTotal += 1;
+    }
+    const rec = { id: `gr-${++recordSeq}-${nowMs}`, dbId: 0, uid, uname, ts: nowMs, ...info };
     if (uid > 0) {
-        const w = Date.now(); recentEnterByUid.set(uid, { ts: w, recordId: rec.id });
-        if (recentEnterByUid.size > 256) for (const [k, v] of recentEnterByUid) if (w - v.ts > ENTER_DEDUP_MS) recentEnterByUid.delete(k);
+        const w = Date.now();
+        recentEnterByUid.set(uid, { ts: w, recordId: rec.id });
+        if (recentEnterByUid.size > 128) {
+            for (const [k, v] of recentEnterByUid) if (w - v.ts > ENTER_DEDUP_MS) recentEnterByUid.delete(k);
+        }
     }
     const isPriority = info.priority > 0;
-    if (isPriority) { roomState.key_enters += 1; if (uid > 0 && !veteransSet.has(uid)) { veteransSet.add(uid); veteransDirty = true; } }
-    if (config.show_pinned_zone && isPriority && canTriggerTopAlert(uid, nowMs)) { if (uid > 0) cooldownByUid.set(uid, nowMs); pinAlert(rec); renderPinned(); renderHistory(); }
-    else { pushHistoryRecord({ ...rec, sunk: false }); renderHistory(); }
-    $('history-count').textContent = String(roomState.history.length); renderChart(); schedulePersistRoomState();
+    if (isPriority && uid > 0 && !veteransSet.has(uid)) {
+        veteransSet.add(uid);
+        veteransDirty = true;
+        schedulePersistVeterans();
+    }
+    if (config.show_pinned_zone && isPriority && canTriggerTopAlert(uid, nowMs)) {
+        recordCooldown(uid, nowMs);
+        pinAlert(rec);
+        renderPinned();
+        renderHistory();
+    } else {
+        pushHistoryRecord({ ...rec, sunk: false });
+        renderHistory();
+    }
+    $('history-count').textContent = String(Math.max(totalEnters, history.length));
+    renderChart();
 }
 
 function handleChatEvent(ev) {
     const uid = Number(ev.uid || 0);
     if (uid <= 0) return;
-    if (!veteransSet.has(uid)) { veteransSet.add(uid); veteransDirty = true; }
-    if (config.dismiss_on_chat && pinnedAlerts.length) pinnedAlerts.filter((a) => a.uid === uid).forEach((a) => sinkPinnedAlert(a.id));
-}
-
-let veteransDirty = false;
-function schedulePersistRoomState() {
-    if (currentRoomId <= 0 || saveTimer !== null) return;
-    saveTimer = setTimeout(() => { saveTimer = null; persistRoomStateNow(); }, 5000);
-}
-async function persistRoomStateNow() {
-    if (currentRoomId <= 0) return;
-    const writeVets = veteransDirty;
-    veteransDirty = false;
-    try {
-        await Dambo.storage.set(STORAGE_NS, roomStateKey(currentRoomId), roomState);
-        if (writeVets) await Dambo.storage.set(STORAGE_NS, roomVeteransKey(currentRoomId), [...veteransSet].slice(-2000));
-    } catch (_) {
-        if (writeVets) veteransDirty = true;
+    if (!veteransSet.has(uid)) {
+        veteransSet.add(uid);
+        veteransDirty = true;
+        schedulePersistVeterans();
+    }
+    if (config.dismiss_on_chat && pinnedAlerts.length) {
+        pinnedAlerts.filter((a) => a.uid === uid).forEach((a) => sinkPinnedAlert(a.id));
     }
 }
-window.addEventListener('pagehide', () => { if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; persistRoomStateNow(); } });
 
-let roomLoadSeq = 0;
-async function switchRoom(nextRoomId) {
-    const cleanId = Math.floor(Number(nextRoomId || 0));
-    if (cleanId === currentRoomId) return;
-    const seq = ++roomLoadSeq;
-    if (currentRoomId > 0) await persistRoomStateNow();
-    if (seq !== roomLoadSeq) return;
-    currentRoomId = cleanId; pinnedAlerts = []; cooldownByUid.clear(); recentEnterByUid.clear();
-    roomState = createBlankRoomState(cleanId); veteransSet = new Set(); veteransDirty = false;
-    if (cleanId > 0) {
-        const [saved, vets] = await Promise.all([
-            Dambo.storage.get(STORAGE_NS, roomStateKey(cleanId)).catch(() => null),
-            Dambo.storage.get(STORAGE_NS, roomVeteransKey(cleanId)).catch(() => null),
-        ]);
-        if (seq !== roomLoadSeq || currentRoomId !== cleanId) return;
-        if (saved && Number(saved.room_id) === cleanId) {
-            const liveHist = roomState.history, liveTs = roomState.entry_timestamps, liveEnters = roomState.total_enters, liveKey = roomState.key_enters;
-            const savedHist = Array.isArray(saved.history) ? saved.history : [];
-            const savedTs = Array.isArray(saved.entry_timestamps) ? saved.entry_timestamps : [];
-            const seenIds = new Set(liveHist.map((r) => r.id));
-            const mergedHist = [...liveHist, ...savedHist.filter((r) => !seenIds.has(r.id))].slice(0, Math.max(30, Number(config.max_history || 240)));
-            const mergedTs = [...savedTs, ...liveTs].slice(-12000);
-            roomState = {
-                ...createBlankRoomState(cleanId), ...saved,
-                total_enters: Number(saved.total_enters || 0) + liveEnters,
-                key_enters: Number(saved.key_enters || 0) + liveKey,
-                entry_timestamps: mergedTs, history: mergedHist,
-            };
-        }
-        if (Array.isArray(vets)) vets.forEach((v) => { const n = Number(v); if (n > 0) veteransSet.add(n); });
-    }
+function resetDisplayForNewSession() {
+    history = [];
+    historyHasMore = false;
+    historyCursor = null;
+    historyLoading = false;
+    pinnedAlerts = [];
+    cooldownByUid.clear();
+    recentEnterByUid.clear();
+    totalEnters = 0;
+    sessionStartedAt = Date.now();
+    chartBuckets = new Array(24).fill(0);
+    chartBucketTotal = 0;
+    chartLastShiftMs = Date.now();
+    userScrolledHistory = false;
     renderAll();
 }
+
+function mapStoredEnterToRecord(raw) {
+    const info = classifyGuest(raw, { roomId: session?.roomId || 0, veteransSet, config });
+    return toHistoryRecord({
+        id: `db-${raw.id}`,
+        dbId: raw.id,
+        uid: Number(raw.uid || 0),
+        uname: String(raw.uname || (raw.uid > 0 ? `UID:${raw.uid}` : 'Guest')),
+        ts: Number(raw.ts || Date.now()),
+        ...info,
+        sunk: false,
+    });
+}
+
+let roomLoadSeq = 0;
+let loadedVeteransRoomId = 0;
+
+async function loadVeteransForRoom(roomId) {
+    if (loadedVeteransRoomId > 0 && loadedVeteransRoomId !== roomId) {
+        await persistVeteransNow(loadedVeteransRoomId);
+    }
+    loadedVeteransRoomId = roomId;
+    veteransSet = new Set();
+    veteransDirty = false;
+    if (roomId <= 0) return;
+    const vets = await Dambo.storage.get(STORAGE_NS, roomVeteransKey(roomId)).catch(() => null);
+    if (loadedVeteransRoomId !== roomId) return;
+    if (Array.isArray(vets)) vets.forEach((v) => { const n = Number(v); if (n > 0) veteransSet.add(n); });
+}
+
+async function hydrateSession() {
+    const seq = ++roomLoadSeq;
+    const targetRoomId = session?.roomId || 0;
+    resetDisplayForNewSession();
+    if (targetRoomId <= 0) return;
+    if (loadedVeteransRoomId !== targetRoomId) {
+        await loadVeteransForRoom(targetRoomId);
+        if (seq !== roomLoadSeq) return;
+    }
+    try {
+        const winMs = activeChartWindow === 'session' ? 0 : windowDurationMs(activeChartWindow, Date.now());
+        const resp = await session.enters({
+            limit: HOT_HISTORY_LIMIT,
+            include_buckets: true,
+            window_ms: winMs,
+        });
+        if (seq !== roomLoadSeq || session.roomId !== targetRoomId) return;
+        sessionStartedAt = Number(resp.started_at || Date.now());
+        totalEnters = Number(resp.total_enters || 0);
+        history = Array.isArray(resp.items) ? resp.items.map(mapStoredEnterToRecord) : [];
+        historyHasMore = Boolean(resp.has_more);
+        historyCursor = resp.next_before_ts ? { ts: resp.next_before_ts, id: resp.next_before_id } : null;
+        chartBuckets = Array.isArray(resp.buckets) && resp.buckets.length === 24 ? resp.buckets.slice() : new Array(24).fill(0);
+        chartBucketTotal = Number(resp.bucket_total || 0);
+        chartSpanMs = Number(resp.bucket_span_ms || winMs || 300000);
+        chartLastShiftMs = Date.now();
+        renderAll();
+    } catch (_) {
+        if (seq !== roomLoadSeq) return;
+        renderAll();
+    }
+}
+
+async function refreshChartBuckets() {
+    if (!config.show_chart || !session || session.roomId <= 0) { renderChart(); return; }
+    const room = session.roomId;
+    const winMs = activeChartWindow === 'session' ? 0 : windowDurationMs(activeChartWindow, Date.now());
+    try {
+        const resp = await session.enters({
+            limit: 1,
+            include_buckets: true,
+            window_ms: winMs,
+        });
+        if (room !== session.roomId) return;
+        if (Array.isArray(resp.buckets) && resp.buckets.length === 24) {
+            chartBuckets = resp.buckets.slice();
+            chartBucketTotal = Number(resp.bucket_total || 0);
+            chartSpanMs = Number(resp.bucket_span_ms || winMs || 300000);
+            chartLastShiftMs = Date.now();
+        }
+    } catch (_) { /* keep existing buckets */ }
+    renderChart();
+}
+
+async function loadMoreHistory() {
+    if (historyLoading || !historyHasMore || !historyCursor || !session || session.roomId <= 0) return;
+    const maxCap = Math.max(30, Number(config.max_history || 240));
+    if (history.length >= maxCap) { historyHasMore = false; return; }
+    historyLoading = true;
+    const seq = roomLoadSeq;
+    try {
+        const resp = await session.enters({
+            before_ts: historyCursor.ts,
+            before_id: historyCursor.id,
+            limit: Math.min(PAGE_LIMIT, maxCap - history.length),
+        });
+        if (seq !== roomLoadSeq) return;
+        const older = Array.isArray(resp.items) ? resp.items.map(mapStoredEnterToRecord) : [];
+        historyHasMore = Boolean(resp.has_more) && (history.length + older.length < maxCap);
+        historyCursor = resp.next_before_ts ? { ts: resp.next_before_ts, id: resp.next_before_id } : null;
+        if (older.length) {
+            const seen = new Set(history.map((r) => r.id));
+            const list = $('history-list');
+            const frag = document.createDocumentFragment();
+            for (const rec of older) {
+                if (seen.has(rec.id)) continue;
+                seen.add(rec.id);
+                history.push(rec);
+                frag.appendChild(buildHistoryRow(rec));
+            }
+            list.appendChild(frag);
+            syncBackToTopVisibility();
+        }
+    } catch (_) { /* ignore transient error */ }
+    finally { historyLoading = false; }
+}
+
+window.addEventListener('pagehide', () => {
+    if (veteransTimer !== null) { clearTimeout(veteransTimer); veteransTimer = null; }
+    persistVeteransNow();
+});
 
 async function init() {
     const backBtn = $('jump-latest-btn');
     backBtn.replaceChildren(buildUpArrowIcon());
-    $('history-scroll').addEventListener('scroll', syncBackToTopVisibility, { passive: true });
-    if (typeof ResizeObserver === 'function') new ResizeObserver(syncBackToTopVisibility).observe($('history-scroll'));
+    const sc = $('history-scroll');
+    sc.addEventListener('scroll', () => {
+        syncBackToTopVisibility();
+        if ((sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= 36) {
+            loadMoreHistory();
+        }
+    }, { passive: true });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(syncBackToTopVisibility).observe(sc);
     backBtn.addEventListener('click', () => {
         userScrolledHistory = false;
-        $('history-scroll').scrollTo({ top: 0, behavior: 'smooth' });
+        sc.scrollTo({ top: 0, behavior: 'smooth' });
         backBtn.classList.add('hidden');
     });
 
-    // Follow active scene dynamically when no ?scene= is provided; lock when ?scene=<slug_or_id> is set
     let initialApplied = false;
     Dambo.config.followActive((nextCfg) => {
         config = nextCfg;
@@ -374,39 +580,23 @@ async function init() {
         applyConfigStyles();
     }, { normalize: normalizeConfig });
 
-    const srv = await Dambo.system?.currentSession?.().catch(() => null);
-    if (srv?.room_id) await switchRoom(Number(srv.room_id));
-    Dambo.storage.watch(STORAGE_NS, (ev) => {
-        const incoming = ev?.values?.[roomStateKey(currentRoomId)];
-        if (!incoming || Number(incoming.room_id) !== currentRoomId) return;
-        const incTotal = Number(incoming.total_enters || 0);
-        if (incTotal === 0) {
-            roomState = { ...createBlankRoomState(currentRoomId), ...incoming, entry_timestamps: [], history: [] };
-            pinnedAlerts = []; cooldownByUid.clear(); recentEnterByUid.clear();
-            renderAll();
-        } else if (incTotal > Number(roomState.total_enters || 0)) {
-            roomState = {
-                ...createBlankRoomState(currentRoomId), ...incoming,
-                entry_timestamps: Array.isArray(incoming.entry_timestamps) ? incoming.entry_timestamps : [],
-                history: Array.isArray(incoming.history) ? incoming.history : [],
-            };
-            renderAll();
-        }
-    });
     window.addEventListener('dambo-locale-changed', () => { if (config.locale === 'auto') applyConfigStyles(); });
-    const client = Dambo.connect({ channel: 'feed', showLike: false, replaySnapshot: false });
-    const onRoom = (id) => { const rid = Math.floor(Number(id || 0)); if (rid > 0 && rid !== currentRoomId) switchRoom(rid); };
-    client.on('snapshot', (s) => { if (s?.room_id > 0) onRoom(s.room_id); });
-    client.on('room_state', (rs) => onRoom(rs?.room_id));
-    client.on('event', (ev) => {
-        if (!ev?.kind) return;
-        const dispatch = () => { if (ev.kind === 'enter' || ev.kind === 'guard_enter') handleEnterEvent(ev); else if (ev.kind === 'chat') handleChatEvent(ev); };
-        const rid = Math.floor(Number(ev.room_id || 0));
-        if (rid > 0 && rid !== currentRoomId) switchRoom(rid).then(dispatch); else dispatch();
+
+    session = Dambo.sessions.getCurrent({ showEnter: true, showLike: false });
+    session.on('reset', ({ reason }) => {
+        if (reason === 'room_switch') hydrateSession();
+        else resetDisplayForNewSession();
     });
+    session.on('enter', handleEnterEvent);
+    session.on('guard_enter', handleEnterEvent);
+    session.on('chat', handleChatEvent);
+
+    await session.ready;
+    await hydrateSession();
+
     setInterval(tickPinnedCountdowns, 200);
     setInterval(() => { if (config.show_chart) renderChart(); }, 5000);
-    window.addEventListener('beforeunload', () => { client?.close?.(); persistRoomStateNow(); });
+    window.addEventListener('beforeunload', () => { session?.close?.(); persistVeteransNow(); });
 }
 
 init();

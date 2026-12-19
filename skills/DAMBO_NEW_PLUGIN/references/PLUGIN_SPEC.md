@@ -14,7 +14,7 @@
      <script src="/sdk/dambo.js"></script>
      ```
      Never add `defer`, `async`, or `type="module"`.
-   - Use `window.Dambo` for all host interactions (`Dambo.connect`, `Dambo.scene`, `Dambo.config`, `Dambo.storage`, `Dambo.memory`, `Dambo.topics`, `Dambo.acl`, `Dambo.plugin`, `Dambo.plugins`). Never manually open `/ws`, `/ws/ev`, or call `fetch('/api/v1/...')`.
+   - Use `window.Dambo` for all host interactions (`Dambo.connect`, `Dambo.scene`, `Dambo.config`, `Dambo.storage`, `Dambo.memory`, `Dambo.sessions`, `Dambo.topics`, `Dambo.acl`, `Dambo.plugin`, `Dambo.plugins`). Never manually open `/ws`, `/ws/ev`, or call `fetch('/api/v1/...')`.
 3. **Relative `./` Asset Paths & Zero Hardcoded Host/Port**:
    - **Only `/sdk/dambo.js` may start with `/`.** Every plugin-owned file (`./plugin.css`, `./plugin.js`, `./manage.css`, `./manage.js`, `./assets/...`) MUST use a `./`-prefixed relative path paired with `<base href="/<plugin-name>/">` in `<head>`.
    - Never hardcode `localhost`, `127.0.0.1`, or port numbers (such as `3838` or `3948`). Omit `url` in `Dambo.connect()` (or pass `Dambo.utils.getQueryParam('ws') || undefined`).
@@ -609,6 +609,15 @@ Full SDK surface summary:
 - `Dambo.topics`: `.publish(name, payload, opts?)`, `.configure(name, opts)`, `.remove(name)`, `.list(target?)`, `.subscribe(target, name, cb)`
 - `Dambo.acl`: `.check(target, resource)`, `.request(target, { resource, level, reason })`, `.list()`, `.set(requester, { resource, level, note? })` *(manage only)*, `.remove(requester, resource)` *(manage only)*, `.onChange(cb)`
 - `Dambo.assets`: `.list()`, `.upload(fileOrBlob, { name? })` *(manage only; PNG/APNG/JPG/WebP/GIF verified by magic bytes)*, `.remove(assetId)` *(manage only; bundled `./assets/` presets are read-only)*, `.url(assetOrUrl)` *(strictly isolated per-plugin sandbox in `var/assets/<plugin_id>/`)*
+- `Dambo.sessions`: Per-live-session isolated event store (`data/sessions/room_<room_id>_<session_id>.redb`, auto-rolled over on broadcast start). **Recommended entry point: `const session = Dambo.sessions.getCurrent(opts)`**, which returns a unified `LiveSession` handle combining real-time stream + context-bound history queries:
+  - **Properties & Readiness**: `session.ready` (Promise), `session.roomId`, `session.roomName`, `session.sessionId`, `session.startedAt`, `session.isLive`, `session.connected`, `session.archived`.
+  - **Real-Time Stream (`session.on`)**: `ready`, `room_state`, `reset` (`{ reason: 'live' | 'new' | 'clear' | 'room_switch', room_id, session_id }`), `event`, and per-kind shortcuts (`enter`, `guard_enter`, `chat`, `gift`, `guard`, `superchat`, etc.) — automatically scoped to the active room. Call `session.close()` on unload.
+  - **Context-Bound History Queries** *(auto-binds `room_id` & `session_id`; load once on open, keep bounded hot window + in-memory stats during live stream, paginate older history on demand)*:
+    - `session.events({ kinds?, uid?, before_ts?, before_id?, limit?, session_id? })`
+    - `session.gifts({ kind?, before_ts?, before_id?, limit?, min_price_cny?, show_free_gift?, include_summary?, session_id? })`
+    - `session.upsertGift(payload)` *(in-place SC `is_read` toggle or combo upsert)*
+    - `session.enters({ before_ts?, before_id?, limit?, include_buckets?, window_ms?, session_id? })`
+  - **Lifecycle Actions** *(manage/admin)*: `session.startNew()` (archive + open fresh `.redb` + broadcast `reset`), `session.clear()` (wipe current `.redb` + broadcast `reset`).
 
 ---
 

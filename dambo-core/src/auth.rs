@@ -2,7 +2,8 @@ use crate::db;
 use crate::model::{AuthState, RoomQuickItem};
 use anyhow::{Context, Result, anyhow};
 use blive_proto::api::BiliApiClient;
-pub use blive_proto::auth::{DANMAKU_MAX_CHARS, QrPollStatus, SendDanmakuError, SessionData};
+pub use blive_proto::auth::{DANMAKU_MAX_CHARS, QrPollStatus, SessionData};
+pub use blive_proto::error::SendDanmakuError;
 use pekv::redb::Database;
 use qrcode::QrCode;
 use qrcode::render::{svg, unicode};
@@ -284,8 +285,7 @@ mod tests {
             sessdata: "abc%2Cdef".into(),
             bili_jct: "csrf123".into(),
             dede_user_id: "3829104".into(),
-            uname: String::new(),
-            face: String::new(),
+            ..Default::default()
         };
         let mgr = AuthManager::open(&db_path).unwrap();
         mgr.save_session(session, String::new(), String::new())
