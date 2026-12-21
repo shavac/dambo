@@ -3,13 +3,14 @@ use crate::bridge::{active_locale, apply_locale_change, quit_app};
 use crate::i18n;
 use crate::os::{copy_to_clipboard, open_config_file_in_os, open_dir_in_os};
 use crate::overlay::{
-    close_plugin_desktop_window, is_plugin_desktop_open, open_plugin_desktop_window,
-    open_plugin_manage_page, open_url,
+    close_plugin_desktop_window, is_overlay_open, open_plugin_desktop_window,
+    open_plugin_settings_page, open_url,
 };
 use crate::qr::{self, QrPollSlot};
 use dambo_core::DamboRuntime;
 use dambo_core::model::RoomStateSnapshot;
 use dambo_core::plugin::PluginInfo;
+use dambo_core::presence::PageRole;
 use dambo_core::state::RoomHistoryEntry;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -75,7 +76,7 @@ fn append_plugin_submenus<'a>(
     excluding_label: Option<&str>,
 ) -> tauri::Result<SubmenuBuilder<'a, tauri::Wry, AppHandle>> {
     plugins.iter().try_fold(plugin_sub, |sub, p| {
-        let is_open = is_plugin_desktop_open(app, &p.name, excluding_label);
+        let is_open = is_overlay_open(app, &p.name, PageRole::Display, None, excluding_label);
         let title = p.display_title_for_locale(locale);
         let sub_label = if is_open {
             format!("● {title} ({})", p.route)
@@ -96,8 +97,8 @@ fn append_plugin_submenus<'a>(
         let item_sub = SubmenuBuilder::new(app, sub_label)
             .text(toggle_id, toggle_label)
             .text(
-                format!("plugin:open_manage:{}", p.name),
-                i18n::t(locale, "tray.plugin_open_manage"),
+                format!("plugin:open_settings:{}", p.name),
+                i18n::t(locale, "tray.plugin_open_settings"),
             )
             .text(
                 format!("plugin:copy_url:{}", p.name),
@@ -142,38 +143,6 @@ pub(crate) fn build_tray_menu_excluding(
             .build()?
     };
 
-    let active_scene = runtime.active_scene();
-    let scene_menu = runtime
-        .scene_store
-        .list()
-        .iter()
-        .filter(|s| s.visible)
-        .try_fold(
-            SubmenuBuilder::new(app, i18n::t(locale, "tray.scene_menu")),
-            |sub, s| {
-                let name = i18n::scene_display_name(
-                    locale,
-                    s.preset_key.as_deref(),
-                    s.slug.as_deref(),
-                    &s.name,
-                );
-                let label = match s.slug.as_deref() {
-                    Some(slug) if !slug.is_empty() => format!("{name} ({slug})"),
-                    _ => format!("{name} (#{})", s.id),
-                };
-                let item = CheckMenuItemBuilder::with_id(format!("scene:select:{}", s.id), label)
-                    .checked(s.id == active_scene)
-                    .build(app)?;
-                Ok::<_, tauri::Error>(sub.item(&item))
-            },
-        )?
-        .item(&PredefinedMenuItem::separator(app)?)
-        .text(
-            "scene:open_manage",
-            i18n::t(locale, "tray.scene_open_manage"),
-        )
-        .build()?;
-
     let mut plugin_sub = SubmenuBuilder::new(app, i18n::t(locale, "tray.plugin_menu"));
     let enabled_plugins: Vec<&PluginInfo> = plugins
         .iter()
@@ -213,11 +182,6 @@ pub(crate) fn build_tray_menu_excluding(
         )?
         .build()?;
 
-    let record_raw_item =
-        CheckMenuItemBuilder::with_id("toggle_record_raw", i18n::t(locale, "tray.record_raw"))
-            .checked(runtime.is_record_raw_enabled())
-            .build(app)?;
-
     MenuBuilder::new(app)
         .item(&lang_menu)
         .item(&PredefinedMenuItem::separator(app)?)
@@ -225,11 +189,9 @@ pub(crate) fn build_tray_menu_excluding(
         .text("open_admin_console", i18n::t(locale, "tray.open_admin"))
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&recent_menu)
-        .item(&scene_menu)
         .item(&plugin_menu)
         .text("relogin", i18n::t(locale, "tray.relogin"))
         .item(&PredefinedMenuItem::separator(app)?)
-        .item(&record_raw_item)
         .text("open_config_file", i18n::t(locale, "tray.open_config"))
         .text("open_rec_dir", i18n::t(locale, "tray.open_records"))
         .text("open_log_dir", i18n::t(locale, "tray.open_logs"))
@@ -449,7 +411,13 @@ pub(crate) fn handle_tray_menu_event(
             let (app_c, rt_c, plugin_name) = (app.clone(), runtime.clone(), name.to_string());
             tauri::async_runtime::spawn(async move {
                 warn_err(
-                    open_plugin_desktop_window(&app_c, &rt_c, &plugin_name, None),
+                    open_plugin_desktop_window(
+                        &app_c,
+                        &rt_c,
+                        &plugin_name,
+                        PageRole::Display,
+                        None,
+                    ),
                     &format!("open_plugin_desktop('{plugin_name}')"),
                 );
             });
@@ -458,32 +426,27 @@ pub(crate) fn handle_tray_menu_event(
             let (app_c, rt_c, plugin_name) = (app.clone(), runtime.clone(), name.to_string());
             tauri::async_runtime::spawn(async move {
                 warn_err(
-                    close_plugin_desktop_window(&app_c, &rt_c, &plugin_name, None),
+                    close_plugin_desktop_window(
+                        &app_c,
+                        &rt_c,
+                        &plugin_name,
+                        PageRole::Display,
+                        None,
+                    ),
                     &format!("close_plugin_desktop('{plugin_name}')"),
                 );
             });
         }
         ("plugin", Some("copy_url"), Some(name)) => {
-            copy_to_clipboard(&runtime.plugin_url_for_scene(name, runtime.active_scene()));
+            copy_to_clipboard(&runtime.plugin_external_url(name, PageRole::Display, None, false));
         }
-        ("plugin", Some("open_manage"), Some(name)) => {
+        ("plugin", Some("open_settings"), Some(name)) => {
             warn_err(
-                open_plugin_manage_page(runtime, name, None),
-                &format!("open_plugin_manage('{name}')"),
+                open_plugin_settings_page(runtime, name, None),
+                &format!("open_plugin_settings('{name}')"),
             );
         }
         ("plugin", Some("open_dir"), None) => open_dir_in_os(&runtime.html_dir),
-        ("scene", Some("select"), Some(s)) => {
-            if let Ok(id) = s.parse::<u32>() {
-                warn_err(
-                    runtime.set_active_scene(id),
-                    &format!("set_active_scene({id})"),
-                );
-            }
-        }
-        ("scene", Some("open_manage"), None) => {
-            open_url(runtime.scenes_url());
-        }
         ("i18n", Some("set_locale"), Some(code)) => {
             warn_err(
                 apply_locale_change(app, code),
@@ -493,13 +456,6 @@ pub(crate) fn handle_tray_menu_event(
         ("toggle_panel", None, None) => toggle_main_window(app),
         ("open_admin_console", None, None) => {
             open_url(runtime.admin_url(None));
-        }
-        ("toggle_record_raw", None, None) => {
-            let next = !runtime.is_record_raw_enabled();
-            warn_err(
-                runtime.set_record_raw(next),
-                &format!("set_record_raw({next})"),
-            );
         }
         ("relogin", None, None) => {
             let (app_c, rt_c, qr_c) = (app.clone(), runtime.clone(), qr_slot.clone());

@@ -1,8 +1,8 @@
-import { copyToClipboard, createAuthModalController, createToast, delegateActions, SCENE_PRESET_LABELS } from '/sdk/shared/manage-kit.js';
+import { copyToClipboard, createAuthModalController, createToast, delegateActions, formatPresetLabel, updateUrlPresetParam } from '/sdk/shared/manage-kit.js';
 import { createIcon } from '/sdk/shared/icons.js';
 import {
     DEFAULT_WIDTH, DEFAULT_HEIGHT, MIN_LAYER_SIZE, MIN_CANVAS_RES, MAX_CANVAS_RES,
-    ALLOWED_BLEND_MODES, FILTER_DEFAULTS, isSelfCanvasId, sceneUrlKey, findSceneByRef,
+    ALLOWED_BLEND_MODES, FILTER_DEFAULTS, isSelfCanvasId, normalizeLayerRole, normalizeLayerPreset,
     normalizeLayerFilters, buildLayerFilterCss, normalizeLayout,
 } from './shared.js';
 
@@ -13,50 +13,50 @@ const setText = (id, text) => { const n = $(id); if (n) n.textContent = text; };
 const LOCALE_KEY = 'dambo_admin_locale';
 const GRID_STEP = 10, CENTER_SNAP_THRESHOLD = 8, MAX_LAYERS = 64;
 const RESOLUTIONS = { landscape: { width: 1920, height: 1080 }, portrait: { width: 1080, height: 1920 } };
-const SCENE_COLORS = ['#38bdf8', '#a855f7', '#fb7185', '#f59e0b', '#10b981', '#6366f1', '#ef4444', '#facc15', '#ec4899', '#14b8a6'];
 
 const I18N = {
-    page_title: ['场景画布 · 直播场景与可视化编排台', 'Scene Canvas · Live Scene & Layout Manager', 'シーンキャンバス · 配信シーン管理と編集'],
-    brand_title: ['场景画布', 'Scene Canvas', 'シーンキャンバス'],
-    scene_label: ['直播场景', 'Live Scene', '配信シーン'],
-    btn_scene_create: ['新建', 'New', '新規'], btn_scene_edit: ['编辑', 'Edit', '編集'], btn_scene_delete: ['删除', 'Delete', '削除'],
-    scene_name_placeholder: ['场景名称…', 'Scene name…', 'シーン名…'],
-    scene_slug_placeholder: ['英文标识 (如 chat)', 'Slug (e.g. chat)', '英字ID (例: chat)'],
-    create_scene_title: ['新建直播场景', 'New Live Scene', '新規配信シーンを作成'],
-    create_scene_desc: ['输入场景名称与英文标识，系统自动分配最小未使用正整数 ID，初始沿用 canvas 默认画布配置。', 'Enter a display name and optional URL-safe slug. The smallest unused positive integer ID is assigned automatically.', '表示名と英字IDを入力します。未使用の最小正整数IDが自動割当されます。'],
-    edit_scene_title: ['编辑直播场景', 'Edit Live Scene', '配信シーンを編集'],
-    edit_scene_desc: ['修改当前直播场景的显示名称与英文标识，保存后同步更新场景链接。', 'Update the display name and English slug for the current live scene.', '現在の配信シーンの表示名と英字IDを編集します。'],
-    scene_modal_name_label: ['场景名称', 'Scene Name', 'シーン名'],
-    scene_modal_slug_label: ['英文标识 (Slug)', 'English Slug', '英字ID (Slug)'],
-    scene_modal_color_label: ['场景主题色', 'Scene Color', 'シーンテーマカラー'],
-    scene_modal_slug_hint: ['须以英文字母开头，仅限字母、数字、-、_（1–32 字符，唯一且选填）', 'Must start with a letter; letters, digits, -, _ only (1–32 chars, unique, optional)', '英字で始まり、英数字・-・_のみ（1〜32文字・重複不可・任意）'],
-    create_scene_submit: ['确认创建', 'Create Scene', '作成する'], edit_scene_submit: ['保存修改', 'Save Changes', '変更を保存'],
+    page_title: ['画布编排器 · Canvas Preset 编辑器', 'Canvas Editor · Preset Layout Manager', 'キャンバスエディタ · プリセット配置'],
+    brand_title: ['画布编排', 'Canvas', 'キャンバス'],
+    preset_label: ['画布预设', 'Canvas Preset', 'プリセット'],
+    btn_preset_create: ['新建', 'New', '新規'], btn_preset_edit: ['重命名', 'Rename', '名前変更'], btn_preset_delete: ['删除', 'Delete', '削除'],
+    preset_key_placeholder: ['英文标识 (如 chat / raid)', 'Key (e.g. chat / raid)', '英字キー (例: chat)'],
+    preset_label_placeholder: ['显示名称…', 'Display label…', '表示名…'],
+    create_preset_title: ['新建画布预设', 'New Canvas Preset', '新規キャンバスプリセット'],
+    create_preset_desc: ['输入预设英文标识与显示名称，创建后可通过 /canvas/?preset=<key> 访问。', 'Enter a URL-safe preset key and label. Access via /canvas/?preset=<key>.', '英字キーと表示名を入力します。/canvas/?preset=<key> でアクセスできます。'],
+    edit_preset_title: ['重命名画布预设', 'Rename Canvas Preset', 'プリセット名を変更'],
+    edit_preset_desc: ['修改当前画布预设的显示名称。', 'Update the display label for the current canvas preset.', '現在のプリセットの表示名を変更します。'],
+    preset_modal_key_label: ['英文标识 (Preset)', 'Preset Key', '英字キー (Preset)'],
+    preset_modal_label_label: ['显示名称', 'Display Label', '表示名'],
+    preset_modal_key_hint: ['小写字母或数字开头，仅限 a-z、0-9、-、_（1–32 字符，不可为 default）', 'Start with a-z or 0-9; lowercase letters, digits, -, _ only (1–32 chars, not default)', '英小文字・数字で始まり、a-z / 0-9 / - / _ のみ（1〜32文字・default不可）'],
+    create_preset_submit: ['确认创建', 'Create Preset', '作成する'], edit_preset_submit: ['保存修改', 'Save Changes', '変更を保存'],
     res_label: ['分辨率', 'Resolution', '解像度'],
     res_landscape: ['16:9 (1920×1080)', '16:9 (1920×1080)', '16:9 (1920×1080)'],
     res_portrait: ['9:16 (1080×1920)', '9:16 (1080×1920)', '9:16 (1080×1920)'],
-    res_custom_w_tip: ['自定义场景宽度 (320–7680)', 'Custom scene width (320–7680)', 'カスタム幅 (320–7680)'],
-    res_custom_h_tip: ['自定义场景高度 (320–7680)', 'Custom scene height (320–7680)', 'カスタム高さ (320–7680)'],
+    res_custom_w_tip: ['自定义画布宽度 (320–7680)', 'Custom width (320–7680)', 'カスタム幅 (320–7680)'],
+    res_custom_h_tip: ['自定义画布高度 (320–7680)', 'Custom height (320–7680)', 'カスタム高さ (320–7680)'],
     snap_text: ['网格吸附 (10px)', 'Grid Snap (10px)', 'グリッド吸着 (10px)'],
     bg_label: ['预览底色', 'Preview BG', 'プレビュー背景'],
     bg_checker: ['棋盘格', 'Checker', '市松模様'], bg_dark: ['深色底', 'Dark', 'ダーク'], bg_light: ['浅色底', 'Light', 'ライト'],
-    btn_copy_locked: ['复制本场景浏览器源', 'Copy Scene Browser Source', 'このシーンのブラウザソースをコピー'],
-    btn_copy_locked_tip: ['始终展示本场景画布，适合粘贴到直播姬 / OBS 的独立场景中', 'Always renders this scene canvas; ideal for dedicated LiveHime / OBS scenes', 'このシーンを表示します（LiveHime / OBS の個別シーンに最適）'],
-    btn_copy_follow: ['复制随动浏览器源', 'Copy Follow Browser Source', '連動ブラウザソースをコピー'],
-    btn_copy_follow_tip: ['随 Dambo 主控切换场景自动切换对应画布', 'Automatically switches canvas when the active scene changes in Dambo', 'Dambo メインパネルのシーン切替に合わせて自動で切り替わります'],
+    btn_copy_locked: ['复制画布链接', 'Copy Canvas URL', 'キャンバスURLをコピー'],
+    btn_copy_locked_tip: ['复制当前预设的画布展示端链接 (/canvas/?preset=…)', 'Copy display URL for this canvas preset (/canvas/?preset=…)', 'このプリセットのキャンバス表示URLをコピー'],
     btn_save: ['保存并同步', 'Save & Sync', '保存して同期'], btn_saving: ['保存中…', 'Saving…', '保存中…'],
     plugins_title: ['插件库', 'Plugin Library', 'プラグイン一覧'],
-    plugins_hint: ['点击插件添加到画布（支持多实例，已排除 canvas）', 'Click to add layer (multi-instance supported; canvas excluded)', 'クリックしてレイヤー追加（複数追加可・canvasは除外）'],
+    plugins_hint: ['点击插件添加到画布（仅挂载展示端或输入端）', 'Click to add layer (display or input role only)', 'クリックしてレイヤー追加（表示端または入力端のみ）'],
     plugin_add: ['+ 添加', '+ Add', '+ 追加'], plugins_empty: ['暂无可添加的子插件', 'No available child plugins', '追加可能なプラグインがありません'],
     layers_title: ['图层列表', 'Layers', 'レイヤー一覧'],
     layers_hint: ['拖拽行排序调整 z-index（上方图层在前）', 'Drag rows to reorder z-index (top renders in front)', 'ドラッグで重なり順（z-index）を変更'],
-    layers_empty: ['当前场景暂无图层，点击上方插件即可添加', 'No layers in this scene yet. Click a plugin above to add one.', 'レイヤーがありません。上のプラグインをクリックして追加してください。'],
+    layers_empty: ['当前预设暂无图层，点击上方插件即可添加', 'No layers in this preset yet. Click a plugin above to add one.', 'レイヤーがありません。上のプラグインをクリックして追加してください。'],
     stage_kbd_hint: ['方向键 1px · Shift+方向键 10px · Ctrl+S 保存', 'Arrows 1px · Shift+Arrows 10px · Ctrl+S Save', '矢印 1px · Shift+矢印 10px · Ctrl+S 保存'],
-    no_business_scenes: ['暂无可用直播场景，请点击上方「新建」创建一个直播场景。', 'No live scenes available. Click "New" above to create one.', '利用可能な配信シーンがありません。上の「新規」から作成してください。'],
+    no_business_scenes: ['暂无可用画布预设，请点击上方「新建」创建一个预设。', 'No canvas presets available. Click "New" above to create one.', 'プリセットがありません。上の「新規」から作成してください。'],
     inspector_title: ['属性检查器', 'Inspector', 'インスペクター'],
     insp_empty_title: ['未选中图层', 'No Layer Selected', 'レイヤー未選択'],
-    insp_empty_desc: ['点击左侧插件添加图层，或在舞台中点选图层以精确调整位置、尺寸、缩放、不透明度与参数模式。', 'Add a plugin from the left or click a layer on stage to edit geometry, scale, opacity, and parameter mode.', '左のプラグインから追加するか、ステージ上のレイヤーを選択して調整します。'],
+    insp_empty_desc: ['点击左侧插件添加图层，或在舞台中点选图层以调整位置、挂载端别与插件 Preset。', 'Add a plugin from the left or click a layer on stage to edit geometry, role, and preset.', '左のプラグインから追加するか、ステージ上のレイヤーを選択して調整します。'],
     lbl_name: ['图层名称', 'Layer Name', 'レイヤー名'], lbl_plugin: ['来源插件', 'Plugin', 'プラグイン'],
-    lbl_use_default: ['使用插件默认参数', 'Use Plugin Default Params', 'プラグインのデフォルト設定を使用'],
+    lbl_layer_role: ['挂载端别', 'Mounted Role', 'マウント端'],
+    layer_role_display: ['▣ 展示端 (/)', '▣ Display (/)', '▣ 表示端 (/)'],
+    layer_role_input: ['✎ 输入端 (/i)', '✎ Input (/i)', '✎ 入力端 (/i)'],
+    lbl_layer_preset: ['插件预设 (Preset)', 'Plugin Preset', 'プラグインプリセット'],
+    preset_default_opt: ['默认 (default)', 'Default (default)', 'デフォルト (default)'],
     btn_insp_open_plugin_config: ['配置此插件参数 ↗', 'Configure Plugin Params ↗', 'プラグイン設定を開く ↗'],
     lbl_w: ['宽度 (W)', 'Width (W)', '幅 (W)'], lbl_h: ['高度 (H)', 'Height (H)', '高さ (H)'],
     lbl_scale: ['缩放 (Scale)', 'Scale', '拡大率 (Scale)'], lbl_opacity: ['不透明度', 'Opacity', '不透明度'],
@@ -83,30 +83,26 @@ const I18N = {
     btn_duplicate: ['复制图层', 'Duplicate', '複製'], btn_front: ['置顶', 'To Front', '最前面へ'],
     btn_back: ['置底', 'To Back', '最背面へ'], btn_delete: ['删除图层', 'Delete', '削除'],
     auth_title: ['管理员解锁', 'Admin Unlock', '管理者ロック解除'],
-    auth_desc: ['当前处于 Strict 安全模式，请输入管理令牌以保存场景修改。', 'Strict security mode requires the admin token to modify scenes.', 'Strict モードではシーン変更に管理トークンが必要です。'],
+    auth_desc: ['当前处于 Strict 安全模式，请输入管理令牌以保存画布修改。', 'Strict security mode requires the admin token to modify canvas presets.', 'Strict モードでは変更に管理トークンが必要です。'],
     auth_placeholder: ['输入管理员令牌…', 'Enter admin token…', '管理トークンを入力…'],
     auth_cancel: ['取消', 'Cancel', 'キャンセル'], auth_submit: ['解锁并重试', 'Unlock & Retry', '解除して再試行'],
     drawer_open_tab: ['新标签页打开 ↗', 'Open in New Tab ↗', '新しいタブで開く ↗'],
-    layer_default_tag: ['默认参数', 'Default params', 'デフォルト設定'], layer_scene_tag: ['场景 #{id}', 'Scene #{id}', 'シーン #{id}'],
-    tip_config_layer: ['打开该插件的配置页', 'Open plugin settings', 'プラグイン設定を開く'],
+    tip_config_layer: ['打开该插件的设置页', 'Open plugin settings', 'プラグイン設定を開く'],
     tip_toggle_visible: ['切换显隐', 'Toggle visibility', '表示/非表示を切替'],
     tip_toggle_lock: ['切换锁定', 'Toggle lock', 'ロックを切替'], tip_delete_layer: ['删除图层', 'Delete layer', 'レイヤーを削除'],
-    toast_saved: ['已保存并同步到场景 #{id}', 'Saved & synced to Scene #{id}', 'シーン #{id} に保存・同期しました'],
+    toast_saved: ['已保存并同步预设：{preset}', 'Saved & synced preset: {preset}', 'プリセット「{preset}」を保存しました'],
     toast_save_failed: ['保存失败：{error}', 'Save failed: {error}', '保存失敗：{error}'],
-    toast_copied_locked: ['已复制本场景链接：{url}', 'Copied scene URL: {url}', 'このシーンのURLをコピーしました：{url}'],
-    toast_copied_follow: ['已复制多场景可变链接：{url}', 'Copied multi-scene URL: {url}', 'マルチシーン切替URLをコピーしました：{url}'],
+    toast_copied_locked: ['已复制画布链接：{url}', 'Copied canvas URL: {url}', 'キャンバスURLをコピーしました：{url}'],
     toast_copy_failed: ['复制失败，请检查剪贴板权限', 'Clipboard copy failed', 'コピーに失敗しました'],
     toast_max_layers: ['最多支持 {max} 个图层', 'Maximum {max} layers allowed', 'レイヤー上限は {max} 件です'],
     toast_added_layer: ['已添加图层：{name}', 'Added layer: {name}', 'レイヤーを追加：{name}'],
-    toast_unsaved_confirm: ['当前场景有未保存的修改，切换场景将丢弃未保存更改，确定继续吗？', 'You have unsaved changes in this scene. Discard and switch scene?', '未保存の変更があります。破棄してシーンを切り替えますか？'],
-    toast_scene_created: ['已新建场景：{name}', 'Created scene: {name}', 'シーンを作成しました：{name}'],
-    toast_scene_meta_saved: ['已更新场景信息：{name}', 'Updated scene info: {name}', 'シーン情報を更新しました：{name}'],
-    toast_scene_deleted: ['已删除场景：{name}', 'Deleted scene: {name}', 'シーンを削除しました：{name}'],
-    confirm_delete_scene: ['确定删除当前场景「{name}」及其全部布局与专属配置吗？此操作不可撤销。', 'Delete scene "{name}" and all its layout/config overrides? This cannot be undone.', '現在のシーン「{name}」を削除しますか？'],
-    err_scene_name_empty: ['场景名称不能为空', 'Scene name cannot be empty', 'シーン名を入力してください'],
-    err_scene_slug_invalid: ['英文标识须以字母开头，仅含字母/数字/-/_（1–32 字符）', 'Slug must start with a letter and use only letters, digits, - or _ (1–32 chars)', '英字IDは英字で始まり、英数字・-・_のみ（1〜32文字）'],
-    err_scene_slug_reserved: ['英文标识不能使用保留字（如 general / new）', 'Slug cannot use a reserved keyword (e.g. general, new)', '予約語（general / new など）は使用できません'],
-    err_scene_slug_conflict: ['英文标识「{slug}」已被其他场景占用', 'Slug "{slug}" is already used by another scene', '英字ID「{slug}」は既に使用されています'],
+    toast_unsaved_confirm: ['当前预设存在未保存修改，切换将丢弃更改，确定继续吗？', 'You have unsaved changes. Discard and switch preset?', '未保存の変更があります。破棄して切り替えますか？'],
+    toast_preset_created: ['已新建预设：{name}', 'Created preset: {name}', 'プリセットを作成しました：{name}'],
+    toast_preset_saved: ['已更新预设：{name}', 'Updated preset: {name}', 'プリセットを更新しました：{name}'],
+    toast_preset_deleted: ['已删除预设：{name}', 'Deleted preset: {name}', 'プリセットを削除しました：{name}'],
+    confirm_delete_preset: ['确定删除画布预设「{name}」及其布局配置吗？此操作不可撤销。', 'Delete canvas preset "{name}" and its layout? This cannot be undone.', 'プリセット「{name}」を削除しますか？'],
+    err_preset_key_invalid: ['英文标识须以小写字母或数字开头，仅限 a-z/0-9/-/_（1–32 字符，不可为 default）', 'Key must start with a-z or 0-9, only a-z/0-9/-/_ (1–32 chars, not default)', '英字キーの形式が無効です（a-z/0-9/-/_、1〜32文字、default不可）'],
+    err_preset_label_empty: ['显示名称不能为空', 'Display label cannot be empty', '表示名を入力してください'],
 };
 
 const FILTER_PRESETS = {
@@ -118,7 +114,6 @@ const FILTER_PRESETS = {
     shadow: { ...FILTER_DEFAULTS, enabled: true, drop_shadow_blur: 14, drop_shadow_x: 0, drop_shadow_y: 4, drop_shadow_color: '#000000' },
 };
 
-// [inputId, valId, prop, i18nKey, min, max, step, dec, unit]
 const FILTER_RANGE_SPECS = [
     ['insp-flt-brightness', 'val-flt-brightness', 'brightness', 'lbl_flt_brightness', 0, 200, 1, 0, '%'],
     ['insp-flt-contrast', 'val-flt-contrast', 'contrast', 'lbl_flt_contrast', 0, 200, 1, 0, '%'],
@@ -143,21 +138,21 @@ const t = (key, vars) => {
     return vars ? tpl.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`)) : tpl;
 };
 
-let businessScenes = [], editingSceneId = 0, availablePlugins = [];
+let canvasPresets = [], editingPreset = 'chat', availablePlugins = [];
 let layout = { resolution: { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }, layers: [] };
 let selectedLayerId = null, dirty = false, saving = false, gridSnap = true, previewBg = 'checker';
 let stageScale = 0.5, addOffsetStep = 0, draggingLayerListId = null, activeInteraction = null;
-let filterDrawerOpen = false, sceneModalMode = 'create', drawerFullUrl = '', drawerPluginId = '', drawerLayerId = '';
+let filterDrawerOpen = false, presetModalMode = 'create', drawerFullUrl = '', drawerPluginId = '', drawerLayerId = '';
 const stageNodes = new Map();
 
 const dom = {
-    app: $('canvas-editor-app'), sceneSelect: $('scene-select'),
-    btnSceneEdit: $('btn-scene-edit'), btnSceneDelete: $('btn-scene-delete'),
+    app: $('canvas-editor-app'), presetSelect: $('preset-select'),
+    btnPresetEdit: $('btn-preset-edit'), btnPresetDelete: $('btn-preset-delete'),
     localeSelect: $('locale-select'), btnSaveSync: $('btn-save-sync'), saveDirtyDot: $('save-dirty-dot'),
     btnResLandscape: $('btn-res-landscape'), btnResPortrait: $('btn-res-portrait'),
     inputResW: $('input-res-w'), inputResH: $('input-res-h'), chkGridSnap: $('chk-grid-snap'),
     btnBgChecker: $('btn-bg-checker'), btnBgDark: $('btn-bg-dark'), btnBgLight: $('btn-bg-light'),
-    btnCopyLocked: $('btn-copy-locked-url'), btnCopyFollow: $('btn-copy-follow-url'),
+    btnCopyLocked: $('btn-copy-locked-url'),
     pluginCount: $('plugin-lib-count'), pluginList: $('plugin-library-list'),
     layerCount: $('layer-list-count'), layerList: $('layer-stack-list'),
     stageScenePill: $('stage-scene-pill'), stageResPill: $('stage-res-pill'), stageZoomPill: $('stage-zoom-pill'),
@@ -166,7 +161,8 @@ const dom = {
     guideV: $('guide-v'), guideH: $('guide-h'), dragShield: $('stage-drag-shield'),
     inspEmpty: $('inspector-empty'), inspForm: $('inspector-form'),
     inspName: $('insp-name'), inspPluginId: $('insp-plugin-id'),
-    inspUseDefault: $('insp-use-default'), inspEffectiveUrl: $('insp-effective-url'),
+    inspLayerRole: $('insp-layer-role'), inspLayerPreset: $('insp-layer-preset'),
+    inspEffectiveUrl: $('insp-effective-url'),
     btnInspOpenConfig: $('btn-insp-open-plugin-config'),
     inspX: $('insp-x'), inspY: $('insp-y'), inspW: $('insp-w'), inspH: $('insp-h'),
     inspScale: $('insp-scale'), inspZ: $('insp-z'),
@@ -176,11 +172,10 @@ const dom = {
     filterDrawerBody: $('insp-filter-drawer-body'), filterBadge: $('insp-filter-badge'),
     filterEnabled: $('insp-filter-enabled'), filterBlend: $('insp-filter-blend'),
     filterSliders: $('insp-filter-sliders'), fltShadowColor: $('insp-flt-shadow-color'),
-    sceneModal: $('scene-modal'), sceneModalForm: $('scene-modal-form'),
-    sceneModalName: $('scene-modal-name-input'), sceneModalSlug: $('scene-modal-slug-input'),
-    sceneModalColor: $('scene-modal-color-input'), sceneModalSwatches: $('scene-modal-color-swatches'),
-    sceneModalErr: $('scene-modal-error-text'), btnSceneModalCancel: $('btn-scene-modal-cancel'),
-    btnSceneModalSubmit: $('btn-scene-modal-submit'),
+    presetModal: $('preset-modal'), presetModalForm: $('preset-modal-form'),
+    presetModalKey: $('preset-modal-key-input'), presetModalLabel: $('preset-modal-label-input'),
+    presetModalErr: $('preset-modal-error-text'), btnPresetModalCancel: $('btn-preset-modal-cancel'),
+    btnPresetModalSubmit: $('btn-preset-modal-submit'),
     settingsDrawer: $('plugin-settings-drawer'), drawerTitle: $('drawer-plugin-title'),
     drawerSceneBadge: $('drawer-scene-badge'), drawerIframe: $('plugin-settings-iframe'),
     authInput: $('auth-token-input'),
@@ -211,57 +206,56 @@ const formatPluginTitle = (p) => {
     if (map && typeof map === 'object') return map[locale] || map[locale.split('-')[0]] || p.name || p.plugin_name || p.plugin_id || '';
     return p?.name || p?.plugin_name || p?.plugin_id || '';
 };
-const formatSceneName = (s) => {
-    if (!s) return '';
-    const p = String(s.preset_key || '').trim().toLowerCase();
-    const presetLabel = SCENE_PRESET_LABELS[locale]?.[p];
-    return presetLabel || s.name || `#${s.id}`;
+const findPreset = (name) => canvasPresets.find((p) => p.name === name) || null;
+const formatCanvasPresetLabel = (p) => {
+    if (!p) return editingPreset || 'default';
+    const lbl = formatPresetLabel(p, locale, p.name);
+    return lbl === p.name ? p.name : `${lbl} (${p.name})`;
 };
-const formatSceneLabelWithKey = (s) => {
-    if (!s) return '-';
-    const name = formatSceneName(s), slug = String(s.slug || '').trim();
-    return slug && slug.toLowerCase() === name.trim().toLowerCase() ? name : `${name} (${slug || `#${s.id}`})`;
-};
-const findScene = (ref) => findSceneByRef(businessScenes, ref);
+
+function resolvePluginMeta(pluginId) {
+    const clean = String(pluginId || '').trim();
+    if (!clean || isSelfCanvasId(clean)) return null;
+    return availablePlugins.find((p) => p.plugin_id === clean || p.plugin_name === clean) || null;
+}
 
 function resolvePluginRouteName(pluginId) {
+    const m = resolvePluginMeta(pluginId);
+    if (m?.plugin_name && !isSelfCanvasId(m.plugin_name)) return m.plugin_name;
     const clean = String(pluginId || '').trim();
-    if (!clean || isSelfCanvasId(clean)) return '';
-    const m = availablePlugins.find((p) => p.plugin_id === clean || p.plugin_name === clean);
-    return m?.plugin_name && !isSelfCanvasId(m.plugin_name) ? m.plugin_name : clean;
+    return clean && !isSelfCanvasId(clean) ? clean : '';
 }
 
 function buildEffectiveLayerUrl(layer, forPreview) {
     const route = resolvePluginRouteName(layer.plugin_id);
     if (!route) return '';
+    const role = normalizeLayerRole(layer.role);
+    const preset = normalizeLayerPreset(layer.preset);
     const qs = new URLSearchParams();
-    if (!layer.use_default_params && editingSceneId > 0) qs.set('scene', sceneUrlKey(findScene(editingSceneId)) || String(editingSceneId));
+    if (preset !== 'default') qs.set('preset', preset);
     if (forPreview) qs.set('canvas_preview', '1');
     const q = qs.toString();
-    return `/${encodeURIComponent(route)}/${q ? `?${q}` : ''}`;
+    return `/${encodeURIComponent(route)}/${role === 'input' ? 'i' : ''}${q ? `?${q}` : ''}`;
 }
 
-function buildLayerManageUrl(layer) {
+function buildLayerSettingsUrl(layer) {
     const route = layer ? resolvePluginRouteName(layer.plugin_id) : '';
     if (!route) return '';
-    const base = `/${encodeURIComponent(route)}/m`;
-    if (!layer.use_default_params && editingSceneId > 0) {
-        return `${base}?scene=${encodeURIComponent(sceneUrlKey(findScene(editingSceneId)) || String(editingSceneId))}`;
-    }
-    return base;
+    const preset = normalizeLayerPreset(layer.preset);
+    const base = `/${encodeURIComponent(route)}/s`;
+    return preset !== 'default' ? `${base}?preset=${encodeURIComponent(preset)}` : base;
 }
 
 function openPluginSettingsDrawer(layer) {
-    const fullUrl = buildLayerManageUrl(layer);
+    const fullUrl = buildLayerSettingsUrl(layer);
     if (!fullUrl || !dom.settingsDrawer || !dom.drawerIframe) return;
     drawerFullUrl = fullUrl;
     drawerPluginId = String(layer.plugin_id || '');
     drawerLayerId = String(layer.id || '');
     const embedUrl = `${fullUrl}${fullUrl.includes('?') ? '&' : '?'}embed=1`;
-    const meta = availablePlugins.find((p) => (p.plugin_id || p.plugin_name || p.name) === layer.plugin_id);
+    const meta = resolvePluginMeta(layer.plugin_id);
     dom.drawerTitle.textContent = meta ? formatPluginTitle(meta) : (layer.name || layer.plugin_id);
-    const sc = findScene(editingSceneId);
-    dom.drawerSceneBadge.textContent = layer.use_default_params ? t('layer_default_tag') : (sc ? formatSceneLabelWithKey(sc) : t('layer_scene_tag', { id: editingSceneId }));
+    dom.drawerSceneBadge.textContent = `preset: ${normalizeLayerPreset(layer.preset)}`;
     if (dom.drawerIframe.getAttribute('src') !== embedUrl) dom.drawerIframe.setAttribute('src', embedUrl);
     dom.settingsDrawer.classList.add('open');
     dom.settingsDrawer.setAttribute('aria-hidden', 'false');
@@ -278,9 +272,9 @@ const openLayerPluginConfig = (layer) => {
     else openPluginSettingsDrawer(layer);
 };
 
-const buildCanvasOriginUrl = (sceneId) => {
+const buildCanvasOriginUrl = (presetName) => {
     const base = `${window.location?.origin || ''}/canvas/`;
-    return sceneId <= 0 ? base : Dambo.scene.appendToUrl(base, sceneUrlKey(findScene(sceneId)) || String(sceneId));
+    return presetName && presetName !== 'default' ? Dambo.preset.appendToUrl(base, presetName) : base;
 };
 
 const countActiveFilterEffects = (f) => !f ? 0 :
@@ -313,13 +307,14 @@ function setFilterDrawerOpen(nextOpen) {
     dom.filterDrawerBody?.classList.toggle('hidden', !filterDrawerOpen);
 }
 
-function syncSceneModalText() {
-    const isEdit = sceneModalMode === 'edit';
-    setText('ui-scene-modal-title', t(isEdit ? 'edit_scene_title' : 'create_scene_title'));
-    setText('ui-scene-modal-desc', t(isEdit ? 'edit_scene_desc' : 'create_scene_desc'));
-    dom.sceneModalName.placeholder = t('scene_name_placeholder');
-    dom.sceneModalSlug.placeholder = t('scene_slug_placeholder');
-    setText('btn-scene-modal-submit', t(isEdit ? 'edit_scene_submit' : 'create_scene_submit'));
+function syncPresetModalText() {
+    const isEdit = presetModalMode === 'edit';
+    setText('ui-preset-modal-title', t(isEdit ? 'edit_preset_title' : 'create_preset_title'));
+    setText('ui-preset-modal-desc', t(isEdit ? 'edit_preset_desc' : 'create_preset_desc'));
+    dom.presetModalKey.placeholder = t('preset_key_placeholder');
+    dom.presetModalLabel.placeholder = t('preset_label_placeholder');
+    dom.presetModalKey.disabled = isEdit;
+    setText('btn-preset-modal-submit', t(isEdit ? 'edit_preset_submit' : 'create_preset_submit'));
 }
 
 function applyLocale(nextLocale, persist) {
@@ -332,28 +327,27 @@ function applyLocale(nextLocale, persist) {
     dom.inputResW.title = dom.inputResW.ariaLabel = t('res_custom_w_tip');
     dom.inputResH.title = dom.inputResH.ariaLabel = t('res_custom_h_tip');
     dom.btnCopyLocked.title = t('btn_copy_locked_tip');
-    dom.btnCopyFollow.title = t('btn_copy_follow_tip');
     setText('ui-save-btn-text', saving ? t('btn_saving') : t('btn_save'));
     dom.authInput.placeholder = t('auth_placeholder');
-    syncSceneModalText();
-    renderSceneSelectors(); renderPluginLibrary(); renderLayerList(); renderInspector(); updateStageHeaderPills();
+    syncPresetModalText();
+    renderPresetSelectors(); renderPluginLibrary(); renderLayerList(); renderInspector(); updateStageHeaderPills();
 }
 
-function renderSceneSelectors() {
-    const has = businessScenes.length > 0 && editingSceneId > 0 && Boolean(findScene(editingSceneId));
-    dom.sceneSelect.disabled = businessScenes.length === 0;
-    dom.btnSceneEdit.disabled = dom.btnSceneDelete.disabled = dom.btnCopyLocked.disabled = !has;
+function renderPresetSelectors() {
+    const has = canvasPresets.length > 0 && Boolean(findPreset(editingPreset));
+    dom.presetSelect.disabled = canvasPresets.length === 0;
+    dom.btnPresetEdit.disabled = dom.btnPresetDelete.disabled = dom.btnCopyLocked.disabled = !has;
     dom.btnSaveSync.disabled = saving || !has;
-    dom.stageNoScenes.classList.toggle('hidden', businessScenes.length > 0);
-    dom.stageFrame.classList.toggle('hidden', businessScenes.length === 0);
-    dom.sceneSelect.replaceChildren(...businessScenes.map((s) =>
-        el('option', { value: String(s.id), selected: Number(s.id) === Number(editingSceneId) }, formatSceneLabelWithKey(s))
+    dom.stageNoScenes.classList.toggle('hidden', canvasPresets.length > 0);
+    dom.stageFrame.classList.toggle('hidden', canvasPresets.length === 0);
+    dom.presetSelect.replaceChildren(...canvasPresets.map((p) =>
+        el('option', { value: p.name, selected: p.name === editingPreset }, formatCanvasPresetLabel(p))
     ));
 }
 
 function updateStageHeaderPills() {
-    const active = findScene(editingSceneId);
-    dom.stageScenePill.textContent = active ? formatSceneLabelWithKey(active) : '-';
+    const active = findPreset(editingPreset);
+    dom.stageScenePill.textContent = active ? formatCanvasPresetLabel(active) : (editingPreset || '-');
     dom.stageResPill.textContent = `${layout.resolution.width} × ${layout.resolution.height}`;
     dom.stageZoomPill.textContent = `${Math.round(stageScale * 100)}%`;
 }
@@ -395,7 +389,8 @@ function renderLayerList() {
     dom.layerCount.textContent = String(sorted.length);
     if (!sorted.length) return dom.layerList.replaceChildren(el('div', 'empty-list-msg', t('layers_empty')));
     dom.layerList.replaceChildren(...sorted.map((layer) => {
-        const modeTag = layer.use_default_params ? t('layer_default_tag') : t('layer_scene_tag', { id: editingSceneId });
+        const roleTag = normalizeLayerRole(layer.role) === 'input' ? '/i' : '/';
+        const presetTag = normalizeLayerPreset(layer.preset);
         return el('div', {
             className: `layer-row${layer.id === selectedLayerId ? ' selected' : ''}${layer.visible ? '' : ' is-hidden'}`,
             draggable: 'true', dataset: { action: 'select-layer', layerId: layer.id },
@@ -403,9 +398,9 @@ function renderLayerList() {
             el('span', 'layer-drag-grip', createIcon('grip', 12)),
             el('div', 'layer-row-info',
                 el('span', 'layer-row-name', layer.name || layer.plugin_id),
-                el('span', 'layer-row-sub mono', `${layer.plugin_id} · Z${layer.z_index} · ${modeTag}`),
+                el('span', 'layer-row-sub mono', `${layer.plugin_id}${roleTag} · ${presetTag} · Z${layer.z_index}`),
             ),
-            el('button', { type: 'button', className: 'layer-icon-btn', title: `${t('tip_config_layer')} (${buildLayerManageUrl(layer)})`, dataset: { action: 'layer-cfg', layerId: layer.id } }, createIcon('gear', 13)),
+            el('button', { type: 'button', className: 'layer-icon-btn', title: `${t('tip_config_layer')} (${buildLayerSettingsUrl(layer)})`, dataset: { action: 'layer-cfg', layerId: layer.id } }, createIcon('gear', 13)),
             el('button', { type: 'button', className: `layer-icon-btn${layer.visible ? ' active' : ''}`, title: t('tip_toggle_visible'), dataset: { action: 'layer-vis', layerId: layer.id } }, createIcon(layer.visible ? 'eye' : 'eyeOff', 13)),
             el('button', { type: 'button', className: `layer-icon-btn${layer.locked ? ' active' : ''}`, title: t('tip_toggle_lock'), dataset: { action: 'layer-lock', layerId: layer.id } }, createIcon(layer.locked ? 'lock' : 'unlock', 13)),
             el('button', { type: 'button', className: 'layer-icon-btn danger', title: t('tip_delete_layer'), dataset: { action: 'layer-del', layerId: layer.id } }, createIcon('trash', 13)),
@@ -457,6 +452,26 @@ function renderStageLayers() {
     stageNodes.forEach((node, id) => { if (!activeIds.has(id)) { node.boxEl?.remove(); stageNodes.delete(id); } });
 }
 
+function renderLayerPresetOptions(layer) {
+    const meta = resolvePluginMeta(layer.plugin_id);
+    const list = Array.isArray(meta?.presets) ? meta.presets : [];
+    const cur = normalizeLayerPreset(layer.preset);
+    const opts = [el('option', { value: 'default', selected: cur === 'default' }, t('preset_default_opt'))];
+    const seen = new Set(['default']);
+    for (const p of list) {
+        const name = String(p?.name || '').trim();
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        const lbl = p.label && p.label !== name ? `${p.label} (${name})` : name;
+        opts.push(el('option', { value: name, selected: cur === name }, lbl));
+    }
+    if (cur !== 'default' && !seen.has(cur)) {
+        opts.push(el('option', { value: cur, selected: true }, cur));
+    }
+    dom.inspLayerPreset.replaceChildren(...opts);
+    dom.inspLayerPreset.value = cur;
+}
+
 function renderInspector() {
     const layer = getSelectedLayer();
     dom.inspEmpty.classList.toggle('hidden', Boolean(layer));
@@ -466,9 +481,10 @@ function renderInspector() {
     const setVal = (inp, val) => { if (inp && document.activeElement !== inp) inp.value = String(val); };
     setVal(dom.inspName, layer.name || '');
     dom.inspPluginId.textContent = layer.plugin_id;
-    dom.inspUseDefault.checked = Boolean(layer.use_default_params);
+    dom.inspLayerRole.value = normalizeLayerRole(layer.role);
+    renderLayerPresetOptions(layer);
     dom.inspEffectiveUrl.textContent = buildEffectiveLayerUrl(layer, false);
-    const cfgUrl = buildLayerManageUrl(layer);
+    const cfgUrl = buildLayerSettingsUrl(layer);
     dom.btnInspOpenConfig.disabled = !cfgUrl;
     dom.btnInspOpenConfig.title = cfgUrl || '';
     setVal(dom.inspX, Math.round(layer.x)); setVal(dom.inspY, Math.round(layer.y));
@@ -508,10 +524,11 @@ function addLayerFromPlugin(plugin) {
     const off = (addOffsetStep++ % 6) * 30;
     const layer = {
         id: generateLayerId(), plugin_id: plugin.plugin_id || plugin.plugin_name, name: formatPluginTitle(plugin).slice(0, 64),
+        role: 'display', preset: 'default',
         x: snapValue(Math.max(0, Math.round((layout.resolution.width - w) / 2) + off - 60)),
         y: snapValue(Math.max(0, Math.round((layout.resolution.height - h) / 2) + off - 60)),
         width: w, height: h, z_index: maxZIndex() + 1, scale: 1, opacity: 1, visible: true,
-        use_default_params: false, locked: false, filters: normalizeLayerFilters(null),
+        locked: false, filters: normalizeLayerFilters(null),
     };
     layout.layers.push(layer);
     selectedLayerId = layer.id;
@@ -611,29 +628,19 @@ function onPointerEnd() {
     renderLayerList();
 }
 
-function updateUrlSceneParam(sceneId) {
-    try {
-        const url = new URL(window.location.href);
-        const key = sceneUrlKey(findScene(sceneId)) || (sceneId > 0 ? String(sceneId) : '');
-        key ? url.searchParams.set('scene', key) : url.searchParams.delete('scene');
-        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
-    } catch (_) {}
-}
-
-async function loadEditingScene(sceneId) {
-    editingSceneId = Number(sceneId || 0);
+async function loadEditingPreset(presetName) {
+    editingPreset = String(presetName || '').trim().toLowerCase() || (canvasPresets[0]?.name || '');
     selectedLayerId = null;
-    updateUrlSceneParam(editingSceneId);
-    renderSceneSelectors();
-    if (editingSceneId <= 0) {
+    updateUrlPresetParam(editingPreset);
+    renderPresetSelectors();
+    if (!editingPreset) {
         layout = { resolution: { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }, layers: [] };
         setDirty(false);
         return renderAll();
     }
     try {
-        const entry = await Dambo.config.getEntryForScene(editingSceneId, 'layout');
-        layout = entry?.source === 'scene_override' && entry.value
-            ? normalizeLayout(entry.value, { generateId: generateLayerId, includeLocked: true })
+        const val = await Dambo.config.getForPreset(editingPreset, 'layout');
+        layout = val ? normalizeLayout(val, { generateId: generateLayerId, includeLocked: true })
             : { resolution: { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }, layers: [] };
         if (layout.layers.length) selectedLayerId = getSortedLayersDesc()[0].id;
         setDirty(false);
@@ -652,135 +659,100 @@ function buildPayloadForSave() {
 }
 
 async function saveLayout() {
-    if (saving || editingSceneId <= 0) return;
+    if (saving || !editingPreset) return;
     saving = true;
     dom.btnSaveSync.disabled = true;
     setText('ui-save-btn-text', t('btn_saving'));
     try {
-        const ok = await withAuth(() => Dambo.config.setForScene(editingSceneId, 'layout', buildPayloadForSave()));
-        if (ok !== null) { setDirty(false); showToast(t('toast_saved', { id: editingSceneId }), 'ok'); }
+        const ok = await withAuth(() => Dambo.config.setForPreset(editingPreset, 'layout', buildPayloadForSave()));
+        if (ok !== null) { setDirty(false); showToast(t('toast_saved', { preset: editingPreset }), 'ok'); }
     } catch (err) {
         showToast(t('toast_save_failed', { error: err?.message || String(err) }), 'danger');
     } finally {
         saving = false;
-        dom.btnSaveSync.disabled = businessScenes.length === 0;
+        dom.btnSaveSync.disabled = canvasPresets.length === 0;
         setText('ui-save-btn-text', t('btn_save'));
     }
 }
 
-async function reloadBusinessScenes(preferredId) {
-    const resp = await Dambo.scene.list();
-    businessScenes = (Array.isArray(resp?.scenes) ? resp.scenes : []).filter((s) => s && Number(s.id) > 0);
-    const nextId = preferredId > 0 && businessScenes.some((s) => Number(s.id) === Number(preferredId))
-        ? Number(preferredId) : (businessScenes.length ? Number(businessScenes[0].id) : 0);
-    return loadEditingScene(nextId);
+async function reloadCanvasPresets(preferredName) {
+    const resp = await Dambo.preset.list();
+    canvasPresets = Array.isArray(resp?.presets) ? resp.presets : [];
+    const next = preferredName && canvasPresets.some((p) => p.name === preferredName)
+        ? preferredName : (canvasPresets[0]?.name || '');
+    return loadEditingPreset(next);
 }
 
-function validateSceneSlug(rawSlug, excludeId) {
-    const slug = String(rawSlug || '').trim().toLowerCase();
-    if (!slug) return { ok: true, slug: '' };
-    if (!/^[a-z][a-z0-9_-]{0,31}$/.test(slug)) return { ok: false, error: t('err_scene_slug_invalid') };
-    if (['general', 'new', 'default', '0'].includes(slug)) return { ok: false, error: t('err_scene_slug_reserved') };
-    if (businessScenes.some((s) => Number(s.id) !== Number(excludeId || 0) && String(s.slug || '').trim().toLowerCase() === slug)) {
-        return { ok: false, error: t('err_scene_slug_conflict', { slug }) };
-    }
-    return { ok: true, slug };
-}
-
-function syncSceneModalSwatches(selectedHex) {
-    const norm = String(selectedHex || '').trim().toLowerCase();
-    if (!dom.sceneModalSwatches.childElementCount) {
-        dom.sceneModalSwatches.replaceChildren(...SCENE_COLORS.map((hex) =>
-            el('button', { type: 'button', className: 'scene-modal-color-swatch', style: { background: hex }, title: hex, dataset: { color: hex } })
-        ));
-    }
-    dom.sceneModalSwatches.querySelectorAll('.scene-modal-color-swatch').forEach((b) => b.classList.toggle('active', b.dataset.color === norm));
-}
-
-function openSceneModal(mode) {
+function openPresetModal(mode) {
     const isEdit = mode === 'edit';
     if (isEdit) {
-        const active = findScene(editingSceneId);
+        const active = findPreset(editingPreset);
         if (!active) return;
-        sceneModalMode = 'edit';
-        syncSceneModalText();
-        dom.sceneModalName.value = String(active.name || '');
-        dom.sceneModalSlug.value = String(active.slug || '');
-        dom.sceneModalColor.value = normalizeHexColor(active.color, SCENE_COLORS[0]);
+        presetModalMode = 'edit';
+        syncPresetModalText();
+        dom.presetModalKey.value = active.name;
+        dom.presetModalLabel.value = active.label || active.name;
     } else {
         if (dirty && !window.confirm(t('toast_unsaved_confirm'))) return;
-        sceneModalMode = 'create';
-        syncSceneModalText();
-        dom.sceneModalName.value = dom.sceneModalSlug.value = '';
-        const used = new Set(businessScenes.map((s) => String(s?.color || '').trim().toLowerCase()).filter(Boolean));
-        dom.sceneModalColor.value = SCENE_COLORS.find((c) => !used.has(c)) || SCENE_COLORS[businessScenes.length % SCENE_COLORS.length];
+        presetModalMode = 'create';
+        syncPresetModalText();
+        dom.presetModalKey.value = dom.presetModalLabel.value = '';
     }
-    syncSceneModalSwatches(dom.sceneModalColor.value);
-    dom.sceneModalErr.textContent = '';
-    dom.sceneModalErr.classList.add('hidden');
-    dom.sceneModal.classList.add('open');
-    dom.sceneModalName.focus();
-    if (isEdit) dom.sceneModalName.select();
+    dom.presetModalErr.textContent = '';
+    dom.presetModalErr.classList.add('hidden');
+    dom.presetModal.classList.add('open');
+    (isEdit ? dom.presetModalLabel : dom.presetModalKey).focus();
 }
 
-const closeSceneModal = () => dom.sceneModal.classList.remove('open');
-const showSceneModalError = (msg) => { dom.sceneModalErr.textContent = String(msg || ''); dom.sceneModalErr.classList.remove('hidden'); };
+const closePresetModal = () => dom.presetModal.classList.remove('open');
+const showPresetModalError = (msg) => { dom.presetModalErr.textContent = String(msg || ''); dom.presetModalErr.classList.remove('hidden'); };
 
-async function submitSceneModal() {
-    const isEdit = sceneModalMode === 'edit';
-    const cleanName = dom.sceneModalName.value.trim();
-    if (!cleanName) { showSceneModalError(t('err_scene_name_empty')); return dom.sceneModalName.focus(); }
-    const slugCheck = validateSceneSlug(dom.sceneModalSlug.value, isEdit ? editingSceneId : 0);
-    if (!slugCheck.ok) { showSceneModalError(slugCheck.error); return dom.sceneModalSlug.focus(); }
-    const cleanColor = /^#[0-9a-f]{6}$/i.test(dom.sceneModalColor.value.trim()) ? dom.sceneModalColor.value.trim().toLowerCase() : '';
-    dom.sceneModalErr.classList.add('hidden');
-    dom.btnSceneModalSubmit.disabled = true;
+async function submitPresetModal() {
+    const isEdit = presetModalMode === 'edit';
+    const key = dom.presetModalKey.value.trim().toLowerCase();
+    const label = dom.presetModalLabel.value.trim();
+    if (!isEdit && (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(key) || key === 'default')) {
+        showPresetModalError(t('err_preset_key_invalid'));
+        return dom.presetModalKey.focus();
+    }
+    if (!label) { showPresetModalError(t('err_preset_label_empty')); return dom.presetModalLabel.focus(); }
+    dom.presetModalErr.classList.add('hidden');
+    dom.btnPresetModalSubmit.disabled = true;
     try {
         if (isEdit) {
-            const active = findScene(editingSceneId);
-            if (!active) return closeSceneModal();
-            const body = { name: cleanName, description: active.description || '', slug: slugCheck.slug, ...(cleanColor ? { color: cleanColor } : {}) };
-            const res = await withAuth(() => Dambo.scene.update(editingSceneId, body));
+            const res = await withAuth(() => Dambo.preset.update(editingPreset, { label }));
             if (res === null) return;
-            closeSceneModal();
-            const updated = res?.scene;
-            if (updated) {
-                const idx = businessScenes.findIndex((s) => Number(s.id) === Number(updated.id));
-                if (idx !== -1) businessScenes[idx] = { ...businessScenes[idx], ...updated, preset_key: updated.preset_key ?? null, url_key: updated.slug || String(updated.id) };
-            }
-            updateUrlSceneParam(editingSceneId);
-            renderSceneSelectors(); updateStageHeaderPills(); renderLayerList(); renderStageLayers(); renderInspector();
-            showToast(t('toast_scene_meta_saved', { name: updated ? formatSceneLabelWithKey(updated) : cleanName }), 'ok');
+            closePresetModal();
+            showToast(t('toast_preset_saved', { name: label }), 'ok');
+            await reloadCanvasPresets(editingPreset);
         } else {
-            const payload = { name: cleanName, ...(slugCheck.slug ? { slug: slugCheck.slug } : {}), ...(cleanColor ? { color: cleanColor } : {}) };
-            const res = await withAuth(() => Dambo.scene.create(payload));
+            const res = await withAuth(() => Dambo.preset.create({ name: key, label }));
             if (res === null) return;
-            closeSceneModal();
-            const created = res?.scene;
-            showToast(t('toast_scene_created', { name: created ? formatSceneLabelWithKey(created) : cleanName }), 'ok');
-            await reloadBusinessScenes(created ? Number(created.id || 0) : 0);
+            closePresetModal();
+            showToast(t('toast_preset_created', { name: label }), 'ok');
+            await reloadCanvasPresets(key);
         }
     } catch (err) {
-        showSceneModalError(err?.message || err);
+        showPresetModalError(err?.message || err);
     } finally {
-        dom.btnSceneModalSubmit.disabled = false;
+        dom.btnPresetModalSubmit.disabled = false;
     }
 }
 
-async function deleteCurrentScene() {
-    const active = editingSceneId > 0 ? findScene(editingSceneId) : null;
+async function deleteCurrentPreset() {
+    const active = findPreset(editingPreset);
     if (!active) return;
-    const label = formatSceneLabelWithKey(active);
-    if (!window.confirm(t('confirm_delete_scene', { name: label }))) return;
-    dom.btnSceneDelete.disabled = true;
+    const label = formatCanvasPresetLabel(active);
+    if (!window.confirm(t('confirm_delete_preset', { name: label }))) return;
+    dom.btnPresetDelete.disabled = true;
     try {
-        const res = await withAuth(() => Dambo.scene.remove(editingSceneId));
+        const res = await withAuth(() => Dambo.preset.remove(active.name));
         if (res === null) return;
         setDirty(false);
-        showToast(t('toast_scene_deleted', { name: label }), 'ok');
-        await reloadBusinessScenes(0);
+        showToast(t('toast_preset_deleted', { name: label }), 'ok');
+        await reloadCanvasPresets('');
     } catch (err) { showToast(String(err?.message || err), 'danger'); }
-    finally { dom.btnSceneDelete.disabled = businessScenes.length === 0; }
+    finally { dom.btnPresetDelete.disabled = canvasPresets.length === 0; }
 }
 
 function bindEvents() {
@@ -788,9 +760,9 @@ function bindEvents() {
     setFilterDrawerOpen(false);
 
     delegateActions(dom.app, {
-        'scene-create': () => openSceneModal('create'),
-        'scene-edit': () => openSceneModal('edit'),
-        'scene-delete': () => deleteCurrentScene(),
+        'preset-create': () => openPresetModal('create'),
+        'preset-edit': () => openPresetModal('edit'),
+        'preset-delete': () => deleteCurrentPreset(),
         'save-sync': () => saveLayout(),
         'set-res': (btn) => {
             const preset = RESOLUTIONS[btn.dataset.res];
@@ -808,13 +780,9 @@ function bindEvents() {
             dom.stageFrame.classList.add(`bg-${previewBg}`);
         },
         'copy-locked': () => {
-            if (editingSceneId <= 0) return;
-            const url = buildCanvasOriginUrl(editingSceneId);
+            if (!editingPreset) return;
+            const url = buildCanvasOriginUrl(editingPreset);
             copyToClipboard(url).then(() => showToast(t('toast_copied_locked', { url }), 'ok')).catch(() => showToast(t('toast_copy_failed'), 'danger'));
-        },
-        'copy-follow': () => {
-            const url = buildCanvasOriginUrl(0);
-            copyToClipboard(url).then(() => showToast(t('toast_copied_follow', { url }), 'ok')).catch(() => showToast(t('toast_copy_failed'), 'danger'));
         },
         'add-plugin': (btn) => { const p = availablePlugins[Number(btn.dataset.idx)]; if (p) addLayerFromPlugin(p); },
         'select-layer': (row) => selectLayer(row.dataset.layerId),
@@ -838,7 +806,6 @@ function bindEvents() {
         'drawer-close': () => closePluginSettingsDrawer(),
     });
 
-    // Delegated layer list drag-and-drop
     const rowFrom = (ev) => ev.target?.closest?.('.layer-row');
     dom.layerList.addEventListener('dragstart', (ev) => {
         const row = rowFrom(ev);
@@ -864,7 +831,6 @@ function bindEvents() {
         dom.layerList.querySelectorAll('.drag-over').forEach((r) => r.classList.remove('drag-over'));
     });
 
-    // Delegated stage pointerdown (box drag / resize handles / deselect)
     dom.stageFrame.addEventListener('pointerdown', (ev) => {
         if (ev.button !== 0) return;
         const handle = ev.target?.closest?.('.resize-handle');
@@ -897,11 +863,11 @@ function bindEvents() {
     });
 
     dom.localeSelect.addEventListener('change', () => applyLocale(dom.localeSelect.value, true));
-    dom.sceneSelect.addEventListener('change', () => {
-        const nextId = Number(dom.sceneSelect.value || 0);
-        if (nextId === editingSceneId) return;
-        if (dirty && !window.confirm(t('toast_unsaved_confirm'))) { dom.sceneSelect.value = String(editingSceneId); return; }
-        loadEditingScene(nextId);
+    dom.presetSelect.addEventListener('change', () => {
+        const next = dom.presetSelect.value;
+        if (next === editingPreset) return;
+        if (dirty && !window.confirm(t('toast_unsaved_confirm'))) { dom.presetSelect.value = editingPreset; return; }
+        loadEditingPreset(next);
     });
     dom.chkGridSnap.addEventListener('change', () => { gridSnap = dom.chkGridSnap.checked; });
 
@@ -921,7 +887,9 @@ function bindEvents() {
     });
 
     dom.inspName.addEventListener('input', () => { const l = getSelectedLayer(); if (l) { l.name = dom.inspName.value.slice(0, 64); markMutated(); } });
-    [[dom.inspUseDefault, 'use_default_params'], [dom.inspVisible, 'visible'], [dom.inspLocked, 'locked']].forEach(([cb, prop]) =>
+    dom.inspLayerRole.addEventListener('change', () => { const l = getSelectedLayer(); if (l) { l.role = normalizeLayerRole(dom.inspLayerRole.value); markMutated(); } });
+    dom.inspLayerPreset.addEventListener('change', () => { const l = getSelectedLayer(); if (l) { l.preset = normalizeLayerPreset(dom.inspLayerPreset.value); markMutated(); } });
+    [[dom.inspVisible, 'visible'], [dom.inspLocked, 'locked']].forEach(([cb, prop]) =>
         cb.addEventListener('change', () => { const l = getSelectedLayer(); if (l) { l[prop] = cb.checked; markMutated(); } })
     );
     dom.inspOpacityRange.addEventListener('input', () => { const l = getSelectedLayer(); if (l) { l.opacity = roundTo(clamp(dom.inspOpacityRange.value, 0, 1, 1), 2); markMutated(); } });
@@ -979,7 +947,7 @@ function bindEvents() {
     window.addEventListener('keydown', (ev) => {
         if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); return saveLayout(); }
         if (ev.key === 'Escape') {
-            if (dom.sceneModal.classList.contains('open')) return closeSceneModal();
+            if (dom.presetModal.classList.contains('open')) return closePresetModal();
             if (dom.settingsDrawer.classList.contains('open')) return closePluginSettingsDrawer();
         }
         const tag = ev.target?.tagName?.toUpperCase() || '';
@@ -995,16 +963,9 @@ function bindEvents() {
         markMutated();
     });
 
-    dom.btnSceneModalCancel.addEventListener('click', closeSceneModal);
-    dom.sceneModal.addEventListener('click', (ev) => { if (ev.target === dom.sceneModal) closeSceneModal(); });
-    dom.sceneModalColor.addEventListener('input', (ev) => syncSceneModalSwatches(ev.target.value));
-    dom.sceneModalSwatches.addEventListener('click', (ev) => {
-        const btn = ev.target?.closest?.('.scene-modal-color-swatch');
-        if (!btn) return;
-        dom.sceneModalColor.value = btn.dataset.color;
-        syncSceneModalSwatches(btn.dataset.color);
-    });
-    dom.sceneModalForm.addEventListener('submit', (ev) => { ev.preventDefault(); submitSceneModal(); });
+    dom.btnPresetModalCancel.addEventListener('click', closePresetModal);
+    dom.presetModal.addEventListener('click', (ev) => { if (ev.target === dom.presetModal) closePresetModal(); });
+    dom.presetModalForm.addEventListener('submit', (ev) => { ev.preventDefault(); submitPresetModal(); });
 
     window.addEventListener('resize', updateStageViewportScale);
     if (typeof ResizeObserver === 'function') new ResizeObserver(updateStageViewportScale).observe(dom.stageViewport);
@@ -1014,25 +975,15 @@ function bindEvents() {
     bindEvents();
     applyLocale(locale, false);
     try {
-        const [pluginsResp, sceneResp] = await Promise.all([Dambo.plugins.list(), Dambo.scene.list()]);
+        const [pluginsResp, presetResp] = await Promise.all([Dambo.plugins.list(), Dambo.preset.list()]);
         availablePlugins = (Array.isArray(pluginsResp) ? pluginsResp : []).filter((p) => p && !isSelfCanvasId(p.plugin_id) && !isSelfCanvasId(p.plugin_name));
-        businessScenes = (Array.isArray(sceneResp?.scenes) ? sceneResp.scenes : []).filter((s) => s && Number(s.id) > 0);
-        const urlRef = (typeof Dambo.scene?.key === 'string' && Dambo.scene.key) || (Dambo.scene?.id > 0 ? String(Dambo.scene.id) : '');
-        const urlMatched = findScene(urlRef);
-        const activeId = Number(sceneResp?.active_scene || 0);
-        const initialId = urlMatched ? Number(urlMatched.id)
-            : (activeId > 0 && businessScenes.some((s) => Number(s.id) === activeId) ? activeId : (businessScenes[0]?.id || 0));
+        canvasPresets = Array.isArray(presetResp?.presets) ? presetResp.presets : [];
+        const urlPreset = Dambo.preset?.name && Dambo.preset.name !== 'default' ? Dambo.preset.name : '';
+        const initial = urlPreset && canvasPresets.some((p) => p.name === urlPreset) ? urlPreset : (canvasPresets[0]?.name || '');
         renderPluginLibrary();
-        await loadEditingScene(initialId);
-        const params = new URLSearchParams(window.location.search || '');
-        if (params.get('action') === 'new') {
-            params.delete('action');
-            const qs = params.toString();
-            window.history?.replaceState?.(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
-            openSceneModal('create');
-        }
+        await loadEditingPreset(initial);
     } catch (err) {
-        console.error('[canvas/m] bootstrap failed:', err);
+        console.error('[canvas/s] bootstrap failed:', err);
         showToast(String(err?.message || err), 'danger');
     }
 })();

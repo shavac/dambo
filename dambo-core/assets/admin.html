@@ -91,9 +91,7 @@
     .auth-modal { position: fixed; inset: 0; z-index: 80; background: rgba(2, 6, 23, 0.76); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; padding: 16px; }
     .auth-modal.open { display: flex; }
     .auth-card { width: min(460px, 100%); background: #141e33; border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: 0 20px 50px rgba(2, 6, 23, 0.65); padding: 20px; display: flex; flex-direction: column; gap: 14px; }
-    .scene-mgmt-card { position: relative; border-left: 3px solid var(--scene-card-color, #38bdf8); }
-    .scene-mgmt-card.is-hidden, .plugin-card.is-disabled { opacity: 0.62; }
-    .scene-mgmt-card.is-active { box-shadow: 0 0 0 1px color-mix(in srgb, var(--scene-card-color, #38bdf8) 40%, transparent), var(--shadow-card); }
+    .plugin-card.is-disabled { opacity: 0.62; }
     .admin-switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; font-size: 12px; color: #cbd5e1; padding: 3px 6px; border-radius: 8px; }
     .admin-switch:hover { background: rgba(148, 163, 184, 0.08); }
     .admin-switch input { position: relative; appearance: none; width: 32px; height: 18px; border-radius: 999px; background: rgba(100, 116, 139, 0.42); border: 1px solid rgba(148, 163, 184, 0.3); cursor: pointer; transition: background 0.18s, border-color 0.18s; flex-shrink: 0; margin: 0; }
@@ -110,9 +108,6 @@
     body.is-tauri-desktop .desktop-only { display: inline-flex !important; }
     body.is-tauri-desktop .desktop-only-block { display: flex !important; }
     #btn-desktop-pin.active, #btn-desktop-pin.active:hover { background: rgba(148, 163, 184, 0.18); border-color: rgba(148, 163, 184, 0.5); color: #f8fafc; }
-    .scene-usage-list { display: flex; flex-wrap: wrap; gap: 8px; }
-    .scene-usage-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; background: var(--panel-alt); border: 1px solid var(--border); font-size: 12px; }
-    .scene-select-top { max-width: 170px; padding: 4px 8px; font-size: 12px; }
     .locale-select-top { padding: 4px 8px; font-size: 12px; min-width: 96px; }
     .module-index-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
     .module-index-card { text-align: left; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel-alt); color: var(--text); cursor: pointer; transition: border-color 0.15s, background 0.15s, transform 0.12s; }
@@ -164,7 +159,6 @@
       </div>
       <nav class="nav-list" id="desktop-nav">
         <button type="button" class="nav-btn active" data-view="overview" data-path="/"><span class="nav-btn-left"><span class="nav-icon" data-icon="dashboard" data-icon-size="15"></span><span id="nav-label-overview">状态仪表盘</span></span></button>
-        <button type="button" class="nav-btn" data-view="scenes" data-path="/admin/scenes"><span class="nav-btn-left"><span class="nav-icon" data-icon="layers" data-icon-size="15"></span><span id="nav-label-scenes">场景管理</span></span><span id="nav-scene-count" class="badge">1</span></button>
         <button type="button" class="nav-btn" data-view="plugins" data-path="/admin/plugins"><span class="nav-btn-left"><span class="nav-icon" data-icon="plug" data-icon-size="15"></span><span id="nav-label-plugins">插件管理</span></span><span id="nav-plugin-count" class="badge">0</span></button>
         <button type="button" class="nav-btn" data-view="acl" data-path="/admin/acl"><span class="nav-btn-left"><span class="nav-icon" data-icon="shield" data-icon-size="15"></span><span id="nav-label-acl">权限中心</span></span><span id="desktop-pending-pill" class="count-pill hidden">0</span></button>
         <button type="button" class="nav-btn" data-view="data" data-path="/admin/data"><span class="nav-btn-left"><span class="nav-icon" data-icon="database" data-icon-size="15"></span><span id="nav-label-data">数据检视器</span></span></button>
@@ -188,7 +182,6 @@
           <span id="topbar-auth-pill" class="badge">管理员未解锁</span>
         </div>
         <div class="row">
-          <select id="topbar-scene-select" class="scene-select-top" aria-label="切换当前激活 Scene" title="切换当前激活场景 (Scene)"></select>
           <select id="topbar-locale-select" class="locale-select-top" aria-label="Language" title="Language / 语言 / 言語">
             <option value="zh-CN">简体中文</option><option value="en">English</option><option value="ja">日本語</option>
           </select>
@@ -223,15 +216,6 @@
               <div id="ov-rec-summary" class="muted">-</div>
             </div>
             <div class="card stack">
-              <div class="between"><h3 id="ov-card-scene-title">当前激活场景</h3><span id="ov-scene-id-badge" class="badge accent mono">-</span></div>
-              <div id="ov-scene-name" style="font-weight:600;">未选场景</div>
-              <div id="ov-scene-meta" class="muted">正在同步场景状态…</div>
-              <div class="row">
-                <button type="button" id="btn-ov-scene-detail" class="sm">场景配置</button>
-                <button type="button" id="btn-ov-scene-list" class="sm">全部场景</button>
-              </div>
-            </div>
-            <div class="card stack">
               <div class="between"><h3 id="ov-card-clients-title">实时活跃实例</h3><span id="ov-total-instances-badge" class="badge accent mono">0</span></div>
               <div id="ov-plugin-summary" style="font-weight:600;">-</div>
               <div id="ov-source-mini-bar" class="row" style="gap:6px;"></div>
@@ -240,7 +224,7 @@
 
           <div id="ov-instances-card" class="card stack">
             <div class="between">
-              <div><h3 id="ov-instances-heading">插件运行与打开计数</h3><div id="ov-instances-subtitle" class="muted">实时汇总桌面悬浮窗、直播姬、OBS、局域网/扫码及本机网页的活跃打开实例与挂载场景。</div></div>
+              <div><h3 id="ov-instances-heading">插件运行与 4 端打开计数</h3><div id="ov-instances-subtitle" class="muted">实时汇总展示端、输入端、控制端、设置端的活跃打开实例与 Preset 明细。</div></div>
               <span id="ov-instances-total-pill" class="badge accent">0 个活跃实例</span>
             </div>
             <div id="ov-instances-summary-bar" class="row" style="gap:8px;"></div>
@@ -250,11 +234,6 @@
           <div class="card stack">
             <div><h3 id="ov-modules-heading">后台管理功能模块</h3><div id="ov-modules-subtitle" class="muted">所有配置与管理能力统一收拢至 /admin/ 路由，点击卡片直达对应功能模块。</div></div>
             <div id="module-index-grid" class="module-index-grid">
-              <button type="button" class="module-index-card" data-nav-path="/admin/scenes">
-                <div class="between"><strong id="idx-scenes-title">场景管理</strong><span id="idx-scenes-badge" class="badge">1 个场景</span></div>
-                <div id="idx-scenes-desc" class="muted">控制各直播场景在 Panel 与插件中是否显示，快速切换、新建、删除或跳转画布编排。</div>
-                <div class="module-path">/admin/scenes</div>
-              </button>
               <button type="button" class="module-index-card" data-nav-path="/admin/plugins">
                 <div class="between"><strong id="idx-plugins-title">插件管理与契约</strong><span id="idx-plugins-badge" class="badge">0 个插件</span></div>
                 <div id="idx-plugins-desc" class="muted">管理已安装插件、复制浏览器源、查看 ACL 变量/Topic 契约与 AI Skill 开发向导。</div>
@@ -277,7 +256,7 @@
         <section id="view-plugins" class="view-panel">
           <div class="card stack">
             <div class="between">
-              <div><h3>插件管理</h3><div class="muted">查看各插件介绍、挂件地址（<code>/{id}/</code>，适用于直播姬 / OBS 浏览器源）、AI 契约与配置规模；点击「配置与控制」可在右侧抽屉打开 <code>/{id}/m</code>。</div></div>
+              <div><h3>插件管理</h3><div class="muted">查看各插件介绍、4 端入口（<code>/{id}/</code>、<code>/i</code>、<code>/c</code>、<code>/s</code>）、AI 契约与预设规模；点击「设置」可在右侧抽屉打开 <code>/{id}/s</code>。</div></div>
               <div class="row">
                 <select id="skill-wizard-lang" aria-label="向导语种" title="选择复制的 AI 插件向导语种"><option value="zh-CN">中文</option><option value="en">EN</option><option value="ja">日本語</option></select>
                 <button type="button" id="btn-copy-skill-new" class="primary sm">复制创建插件向导</button>
@@ -301,17 +280,6 @@
             </div>
           </div>
           <div id="plugins-grid" class="grid-cards"><div class="empty-state">正在加载插件目录…</div></div>
-        </section>
-
-        <section id="view-scenes" class="view-panel" aria-label="场景管理">
-          <div class="card between">
-            <div><h3>场景管理</h3><div class="muted">仅展示真实直播场景；新建场景将自动分配最小未使用正整数 ID（1, 2, 3…），可自定义英文标识（如 <code>chat</code>、<code>game</code>）用于生成可读链接。</div></div>
-            <div class="row">
-              <button type="button" id="btn-scene-new-entry" class="primary sm">+ 新建场景</button>
-              <button type="button" id="btn-reload-scenes" class="sm">刷新场景</button>
-            </div>
-          </div>
-          <div id="scenes-grid" class="stack"><div class="empty-state">正在加载场景列表…</div></div>
         </section>
 
         <section id="view-acl" class="view-panel">
@@ -391,10 +359,9 @@
       </main>
     </div>
 
-    <nav class="mobile-nav" id="mobile-nav" aria-label="移动端底部导航">
+    <nav class="mobile-nav" id="mobile-nav" aria-label="移动端底部导航" style="grid-template-columns:repeat(4,1fr);">
       <button type="button" class="nav-btn active" data-view="overview" data-path="/"><span id="mnav-label-overview">仪表盘</span></button>
       <button type="button" class="nav-btn" data-view="plugins" data-path="/admin/plugins"><span id="mnav-label-plugins">插件</span></button>
-      <button type="button" class="nav-btn" data-view="scenes" data-path="/admin/scenes"><span id="mnav-label-scenes">场景</span></button>
       <button type="button" class="nav-btn" data-view="acl" data-path="/admin/acl"><span id="mnav-label-acl">权限</span><span id="mobile-pending-pill" class="count-pill hidden">0</span></button>
       <button type="button" class="nav-btn" data-view="data" data-path="/admin/data"><span id="mnav-label-data">数据</span></button>
     </nav>
@@ -427,45 +394,10 @@
     </div>
   </div>
 
-  <div id="scene-edit-modal" class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="scene-edit-modal-title">
-    <div class="auth-card">
-      <div class="between"><h3 id="scene-edit-modal-title">新建场景</h3><button type="button" id="btn-close-scene-edit" class="sm">关闭</button></div>
-      <form id="scene-edit-modal-form" class="stack">
-        <label class="stack" style="gap:4px;"><span class="muted">场景名称</span><input id="scene-edit-name" type="text" maxlength="64" placeholder="例如：杂谈 / 联机开黑" required /></label>
-        <label class="stack" style="gap:4px;"><span class="muted">英文标识（可选，用于可读链接如 ?scene=chat）</span><input id="scene-edit-slug" type="text" maxlength="32" class="mono" placeholder="例如：chat / game" /></label>
-        <label class="stack" style="gap:4px;"><span class="muted">说明（可选）</span><input id="scene-edit-desc" type="text" maxlength="256" placeholder="简短描述该场景用途…" /></label>
-        <div class="scene-color-picker-row">
-          <span class="muted" style="font-size:12px;">主题色：</span>
-          <input id="scene-edit-color" class="scene-color-input" type="color" value="#38bdf8" title="自定义场景主题色" />
-          <div id="scene-edit-color-swatches" class="scene-color-swatches"></div>
-        </div>
-        <label class="admin-switch" style="align-self:flex-start;"><input id="scene-edit-visible" type="checkbox" checked /><span>在 Panel 和插件中显示</span></label>
-        <div id="scene-edit-error" class="muted" style="color:#fca5a5;"></div>
-        <div class="row" style="justify-content:flex-end;">
-          <button type="button" id="btn-cancel-scene-edit" class="sm">取消</button>
-          <button type="submit" id="btn-submit-scene-edit" class="primary sm">保存场景</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <div id="scene-delete-modal" class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="scene-delete-title">
-    <div class="auth-card">
-      <div class="between"><h3 id="scene-delete-title">确认删除 Scene</h3><button type="button" id="btn-close-scene-delete" class="sm">关闭</button></div>
-      <p id="scene-delete-summary" style="margin:0;"></p>
-      <div id="scene-delete-active-warn" class="muted" style="color:#fcd34d;display:none;"></div>
-      <div id="scene-delete-plugins-box" class="stack" style="gap:6px;max-height:220px;overflow-y:auto;"></div>
-      <div class="row" style="justify-content:flex-end;">
-        <button type="button" id="btn-cancel-scene-delete" class="sm">取消</button>
-        <button type="button" id="btn-confirm-scene-delete" class="danger sm">确认删除并清理配置</button>
-      </div>
-    </div>
-  </div>
-
   <div id="toast-bar" class="toast-bar" aria-live="polite"></div>
 
   <script type="module">
-    import { copyToClipboard, resolveLocale, sceneUrlKey as kitSceneUrlKey } from '/sdk/shared/manage-kit.js';
+    import { copyToClipboard, resolveLocale } from '/sdk/shared/manage-kit.js';
     import { createIcon, hydrateIcons } from '/sdk/shared/icons.js';
 
     hydrateIcons(document);
@@ -579,11 +511,14 @@
       source_obs: ['OBS', 'OBS', 'OBS'],
       source_lan: ['局域网/扫码', 'LAN / QR', 'LAN / QR'],
       source_browser: ['本机网页', 'Local Web', 'ローカルWeb'],
-      role_display: ['展示端', 'Display', '表示ページ'],
-      role_manage: ['管理端 (/m)', 'Manage (/m)', '設定ページ (/m)'],
-      summary_desktop: ['Desktop 悬浮窗 ×{count}', 'Desktop ×{count}', 'Desktop ×{count}'],
-      summary_display_web: ['展示页网页 ×{count}', 'Display Web ×{count}', '表示Web ×{count}'],
-      summary_manage: ['管理页 (/m) ×{count}', 'Manage (/m) ×{count}', '設定 (/m) ×{count}'],
+      role_display: ['展示端 (/)', 'Display (/)', '表示 (/)'],
+      role_input: ['输入端 (/i)', 'Input (/i)', '入力 (/i)'],
+      role_control: ['控制端 (/c)', 'Control (/c)', '制御 (/c)'],
+      role_settings: ['设置端 (/s)', 'Settings (/s)', '設定 (/s)'],
+      summary_display: ['展示端 ×{count}', 'Display ×{count}', '表示 ×{count}'],
+      summary_input: ['输入端 ×{count}', 'Input ×{count}', '入力 ×{count}'],
+      summary_control: ['控制端 ×{count}', 'Control ×{count}', '制御 ×{count}'],
+      summary_settings: ['设置端 ×{count}', 'Settings ×{count}', '設定 ×{count}'],
       modules_heading: ['后台管理功能模块', 'Admin Console Modules', '管理機能モジュール'],
       modules_subtitle: ['所有配置与管理能力统一收拢至 /admin/ 路由，点击卡片直达对应功能模块。', 'All management and configuration workflows are organized under unified /admin/ routes.', '各種設定と管理機能は統一された /admin/ ルートに集約されています。'],
       idx_scenes_title: ['场景管理与配置', 'Scene Management', 'シーン管理・設定'],
@@ -605,11 +540,11 @@
     const state = {
       locale: resolveLocale(savedLocale || navigator.language || 'zh-CN'),
       localeManual: Boolean(savedLocale),
-      activeView: 'overview', activeScene: 0, scenes: [], scenesLoaded: false, deletingScene: null,
+      activeView: 'overview',
       status: null, uptimeAnchorMs: Date.now(), uptimeBaseSecs: 0,
-      activeInstances: { total: 0, desktop_count: 0, display_web_count: 0, manage_count: 0, by_type: {}, display_by_type: {}, manage_by_type: {}, plugins: [] },
-      pendingAclCount: 0, activePlugins: null, plugins: [], desktopOpenMap: Object.create(null), alwaysOnTop: false,
-      pluginOriginFilter: 'all', drawerPlugin: null, drawerSceneId: 0, aclRecords: [], aclLoaded: false,
+      activeInstances: { total: 0, desktop_count: 0, display_count: 0, input_count: 0, control_count: 0, settings_count: 0, by_type: {}, display_by_type: {}, input_by_type: {}, control_by_type: {}, settings_by_type: {}, plugins: [] },
+      pendingAclCount: 0, plugins: [], desktopOpenMap: Object.create(null), alwaysOnTop: false,
+      pluginOriginFilter: 'all', drawerPlugin: null, aclRecords: [], aclLoaded: false,
       securityMode: 'open', adminUnlocked: false, sse: null, sseConnected: false,
       dataNamespaces: [], dataEntries: {}, selectedOwner: '', selectedStore: 'persist', selectedNamespace: ''
     };
@@ -650,23 +585,10 @@
       syncAuthControls();
     };
 
-    const VIEW_PATHS = { overview: '/', plugins: '/admin/plugins', scenes: '/admin/scenes', acl: '/admin/acl', data: '/admin/data' };
+    const VIEW_PATHS = { overview: '/', plugins: '/admin/plugins', acl: '/admin/acl', data: '/admin/data' };
     const parseRoute = (p) => {
       const trimmed = String(p || '/').replace(/\/+$/, '') || '/';
-      return ({ '/admin/scenes': 'scenes', '/admin/plugins': 'plugins', '/admin/acl': 'acl', '/admin/data': 'data' })[trimmed] || 'overview';
-    };
-    const resolveCanvasRedirect = (p) => {
-      const raw = String(p || '').trim();
-      if (!raw) return '';
-      if (raw.startsWith('/canvas/m')) return raw;
-      const clean = raw.length > 1 ? raw.replace(/\/+$/, '') : raw;
-      if (clean === '/admin/scene') return '/canvas/m';
-      if (clean === '/admin/scene/new') return '/canvas/m?action=new';
-      if (clean.startsWith('/admin/scene/')) {
-        const seg = clean.slice('/admin/scene/'.length);
-        return seg && !seg.includes('/') && seg !== '0' && seg.toLowerCase() !== 'general' ? `/canvas/m?scene=${encodeURIComponent(seg)}` : '/canvas/m';
-      }
-      return '';
+      return ({ '/admin/plugins': 'plugins', '/admin/acl': 'acl', '/admin/data': 'data' })[trimmed] || 'overview';
     };
     const activateView = (viewName = 'overview') => {
       state.activeView = viewName;
@@ -674,18 +596,11 @@
       document.querySelectorAll('.view-panel').forEach((n) => n.classList.toggle('active', n.id === 'view-' + viewName.replace('_', '-')));
       document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-view') === viewName));
       renderPendingBanner();
-      if (viewName === 'scenes') refreshScenes();
-      else if (viewName === 'data' && state.selectedOwner) loadNamespaces();
+      if (viewName === 'data' && state.selectedOwner) loadNamespaces();
     };
-    const applyRouteFromLocation = () => {
-      const redir = resolveCanvasRedirect(window.location.pathname);
-      if (redir) { window.location.replace(redir); return; }
-      activateView(parseRoute(window.location.pathname));
-    };
+    const applyRouteFromLocation = () => activateView(parseRoute(window.location.pathname));
     const navigateToPath = (targetPath, opts) => {
       const nextPath = String(targetPath || '/');
-      const redir = resolveCanvasRedirect(nextPath);
-      if (redir) { window.location.assign(redir); return; }
       if (window.location.pathname !== nextPath) {
         try { window.history[opts?.replace ? 'replaceState' : 'pushState'](null, '', nextPath); } catch (_) {}
       }
@@ -713,21 +628,7 @@
       return unlockWithToken(token, true);
     };
 
-    const parseHexRgb = (hex) => {
-      if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex.trim())) return null;
-      const h = hex.trim().toLowerCase();
-      return { h, rgb: `${parseInt(h.slice(1, 3), 16)}, ${parseInt(h.slice(3, 5), 16)}, ${parseInt(h.slice(5, 7), 16)}` };
-    };
-    const findSceneById = (id) => (state.scenes || []).find((s) => Number(s.id) === Number(id || 0)) || null;
     const findPluginInfo = (name) => (state.plugins || []).find((p) => p && (p.plugin_name === name || p.name === name)) || null;
-    const orderedScenesList = () => (state.scenes || []).filter((s) => Number(s.id) > 0).sort((a, b) => Number(a.id) - Number(b.id));
-    const sceneUrlKey = (s) => {
-      if (s && typeof s === 'object') return (typeof s.url_key === 'string' && s.url_key.trim()) || (Number(s.id) > 0 ? kitSceneUrlKey(s) : '');
-      const sid = Number(s || 0);
-      if (!Number.isFinite(sid) || sid <= 0) return '';
-      const found = findSceneById(sid);
-      return found ? sceneUrlKey(found) : String(sid);
-    };
     const formatPluginTitle = (p, fb = '') => {
       if (!p) return fb;
       const m = p.title_i18n;
@@ -737,16 +638,6 @@
         if (short && m[short]) return m[short];
       }
       return p.name || p.title || p.plugin_name || fb;
-    };
-    const formatSceneName = (s) => {
-      if (!s || Number(s.id) === 0) return t('scene_general');
-      const pk = s.preset_key && ['chat', 'game', 'sing', 'watch', 'host'].includes(s.preset_key) ? 'scene_' + s.preset_key : '';
-      return pk ? t(pk) : (s.name || t('scene_fallback', { id: s.id }));
-    };
-    const formatSceneLabel = (s) => {
-      if (!s || Number(s.id) === 0) return t('scene_general');
-      const name = formatSceneName(s), slug = String(s.slug || '').trim();
-      return `${name} (${slug && slug.toLowerCase() !== name.trim().toLowerCase() ? `${slug} · ` : ''}#${s.id})`;
     };
 
     const SOURCE_META = [
@@ -769,32 +660,24 @@
     };
     const renderUptimeTick = () => setText('ov-uptime-value', formatUptime(state.uptimeBaseSecs + Math.max(0, Math.floor((Date.now() - state.uptimeAnchorMs) / 1000))));
 
-    const getActivePluginCountForScene = (sceneId) => {
-      const sid = Number(sceneId || 0);
-      if (sid <= 0) return 0;
-      const sum = (state.activePlugins?.scenes || []).find((s) => s && Number(s.scene_id) === sid);
-      if (sum && typeof sum.active_plugin_count === 'number') return Number(sum.active_plugin_count);
-      const sc = findSceneById(sid);
-      return sc ? Number(sc.active_plugin_count ?? sc.plugin_count ?? 0) : 0;
-    };
-
-    const buildRoleInstanceBlock = (roleKind, byType = {}, entries = []) => {
-      const isManage = roleKind === 'manage';
+    const ROLE_KEYS = ['display', 'input', 'control', 'settings'];
+    const buildRoleInstanceBlock = (roleKey, byType = {}, entries = []) => {
       const total = SOURCE_META.reduce((a, m) => a + Number(byType[m.key] || 0), 0);
       if (!total && !entries.length) return null;
       const chips = SOURCE_META.filter((m) => Number(byType[m.key] || 0) > 0).map((m) => buildSourceChip(m.key, byType[m.key]));
       let mountList = null;
       if (entries.length) {
         const map = new Map();
-        entries.forEach((b) => { const sid = Number(b.scene || 0); if (!map.has(sid)) map.set(sid, []); map.get(sid).push(b); });
-        mountList = el('div', 'scene-mount-list', [...map.entries()].map(([sid, list]) =>
-          el('div', 'scene-mount-row', el('span', 'scene-mount-name', formatSceneLabel(findSceneById(sid))),
+        entries.forEach((b) => { const p = String(b.preset || 'default'); if (!map.has(p)) map.set(p, []); map.get(p).push(b); });
+        mountList = el('div', 'scene-mount-list', [...map.entries()].map(([preset, list]) =>
+          el('div', 'scene-mount-row', el('span', 'scene-mount-name', `preset: ${preset}`),
             list.filter((b) => Number(b.count || 0) > 0).map((b) => buildSourceChip(b.client_type, b.count)))
         ));
       }
+      const tagCls = roleKey === 'settings' || roleKey === 'control' ? 'role-manage' : 'role-display';
       return el('div', 'instance-role-block',
         el('div', 'instance-role-head',
-          el('span', `instance-role-tag ${isManage ? 'role-manage' : 'role-display'}`, `${t(isManage ? 'role_manage' : 'role_display')} ×${total}`),
+          el('span', `instance-role-tag ${tagCls}`, `${t('role_' + roleKey)} ×${total}`),
           el('div', { className: 'row', style: { gap: '6px' } }, chips)),
         mountList
       );
@@ -803,23 +686,20 @@
     const renderActiveInstances = () => {
       const snap = state.activeInstances || { total: 0, by_type: {}, plugins: [] };
       const total = Number(snap.total || 0), byType = snap.by_type || {};
-      const desktopTotal = Number(snap.desktop_count ?? byType.desktop ?? 0);
-      const displayWebTotal = Number(snap.display_web_count ?? 0), manageTotal = Number(snap.manage_count ?? 0);
       const activePlugins = Array.isArray(snap.plugins) ? snap.plugins : [];
-      const externalTotal = state.plugins.length ? state.plugins.filter((p) => p && !p.is_builtin).length : Number(state.status?.plugin_count || 0);
-      const activeExt = typeof state.activePlugins?.active_scene_plugin_count === 'number'
-        ? Number(state.activePlugins.active_scene_plugin_count) : getActivePluginCountForScene(state.activeScene);
+      const totalPlugins = state.plugins.length || Number(state.status?.plugin_count || 0);
       setBadge($('ov-total-instances-badge'), String(total), total > 0 ? 'ok' : '');
-      setText('ov-plugin-summary', t('clients_summary', { active: activeExt, total: externalTotal }));
+      setText('ov-plugin-summary', t('clients_summary', { active: activePlugins.length, total: totalPlugins }));
       const typeChips = () => SOURCE_META.filter((m) => Number(byType[m.key] || 0) > 0).map((m) => buildSourceChip(m.key, byType[m.key]));
       $('ov-source-mini-bar')?.replaceChildren(...(total === 0 ? [el('span', 'muted', t('clients_none_short'))] : typeChips()));
       setBadge($('ov-instances-total-pill'), t('instances_total_pill', { count: total }), total > 0 ? 'ok' : 'accent');
       const bar = $('ov-instances-summary-bar');
       if (bar) {
         bar.replaceChildren(...(total > 0 ? [
-          desktopTotal > 0 && el('span', 'role-summary-pill role-desktop', t('summary_desktop', { count: desktopTotal })),
-          displayWebTotal > 0 && el('span', 'role-summary-pill role-display', t('summary_display_web', { count: displayWebTotal })),
-          manageTotal > 0 && el('span', 'role-summary-pill role-manage', t('summary_manage', { count: manageTotal })),
+          Number(snap.display_count || 0) > 0 && el('span', 'role-summary-pill role-display', t('summary_display', { count: snap.display_count })),
+          Number(snap.input_count || 0) > 0 && el('span', 'role-summary-pill role-desktop', t('summary_input', { count: snap.input_count })),
+          Number(snap.control_count || 0) > 0 && el('span', 'role-summary-pill role-manage', t('summary_control', { count: snap.control_count })),
+          Number(snap.settings_count || 0) > 0 && el('span', 'role-summary-pill role-manage', t('summary_settings', { count: snap.settings_count })),
           ...typeChips()
         ].filter(Boolean) : []));
         bar.style.display = total > 0 ? 'flex' : 'none';
@@ -836,10 +716,9 @@
           el('div', 'between',
             el('div', 'row', el('strong', null, title), title !== item.plugin_name && el('span', 'muted mono', item.plugin_name)),
             el('div', 'row', el('span', 'badge ok mono', '×' + Number(item.total || 0)),
-              el('button', { type: 'button', className: 'sm', onClick: () => info ? openPluginDrawer(info, state.activeScene) : navigateToPath('/admin/plugins') }, info ? t('instances_open_drawer') : t('instances_manage_btn')))
+              el('button', { type: 'button', className: 'sm', onClick: () => info ? openPluginDrawer(info) : navigateToPath('/admin/plugins') }, info ? t('instances_open_drawer') : t('instances_manage_btn')))
           ),
-          buildRoleInstanceBlock('display', item.display_by_type || item.by_type || {}, bd.filter((b) => b.page_kind !== 'manage')),
-          buildRoleInstanceBlock('manage', item.manage_by_type || {}, bd.filter((b) => b.page_kind === 'manage'))
+          ...ROLE_KEYS.map((rk) => buildRoleInstanceBlock(rk, item[`${rk}_by_type`] || {}, bd.filter((b) => b.role === rk)))
         );
       })));
     };
@@ -887,184 +766,11 @@
     };
 
     const renderOverviewIndex = () => {
-      const list = orderedScenesList();
-      const active = Number(state.activeScene || 0) > 0 ? findSceneById(state.activeScene) : null;
-      const ovBadge = $('ov-scene-id-badge'), detailBtn = $('btn-ov-scene-detail');
-      const parsed = active ? parseHexRgb(active.color) : null;
-      if (ovBadge) {
-        if (parsed) { ovBadge.style.setProperty('--scene-ring-color', parsed.h); ovBadge.style.setProperty('--scene-ring-rgb', parsed.rgb); ovBadge.classList.add('scene-edge-ring'); }
-        else { ovBadge.classList.remove('scene-edge-ring'); ovBadge.style.removeProperty('--scene-ring-color'); ovBadge.style.removeProperty('--scene-ring-rgb'); }
-      }
-      let bar = $('admin-scene-edge-bar');
-      if (!bar && document.body) { bar = el('div', { id: 'admin-scene-edge-bar' }); document.body.appendChild(bar); }
-      if (parsed) {
-        const prev = document.documentElement.style.getPropertyValue('--admin-scene-color');
-        document.documentElement.style.setProperty('--admin-scene-color', parsed.h);
-        document.documentElement.style.setProperty('--admin-scene-rgb', parsed.rgb);
-        if (bar && prev && prev !== parsed.h) { bar.classList.remove('pulse'); void bar.offsetWidth; bar.classList.add('pulse'); }
-      } else { document.documentElement.style.removeProperty('--admin-scene-color'); document.documentElement.style.removeProperty('--admin-scene-rgb'); }
-      if (active) {
-        const pCount = getActivePluginCountForScene(active.id);
-        setText('ov-scene-id-badge', active.slug || '#' + active.id);
-        setText('ov-scene-name', formatSceneName(active));
-        setText('ov-scene-meta', (pCount > 0 ? t('scene_active_plugins', { count: pCount }) : t('scene_no_active_plugins')) + (active.description ? ' · ' + active.description : ''));
-        if (detailBtn) detailBtn.style.display = '';
-      } else {
-        setText('ov-scene-id-badge', '-'); setText('ov-scene-name', t('scene_general')); setText('ov-scene-meta', t('scene_no_active_plugins'));
-        if (detailBtn) detailBtn.style.display = 'none';
-      }
       setText('idx-plugins-badge', t('idx_plugins_badge', { count: state.plugins.length || Number(state.status?.plugin_count || 0) }));
-      setText('idx-scenes-badge', t('idx_scenes_badge', { count: list.length }));
       renderPendingBanner();
     };
 
-    const appendSceneParam = (url, sceneOrId) => {
-      const key = typeof sceneOrId === 'string'
-        ? (sceneOrId.trim() && sceneOrId.trim() !== '0' && sceneOrId.trim().toLowerCase() !== 'general' ? sceneOrId.trim() : '')
-        : sceneUrlKey(sceneOrId);
-      return key ? `${url}${url.includes('?') ? '&' : '?'}scene=${encodeURIComponent(key)}` : url;
-    };
-    const buildObsPluginUrl = (p, sid) => appendSceneParam(new URL(`/${encodeURIComponent(p.plugin_name || p.plugin_id || '')}/`, window.location.origin).href, sid !== undefined ? sid : Number(state.activeScene || 0));
-
-    const renderTopbarSceneSelect = () => {
-      const sel = $('topbar-scene-select'); if (!sel) return;
-      const list = orderedScenesList(), activeId = Number(state.activeScene || 0);
-      const opts = [];
-      if (!(activeId > 0 && list.some((s) => Number(s.id) === activeId)))
-        opts.push(el('option', { value: '', selected: true, disabled: true }, '场景: ' + t('scene_general')));
-      list.forEach((s) => opts.push(el('option', { value: String(s.id), selected: Number(s.id) === activeId }, '场景: ' + formatSceneLabel(s))));
-      sel.replaceChildren(...opts);
-      setText('nav-scene-count', String(list.length));
-    };
-
-    const openSceneDeleteModal = (scene) => {
-      if (!scene || scene.is_builtin) return;
-      state.deletingScene = scene;
-      const plugins = Array.isArray(scene.plugins) ? scene.plugins : [];
-      setText('scene-delete-title', `删除场景 #${scene.id}（${formatSceneName(scene)}）`);
-      setText('scene-delete-summary', plugins.length
-        ? `检测到该场景下有 ${plugins.length} 个插件保存了共 ${Number(scene.override_count || 0)} 项独立配置。确认删除后，将一并级联清理这些独立配置：`
-        : `该场景下暂无任何插件独立配置，删除后将立即释放 ID #${scene.id}。`);
-      const warn = $('scene-delete-active-warn');
-      if (Number(scene.id) === Number(state.activeScene || 0)) { warn.textContent = '提示：该场景为当前激活场景，删除后全局上下文将变为未选场景状态。'; warn.style.display = ''; }
-      else warn.style.display = 'none';
-      $('scene-delete-plugins-box').replaceChildren(...plugins.map((u) =>
-        el('div', 'scene-usage-chip between', el('span', null, (u.name || u.namedomain) + (u.installed ? '' : ' [已卸载]')), el('span', 'badge warn', `${u.override_count} 项独立配置`))
-      ));
-      $('scene-delete-modal').classList.add('open');
-    };
-    const closeSceneDeleteModal = () => { state.deletingScene = null; $('scene-delete-modal').classList.remove('open'); };
-
-    const switchActiveScene = (sceneId) => apiFetch('/api/v1/system/active-scene', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scene_id: Number(sceneId || 0) })
-    }).then((res) => {
-      state.activeScene = Number(res?.active_scene || 0);
-      showToast('已切换当前场景: ' + formatSceneLabel(findSceneById(state.activeScene) || { id: state.activeScene, name: 'Scene' }), 'ok');
-      return Promise.all([refreshScenes(), refreshStatus()]).then(renderPlugins);
-    }).catch((err) => { renderTopbarSceneSelect(); showToast('切换场景失败: ' + err.message, 'danger'); });
-
-    let editingSceneModalId = null;
-    const SCENE_PALETTE = ['#38bdf8', '#a855f7', '#fb7185', '#f59e0b', '#10b981', '#6366f1', '#ef4444', '#facc15', '#ec4899', '#14b8a6'];
-    const syncSceneSwatches = (activeHex) => {
-      const host = $('scene-edit-color-swatches'); if (!host) return;
-      const norm = String(activeHex || '#38bdf8').trim().toLowerCase();
-      host.replaceChildren(...SCENE_PALETTE.map((hex) => el('button', {
-        type: 'button', className: 'scene-color-swatch' + (hex === norm ? ' active' : ''), style: { background: hex }, title: hex,
-        onClick: () => { if ($('scene-edit-color')) $('scene-edit-color').value = hex; syncSceneSwatches(hex); }
-      })));
-    };
-    const openSceneEditModal = (scene) => {
-      editingSceneModalId = scene ? Number(scene.id) : null;
-      setText('scene-edit-modal-title', scene ? '编辑场景' : '新建场景');
-      $('scene-edit-name').value = scene ? String(scene.name || '') : '';
-      $('scene-edit-slug').value = scene?.slug ? String(scene.slug) : '';
-      $('scene-edit-desc').value = scene ? String(scene.description || '') : '';
-      const col = scene?.color ? String(scene.color) : '#38bdf8';
-      $('scene-edit-color').value = col;
-      $('scene-edit-visible').checked = scene ? scene.visible !== false : true;
-      setText('scene-edit-error', '');
-      syncSceneSwatches(col);
-      $('scene-edit-modal').classList.add('open');
-      $('scene-edit-name').focus();
-    };
-    const closeSceneEditModal = () => { editingSceneModalId = null; $('scene-edit-modal').classList.remove('open'); };
-    const submitSceneEditModal = (ev) => {
-      ev.preventDefault();
-      const name = $('scene-edit-name').value.trim(), slug = $('scene-edit-slug').value.trim() || null;
-      const description = $('scene-edit-desc').value.trim(), color = $('scene-edit-color').value.trim() || '#38bdf8';
-      const visible = Boolean($('scene-edit-visible').checked);
-      if (!name) { setText('scene-edit-error', '请输入场景名称'); return; }
-      setText('scene-edit-error', '');
-      const isEdit = editingSceneModalId !== null;
-      const url = isEdit ? `/api/v1/scenes/${encodeURIComponent(String(editingSceneModalId))}` : '/api/v1/scenes';
-      const payload = { name, description, slug, color, visible };
-      apiFetch(url, { method: isEdit ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-        .then((res) => (!isEdit && res?.scene?.id && !visible)
-          ? apiFetch(`/api/v1/scenes/${encodeURIComponent(String(res.scene.id))}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-          : res)
-        .then(() => { closeSceneEditModal(); showToast(isEdit ? '已保存场景设置' : '已新建场景', 'ok'); return refreshScenes(); })
-        .catch((err) => setText('scene-edit-error', err.message || '保存失败'));
-    };
-
-    const toggleSceneVisibility = (scene, nextVisible) => apiFetch(`/api/v1/scenes/${encodeURIComponent(String(scene.id))}`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: scene.name, description: scene.description || '', slug: scene.slug || null, color: scene.color || null, visible: Boolean(nextVisible) })
-    }).then(() => { showToast(nextVisible ? '已恢复在 Panel 和插件中显示该场景' : '已在 Panel 和插件中隐藏该场景', 'ok'); return refreshScenes(); })
-      .catch((err) => { showToast('更新场景显示状态失败: ' + err.message, 'danger'); return refreshScenes(); });
-
-    const renderScenes = () => {
-      renderTopbarSceneSelect(); renderOverviewIndex();
-      const grid = $('scenes-grid'); if (!grid) return;
-      const list = orderedScenesList();
-      if (!list.length) { grid.replaceChildren(el('div', 'empty-state', '暂无场景数据')); return; }
-      grid.replaceChildren(...list.map((scene) => {
-        const isActive = Number(scene.id) === Number(state.activeScene || 0), isVisible = scene.visible !== false;
-        const pCount = getActivePluginCountForScene(scene.id), usages = Array.isArray(scene.plugins) ? scene.plugins : [];
-        const sColor = scene.color || '#38bdf8';
-        const cardEl = el('div', { className: 'card stack scene-mgmt-card' + (isActive ? ' is-active' : '') + (!isVisible ? ' is-hidden' : '') },
-          el('div', 'between',
-            el('div', 'row',
-              el('span', { className: 'scene-color-dot', style: { background: sColor }, title: sColor }),
-              el('strong', { style: { fontSize: '15px' } }, formatSceneName(scene)),
-              el('span', 'badge mono', scene.slug ? `${scene.slug} · #${scene.id}` : `#${scene.id}`),
-              isActive && el('span', 'badge ok', '当前激活'),
-              !isVisible && el('span', 'badge warn', '已隐藏'),
-              pCount > 0 && el('span', 'badge accent', `${pCount} 个插件`)
-            ),
-            el('div', 'row',
-              el('label', { className: 'admin-switch', title: '控制该场景是否显示在 Panel 下拉菜单、托盘菜单与其他插件的场景列表中' },
-                el('input', { type: 'checkbox', checked: isVisible, onChange: (ev) => toggleSceneVisibility(scene, Boolean(ev.target.checked)) }),
-                el('span', null, isVisible ? '显示' : '已隐藏')),
-              el('button', { type: 'button', className: isActive ? 'sm active' : 'primary sm', disabled: isActive || !isVisible, onClick: () => switchActiveScene(scene.id) }, isActive ? '当前激活' : '设为当前'),
-              el('button', { type: 'button', className: 'sm', onClick: () => navigateToPath('/canvas/m?scene=' + encodeURIComponent(sceneUrlKey(scene))) }, '画布编排'),
-              el('button', { type: 'button', className: 'sm', onClick: () => openSceneEditModal(scene) }, '编辑'),
-              !scene.is_builtin && el('button', { type: 'button', className: 'danger sm', onClick: () => openSceneDeleteModal(scene) }, '删除')
-            )
-          ),
-          scene.description && el('div', 'muted', scene.description),
-          usages.length > 0 && el('div', 'scene-usage-list', usages.map((u) =>
-            el('div', { className: 'scene-usage-chip', title: u.keys?.length ? '独立覆写键: ' + u.keys.join(', ') : null },
-              el('span', null, (u.name || u.namedomain) + (u.installed ? '' : ' [已卸载]')),
-              el('span', 'badge accent', `${u.override_count} 项`),
-              u.installed && u.plugin_name && el('button', {
-                type: 'button', className: 'sm',
-                onClick: () => openPluginDrawer(findPluginInfo(u.plugin_name) || { plugin_name: u.plugin_name, name: u.name, namedomain: u.namedomain, manage_route: `/${encodeURIComponent(u.plugin_name)}/m`, has_custom_manage: false }, scene.id)
-              }, '配置')
-            )
-          ))
-        );
-        cardEl.style.setProperty('--scene-card-color', sColor);
-        return cardEl;
-      }));
-    };
-
-    const refreshScenes = () => apiFetch('/api/v1/scenes?include_hidden=1').then((data) => {
-      if (!data || typeof data !== 'object') return;
-      state.scenesLoaded = true;
-      state.activeScene = Number(data.active_scene || 0);
-      state.scenes = Array.isArray(data.scenes) ? data.scenes : [];
-      renderScenes(); renderPlugins(); renderActiveInstances();
-    }).catch((err) => showToast('读取场景列表失败: ' + err.message, 'danger'));
+    const buildObsPluginUrl = (p) => new URL(`/${encodeURIComponent(p.plugin_name || p.plugin_id || '')}/`, window.location.origin).href;
 
     const copyText = (text, msg) => copyToClipboard(text).then((ok) => showToast(ok ? (msg || '已复制内容') : '复制失败，请手动复制', ok ? 'ok' : 'warn')).catch(() => showToast('复制失败，请手动复制', 'warn'));
     const copyObsUrl = (url) => copyText(url, '已复制，可粘贴到直播姬网页源 / OBS 浏览器源');
@@ -1082,16 +788,14 @@
         .catch((e) => showToast('导出 AI 联动契约失败: ' + (e?.message || e), 'danger'));
     };
 
-    const openPluginDrawer = (plugin, overrideSid) => {
+    const openPluginDrawer = (plugin) => {
       state.drawerPlugin = plugin || null;
-      const sid = Number(overrideSid !== undefined ? overrideSid : (state.activeScene || 0));
-      state.drawerSceneId = Number.isFinite(sid) && sid > 0 ? sid : 0;
       const routeName = plugin.plugin_name || plugin.plugin_id || '';
-      const manageBase = appendSceneParam(plugin.manage_route || `/${encodeURIComponent(routeName)}/m`, state.drawerSceneId);
-      const embedUrl = `${manageBase}${manageBase.includes('?') ? '&' : '?'}embed=1`;
-      setText('drawer-title', `${plugin.name || routeName} · 设置与玩法`);
-      setText('drawer-subtitle', `${manageBase} · ${formatSceneLabel(findSceneById(state.drawerSceneId) || { id: state.drawerSceneId, name: 'general' })} · ${plugin.has_custom_manage ? '自定义管理页' : '内置配置页'}`);
-      $('drawer-external-link').setAttribute('href', manageBase);
+      const settingsBase = plugin.settings_route || `/${encodeURIComponent(routeName)}/s`;
+      const embedUrl = `${settingsBase}${settingsBase.includes('?') ? '&' : '?'}embed=1`;
+      setText('drawer-title', `${plugin.name || routeName} · 设置`);
+      setText('drawer-subtitle', `${settingsBase} · ${plugin.has_settings ? '自定义设置页' : '内置表单设置页'}`);
+      $('drawer-external-link').setAttribute('href', settingsBase);
       $('drawer-iframe').setAttribute('src', embedUrl);
       $('plugin-drawer').classList.add('open');
       $('plugin-drawer').setAttribute('aria-hidden', 'false');
@@ -1147,7 +851,7 @@
               enableSwitch,
               el('span', 'badge', 'v' + (plugin.version || '1.0.0')),
               el('span', 'badge' + (plugin.is_builtin ? '' : ' accent'), plugin.is_builtin ? '内置' : '扩展'),
-              el('span', 'badge' + (plugin.has_custom_manage ? ' ok' : ''), plugin.has_custom_manage ? '自定义面板' : '内置配置页'),
+              el('span', 'badge' + (plugin.has_settings ? ' ok' : ''), plugin.has_settings ? '自定义设置页' : '内置设置页'),
               isDisabled && el('span', 'badge warn', '已禁用'),
               isDesktopOpen && el('span', 'badge ok', '悬浮窗运行中'))
           ),
@@ -1327,16 +1031,9 @@
         if (p && p.owner === state.selectedOwner && p.store === state.selectedStore)
           (p.namespace && p.namespace === state.selectedNamespace) ? loadNamespaceEntries(state.selectedNamespace) : loadNamespaces();
       });
-      es.addEventListener('plugins.changed', () => { showToast('插件目录发生热重载更新', 'accent'); refreshPlugins(); refreshScenes(); refreshStatus(); });
-      es.addEventListener('scenes.changed', refreshScenes);
-      es.addEventListener('scene.active_changed', (e) => { const p = parseEvt(e); if (p?.active_scene !== undefined) state.activeScene = Number(p.active_scene || 0); refreshScenes(); refreshStatus(); });
+      es.addEventListener('plugins.changed', () => { showToast('插件目录发生热重载更新', 'accent'); refreshPlugins(); refreshStatus(); });
+      es.addEventListener('presets.changed', () => { refreshPlugins(); });
       es.addEventListener('instances.changed', (e) => { const s = parseEvt(e); if (s) { state.activeInstances = s; renderActiveInstances(); } });
-      es.addEventListener('active_plugins.changed', (e) => {
-        const s = parseEvt(e); if (!s) return;
-        state.activePlugins = s;
-        if (typeof s.active_scene === 'number') state.activeScene = Number(s.active_scene || 0);
-        renderOverviewIndex(); renderActiveInstances(); renderScenes();
-      });
       es.onerror = () => { state.sseConnected = false; updateConnSummary(); };
     };
 
@@ -1347,21 +1044,21 @@
       const sel = $('topbar-locale-select'); if (sel && sel.value !== state.locale) sel.value = state.locale;
       [
         ['brand-subtitle', 'brand_subtitle'], ['nav-label-overview', 'nav_overview'], ['nav-label-plugins', 'nav_plugins'],
-        ['nav-label-scenes', 'nav_scenes'], ['nav-label-acl', 'nav_acl'], ['nav-label-data', 'nav_data'],
-        ['mnav-label-overview', 'mnav_overview'], ['mnav-label-plugins', 'mnav_plugins'], ['mnav-label-scenes', 'mnav_scenes'],
+        ['nav-label-acl', 'nav_acl'], ['nav-label-data', 'nav_data'],
+        ['mnav-label-overview', 'mnav_overview'], ['mnav-label-plugins', 'mnav_plugins'],
         ['mnav-label-acl', 'mnav_acl'], ['mnav-label-data', 'mnav_data'], ['btn-open-auth', 'btn_unlock'], ['btn-refresh-all', 'btn_refresh'],
         ['global-pending-desc', 'pending_desc'], ['btn-jump-plugins-acl', 'pending_btn_plugins'], ['btn-jump-acl', 'pending_btn_acl'],
-        ['ov-card-room-title', 'card_room_title'], ['ov-card-engine-title', 'card_engine_title'], ['ov-card-scene-title', 'card_scene_title'],
-        ['ov-card-clients-title', 'card_clients_title'], ['btn-ov-scene-detail', 'btn_scene_detail'], ['btn-ov-scene-list', 'btn_scene_list'],
+        ['ov-card-room-title', 'card_room_title'], ['ov-card-engine-title', 'card_engine_title'],
+        ['ov-card-clients-title', 'card_clients_title'],
         ['ov-instances-heading', 'instances_heading'], ['ov-instances-subtitle', 'instances_subtitle'], ['ov-modules-heading', 'modules_heading'],
-        ['ov-modules-subtitle', 'modules_subtitle'], ['idx-scenes-title', 'idx_scenes_title'], ['idx-scenes-desc', 'idx_scenes_desc'],
+        ['ov-modules-subtitle', 'modules_subtitle'],
         ['idx-plugins-title', 'idx_plugins_title'], ['idx-plugins-desc', 'idx_plugins_desc'], ['idx-acl-title', 'idx_acl_title'],
         ['idx-acl-desc', 'idx_acl_desc'], ['idx-data-title', 'idx_data_title'], ['idx-data-desc', 'idx_data_desc']
       ].forEach(([id, k]) => setText(id, t(k)));
       setText('topbar-view-title', t('view_' + (state.activeView || 'overview')));
       updateConnSummary();
       setBadge($('topbar-auth-pill'), t(state.adminUnlocked ? 'auth_ready' : 'auth_locked'), state.adminUnlocked ? 'ok' : 'warn');
-      renderTopbarSceneSelect(); renderStatus(); renderActiveInstances(); renderPendingBanner();
+      renderStatus(); renderActiveInstances(); renderPendingBanner();
       if (state.activeView === 'plugins') renderPlugins();
     };
 
@@ -1369,19 +1066,18 @@
       state.status = d;
       if (typeof d?.uptime_secs === 'number') { state.uptimeBaseSecs = Math.max(0, Math.floor(d.uptime_secs)); state.uptimeAnchorMs = Date.now(); }
       if (d?.active_instances) state.activeInstances = d.active_instances;
-      if (d?.active_plugins) state.activePlugins = d.active_plugins;
       if (typeof d?.pending_acl_count === 'number') state.pendingAclCount = d.pending_acl_count;
       if (!state.localeManual && d?.locale) {
         const sl = resolveLocale(d.locale);
         if (sl !== state.locale) { applyLocale(sl, false); return; }
       }
-      renderStatus(); renderOverviewIndex(); renderScenes();
+      renderStatus(); renderOverviewIndex();
     }).catch((e) => showToast('读取系统状态失败: ' + e.message, 'danger'));
 
     const syncDesktopPinButton = () => { const b = $('btn-desktop-pin'); if (b) { b.textContent = state.alwaysOnTop ? '取消置顶' : '窗口置顶'; b.classList.toggle('active', Boolean(state.alwaysOnTop)); } };
     const applyDesktopPluginDtos = (list) => {
       const map = Object.create(null);
-      (Array.isArray(list) ? list : []).forEach((i) => { if (i?.name) map[i.name] = Boolean(i.is_desktop_open); });
+      (Array.isArray(list) ? list : []).forEach((i) => { if (i?.name) map[i.name] = Boolean(i.open_overlay_roles?.length); });
       state.desktopOpenMap = map; renderPlugins();
     };
     const syncDesktopPluginStates = () => isTauriDesktop ? tauriInvoke('get_plugins').then(applyDesktopPluginDtos).catch(() => {}) : Promise.resolve();
@@ -1408,7 +1104,7 @@
       renderAcl(); syncDataOwnerOptions();
     }).catch((e) => { if (e.status !== 401) showToast('读取权限列表失败: ' + e.message, 'danger'); });
 
-    const refreshProtectedData = () => Promise.all([refreshStatus(), refreshScenes(), refreshPlugins(), refreshAcl()])
+    const refreshProtectedData = () => Promise.all([refreshStatus(), refreshPlugins(), refreshAcl()])
       .then(() => { if (state.adminUnlocked && state.selectedOwner) return loadNamespaces(); });
 
     const parseKvFormValue = (raw, kind) => {
@@ -1423,18 +1119,9 @@
     };
 
     const bindUiEvents = () => {
-      $('topbar-scene-select').addEventListener('change', (e) => { if (e.target.value) switchActiveScene(e.target.value); });
       $('topbar-locale-select').addEventListener('change', (e) => applyLocale(e.target.value, true));
-      $('scene-edit-modal-form')?.addEventListener('submit', submitSceneEditModal);
-      $('scene-edit-color')?.addEventListener('input', (e) => syncSceneSwatches(e.target.value));
-      $('scene-edit-modal')?.addEventListener('click', (e) => { if (e.target === $('scene-edit-modal')) closeSceneEditModal(); });
       const openFolder = (kind, label) => tauriInvoke('open_folder', { kind }).catch((e) => showToast(`打开${label}失败: ${e?.message || e}`, 'danger'));
       Object.entries({
-        'btn-ov-scene-detail': () => { const k = sceneUrlKey(Number(state.activeScene || 0)); window.location.assign(k ? `/canvas/m?scene=${encodeURIComponent(k)}` : '/canvas/m'); },
-        'btn-ov-scene-list': () => navigateToPath('/admin/scenes'),
-        'btn-scene-new-entry': () => openSceneEditModal(null),
-        'btn-close-scene-edit': closeSceneEditModal, 'btn-cancel-scene-edit': closeSceneEditModal, 'btn-reload-scenes': refreshScenes,
-        'btn-close-scene-delete': closeSceneDeleteModal, 'btn-cancel-scene-delete': closeSceneDeleteModal,
         'btn-jump-plugins-acl': () => navigateToPath('/admin/plugins'), 'btn-jump-acl': () => navigateToPath('/admin/acl'),
         'btn-refresh-all': refreshProtectedData, 'btn-open-auth': openAuthModal, 'btn-close-auth': closeAuthModal,
         'btn-desktop-pin': () => tauriInvoke('set_always_on_top', { alwaysOnTop: !state.alwaysOnTop }).then((v) => { state.alwaysOnTop = Boolean(v); syncDesktopPinButton(); showToast(state.alwaysOnTop ? '主窗口已置顶' : '已取消主窗口置顶', 'ok'); }).catch((e) => showToast('窗口置顶切换失败: ' + (e?.message || e), 'danger')),
@@ -1442,7 +1129,7 @@
         'btn-folder-config': () => openFolder('config', '配置'), 'btn-folder-record': () => openFolder('record', '录制目录'), 'btn-folder-log': () => openFolder('log', '日志目录'),
         'btn-copy-skill-new': () => copySkillWizard('new'), 'btn-copy-skill-edit': () => copySkillWizard('edit'), 'btn-reload-plugins': refreshPlugins,
         'drawer-copy-contract': () => state.drawerPlugin && copyPluginAiContract(state.drawerPlugin),
-        'drawer-copy-obs': () => state.drawerPlugin && copyObsUrl(buildObsPluginUrl(state.drawerPlugin, state.drawerSceneId)),
+        'drawer-copy-obs': () => state.drawerPlugin && copyObsUrl(buildObsPluginUrl(state.drawerPlugin)),
         'btn-close-drawer': closePluginDrawer, 'btn-reload-acl': refreshAcl, 'btn-reload-data': loadNamespaces,
         'btn-load-ns': () => { const target = $('data-namespace-custom').value.trim() || $('data-namespace-select').value; if (!target) showToast('请选择或输入命名空间名称', 'warn'); else loadNamespaceEntries(target); },
         'btn-clear-ns': () => {
@@ -1451,14 +1138,6 @@
             .then((d) => { showToast(`已清空命名空间（删除 ${Number(d?.deleted || 0)} 项）`, 'ok'); return loadNamespaces(); })
             .catch((e) => showToast('清空失败: ' + e.message, 'danger'));
         },
-        'btn-confirm-scene-delete': () => {
-          const target = state.deletingScene; if (!target) return;
-          $('btn-confirm-scene-delete').disabled = true;
-          apiFetch(`/api/v1/scenes/${encodeURIComponent(String(target.id))}`, { method: 'DELETE' })
-            .then((r) => { closeSceneDeleteModal(); showToast(`已删除场景 #${target.id}（级联清理 ${Number(r?.deleted_entries || 0)} 项插件配置）`, 'ok'); return Promise.all([refreshScenes(), refreshStatus()]); })
-            .catch((e) => showToast('删除场景失败: ' + e.message, 'danger'))
-            .finally(() => { $('btn-confirm-scene-delete').disabled = false; });
-        }
       }).forEach(([id, fn]) => $(id)?.addEventListener('click', fn));
 
       document.addEventListener('click', (e) => {
@@ -1478,9 +1157,8 @@
         }
       });
 
-      $('scene-delete-modal').addEventListener('click', (e) => { if (e.target === $('scene-delete-modal')) closeSceneDeleteModal(); });
       $('plugin-drawer').addEventListener('click', (e) => { if (e.target === $('plugin-drawer')) closePluginDrawer(); });
-      window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if ($('plugin-drawer').classList.contains('open')) closePluginDrawer(); if ($('scene-delete-modal').classList.contains('open')) closeSceneDeleteModal(); } });
+      window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('plugin-drawer').classList.contains('open')) closePluginDrawer(); });
 
       if ($('skill-wizard-lang')) $('skill-wizard-lang').value = resolveLocale(navigator.language);
       $('plugin-search').addEventListener('input', renderPlugins);

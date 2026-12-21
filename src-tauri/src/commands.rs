@@ -1,7 +1,5 @@
 use crate::app_util::{AppExt, CmdError, CmdResult};
-use crate::bridge::{
-    AppContext, ScenesStateDto, active_locale, apply_locale_change, build_scenes_state, quit_app,
-};
+use crate::bridge::{AppContext, active_locale, apply_locale_change, quit_app};
 use crate::i18n;
 use crate::os::{open_config_file_in_os, open_dir_in_os};
 use crate::overlay::{PluginDto, build_plugin_dtos, open_url};
@@ -13,6 +11,7 @@ use dambo_core::{
     state::RoomHistoryEntry,
 };
 use std::{
+    collections::BTreeMap,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
@@ -30,53 +29,6 @@ pub(crate) async fn get_initial_state(ctx: State<'_, AppContext>) -> CmdResult<I
 }
 
 #[tauri::command]
-pub(crate) async fn get_scenes(
-    app: AppHandle,
-    ctx: State<'_, AppContext>,
-) -> CmdResult<ScenesStateDto> {
-    Ok(build_scenes_state(&app, &ctx.runtime, None))
-}
-
-#[tauri::command]
-pub(crate) async fn get_active_plugins(
-    scene_ref: Option<String>,
-    ctx: State<'_, AppContext>,
-) -> CmdResult<serde_json::Value> {
-    if let Some(trimmed) = scene_ref
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        if trimmed == "0" {
-            return Ok(
-                serde_json::json!({ "scene_id": 0, "active_plugin_count": 0, "active_plugins": [] }),
-            );
-        }
-        let summary = ctx
-            .runtime
-            .active_plugins_for_scene(trimmed)
-            .ok_or_else(|| format!("Scene '{trimmed}' not found"))?;
-        return Ok(serde_json::to_value(summary)?);
-    }
-    Ok(serde_json::to_value(ctx.runtime.active_plugins_snapshot())?)
-}
-
-#[tauri::command]
-pub(crate) async fn set_active_scene(
-    app: AppHandle,
-    scene_id: u32,
-    ctx: State<'_, AppContext>,
-) -> CmdResult<ScenesStateDto> {
-    ctx.runtime.set_active_scene(scene_id)?;
-    Ok(build_scenes_state(&app, &ctx.runtime, None))
-}
-
-#[tauri::command]
-pub(crate) async fn open_scenes_manage(ctx: State<'_, AppContext>) -> CmdResult<String> {
-    Ok(open_url(ctx.runtime.scenes_url()))
-}
-
-#[tauri::command]
 pub(crate) async fn get_plugins(app: AppHandle) -> CmdResult<Vec<PluginDto>> {
     let ctx = app.ctx();
     Ok(build_plugin_dtos(
@@ -85,6 +37,18 @@ pub(crate) async fn get_plugins(app: AppHandle) -> CmdResult<Vec<PluginDto>> {
         &ctx.runtime.list_plugins(),
         None,
     ))
+}
+
+#[tauri::command]
+pub(crate) async fn set_role_last_action(
+    role: String,
+    action: String,
+    ctx: State<'_, AppContext>,
+) -> CmdResult<BTreeMap<String, String>> {
+    Ok(ctx
+        .runtime
+        .state_store
+        .set_role_last_action(&role, &action)?)
 }
 
 #[tauri::command]
@@ -147,12 +111,6 @@ pub(crate) async fn remove_history_room(
     ctx: State<'_, AppContext>,
 ) -> CmdResult<Vec<RoomHistoryEntry>> {
     Ok(ctx.runtime.remove_history_room(room_id)?)
-}
-
-#[tauri::command]
-pub(crate) async fn set_record_raw(enabled: bool, ctx: State<'_, AppContext>) -> CmdResult<bool> {
-    ctx.runtime.set_record_raw(enabled)?;
-    Ok(ctx.runtime.is_record_raw_enabled())
 }
 
 #[tauri::command]

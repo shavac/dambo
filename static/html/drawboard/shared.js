@@ -118,9 +118,9 @@ export function renderBoardBackground(ctx, fitRect, cfg, bgImg) {
     ctx.restore();
 }
 
-export function boardKeyForScene(sceneId) {
-    const n = Math.max(0, Math.floor(Number(sceneId) || 0));
-    return `scene_${n}`;
+export function boardKeyForPreset(presetName) {
+    const clean = String(presetName || 'default').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'default';
+    return `preset_${clean}`;
 }
 
 export function computeFitRect(containerW, containerH, aspectKey) {
@@ -600,7 +600,7 @@ export function exportTransparentPng(items, aspectKey, cfg) {
 }
 
 /**
- * Shared state reducer for incoming `board-ops` topic events (used by both `/drawboard/` and `/drawboard/m`).
+ * Shared state reducer for incoming `board-ops` topic events (used by `/drawboard/`, `/drawboard/i`, and `/drawboard/s`).
  * Returns `{ changed: boolean, itemsChanged: boolean, items: Array }`.
  */
 export function applyBoardOp(currentItems, liveMap, msg, opts = {}) {
@@ -609,8 +609,8 @@ export function applyBoardOp(currentItems, liveMap, msg, opts = {}) {
     if (opts.ignoreClientId && payload.clientId === opts.ignoreClientId) {
         return { changed: false, itemsChanged: false, items: currentItems };
     }
-    const evScene = Math.max(0, Math.floor(Number(payload.sceneId) || 0));
-    if (typeof opts.sceneId === 'number' && opts.sceneId >= 0 && evScene !== opts.sceneId) {
+    const evPreset = String(payload.preset || 'default').trim().toLowerCase() || 'default';
+    if (typeof opts.preset === 'string' && opts.preset && evPreset !== opts.preset.trim().toLowerCase()) {
         return { changed: false, itemsChanged: false, items: currentItems };
     }
 
@@ -667,7 +667,7 @@ export function applyBoardOp(currentItems, liveMap, msg, opts = {}) {
 export const I18N = [
     ['page_title', '互动画板 · 创作与同步控制端', 'Interactive Canvas Board · Studio & Sync', 'インタラクティブ画板 · 作成＆同期'],
     ['brand_title', '互动画板', 'Canvas Board', 'インタラクティブ画板'],
-    ['scene_label', '场景', 'Scene', 'シーン'],
+    ['preset_label', '预设', 'Preset', 'プリセット'],
     ['mode_persistent', '常驻保留', 'Persistent', '常駐表示'],
     ['mode_fade', '临时淡出', 'Auto-Fade', '自動フェード'],
     ['btn_saves', '存档 / 导入导出', 'Save / Load', '保存・読込'],

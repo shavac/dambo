@@ -85,15 +85,13 @@ pub fn run(config_path: &str) {
         .on_window_event(move |win, ev| handle_window_event(win, ev, &rt_ev, &ov_ev))
         .invoke_handler(tauri::generate_handler![
             commands::get_initial_state,
-            commands::get_scenes,
-            commands::get_active_plugins,
-            commands::set_active_scene,
-            commands::open_scenes_manage,
             commands::get_plugins,
+            commands::set_role_last_action,
             commands::get_lan_urls,
             overlay::open_plugin_desktop,
             overlay::close_plugin_desktop,
-            overlay::open_plugin_manage,
+            overlay::open_plugin_settings,
+            overlay::open_plugin_web,
             commands::open_plugins_dir,
             commands::open_admin_console,
             commands::get_pending_acl_count,
@@ -102,7 +100,6 @@ pub fn run(config_path: &str) {
             commands::switch_room,
             commands::fetch_room_options,
             commands::remove_history_room,
-            commands::set_record_raw,
             commands::send_danmaku,
             panel::set_panel_height,
             panel::sync_panel_min_width,
@@ -128,11 +125,7 @@ pub fn run(config_path: &str) {
             if let Some(main_win) = handle.main_win() {
                 let _ = main_win.set_shadow(false);
             }
-            window_bounds::restore_panel_bounds_for_scene(
-                &handle,
-                &runtime,
-                runtime.active_scene(),
-            );
+            window_bounds::restore_panel_bounds(&handle, &runtime);
             spawn_runtime_startup(handle.clone(), runtime.clone());
             tray::init_tray(app, &runtime, &qr_poll_cancel)?;
             spawn_event_bridges(&handle, &runtime);

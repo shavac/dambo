@@ -68,11 +68,6 @@ export function updateAccountDisplay(auth) {
     syncDanmakuUiState(); scheduleSyncPanelMinWidth();
 }
 
-export const updateRecordRawDisplay = (enabled) => {
-    state.recordRawEnabled = Boolean(enabled);
-    syncFields({ 'more-record-raw-check': { text: state.recordRawEnabled ? '✓' : '' } });
-};
-
 export function restoreRoomInputToActive() {
     const i = $id('room-input');
     if (i) { state.pendingRoomDraft = null; i.value = i.title = state.activeRoomLabel; syncRoomActionButton(); }

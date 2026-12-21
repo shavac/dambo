@@ -12,9 +12,9 @@
         <div class="row"><button type="button" class="small" data-action="copy-contract">复制 AI 联动契约</button><button type="button" class="small" data-action="reload-all">刷新</button></div>
       </div>
       <p class="intro-desc" id="plugin-desc">接收其他插件通过 Topic 或数据存储推送的积分并实时排名，支持多数据源加权合并、多主题多布局、持久化与实时调分。</p>
-      <div class="obs-bar" id="scene-bar">
-        <div class="row"><span class="muted">当前场景 (Scene)</span><select id="scene-select" aria-label="选择配置场景"></select><span class="badge accent" id="scene-context-badge">加载中…</span></div>
-        <button type="button" class="small" data-action="open-scenes">场景管理</button>
+      <div class="obs-bar" id="preset-bar">
+        <div class="row"><span class="muted">当前预设 (Preset)</span><select id="preset-select" aria-label="选择配置预设"></select><span class="badge accent" id="preset-context-badge">default</span></div>
+        <div class="row"><button type="button" class="small" data-action="add-preset">+ 新建预设</button><button type="button" class="small danger" id="btn-del-preset" data-action="del-preset">删除预设</button></div>
       </div>
       <div class="obs-bar">
         <div class="obs-url-wrap"><span class="muted">挂件地址（OBS 浏览器源）</span><code class="obs-url-code" id="obs-url-code">-</code></div>
@@ -41,7 +41,7 @@
       </div>
       <div class="item-box mb-12">
         <div class="filter-row"><span class="filter-label">分类筛选</span><div class="chip-bar" id="filter-category-bar"></div></div>
-        <div class="filter-row"><span class="filter-label">直播场景</span><div class="chip-bar" id="filter-scene-bar"></div></div>
+        <div class="filter-row"><span class="filter-label">配置预设</span><div class="chip-bar" id="filter-scene-bar"></div></div>
         <div class="filter-row"><span class="filter-label">时间周期</span><div class="chip-bar" id="filter-period-bar"></div></div>
       </div>
       <details class="item-box mb-12" id="dim-config-panel">

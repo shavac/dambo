@@ -25,7 +25,7 @@
         ['sent_real', '已发送真实弹幕：{{text}}', 'Sent live danmaku: {{text}}', '弾幕を送信しました：{{text}}'],
         ['sent_sim', '已注入模拟弹幕：{{text}}', 'Injected simulated danmaku: {{text}}', '模擬弾幕を注入しました：{{text}}'],
         ['err_empty', '请输入弹幕内容', 'Please enter a message', 'メッセージを入力してください'],
-        ['err_strict', '当前处于 Strict 安全模式，请在 /danmu-sender/m 管理页内发送或切换为 Open 模式。', 'Strict mode is enabled. Send via /danmu-sender/m or switch to Open mode.', 'Strict モードでは /danmu-sender/m から送信するか Open モードへ切り替えてください。'],
+        ['err_strict', '当前处于 Strict 安全模式，请在 /danmu-sender/s 设置页内解锁或切换为 Open 模式。', 'Strict mode is enabled. Unlock via /danmu-sender/s or switch to Open mode.', 'Strict モードでは /danmu-sender/s でロック解除するか Open モードへ切り替えてください。'],
         ['err_generic', '发送失败：{{error}}', 'Send failed: {{error}}', '送信失敗：{{error}}'],
     ].reduce((d, [k, z, e, j]) => (d['zh-CN'][k] = z, d.en[k] = e, d.ja[k] = j, d), { 'zh-CN': {}, en: {}, ja: {} });
 
@@ -35,7 +35,7 @@
     const DEFAULTS = { default_mode: 'real', quick_phrases: [], sim_uname: '测试观众', sim_medal_name: '星光团', sim_medal_level: 20, sim_guard_level: '0', show_quick_phrases: true, clear_after_send: true, compact_opacity: 0.3 };
     const cfg = { ...DEFAULTS };
     const sys = { connected: false, roomId: 0, roomUname: '', isLogin: false, accountUname: '' };
-    let mode = 'real', userPickedMode = false, simTouched = false, sending = false, fbTimer = null, lastSceneId = null;
+    let mode = 'real', userPickedMode = false, simTouched = false, sending = false, fbTimer = null;
 
     const cardEl = $('sender-card'), btnReal = $('btn-mode-real'), btnSim = $('btn-mode-sim'), statusPill = $('status-pill');
     const statusDot = $('status-dot'), statusText = $('status-text'), simPanel = $('sim-panel'), phrasesBar = $('phrases-bar');
@@ -146,9 +146,7 @@
     $('send-form').addEventListener('submit', (e) => { e.preventDefault(); sendMessage(inputEl.value, null); });
 
     applyLocale(); applyConfig(DEFAULTS);
-    Dambo.config?.followActive?.((c, meta) => {
-        if (meta && !meta.isStaticLocked && lastSceneId !== null && meta.sceneId !== lastSceneId) { userPickedMode = false; simTouched = false; }
-        if (meta) lastSceneId = meta.sceneId;
+    Dambo.config?.subscribe?.((c) => {
         applyConfig(c);
     });
     Dambo.system?.status?.().then((st) => {

@@ -4,7 +4,7 @@ import {
     STORE_BOARDS_NS,
     TOPIC_OPS,
     applyBoardOp,
-    boardKeyForScene,
+    boardKeyForPreset,
     computeFitRect,
     computeItemFadeAlpha,
     computeViewRect,
@@ -20,7 +20,7 @@ const canvas = document.getElementById('wb-canvas');
 const ctx = canvas.getContext('2d');
 
 let cfg = { ...DEFAULTS };
-let currentSceneId = -1;
+let currentPreset = Dambo.preset?.name || 'default';
 let items = [];
 let view = { ...DEFAULT_VIEW };
 const liveStrokes = new Map(); // id -> { item, touchedAt }
@@ -112,9 +112,9 @@ function scheduleDraw() {
     rafId = requestAnimationFrame(drawFrame);
 }
 
-async function loadSceneBoard(sceneId) {
+async function loadPresetBoard(presetName) {
     const seq = ++loadSeq;
-    const key = boardKeyForScene(sceneId);
+    const key = boardKeyForPreset(presetName);
     liveStrokes.clear();
     try {
         const snap = await Dambo.storage.get(STORE_BOARDS_NS, key);
@@ -131,7 +131,7 @@ async function loadSceneBoard(sceneId) {
 }
 
 function handleBoardOp(msg) {
-    const res = applyBoardOp(items, liveStrokes, msg, { sceneId: currentSceneId });
+    const res = applyBoardOp(items, liveStrokes, msg, { preset: currentPreset });
     if (!res.changed) return;
     items = res.items;
     if (res.view) view = res.view;
@@ -143,24 +143,20 @@ ro.observe(rootEl);
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 
-Dambo.config.followActive(
-    async (nextCfg, meta) => {
+let boardLoaded = false;
+Dambo.config.subscribe(
+    (nextCfg, meta) => {
         const prevRatio = cfg.aspect_ratio;
         cfg = normalizeConfig(nextCfg);
-        let sid = Math.max(0, Math.floor(Number(meta?.sceneId) || 0));
-        if (meta?.isStaticLocked && sid === 0 && Dambo.scene?.key) {
-            try {
-                const pm = await Dambo.plugin.meta();
-                sid = Math.max(0, Math.floor(Number(pm?.scene) || 0));
-            } catch (_) {}
-        }
+        const nextPreset = String(meta?.preset || Dambo.preset?.name || 'default').trim().toLowerCase() || 'default';
         if (prevRatio !== cfg.aspect_ratio) {
             fitRect = computeFitRect(viewW, viewH, cfg.aspect_ratio);
         }
         syncBackgroundImage();
-        if (sid !== currentSceneId) {
-            currentSceneId = sid;
-            loadSceneBoard(sid);
+        if (!boardLoaded || nextPreset !== currentPreset) {
+            boardLoaded = true;
+            currentPreset = nextPreset;
+            loadPresetBoard(nextPreset);
         } else {
             scheduleDraw();
         }
@@ -176,8 +172,8 @@ try {
 
 try {
     Dambo.storage.watch(STORE_BOARDS_NS, (ev) => {
-        if (currentSceneId < 0 || !ev) return;
-        const key = boardKeyForScene(currentSceneId);
+        if (!ev) return;
+        const key = boardKeyForPreset(currentPreset);
         if (ev.op === 'clear' || (ev.op === 'delete' && Array.isArray(ev.keys) && ev.keys.includes(key))) {
             liveStrokes.clear();
             items = [];
@@ -193,7 +189,7 @@ try {
                 scheduleDraw();
             }
         } else if (Array.isArray(ev.keys) && ev.keys.includes(key)) {
-            loadSceneBoard(currentSceneId);
+            loadPresetBoard(currentPreset);
         }
     });
 } catch (_) {

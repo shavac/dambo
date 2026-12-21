@@ -8,10 +8,11 @@
   <header class="topbar">
     <div class="tb-left">
       <div class="brand"><span class="brand-dot"></span><span class="brand-title" data-i18n="brand_title">弹幕输入器</span></div>
-      <label class="tb-label" for="scene-select" data-i18n="scene_label">直播场景</label>
-      <select id="scene-select" class="tb-select"></select>
-      <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent embed-hide" data-action="copy-locked" data-i18n="btn_copy_locked">复制本场景浏览器源</button>
-      <button type="button" id="btn-copy-follow-url" class="tb-btn embed-hide" data-action="copy-follow" data-i18n="btn_copy_follow">复制随动浏览器源</button>
+      <label class="tb-label" for="preset-select" data-i18n="preset_label">配置预设</label>
+      <select id="preset-select" class="tb-select"></select>
+      <button type="button" id="btn-add-preset" class="tb-btn tb-btn-sm embed-hide" data-action="add-preset" title="新建预设">+</button>
+      <button type="button" id="btn-del-preset" class="tb-btn tb-btn-sm tb-btn-danger embed-hide" data-action="del-preset" title="删除预设">×</button>
+      <button type="button" id="btn-copy-url" class="tb-btn tb-btn-accent embed-hide" data-action="copy-url" data-i18n="btn_copy_url">复制输入端链接</button>
     </div>
     <div class="tb-right">
       <select id="locale-select" class="tb-select tb-select-sm" aria-label="Language"><option value="zh-CN">中文</option><option value="en">EN</option><option value="ja">日本語</option></select>

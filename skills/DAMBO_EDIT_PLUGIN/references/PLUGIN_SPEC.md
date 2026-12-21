@@ -1,7 +1,7 @@
 # Dambo Plugin Technical Specification & SDK Contract (Authoritative Reference)
 
-> **Single Source of Truth**: This specification defines the complete directory layout, security boundaries, `plugin.json` JSON Schema, multi-Scene context resolution, cross-plugin `exports` & ACL model, and `/sdk/dambo.js` v2.0.0 runtime contract for Dambo Pure-Web plugins.
-> Synchronized identically into `skills/DAMBO_NEW_PLUGIN/references/PLUGIN_SPEC.md` and `skills/DAMBO_EDIT_PLUGIN/references/PLUGIN_SPEC.md`.
+> **Single Source of Truth**: This specification defines the complete directory layout, 4-end routing (`display`/`input`/`control`/`settings`), security boundaries, `plugin.json` JSON Schema, plugin-autonomous Preset (`?preset=`) config inheritance, cross-plugin `exports` & ACL model, and `/sdk/dambo.js` v2.0.0 runtime contract for Dambo Pure-Web plugins.
+> Synchronized identically into `docs/PLUGIN_SPEC.md`, `skills/DAMBO_NEW_PLUGIN/references/PLUGIN_SPEC.md`, and `skills/DAMBO_EDIT_PLUGIN/references/PLUGIN_SPEC.md`.
 
 ---
 
@@ -9,51 +9,52 @@
 
 1. **Zero-Build Pure Web Runtime**: Plugins run directly in modern browsers, OBS Studio Browser Sources, Livehime Web Sources, and Dambo Desktop transparent overlays with **no Node/npm/bundler build step**. Never use `require()`, bare ES `import` specifiers, TypeScript syntax, or non-standard globals.
 2. **Synchronous Single SDK Entry**:
-   - Every `plugin.html` and custom `manage.html` MUST load the SDK synchronously **before** any plugin script:
+   - Every `display.html`, `input.html`, `control.html`, and custom `settings.html` MUST load the SDK synchronously **before** any plugin script:
      ```html
      <script src="/sdk/dambo.js"></script>
      ```
      Never add `defer`, `async`, or `type="module"`.
-   - Use `window.Dambo` for all host interactions (`Dambo.connect`, `Dambo.scene`, `Dambo.config`, `Dambo.storage`, `Dambo.memory`, `Dambo.topics`, `Dambo.acl`, `Dambo.plugin`, `Dambo.plugins`). Never manually open `/ws`, `/ws/ev`, or call `fetch('/api/v1/...')`.
+   - Use `window.Dambo` for all host interactions (`Dambo.connect`, `Dambo.preset`, `Dambo.config`, `Dambo.storage`, `Dambo.memory`, `Dambo.sessions`, `Dambo.topics`, `Dambo.acl`, `Dambo.plugin`, `Dambo.plugins`). Never manually open `/ws`, `/ws/ev`, or call `fetch('/api/v1/...')`.
 3. **Relative `./` Asset Paths & Zero Hardcoded Host/Port**:
-   - **Only `/sdk/dambo.js` may start with `/`.** Every plugin-owned file (`./plugin.css`, `./plugin.js`, `./manage.css`, `./manage.js`, `./assets/...`) MUST use a `./`-prefixed relative path paired with `<base href="/<plugin-name>/">` in `<head>`.
+   - **Only `/sdk/dambo.js` (and `/sdk/shared/*`) may start with `/`.** Every plugin-owned file (`./plugin.css`, `./plugin.js`, `./manage.css`, `./manage.js`, `./assets/...`) MUST use a `./`-prefixed relative path paired with `<base href="/<plugin-name>/">` in `<head>`.
    - Never hardcode `localhost`, `127.0.0.1`, or port numbers (such as `3838` or `3948`). Omit `url` in `Dambo.connect()` (or pass `Dambo.utils.getQueryParam('ws') || undefined`).
 4. **Strict Referrer Isolation**:
-   - `plugin.html` (overlay view) **MUST** include `<meta name="referrer" content="no-referrer">` so Bilibili CDN avatars (`face`) and emoticons (`emoticon` / `emots`) do not fail with HTTP `403`.
-   - Custom `manage.html` (management view) **MUST NOT** include `no-referrer`, because management authentication relies on same-origin `Referer: /<plugin-name>/m`.
+   - `display.html` (and `input.html`) **MUST** include `<meta name="referrer" content="no-referrer">` so Bilibili CDN avatars (`face`) and emoticons (`emoticon` / `emots`) do not fail with HTTP `403`.
+   - Custom `settings.html` (and `control.html` if calling write/admin APIs) **MUST NOT** include `no-referrer`, because management authentication relies on same-origin `Referer: /<plugin-name>/s` or `/<plugin-name>/c`.
 5. **Zero `.innerHTML` (XSS Safety)**:
    - Never assign `.innerHTML` (or `outerHTML` / `insertAdjacentHTML`) anywhere in plugin HTML/JS. Always construct DOM safely with `document.createElement`, `.textContent`, `document.createTextNode`, `.replaceChildren()`, `Dambo.utils.createAvatar()`, and `Dambo.utils.renderContent()`.
-6. **Clean Overlay vs. Management Separation**:
-   - `plugin.html` MUST keep `html, body { background: transparent !important; overflow: hidden; }`, start automatically with zero clicks (no in-overlay settings buttons or hover toolbars), and keep the top-left `88px × 46px` and top-right `88px × 46px` corners clear of essential text/controls (reserved for Dambo Desktop overlay capsules).
-   - If the plugin only needs configuration editing, KV inspection, topic toggles, and ACL approval, **do not generate `manage.html`**—declare typed `defaults` in `plugin.json` and Dambo automatically serves the built-in management page at `/<plugin-name>/m`. Only create custom `manage.html` / `manage.css` / `manage.js` when custom interactive operator controls (e.g., manual score adjustments, draw/skip buttons, reset actions) are needed.
+6. **Transparent Overlays & Zero-Intrusion Fallback**:
+   - `display.html`, `input.html`, and `control.html` MUST keep `html, body { background: transparent !important; overflow: hidden; }` so OBS Browser Sources and Dambo Desktop overlays remain pure transparent. When opened directly in a normal web browser outside a transparent host, `dambo.js` automatically applies a subtle dark translucent backdrop (`html.dambo-web-fallback`).
+   - `display.html` MUST start automatically with zero clicks (no in-overlay settings buttons or hover toolbars) and keep the top-left `88px × 46px` and top-right `88px × 46px` corners clear of essential text/controls (reserved for Dambo Desktop overlay capsules).
+   - If the plugin only needs configuration editing, KV inspection, topic toggles, and ACL approval, **do not generate `settings.html`**—declare typed `defaults` in `plugin.json` and Dambo automatically serves the built-in schema form at `/<plugin-name>/s`. Only create custom `settings.html` / `manage.css` / `manage.js` when custom settings workbenches are needed.
+   - Missing optional ends silently fall back internally with HTTP `200` (preserving `?preset=`): `/i` → `display.html`, `/c` → `input.html` → `display.html`, `/s` → built-in schema form. Never inject or display fallback status flags.
 
 ---
 
-## 2. Directory Layout & Routing
+## 2. Directory Layout & 4-End Routing
 
 Plugins live under `static/html/<plugin-name>/` and hot-reload automatically (~200ms, no Dambo restart needed).
 `<plugin-name>` MUST match `^[A-Za-z0-9_-]{1,64}$` and MUST NOT collide with reserved top-level routes: `ws`, `api`, `sdk`, `admin`.
 
 ```text
 static/html/<plugin-name>/
-├── plugin.html     # [Required] Overlay view -> GET /<plugin-name>/[?scene=<id>]
+├── display.html    # [Required] Display overlay -> GET /<plugin-name>/[?preset=<name>]
+├── input.html      # [Optional] Interactive input -> GET /<plugin-name>/i[?preset=<name>] (fallback: display.html)
+├── control.html    # [Optional] Remote/overlay control -> GET /<plugin-name>/c[?preset=<name>] (fallback: input.html -> display.html)
+├── settings.html   # [Optional] Custom settings UI -> GET /<plugin-name>/s[?preset=<name>] (fallback: built-in schema form)
 ├── plugin.json     # [Recommended] Manifest, OBS size, typed defaults & cross-plugin exports
 ├── plugin.css      # [Optional] Overlay stylesheet (referenced as ./plugin.css)
 ├── plugin.js       # [Optional] Overlay script (referenced as ./plugin.js)
-├── manage.html     # [Optional] Custom management UI -> GET /<plugin-name>/m[?scene=<id>]
-├── manage.css      # [Optional] Management stylesheet (referenced as ./manage.css)
-├── manage.js       # [Optional] Management script (referenced as ./manage.js)
+├── manage.css      # [Optional] Settings stylesheet (referenced as ./manage.css)
+├── manage.js       # [Optional] Settings script (referenced as ./manage.js)
 └── assets/         # [Optional] Local images, audio, fonts (referenced as ./assets/...)
 ```
 
-Host Console & Management Routes:
-- `/` — Live status overview & module index
-- `/admin/plugins` — Global plugin manager, wizard copy, & AI contract export
-- `/canvas/` — Built-in Scene Canvas entity (follow active scene or `?scene=<slug_or_id>` locked)
-- `/canvas/m` — Unified Scene lifecycle & visual Canvas layout manager (`/canvas/m?scene=<slug_or_id>`, `/canvas/m?action=new`)
-- `/admin/scene/*` — Redirects (`302`) to `/canvas/m` (`/admin/scene/new` → `/canvas/m?action=new`, `/admin/scene/<slug_or_id>` → `/canvas/m?scene=<slug_or_id>`; `0`/`general` → `404`)
-- `/admin/acl` — Cross-plugin ACL approval center
-- `/admin/data` — KV data inspector & Topic test publisher
+Host Console & Built-in Routes:
+- `/` — Admin Console (4-role instance status dashboard, plugin directory, ACL approval, KV/Topic inspector)
+- `/canvas/` — Built-in Canvas compositor display (`?preset=chat|game|sing|watch|<custom>`)
+- `/canvas/s` — Built-in Canvas preset & layer layout editor (mounts external plugins' `display` or `input` end with independent `?preset=`)
+- `/<plugin>/c` & `/<plugin>/s` — Protected by `guard_manage` in Strict mode (LAN QR links auto-attach `#t=<admin_token>`).
 
 ---
 
@@ -64,7 +65,7 @@ Host Console & Management Routes:
 `plugin.json` is read-only at runtime. It defines:
 - **Identity (`plugin_id`, `version`)**: forms the persistent ownership domain `namedomain = "{plugin_id}@{major}"`. Minor/patch bumps preserve persisted data and ACL grants; major bumps isolate storage cleanly.
 - **OBS Dimensions (`obs.width`, `obs.height`)**: default Desktop overlay window size & recommended OBS browser source dimensions.
-- **Typed Configuration Defaults (`defaults`)**: 6 strong types (`number`, `string`, `bool`, `enum`, `list`, `struct`) automatically rendered by the built-in management UI and enforced on writes across all Scenes.
+- **Typed Configuration Defaults (`defaults`)**: 6 strong types (`number`, `string`, `bool`, `enum`, `list`, `struct`) automatically rendered by the built-in settings form and enforced on writes across all Presets.
 - **Cross-Plugin Integration Contract (`exports`)**: declares externally accessible state variables (`exports.variables`, always requiring explicit user `approve`) and subscribable Topics (`exports.topics`, distinguishing `public: true` no-approval vs. `public: false` requiring explicit user `approve`).
 - **No `permissions` block**: cross-plugin permissions are never pre-declared in `plugin.json`; they are requested at runtime via `Dambo.acl.request()` and approved by the streamer.
 
@@ -325,97 +326,92 @@ Host Console & Management Routes:
 
 ---
 
-## 4. Multi-Scene Context & Sparse Config Inheritance
+## 4. Plugin-Autonomous Preset (`?preset=`) & Sparse Config Inheritance
 
 ### 4.1 Brief Description
 
-Dambo supports multiple Scenes (`0 = general` built-in fallback, starter presets `#1 chat` / `#2 game` / `#3 singing` / `#4 watch`, and custom positive integer IDs `1, 2, 3...`).
-- **URL Resolution**: `?scene=<id>` selects the Scene context. Missing, empty, `0`, `"general"`, or an unknown/deleted Scene ID **automatically falls back to `general` (`0`)** on reads. Generated URLs omit `?scene=` for `general` (`0`) and append `?scene=<id>` for `id > 0`.
-- **3-Tier Sparse Inheritance**: Each config key resolves as `plugin.json defaults` → `general (#0) overrides` → `target Scene (#N) overrides`. Unoverridden keys automatically inherit from `general`.
-- **Automatic SDK Handling**: `Dambo.config.get()`, `Dambo.config.set()`, `Dambo.config.reset()`, `Dambo.config.schema()`, and `Dambo.config.watch()` automatically bind to `Dambo.scene.id` and listen to both base `config` changes and the internal Scene override stream (`dambo-scene-cfg`).
-- **Custom `manage.html` Requirement**: Every custom `manage.html` MUST display the active Scene context using `Dambo.scene.id` / `Dambo.scene.list()`, allow switching Scenes by updating `?scene=<id>` in the URL, and generate overlay URLs with `Dambo.scene.appendToUrl('/<plugin-name>/')`.
-- **Business State vs. Config**: Business data in `Dambo.storage` / `Dambo.memory` is shared across Scenes by default; only `Dambo.config` is Scene-scoped (unless a plugin intentionally keys its own storage by `Dambo.scene.id`).
+Each plugin autonomously owns its own named Presets (`default` built-in base + arbitrary named presets matching `^[a-z0-9][a-z0-9_-]{0,31}$`). There is no global Scene model.
+- **URL Resolution**: `?preset=<name>` selects the Preset context. Missing, empty, or `"default"` resolves to `default`. Generated URLs omit `?preset=` for `default` and append `?preset=<name>` for named presets.
+- **3-Tier Sparse Inheritance**: Each config key resolves as `plugin.json defaults` → `default` overrides → `target Preset` overrides. Missing/unoverridden keys automatically fall back to `default`.
+- **Automatic SDK Handling**: `Dambo.config.subscribe(cb, opts)`, `Dambo.config.get()`, `Dambo.config.set()`, `Dambo.config.reset()`, `Dambo.config.schema()`, and `Dambo.config.watch()` automatically bind to `Dambo.preset.name` and listen to both base `config` changes and the preset override topic (`dambo-preset-cfg`).
+- **Custom `settings.html` Requirement**: Every custom `settings.html` MUST display the active Preset context using `Dambo.preset.name` / `Dambo.preset.list()`, support switching/creating/deleting presets, and generate links with `Dambo.preset.appendToUrl('/<plugin-name>/')`.
+- **Business State vs. Config**: Business data in `Dambo.storage` / `Dambo.memory` is shared across Presets by default; only `Dambo.config` is Preset-scoped (unless a plugin intentionally keys its own storage by `Dambo.preset.name`).
 
-### 4.2 JSON Schema (Scene List & Merged Config Entry)
+### 4.2 JSON Schema (Preset List & Merged Config Entry)
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "DamboSceneContracts",
+  "title": "DamboPresetContracts",
   "$defs": {
-    "SceneListResponse": {
+    "PresetListResponse": {
       "type": "object",
-      "required": ["active_scene", "scenes"],
+      "required": ["presets"],
       "properties": {
-        "active_scene": { "type": "integer", "minimum": 0 },
-        "scenes": {
+        "presets": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "name", "is_builtin", "is_active", "plugin_count"],
+            "required": ["name", "label"],
             "properties": {
-              "id": { "type": "integer", "minimum": 0 },
-              "name": { "type": "string" },
+              "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$" },
+              "label": { "type": "string" },
               "description": { "type": "string" },
-              "is_builtin": { "type": "boolean" },
-              "preset_key": { "type": ["string", "null"], "enum": ["chat", "game", "singing", "watch", null] },
-              "is_active": { "type": "boolean" },
-              "plugin_count": { "type": "integer", "minimum": 0 },
-              "override_count": { "type": "integer", "minimum": 0 }
+              "sort_order": { "type": "integer" }
             }
           }
         }
       }
     },
-    "SceneConfigEntryView": {
+    "PresetConfigEntryView": {
       "type": "object",
-      "required": ["type", "value", "is_overridden", "source"],
+      "required": ["type", "value", "overridden", "source"],
       "properties": {
         "type": { "type": "string", "enum": ["number", "string", "bool", "enum", "list", "struct"] },
         "value": {},
         "meta": { "type": "object" },
-        "is_overridden": { "type": "boolean" },
-        "source": { "type": "string", "enum": ["plugin_default", "general_scene", "scene_override"] }
+        "overridden": { "type": "boolean" },
+        "source": { "type": "string", "enum": ["schema_default", "default_preset", "preset_override"] }
       }
     }
   }
 }
 ```
 
-### 4.3 Multi-Scene SDK Call Examples
+### 4.3 Preset SDK Call Examples
 
 ```javascript
-// Overlay (plugin.js) — automatically respects ?scene=<id> (fallback: 0 = general)
-async function loadAndApplyConfig() {
-    const raw = await Dambo.config.get();
-    applyConfig(raw);
-}
-Dambo.config.watch(loadAndApplyConfig); // Fires on both general and current Scene overrides
-loadAndApplyConfig();
+// Overlay (plugin.js) — automatically respects ?preset=<name> (fallback: 'default')
+Dambo.config.subscribe((cfg, meta) => {
+    applyConfig(cfg); // meta.preset is 'default' or the active preset name
+});
 
-// Custom manage.js — Scene selector + Scene-aware OBS URL
-const currentSceneId = Dambo.scene.id;        // 0 for general, N for Scene #N
-const isGeneral = Dambo.scene.isGeneral;      // true when id === 0
-const obsUrl = new URL(
-    Dambo.scene.appendToUrl('/' + encodeURIComponent(Dambo.plugin.name) + '/'),
+// Custom manage.js — Preset selector + Preset-aware Display URL
+const currentPreset = Dambo.preset.name;       // 'default' or '<name>'
+const isDefault = Dambo.preset.isDefault;      // true when name === 'default'
+const displayUrl = new URL(
+    Dambo.preset.appendToUrl('/' + encodeURIComponent(Dambo.plugin.name) + '/'),
     window.location.origin
 ).href;
 
-async function initSceneSelector(selectEl) {
-    const data = await Dambo.scene.list(); // { active_scene, scenes: [...] }
+async function initPresetSelector(selectEl) {
+    const data = await Dambo.preset.list(); // { presets: [...] }
     selectEl.replaceChildren();
-    (data.scenes || []).forEach((s) => {
+    const defOpt = document.createElement('option');
+    defOpt.value = 'default'; defOpt.textContent = 'Default';
+    selectEl.appendChild(defOpt);
+    (data.presets || []).forEach((p) => {
         const opt = document.createElement('option');
-        opt.value = String(s.id);
-        opt.textContent = s.id === 0 ? 'General (#0)' : `${s.name} (#${s.id})`;
-        if (s.id === Dambo.scene.id) opt.selected = true;
+        opt.value = p.name;
+        opt.textContent = p.label ? `${p.label} (${p.name})` : p.name;
         selectEl.appendChild(opt);
     });
+    selectEl.value = Dambo.preset.name;
     selectEl.addEventListener('change', () => {
-        const nextId = Number(selectEl.value || 0);
+        const next = selectEl.value || 'default';
         const url = new URL(window.location.href);
-        if (nextId > 0) url.searchParams.set('scene', String(nextId));
-        else url.searchParams.delete('scene');
+        if (next !== 'default') url.searchParams.set('preset', next);
+        else url.searchParams.delete('preset');
         window.location.href = url.toString();
     });
 }
@@ -504,7 +500,7 @@ Key `Dambo.utils` helpers to reuse instead of hand-rolling:
 
 - **`Dambo.config`**: Scene-aware typed configuration (persisted under `persist:config` + per-Scene sparse overrides).
 - **`Dambo.storage`**: Persistent KV store (`var/dambo.redb`, survives OBS refresh and restart).
-- **`Dambo.memory`**: Volatile in-memory KV store (shared between `plugin.html` and `manage.html`, resets on Dambo restart).
+- **`Dambo.memory`**: Volatile in-memory KV store (shared across all 4 ends `display`/`input`/`control`/`settings`, resets on Dambo restart).
 - **`Dambo.topics`**: Ephemeral pub/sub event bus with persisted metadata (`public: true` = no approval; `public: false` = requires user `approve`).
 - **Security Boundary**: `[server].security_mode` (`open` / `strict`) strictly controls **IP-based network access to management UIs**—it NEVER auto-grants cross-plugin variable access (`persist:<ns>` / `memory:<ns>`) or restricted Topic (`public: false`) subscriptions. Those ALWAYS require explicit user `approve` in `/admin/acl` or `/<target>/m`.
 - **Quotas & Constraints**: `namespace`/`topic` match `^[A-Za-z0-9_.-]{1,128}$`; `key` is `1..=128` bytes without control chars or `/`; **top-level value must never be `null`** (use `delete()`); single value `<= 256 KB`; `mset` `<= 256` entries; per-store cap `10,000` keys / `16 MB` per `namedomain`.
@@ -596,25 +592,34 @@ Dambo.acl.onChange((ev) => {
     }
 });
 
-// 5. Remote Management Unlock (custom manage.html on 401 UNAUTHORIZED)
+// 5. Remote Management Unlock (custom settings.html / control.html on 401 UNAUTHORIZED)
 // await Dambo.plugin.unlockManage(token);
 ```
 
 Full SDK surface summary:
-- `Dambo.plugin`: `.name`, `.mode` (`'view'|'manage'`), `.scene`, `.meta({ force? })`, `.contract()`, `.unlockManage(token)`
+- `Dambo.plugin`: `.name`, `.role` (`'display'|'input'|'control'|'settings'`), `.preset`, `.meta({ force? })`, `.contract()`, `.unlockManage(token)`
 - `Dambo.plugins`: `.list()`, `.get(target)`, `.contract(target)`
-- `Dambo.scene`: `.id`, `.key` *(URL slug or numeric ID)*, `.isGeneral`, `.list()` *(business Scenes only, with `slug`, `url_key`, `active_plugin_count`)*, `.active()`, `.activePlugins(sceneRef?)` *(global SSOT of active external plugins)*, `.create(payload)` *(manage/admin)*, `.update(sceneRef, payload)` *(manage/admin)*, `.remove(sceneRef)` *(manage/admin)*, `.onActiveChange(cb)`, `.appendToUrl(url, sceneOrId?)` *(prefers English `slug` over numeric ID)*
-- `Dambo.config`: `.get(key?)`, `.set(key, val) | .set(map)`, `.reset(key?)`, `.schema()`, `.watch(cb, opts?)`
+- `Dambo.preset`: `.name` *(default `'default'`)*, `.isDefault`, `.list(target?)`, `.create(payload, target?)`, `.update(name, payload, target?)`, `.remove(name, target?)`, `.appendToUrl(url, overridePreset?)`
+- `Dambo.config`: `.get(key?)`, `.set(key, val) | .set(map)`, `.reset(key?)`, `.schema()`, `.getForPreset(preset, key?)`, `.setForPreset(preset, keyOrMap, val?)`, `.resetForPreset(preset, key?)`, `.getEntryForPreset(preset, key?)`, `.watch(cb, opts?)`, `.watchAllPresets(cb, opts?)`, `.subscribe(onConfig, opts?)`
 - `Dambo.storage` / `Dambo.memory`: `.namespaces()`, `.get(ns, key)`, `.getEntry(ns, key)`, `.set(ns, key, val, schema?)`, `.delete(ns, key)`, `.list(ns, opts?)`, `.mset(ns, map)`, `.clearNamespace(ns)`, `.watch(ns, cb, opts?)`, `.of(target)`
 - `Dambo.topics`: `.publish(name, payload, opts?)`, `.configure(name, opts)`, `.remove(name)`, `.list(target?)`, `.subscribe(target, name, cb)`
 - `Dambo.acl`: `.check(target, resource)`, `.request(target, { resource, level, reason })`, `.list()`, `.set(requester, { resource, level, note? })` *(manage only)*, `.remove(requester, resource)` *(manage only)*, `.onChange(cb)`
 - `Dambo.assets`: `.list()`, `.upload(fileOrBlob, { name? })` *(manage only; PNG/APNG/JPG/WebP/GIF verified by magic bytes)*, `.remove(assetId)` *(manage only; bundled `./assets/` presets are read-only)*, `.url(assetOrUrl)` *(strictly isolated per-plugin sandbox in `var/assets/<plugin_id>/`)*
+- `Dambo.sessions`: Per-live-session isolated event store (`data/sessions/room_<room_id>_<session_id>.redb`, auto-rolled over on broadcast start). **Recommended entry point: `const session = Dambo.sessions.getCurrent(opts)`**, which returns a unified `LiveSession` handle combining real-time stream + context-bound history queries:
+  - **Properties & Readiness**: `session.ready` (Promise), `session.roomId`, `session.roomName`, `session.sessionId`, `session.startedAt`, `session.isLive`, `session.connected`, `session.archived`.
+  - **Real-Time Stream (`session.on`)**: `ready`, `room_state`, `reset` (`{ reason: 'live' | 'new' | 'clear' | 'room_switch', room_id, session_id }`), `event`, and per-kind shortcuts (`enter`, `guard_enter`, `chat`, `gift`, `guard`, `superchat`, etc.) — automatically scoped to the active room. Call `session.close()` on unload.
+  - **Context-Bound History Queries** *(auto-binds `room_id` & `session_id`; load once on open, keep bounded hot window + in-memory stats during live stream, paginate older history on demand)*:
+    - `session.events({ kinds?, uid?, before_ts?, before_id?, limit?, session_id? })`
+    - `session.gifts({ kind?, before_ts?, before_id?, limit?, min_price_cny?, show_free_gift?, include_summary?, session_id? })`
+    - `session.upsertGift(payload)` *(in-place SC `is_read` toggle or combo upsert)*
+    - `session.enters({ before_ts?, before_id?, limit?, include_buckets?, window_ms?, session_id? })`
+  - **Lifecycle Actions** *(manage/admin)*: `session.startNew()` (archive + open fresh `.redb` + broadcast `reset`), `session.clear()` (wipe current `.redb` + broadcast `reset`).
 
 ---
 
 ## 7. Standard HTML Skeleton & Self-Verification Checklist
 
-### 7.1 Standard `plugin.html` Skeleton
+### 7.1 Standard `display.html` Skeleton
 
 ```html
 <!DOCTYPE html>
@@ -635,13 +640,13 @@ Full SDK surface summary:
 </html>
 ```
 
-> Custom `manage.html` MUST omit `<meta name="referrer" content="no-referrer">`, use `<base href="/<plugin-name>/">` with `./manage.css` & `./manage.js`, load `<script src="/sdk/dambo.js"></script>` first, and wire `Dambo.scene` for multi-Scene configuration.
+> Custom `settings.html` MUST omit `<meta name="referrer" content="no-referrer">`, use `<base href="/<plugin-name>/">` with `./manage.css` & `./manage.js`, load `<script src="/sdk/dambo.js"></script>` first, and wire `Dambo.preset` for Preset configuration.
 
 ### 7.2 Mandatory Pre-Delivery Checklist
 
 1. `<plugin-name>` matches `^[A-Za-z0-9_-]{1,64}$` and is not `ws`, `api`, `sdk`, or `admin`.
-2. `plugin.html` contains `<meta name="referrer" content="no-referrer">` and `<base href="/<plugin-name>/">`; custom `manage.html` (if any) does **not** contain `no-referrer`.
+2. `display.html` contains `<meta name="referrer" content="no-referrer">` and `<base href="/<plugin-name>/">`; custom `settings.html` (if any) does **not** contain `no-referrer`.
 3. `<script src="/sdk/dambo.js"></script>` is synchronous and precedes all plugin scripts; all local CSS/JS/assets use `./` relative paths; zero hardcoded hosts/ports.
 4. Zero `.innerHTML` / `outerHTML` / `insertAdjacentHTML` across all generated files.
-5. `plugin.json` is valid JSON, has no `permissions` field, declares typed `defaults` + inferred `exports` (`variables` / `topics`), and custom `manage.html` (if any) supports multi-Scene switching & `Dambo.scene.appendToUrl()`.
-6. Overlay remains transparent, zero-click auto-starting, and keeps top corners clear of Desktop control capsules.
+5. `plugin.json` is valid JSON, has no `permissions` field, declares typed `defaults` + inferred `exports` (`variables` / `topics`), and custom `settings.html` (if any) supports Preset switching (`Dambo.preset.*`) & `Dambo.preset.appendToUrl()`.
+6. `display.html` / `input.html` / `control.html` remain pure transparent (auto-getting `html.dambo-web-fallback` in normal browsers), zero-click auto-starting, and keep top corners clear of Desktop control capsules.

@@ -49,7 +49,7 @@ export const I18N = [
     ['btn_copy_url', '复制浏览器源', 'Copy Board URL', 'URLをコピー'], ['btn_copy_nosafe', '复制纯净链接 (?safe_top=0)', 'Copy Clean URL (?safe_top=0)', '余白なしURL (?safe_top=0)'],
     ['archive_title', '历史场次归档', 'Archived Sessions', '過去配信アーカイブ'], ['archive_empty', '暂无历史场次归档', 'No archived sessions yet', 'アーカイブはまだありません'],
     ['archive_view', '查看详情', 'Inspect', '詳細'], ['archive_delete', '删除', 'Delete', '削除'], ['archive_close', '关闭详情', 'Close', '閉じる'],
-    ['scene_label', '外观配置场景', 'Style Scene', 'スタイル対象シーン'], ['session_started', '场次开始于', 'Started', '開始時刻'],
+    ['preset_label', '外观配置预设', 'Style Preset', 'スタイルプリセット'], ['session_started', '场次开始于', 'Started', '開始時刻'],
     ['toast_saved', '配置已保存并同步', 'Settings saved', '設定を保存しました'], ['toast_reset', '已恢复默认配置', 'Reset to defaults', 'デフォルトに戻しました'],
     ['toast_new_session', '已归档上一场并开启新场次', 'Archived previous & started new', '前回をアーカイブし新規開始しました'], ['toast_copied', '已复制链接', 'Copied URL', 'URLをコピーしました'],
 ].reduce((d, [k, z, e, j]) => (d['zh-CN'][k] = z, d.en[k] = e, d.ja[k] = j, d), { 'zh-CN': {}, en: {}, ja: {} });

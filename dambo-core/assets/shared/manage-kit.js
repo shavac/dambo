@@ -1,52 +1,57 @@
-/** Dambo 跨插件管理页共享工具集（原生 ES Module，无构建工具） */
+/** Dambo 跨插件设置页共享工具集（原生 ES Module，无构建工具） */
 
-export const SCENE_PRESET_LABELS = {
-    'zh-CN': { chat: '杂谈', game: '游戏', sing: '歌回', watch: '观影', host: '默认' },
-    en: { chat: 'Chat', game: 'Game', sing: 'Singing', watch: 'Watch', host: 'Default' },
-    ja: { chat: '雑談', game: 'ゲーム', sing: '歌枠', watch: '同時視聴', host: 'デフォルト' },
+export const CANVAS_PRESET_LABELS = {
+    'zh-CN': { chat: '杂谈', game: '游戏', sing: '歌回', watch: '鉴赏' },
+    en: { chat: 'Chat', game: 'Game', sing: 'Singing', watch: 'Watch' },
+    ja: { chat: '雑談', game: 'ゲーム', sing: '歌枠', watch: '同時視聴' },
 };
 
-export function sceneUrlKey(sc) {
-    if (!sc || typeof sc !== 'object') return '0';
-    return (typeof sc.slug === 'string' && sc.slug.trim()) || String(Number(sc.id || 0) || 0);
+export function formatPresetLabel(p, locale = 'zh-CN', defaultLabel = 'default') {
+    if (!p || p === 'default') return defaultLabel;
+    if (typeof p === 'string') return CANVAS_PRESET_LABELS[locale]?.[p] || p;
+    const key = String(p.name || '').trim();
+    const mapped = CANVAS_PRESET_LABELS[locale]?.[key];
+    return mapped || (p.label && p.label.trim()) || key || defaultLabel;
 }
 
-export function formatSceneName(sc, defaultLabel = '默认场景') {
-    if (!sc || typeof sc !== 'object') return `${defaultLabel} (0)`;
-    const id = Number(sc.id || 0), name = String(sc.name || '').trim();
-    return id === 0 ? (name || defaultLabel) : (name || `场景 #${id}`);
-}
-
-export function formatSceneLabelWithKey(sc, defaultLabel = '默认场景') {
-    const id = Number(sc?.id || 0), name = formatSceneName(sc, defaultLabel);
-    return id === 0 ? `${name} (0)` : `${name} [${sceneUrlKey(sc)}]`;
-}
-
-export function findSceneByRef(scenes, ref) {
-    const list = Array.isArray(scenes) ? scenes : [];
-    const target = String(ref ?? '').trim().toLowerCase();
-    if (!target || target === '0' || target === 'default') return list.find((s) => Number(s?.id) === 0) || null;
-    return list.find((s) => s && (String(s.id) === target || (typeof s.slug === 'string' && s.slug.trim().toLowerCase() === target))) || null;
-}
-
-export function updateUrlSceneParam(sceneKey) {
+export function updateUrlPresetParam(presetName) {
     try {
         const url = new URL(window.location.href);
-        (!sceneKey || sceneKey === '0') ? url.searchParams.delete('scene') : url.searchParams.set('scene', String(sceneKey));
+        const clean = String(presetName || '').trim().toLowerCase();
+        (!clean || clean === 'default') ? url.searchParams.delete('preset') : url.searchParams.set('preset', clean);
         window.history.replaceState({}, '', url.toString());
     } catch (_) {}
 }
 
-export function renderSceneOptions(selectEl, scenes, currentRef, opts = {}) {
+export function renderPresetOptions(selectEl, presets, currentPreset, opts = {}) {
     if (!selectEl) return;
-    const list = Array.isArray(scenes) ? scenes : [], fmt = opts.formatLabel || formatSceneLabelWithKey;
-    selectEl.replaceChildren(...list.map((sc) => {
+    const list = Array.isArray(presets) ? presets : [];
+    const defaultLabel = opts.defaultLabel || '默认 (default)';
+    const includeDefault = opts.includeDefault !== false;
+    const locale = opts.locale || resolveLocale();
+    const options = [];
+    if (includeDefault) {
         const opt = document.createElement('option');
-        opt.value = sceneUrlKey(sc); opt.textContent = fmt(sc);
-        return opt;
-    }));
-    const matched = findSceneByRef(list, currentRef);
-    if (matched) selectEl.value = sceneUrlKey(matched);
+        opt.value = 'default';
+        opt.textContent = defaultLabel;
+        options.push(opt);
+    }
+    for (const p of list) {
+        const name = typeof p === 'string' ? p : String(p?.name || '').trim();
+        if (!name || name === 'default') continue;
+        const opt = document.createElement('option');
+        opt.value = name;
+        const lbl = formatPresetLabel(p, locale, name);
+        opt.textContent = lbl === name ? name : `${lbl} (${name})`;
+        options.push(opt);
+    }
+    selectEl.replaceChildren(...options);
+    const cur = String(currentPreset || 'default').trim().toLowerCase() || 'default';
+    if (Array.from(selectEl.options).some((o) => o.value === cur)) {
+        selectEl.value = cur;
+    } else if (selectEl.options.length > 0) {
+        selectEl.value = selectEl.options[0].value;
+    }
 }
 
 export function createToast(el) {
@@ -269,7 +274,7 @@ export function renderSchemaFields(container, fields, draft, { overrides = new S
         list.forEach((f) => {
             const ctrl = createTypedInput(f.key, draft[f.key], f, (val) => { draft[f.key] = val; onFieldChange?.(f.key, val); });
             controls.set(f.key, ctrl);
-            const ov = el('span', `override-badge${overrides.has(f.key) ? '' : ' hidden'}`, translate('override_badge') === 'override_badge' ? 'Scene' : translate('override_badge'));
+            const ov = el('span', `override-badge${overrides.has(f.key) ? '' : ' hidden'}`, translate('override_badge') === 'override_badge' ? 'Preset' : translate('override_badge'));
             badges.set(f.key, ov);
             const isBool = f.type === 'bool' || f.type === 'boolean' || typeof draft[f.key] === 'boolean';
             grid.appendChild(isBool
@@ -297,7 +302,9 @@ export async function mountSchemaManagePage({
     const D = window.Dambo, el = D.utils.el;
     if (new URLSearchParams(location.search).get('embed') === '1') document.body.classList.add('is-embedded');
     const lbl = (k, fb) => (translate(k) === k ? fb : translate(k));
-    const sceneSel = el('select', { className: 'tb-select tb-select-sm', id: 'scene-select' });
+    const presetSel = el('select', { className: 'tb-select tb-select-sm', id: 'preset-select' });
+    const addPresetBtn = el('button', { className: 'tb-btn tb-btn-sm embed-hide', id: 'btn-add-preset', title: lbl('add_preset', '新建预设') }, '+');
+    const delPresetBtn = el('button', { className: 'tb-btn tb-btn-sm tb-btn-danger embed-hide', id: 'btn-del-preset', title: lbl('del_preset', '删除预设') }, '×');
     const dirtyDot = el('span', { className: 'dirty-dot', id: 'dirty-dot' });
     const saveBtn = el('button', { className: 'tb-btn tb-btn-primary', id: 'btn-save' }, lbl('save', '保存'));
     const resetBtn = el('button', { className: 'tb-btn', id: 'btn-reset' }, lbl('reset', '恢复默认'));
@@ -311,10 +318,10 @@ export async function mountSchemaManagePage({
     );
     const authModal = createAuthModalController({ modalEl: authBackdrop, inputEl: authInput, submitBtn: authSubmit, cancelBtn: authCancel, errorEl: authErr, onUnlock: (tok) => D.plugin.unlockManage(tok) });
 
-    let scenes = [], curSceneId = D.scene?.id || 0, draft = normalize({}), overrides = new Set();
+    let presets = [], curPreset = D.preset?.name || 'default', draft = normalize({}), overrides = new Set();
     const extraBtns = extraActions.map((a) => {
         const b = el('button', { className: `tb-btn ${a.cls || ''}`.trim(), id: a.id }, translate(a.label));
-        const run = () => runWithAuthRetry(() => a.onClick({ showToast, authModal, getScene: () => curSceneId }), authModal);
+        const run = () => runWithAuthRetry(() => a.onClick({ showToast, authModal, getPreset: () => curPreset }), authModal);
         if (a.armedText) createArmedConfirmButton(b, { armedText: () => translate(a.armedText), onConfirm: run });
         else b.addEventListener('click', run);
         return b;
@@ -322,7 +329,7 @@ export async function mountSchemaManagePage({
 
     const formBox = el('div', 'stack'), extraBox = el('div', 'stack');
     const topbar = el('header', 'topbar',
-        el('div', 'tb-left', el('div', 'brand', el('span', 'brand-dot'), el('span', 'brand-title', translate(title || D.plugin.name || 'Plugin'))), sceneSel, dirtyDot),
+        el('div', 'tb-left', el('div', 'brand', el('span', 'brand-dot'), el('span', 'brand-title', translate(title || D.plugin.name || 'Plugin'))), presetSel, addPresetBtn, delPresetBtn, dirtyDot),
         el('div', 'tb-right', ...extraBtns, copyBtn, resetBtn, saveBtn)
     );
     root.replaceChildren(topbar, el('main', 'manage-shell', formBox, extraBox), authBackdrop, toastEl);
@@ -331,50 +338,77 @@ export async function mountSchemaManagePage({
     tracker.onChange((d) => dirtyDot.classList.toggle('active', d));
     const formApi = renderSchemaFields(formBox, fields, draft, { overrides, translate, onFieldChange: (k, v) => tracker.update(k, v) });
 
-    async function loadScene(sid) {
-        curSceneId = Number(sid || 0);
+    async function refreshPresets() {
+        try {
+            const res = await D.preset.list();
+            presets = Array.isArray(res?.presets) ? res.presets : (Array.isArray(res) ? res : []);
+        } catch (_) { presets = []; }
+        renderPresetOptions(presetSel, presets, curPreset);
+        delPresetBtn.style.display = curPreset === 'default' ? 'none' : '';
+    }
+
+    async function loadPreset(name) {
+        curPreset = String(name || 'default').trim().toLowerCase() || 'default';
+        updateUrlPresetParam(curPreset);
+        delPresetBtn.style.display = curPreset === 'default' ? 'none' : '';
         const [cfg, entryMap] = await Promise.all([
-            curSceneId > 0 ? D.config.getForScene(curSceneId) : D.config.get(),
-            curSceneId > 0 && D.config.getEntryForScene ? D.config.getEntryForScene(curSceneId).catch(() => ({})) : Promise.resolve({}),
+            D.config.getForPreset(curPreset),
+            curPreset !== 'default' && D.config.getEntryForPreset ? D.config.getEntryForPreset(curPreset).catch(() => ({})) : Promise.resolve({}),
         ]);
         draft = normalize(cfg || {});
-        overrides = new Set(Object.keys(entryMap || {}));
+        overrides = new Set(Object.entries(entryMap || {}).filter(([, v]) => v?.overridden).map(([k]) => k));
         formApi.sync(draft, overrides);
         tracker.setInitial(draft);
     }
 
-    try {
-        const res = await D.scene.list();
-        scenes = Array.isArray(res?.scenes) ? res.scenes : (Array.isArray(res) ? res : []);
-        if (!curSceneId && Number(res?.active_scene || 0) > 0) curSceneId = Number(res.active_scene);
-    } catch (_) { scenes = []; }
-    renderSceneOptions(sceneSel, scenes, D.scene?.key || curSceneId);
-    const matched = findSceneByRef(scenes, D.scene?.key || curSceneId);
-    if (matched) curSceneId = Number(matched.id || 0);
-    await loadScene(curSceneId);
+    await refreshPresets();
+    await loadPreset(curPreset);
 
-    sceneSel.addEventListener('change', () => { const sc = findSceneByRef(scenes, sceneSel.value); updateUrlSceneParam(sceneSel.value); loadScene(sc ? sc.id : 0); });
+    presetSel.addEventListener('change', () => { loadPreset(presetSel.value); });
+    addPresetBtn.addEventListener('click', () => runWithAuthRetry(async () => {
+        const raw = window.prompt(lbl('prompt_new_preset', '输入新预设名称 (小写字母/数字/-/_)：'), '');
+        if (!raw) return;
+        const name = raw.trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') {
+            showToast(lbl('invalid_preset_name', '预设名仅允许小写字母、数字、-、_，且不能为 default'), 'danger');
+            return;
+        }
+        await D.preset.create({ name, label: name });
+        curPreset = name;
+        await refreshPresets();
+        await loadPreset(curPreset);
+        showToast(lbl('preset_created', '已创建预设'), 'ok');
+    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
+    delPresetBtn.addEventListener('click', () => runWithAuthRetry(async () => {
+        if (curPreset === 'default') return;
+        if (!window.confirm(`删除预设 "${curPreset}"？`)) return;
+        await D.preset.remove(curPreset);
+        curPreset = 'default';
+        await refreshPresets();
+        await loadPreset('default');
+        showToast(lbl('preset_deleted', '已删除预设'), 'ok');
+    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
     copyBtn.addEventListener('click', async () => {
         const base = `${location.origin}/${encodeURIComponent(D.plugin.name)}/`;
-        await copyToClipboard(curSceneId > 0 ? D.scene.appendToUrl(base, sceneSel.value) : base);
+        await copyToClipboard(D.preset.appendToUrl(base, curPreset));
         showToast('已复制链接', 'ok');
     });
     saveBtn.addEventListener('click', () => runWithAuthRetry(async () => {
         const next = normalize(formApi.read());
-        curSceneId > 0 ? await D.config.setForScene(curSceneId, next) : await D.config.set(next);
-        await loadScene(curSceneId);
+        await D.config.setForPreset(curPreset, next);
+        await loadPreset(curPreset);
         showToast('配置已保存', 'ok');
-        onSaved?.(next, curSceneId);
+        onSaved?.(next, curPreset);
     }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
     resetBtn.addEventListener('click', () => runWithAuthRetry(async () => {
-        await D.config.reset();
-        await loadScene(curSceneId);
+        await D.config.resetForPreset(curPreset);
+        await loadPreset(curPreset);
         showToast('已恢复默认配置', 'ok');
     }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
     window.addEventListener('keydown', (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveBtn.click(); } });
 
-    if (typeof extraMount === 'function') await extraMount(extraBox, { showToast, authModal, getScene: () => curSceneId, getDraft: () => draft, reload: () => loadScene(curSceneId) });
-    return { showToast, authModal, loadScene, getScene: () => curSceneId, getDraft: () => draft };
+    if (typeof extraMount === 'function') await extraMount(extraBox, { showToast, authModal, getPreset: () => curPreset, getDraft: () => draft, reload: () => loadPreset(curPreset) });
+    return { showToast, authModal, loadPreset, getPreset: () => curPreset, getDraft: () => draft };
 }
 
 export async function mountAclPanel(container, { authModal, showToast } = {}) {

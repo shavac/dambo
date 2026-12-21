@@ -18,10 +18,10 @@ export async function safeInvoke(cmd, args, { lockKey = null, toastOk = '', errL
     });
 }
 
-export async function toggleDesktopOverlay(pluginName, isOpen, displayName, sceneId = null) {
+export async function toggleDesktopOverlay(pluginName, role, preset, isOpen, displayName) {
     const cmd = isOpen ? 'close_plugin_desktop' : 'open_plugin_desktop';
     const toastOk = t(isOpen ? 'toast.closed_desktop' : 'toast.opened_desktop', { name: displayName });
-    const args = sceneId !== null && Number(sceneId) > 0 ? { pluginName, sceneId: Number(sceneId) } : { pluginName };
+    const args = { pluginName, role, ...(preset && preset !== 'default' ? { preset } : {}) };
     return (await safeInvoke(cmd, args, { toastOk, errLabel: 'toggle desktop overlay' })) !== undefined;
 }
 

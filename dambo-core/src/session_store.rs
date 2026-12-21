@@ -5,7 +5,7 @@
 //! B-Tree key histograms, and ordered `StreamFrame` broadcasting are delegated to `pekv::stream`.
 
 use crate::db::KEY_SESSION_REGISTRY;
-use crate::model::{MedalColors, RawBiliEvent, RelationTail, now_unix_ms};
+use crate::model::{MedalColors, RawBiliEvent, RelationTail, SessionSummary, now_unix_ms};
 use anyhow::{Result, anyhow};
 use chrono::{Local, TimeZone};
 use pekv::redb::Database;
@@ -902,6 +902,49 @@ impl SessionEventStore {
             next_before_ts: page.next_before_ts,
             next_before_id: page.next_before_id,
         })
+    }
+
+    pub fn read_current_session_events(
+        &self,
+        room_id: u64,
+        max_non_paid: usize,
+    ) -> Option<(SessionSummary, Vec<RawBiliEvent>)> {
+        if room_id == 0 {
+            return None;
+        }
+        let mut summary = SessionSummary::default();
+        let mut paid = Vec::new();
+        let mut tail = std::collections::VecDeque::with_capacity(max_non_paid.min(2048));
+        let mut any = false;
+        self.inner
+            .scan_index(&room_partition(room_id), None, None, |stream_ev| {
+                let Ok(ev) = serde_json::from_value::<RawBiliEvent>(stream_ev.payload) else {
+                    return;
+                };
+                if matches!(ev.kind.as_str(), "room_info" | "session_end") {
+                    return;
+                }
+                any = true;
+                crate::recorder::accumulate_session_summary(&mut summary, &ev.kind, ev.price);
+                if matches!(
+                    ev.kind.as_str(),
+                    "superchat" | "super_chat" | "guard" | "gift"
+                ) {
+                    paid.push(ev);
+                } else if max_non_paid > 0 {
+                    if tail.len() >= max_non_paid {
+                        tail.pop_front();
+                    }
+                    tail.push_back(ev);
+                }
+            })
+            .ok()?;
+        if !any {
+            return None;
+        }
+        paid.extend(tail);
+        paid.sort_by_key(|ev| (ev.timestamp, ev.seq));
+        Some((summary, paid))
     }
 
     pub fn fetch_enters_before(

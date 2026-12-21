@@ -73,7 +73,7 @@ pub fn merge_exported_topics(
             runtime
                 .iter()
                 .filter(|t| {
-                    t.name != crate::scene::SCENE_CONFIG_WATCH_TOPIC
+                    t.name != crate::preset::PRESET_CONFIG_WATCH_TOPIC
                         && !decl_names.contains(t.name.as_str())
                 })
                 .map(|t| ResolvedExportedTopic {
@@ -162,7 +162,7 @@ pub(crate) fn render_plugin_ai_contract_with_topics(
          ## 1. 目标插件标识与边界\n\n\
          - **插件名称**: {title}\n\
          - **调用目标标识 (`target`)**: `{}`（`plugin_id`: `{}`，`namedomain`: `{}`，版本 `v{}`）\n\
-         {desc}- **权限策略说明**: `open`/`strict` 仅控制基于 IP 的管理端网络访问边界；跨插件读写与受控 Topic（`public: false`）须经用户在 `/admin/acl` 或 `/{}/m` 明确 `approve`。\n\n\
+         {desc}- **权限策略说明**: `open`/`strict` 仅控制基于 IP 的管理端网络访问边界；跨插件读写与受控 Topic（`public: false`）须经用户在 `/admin/acl` 或 `/{}/s` 明确 `approve`。\n\n\
          ## 2. 对外暴露的状态变量（`exports.variables`）\n\n",
         info.name, info.plugin_id, info.namedomain, info.version, info.name
     );

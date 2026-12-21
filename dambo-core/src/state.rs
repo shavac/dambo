@@ -46,8 +46,13 @@ impl WindowBounds {
     }
 }
 
-pub fn window_bounds_key(window_key: &str, scene_id: u32) -> String {
-    format!("{}@{}", window_key.trim(), scene_id)
+pub fn window_bounds_key(window_key: &str, scope: &str) -> String {
+    let s = scope.trim();
+    if s.is_empty() {
+        window_key.trim().to_string()
+    } else {
+        format!("{}@{s}", window_key.trim())
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -59,11 +64,13 @@ pub struct AppPersistedState {
     pub room_history: Vec<RoomHistoryEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_raw: Option<bool>,
-    pub active_scene: u32,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub window_bounds: BTreeMap<String, WindowBounds>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub disabled_plugins: BTreeSet<String>,
+    /// Last-used quick action per role (`display` | `input` | `control` -> `overlay` | `copy` | `web`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_last_action: BTreeMap<String, String>,
 }
 
 pub struct StateStore {
@@ -133,6 +140,10 @@ impl StateStore {
             .filter_map(|n| non_empty_trim(&n).map(str::to_string))
             .filter(|n| n != "canvas")
             .collect();
+        state.role_last_action.retain(|k, v| {
+            matches!(k.as_str(), "display" | "input" | "control")
+                && matches!(v.as_str(), "overlay" | "copy" | "web")
+        });
         state
     }
 
@@ -154,24 +165,44 @@ impl StateStore {
     pub fn record_raw(&self) -> Option<bool> {
         self.state_tx.borrow().record_raw
     }
-    pub fn active_scene(&self) -> u32 {
-        self.state_tx.borrow().active_scene
-    }
     pub fn disabled_plugins(&self) -> BTreeSet<String> {
         self.state_tx.borrow().disabled_plugins.clone()
     }
     pub fn is_plugin_disabled(&self, name: &str) -> bool {
         non_empty_trim(name).is_some_and(|k| self.state_tx.borrow().disabled_plugins.contains(k))
     }
+    pub fn role_last_actions(&self) -> BTreeMap<String, String> {
+        self.state_tx.borrow().role_last_action.clone()
+    }
 
-    pub fn get_window_bounds(&self, window_key: &str, scene_id: u32) -> Option<WindowBounds> {
+    pub fn set_role_last_action(
+        &self,
+        role: &str,
+        action: &str,
+    ) -> Result<BTreeMap<String, String>> {
+        let r = role.trim().to_ascii_lowercase();
+        let a = action.trim().to_ascii_lowercase();
+        if !matches!(r.as_str(), "display" | "input" | "control") {
+            return Err(anyhow!("Invalid role '{role}'"));
+        }
+        if !matches!(a.as_str(), "overlay" | "copy" | "web") {
+            return Err(anyhow!("Invalid action '{action}'"));
+        }
+        Ok(self
+            .update_and_persist(|s| {
+                s.role_last_action.insert(r, a);
+            })?
+            .role_last_action)
+    }
+
+    pub fn get_window_bounds(&self, window_key: &str, scope: &str) -> Option<WindowBounds> {
         let key = non_empty_trim(window_key)?;
         let g = self.state_tx.borrow();
         g.window_bounds
-            .get(&window_bounds_key(key, scene_id))
+            .get(&window_bounds_key(key, scope))
             .or_else(|| {
-                (scene_id != 0)
-                    .then(|| g.window_bounds.get(&window_bounds_key(key, 0)))
+                (!scope.trim().is_empty())
+                    .then(|| g.window_bounds.get(&window_bounds_key(key, "")))
                     .flatten()
             })
             .copied()
@@ -181,13 +212,13 @@ impl StateStore {
     pub fn set_window_bounds(
         &self,
         window_key: &str,
-        scene_id: u32,
+        scope: &str,
         bounds: WindowBounds,
     ) -> Result<()> {
         let Some(key) = non_empty_trim(window_key).filter(|_| bounds.is_valid()) else {
             return Ok(());
         };
-        let (sk, fk) = (window_bounds_key(key, scene_id), window_bounds_key(key, 0));
+        let (sk, fk) = (window_bounds_key(key, scope), window_bounds_key(key, ""));
         let _guard = self.write_lock.lock().expect("StateStore poisoned");
         let mut next = self.snapshot();
         if next.window_bounds.get(&sk) == Some(&bounds)
@@ -195,30 +226,10 @@ impl StateStore {
         {
             return Ok(());
         }
-        next.window_bounds.insert(sk.clone(), bounds);
-        next.window_bounds.insert(fk.clone(), bounds);
+        next.window_bounds.insert(sk, bounds);
+        next.window_bounds.insert(fk, bounds);
         while next.window_bounds.len() > MAX_WINDOW_BOUNDS {
             next.window_bounds.pop_first();
-        }
-        self.write_state(&next)?;
-        self.state_tx.send_if_modified(|s| {
-            s.window_bounds = next.window_bounds;
-            false
-        });
-        Ok(())
-    }
-
-    pub fn prune_scene_window_bounds(&self, scene_id: u32) -> Result<()> {
-        if scene_id == 0 {
-            return Ok(());
-        }
-        let suffix = format!("@{scene_id}");
-        let _guard = self.write_lock.lock().expect("StateStore poisoned");
-        let mut next = self.snapshot();
-        let before = next.window_bounds.len();
-        next.window_bounds.retain(|k, _| !k.ends_with(&suffix));
-        if next.window_bounds.len() == before {
-            return Ok(());
         }
         self.write_state(&next)?;
         self.state_tx.send_if_modified(|s| {
@@ -298,10 +309,6 @@ impl StateStore {
 
     pub fn set_record_raw(&self, record_raw: Option<bool>) -> Result<AppPersistedState> {
         self.update_and_persist(|s| s.record_raw = record_raw)
-    }
-
-    pub fn set_active_scene(&self, scene_id: u32) -> Result<AppPersistedState> {
-        self.update_and_persist(|s| s.active_scene = scene_id)
     }
 
     pub fn set_plugin_disabled(&self, name: &str, disabled: bool) -> Result<AppPersistedState> {
@@ -407,31 +414,41 @@ mod tests {
             width: 400,
             height: 600,
         };
-        store.set_window_bounds("plugin:stats", 1, b1).unwrap();
+        store
+            .set_window_bounds("plugin:stats:display", "default", b1)
+            .unwrap();
         assert!(!rx.has_changed().unwrap());
-        assert_eq!(store.get_window_bounds("plugin:stats", 1), Some(b1));
-        assert_eq!(store.get_window_bounds("plugin:stats", 9), Some(b1));
-        store.prune_scene_window_bounds(1).unwrap();
-        assert!(
-            !store
-                .snapshot()
-                .window_bounds
-                .contains_key("plugin:stats@1")
+        assert_eq!(
+            store.get_window_bounds("plugin:stats:display", "default"),
+            Some(b1)
         );
-        assert!(
-            store
-                .snapshot()
-                .window_bounds
-                .contains_key("plugin:stats@0")
+        assert_eq!(
+            store.get_window_bounds("plugin:stats:display", "night"),
+            Some(b1)
         );
         assert!(store.set_plugin_disabled("canvas", true).is_err());
         store.set_plugin_disabled("guest-radar", true).unwrap();
         assert!(store.is_plugin_disabled("guest-radar"));
+        store.set_role_last_action("display", "overlay").unwrap();
+        assert_eq!(
+            store.role_last_actions().get("display").map(String::as_str),
+            Some("overlay")
+        );
         drop(store);
 
         let reopened = StateStore::open(&db_path).unwrap();
         assert_eq!(reopened.locale().as_deref(), Some("ja"));
-        assert_eq!(reopened.get_window_bounds("plugin:stats", 1), Some(b1));
+        assert_eq!(
+            reopened.get_window_bounds("plugin:stats:display", "default"),
+            Some(b1)
+        );
         assert!(reopened.is_plugin_disabled("guest-radar"));
+        assert_eq!(
+            reopened
+                .role_last_actions()
+                .get("display")
+                .map(String::as_str),
+            Some("overlay")
+        );
     }
 }

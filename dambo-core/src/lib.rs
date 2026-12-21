@@ -1,4 +1,3 @@
-pub mod active_plugins;
 pub mod api;
 pub(crate) mod assets;
 pub mod auth;
@@ -14,8 +13,8 @@ pub mod net;
 pub mod plugin;
 pub(crate) mod plugin_hub;
 pub mod presence;
+pub mod preset;
 pub(crate) mod recorder;
-pub mod scene;
 pub mod server;
 pub mod session_store;
 pub mod state;
@@ -35,9 +34,9 @@ use crate::{
         now_unix_ms,
     },
     plugin::{PluginInfo, PluginRegistry},
-    presence::InstanceRegistry,
+    presence::{InstanceRegistry, PageRole},
+    preset::{PresetRecord, PresetStore, append_preset_query},
     recorder::Recorder,
-    scene::{SceneRecord, SceneStore, append_scene_query_ref},
     server::AppState,
     session_store::SessionEventStore,
     state::{AppPersistedState, RoomHistoryEntry, StateStore},
@@ -96,7 +95,7 @@ pub struct DamboRuntime {
     pub log_dir: PathBuf,
     pub config: Arc<Config>,
     pub state_store: Arc<StateStore>,
-    pub scene_store: Arc<SceneStore>,
+    pub preset_store: Arc<PresetStore>,
     pub session_store: Arc<SessionEventStore>,
     pub plugin_store: Arc<WebStateStore>,
     pub asset_store: Arc<AssetStore>,
@@ -147,18 +146,8 @@ impl DamboRuntime {
             .unwrap_or(base_dir.as_path())
             .join("sessions");
         let state_store = Arc::new(StateStore::from_db(db.clone()));
-        let scene_store = Arc::new(SceneStore::from_db(db.clone()));
+        let preset_store = Arc::new(PresetStore::from_db(db.clone()));
         let session_store = Arc::new(SessionEventStore::new(db.clone(), sessions_dir)?);
-        let saved = state_store.active_scene();
-        if saved == scene::DEFAULT_SCENE_ID || !scene_store.contains(saved) {
-            let def = scene_store
-                .resolve_scene_ref("host")
-                .or_else(|| scene_store.list().into_iter().next())
-                .map_or(scene::DEFAULT_SCENE_ID, |s| s.id);
-            if saved != def {
-                let _ = state_store.set_active_scene(def);
-            }
-        }
         let auto =
             state_store.current_room_id().is_some_and(|id| id > 0) || cfg.bilibili.room_id > 0;
         let rec_raw = state_store.record_raw().unwrap_or(cfg.record.record_raw);
@@ -172,7 +161,6 @@ impl DamboRuntime {
         let ip = resolve_bind_addr(&cfg.server.host, cfg.server.port).ip();
         let lo = ip.is_loopback() || ip.is_unspecified();
         let rec = Recorder::new(
-            cfg.record.enabled,
             rec_raw,
             rec_dir.clone(),
             cfg.record.filename_pattern.clone(),
@@ -185,7 +173,7 @@ impl DamboRuntime {
             rec_dir,
             log_dir,
             state_store,
-            scene_store,
+            preset_store,
             session_store,
             plugin_store,
             asset_store: Arc::new(AssetStore::new(assets_dir, quota)),
@@ -224,7 +212,7 @@ impl DamboRuntime {
             collector: self.collector.clone(),
             event_engine: self.event_engine.clone(),
             state_store: self.state_store.clone(),
-            scene_store: self.scene_store.clone(),
+            preset_store: self.preset_store.clone(),
             session_store: self.session_store.clone(),
             last_danmaku_sent_at: self.last_danmaku_sent_at.clone(),
             started_at: self.started_at,
@@ -237,76 +225,55 @@ impl DamboRuntime {
     pub fn is_loopback_accessible(&self) -> bool {
         self.loopback_accessible.load(Ordering::Acquire)
     }
-    pub fn local_loopback_host(&self) -> Option<&'static str> {
-        match self.config.server.host.trim() {
-            "::" | "[::]" | "::1" | "[::1]" => Some("[::1]"),
-            "" | "0.0.0.0" => Some("localhost"),
-            "127.0.0.1" => Some("127.0.0.1"),
-            s if s.eq_ignore_ascii_case("localhost") => Some("localhost"),
-            s if self.is_loopback_accessible() => {
-                let v6 = s
-                    .trim_matches(['[', ']'])
-                    .parse::<IpAddr>()
-                    .is_ok_and(|ip| ip.is_ipv6());
-                Some(if v6 { "[::1]" } else { "127.0.0.1" })
-            }
-            _ => None,
-        }
-    }
     pub fn local_http_origin(&self) -> String {
-        let host = self.local_loopback_host().map_or_else(
-            || server::format_url_host(server::connect_host(&self.config.server.host)),
-            str::to_string,
-        );
-        format!("http://{host}:{}", self.config.server.port)
+        format!("http://127.0.0.1:{}", self.config.server.port)
     }
-    pub fn plugin_url_for_scene(&self, name: &str, scene_id: u32) -> String {
-        let host = server::format_url_host(server::connect_host(&self.config.server.host));
-        let base = format!("http://{host}:{}/{name}/", self.config.server.port);
-        append_scene_query_ref(&base, self.scene_store.url_key_for_id(scene_id).as_deref())
+
+    /// Build the canonical relative route for `(plugin, role, preset)`.
+    pub fn plugin_role_path(&self, name: &str, role: PageRole, preset: Option<&str>) -> String {
+        let base = format!("/{name}{}", role.route_suffix());
+        append_preset_query(&base, preset)
     }
-    pub fn plugin_manage_url_for_scene(&self, name: &str, scene_id: u32) -> String {
-        let base = format!("{}/{name}/m", self.local_http_origin());
-        append_scene_query_ref(&base, self.scene_store.url_key_for_id(scene_id).as_deref())
+
+    /// Local `http://127.0.0.1:<port>` URL for overlays and local browser open (display/input/control).
+    pub fn plugin_local_url(&self, name: &str, role: PageRole, preset: Option<&str>) -> String {
+        let path = self.plugin_role_path(name, role, preset);
+        net::local_127_url(self.config.server.port, Some(&path), None)
     }
-    pub fn active_plugins_snapshot(&self) -> active_plugins::GlobalActivePluginsSnapshot {
-        let sid = self.active_scene();
-        active_plugins::compute_global_active_plugins(
-            sid,
-            &self.scene_store,
-            &self.plugins,
-            &self.instances,
-        )
-    }
-    pub fn active_plugins_for_scene(
+
+    /// External URL following `qr_host_mode` (mDNS -> LAN IP -> 127.0.0.1) for Copy / QR / Settings.
+    pub fn plugin_external_url(
         &self,
-        sref: &str,
-    ) -> Option<active_plugins::SceneActiveSummaryDto> {
-        let sid = self.active_scene();
-        active_plugins::compute_scene_active_plugins(
-            sref,
-            sid,
-            &self.scene_store,
-            &self.plugins,
-            &self.instances,
-        )
+        name: &str,
+        role: PageRole,
+        preset: Option<&str>,
+        include_admin_token: bool,
+    ) -> String {
+        let path = self.plugin_role_path(name, role, preset);
+        net::resolve_external_url(&self.config.server, Some(&path), include_admin_token)
     }
-    pub fn scenes_url(&self) -> String {
-        format!("{}/admin/scenes", self.local_http_origin())
-    }
-    pub fn scene_detail_url(&self, scene_id: u32) -> String {
-        self.plugin_manage_url_for_scene("canvas", scene_id)
-    }
+
     pub fn admin_url(&self, view: Option<&str>) -> String {
         let suf = match view.map(str::trim) {
             Some("plugins") => "/admin/plugins",
-            Some("scene" | "scenes") => "/admin/scenes",
             Some("acl") => "/admin/acl",
             Some("data") => "/admin/data",
             _ => "/",
         };
         format!("{}{suf}", self.local_http_origin())
     }
+
+    pub fn list_plugin_presets(&self, plugin_name: &str) -> Vec<PresetRecord> {
+        self.plugins
+            .get(plugin_name)
+            .map(|p| self.preset_store.list(&p.namedomain))
+            .unwrap_or_default()
+    }
+
+    pub fn presets_rx(&self) -> watch::Receiver<u64> {
+        self.preset_store.subscribe()
+    }
+
     pub fn is_port_in_use_error(err: &anyhow::Error) -> Option<SocketAddr> {
         err.chain().find_map(|c| {
             let e = c.downcast_ref::<server::ServerBindError>()?;
@@ -334,8 +301,7 @@ impl DamboRuntime {
 
     fn spawn_event_dispatcher(&self) -> tokio::task::JoinHandle<()> {
         let mut rx = self.collector.subscribe();
-        let (rec, hub, ee, ss, sess, auth, cancel) = (
-            self.recorder.clone(),
+        let (hub, ee, ss, sess, auth, cancel) = (
             self.hub.clone(),
             self.event_engine.clone(),
             self.state_store.clone(),
@@ -354,11 +320,6 @@ impl DamboRuntime {
                                 continue;
                             }
                             let std_ev = ev.sanitized_for_standard_stream();
-                            if (rec.is_enabled() || rec.is_record_raw_enabled())
-                                && let Err(e) = rec.record_sanitized_event(std_ev.clone())
-                            {
-                                log::error!("Recorder write failed: {e}");
-                            }
                             if ev.kind == "room_info" {
                                 let conn = hub.room_state().connected;
                                 let snap = ev.to_room_info(ev.room_id, &ev.room_uname);
@@ -436,11 +397,10 @@ impl DamboRuntime {
         plugin::sync_declared_topics_for_plugins(&self.plugin_store, &self.plugins.list()).await;
         plugin_hub::spawn_hub_watchers(
             self.plugin_hub.clone(),
-            self.scene_store.clone(),
+            self.preset_store.clone(),
             self.plugins.clone(),
             self.plugin_store.clone(),
             self.instances.clone(),
-            self.state_store.clone(),
             self.cancel.child_token(),
         );
         let (app_state, sc) = (self.build_app_state(), self.cancel.child_token());
@@ -541,27 +501,6 @@ impl DamboRuntime {
     pub fn plugins_rx(&self) -> watch::Receiver<Vec<PluginInfo>> {
         self.plugins.subscribe()
     }
-    pub fn scenes_rx(&self) -> watch::Receiver<Vec<SceneRecord>> {
-        self.scene_store.subscribe()
-    }
-    pub fn active_scene(&self) -> u32 {
-        self.scene_store
-            .resolve_effective_read_scene(Some(self.state_store.active_scene()))
-    }
-    pub fn set_active_scene(&self, id: u32) -> Result<u32> {
-        if id != scene::DEFAULT_SCENE_ID && !self.scene_store.contains(id) {
-            return Err(anyhow!("Scene #{id} not found"));
-        }
-        self.state_store.set_active_scene(id)?;
-        let slug = self.scene_store.slug_for_id(id);
-        plugin_hub::publish_active_scene_changed(
-            &self.plugin_hub,
-            &self.plugins,
-            id,
-            slug.as_deref(),
-        );
-        Ok(id)
-    }
     pub fn set_locale(&self, locale: Option<String>) -> Result<AppPersistedState> {
         let state = self.state_store.set_locale(locale)?;
         let eff = state.locale.as_deref().unwrap_or("zh-CN");
@@ -588,9 +527,10 @@ impl DamboRuntime {
             server_host: self.config.server.host.clone(),
             server_port: self.config.server.port,
             security_mode: self.config.server.security_mode,
+            qr_host_mode: self.config.server.qr_host_mode,
             history_rooms: persisted.room_history,
             record_raw: self.is_record_raw_enabled(),
-            active_scene: self.active_scene(),
+            role_last_actions: persisted.role_last_action,
         }
     }
     pub fn room_state_rx(&self) -> watch::Receiver<RoomStateSnapshot> {

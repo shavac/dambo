@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <base href="/canvas/" />
-  <title>场景画布 · 场景管理与可视化编排台</title>
+  <title>画布编排器 · Canvas Preset 编辑器</title>
   <link rel="stylesheet" href="./manage.css" />
 </head>
 <body>
@@ -18,11 +18,11 @@
           <span class="brand-title" data-i18n="brand_title">场景画布</span>
         </div>
         <div class="toolbar-group toolbar-scene-group">
-          <label class="toolbar-label" for="scene-select" data-i18n="scene_label">直播场景</label>
-          <select id="scene-select" class="tb-select"></select>
-          <button type="button" id="btn-scene-create" class="tb-btn" data-action="scene-create" data-i18n="btn_scene_create">新建</button>
-          <button type="button" id="btn-scene-edit" class="tb-btn" data-action="scene-edit" data-i18n="btn_scene_edit" disabled>编辑</button>
-          <button type="button" id="btn-scene-delete" class="tb-btn tb-btn-danger" data-action="scene-delete" data-i18n="btn_scene_delete" disabled>删除</button>
+          <label class="toolbar-label" for="preset-select" data-i18n="preset_label">画布预设</label>
+          <select id="preset-select" class="tb-select"></select>
+          <button type="button" id="btn-preset-create" class="tb-btn" data-action="preset-create" data-i18n="btn_preset_create">新建</button>
+          <button type="button" id="btn-preset-edit" class="tb-btn" data-action="preset-edit" data-i18n="btn_preset_edit" disabled>重命名</button>
+          <button type="button" id="btn-preset-delete" class="tb-btn tb-btn-danger" data-action="preset-delete" data-i18n="btn_preset_delete" disabled>删除</button>
         </div>
         <div class="toolbar-spacer"></div>
         <div class="toolbar-group">
@@ -62,8 +62,7 @@
         </div>
         <div class="toolbar-spacer"></div>
         <div class="toolbar-group toolbar-copy-group">
-          <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent" data-action="copy-locked" data-i18n="btn_copy_locked">复制本场景浏览器源</button>
-          <button type="button" id="btn-copy-follow-url" class="tb-btn" data-action="copy-follow" data-i18n="btn_copy_follow">复制随动浏览器源</button>
+          <button type="button" id="btn-copy-locked-url" class="tb-btn tb-btn-accent" data-action="copy-locked" data-i18n="btn_copy_locked">复制画布链接</button>
         </div>
       </div>
     </header>
@@ -117,7 +116,17 @@
             <code id="insp-plugin-id" class="insp-code">-</code>
           </div>
           <div class="insp-switch-box">
-            <label class="insp-checkbox-row" for="insp-use-default"><input type="checkbox" id="insp-use-default" /><span data-i18n="lbl_use_default">使用插件默认参数</span></label>
+            <div class="insp-field">
+              <label class="insp-label" for="insp-layer-role" data-i18n="lbl_layer_role">挂载端别</label>
+              <select id="insp-layer-role" class="insp-input">
+                <option value="display" data-i18n="layer_role_display">▣ 展示端 (/)</option>
+                <option value="input" data-i18n="layer_role_input">✎ 输入端 (/i)</option>
+              </select>
+            </div>
+            <div class="insp-field">
+              <label class="insp-label" for="insp-layer-preset" data-i18n="lbl_layer_preset">插件预设 (Preset)</label>
+              <select id="insp-layer-preset" class="insp-input"></select>
+            </div>
             <div class="insp-subhint" id="insp-effective-url">/-</div>
             <button type="button" id="btn-insp-open-plugin-config" class="tb-btn tb-btn-accent insp-config-btn" data-action="open-plugin-config" data-i18n="btn_insp_open_plugin_config">配置此插件参数 ↗</button>
           </div>
@@ -208,27 +217,23 @@
     </main>
   </div>
 
-  <div id="scene-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ui-scene-modal-title">
-    <form id="scene-modal-form" class="modal-card">
-      <h3 id="ui-scene-modal-title">新建直播场景</h3>
-      <p class="modal-desc" id="ui-scene-modal-desc"></p>
-      <div class="insp-field"><label class="insp-label" for="scene-modal-name-input" data-i18n="scene_modal_name_label">场景名称</label><input type="text" id="scene-modal-name-input" class="insp-input" maxlength="64" autocomplete="off" required /></div>
+  <div id="preset-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ui-preset-modal-title">
+    <form id="preset-modal-form" class="modal-card">
+      <h3 id="ui-preset-modal-title">新建画布预设</h3>
+      <p class="modal-desc" id="ui-preset-modal-desc"></p>
       <div class="insp-field">
-        <label class="insp-label" for="scene-modal-slug-input" data-i18n="scene_modal_slug_label">英文标识 (Slug)</label>
-        <input type="text" id="scene-modal-slug-input" class="insp-input mono" maxlength="32" autocomplete="off" />
-        <div class="insp-subhint" data-i18n="scene_modal_slug_hint"></div>
+        <label class="insp-label" for="preset-modal-key-input" data-i18n="preset_modal_key_label">英文标识 (Preset)</label>
+        <input type="text" id="preset-modal-key-input" class="insp-input mono" maxlength="32" autocomplete="off" required />
+        <div class="insp-subhint" data-i18n="preset_modal_key_hint"></div>
       </div>
       <div class="insp-field">
-        <label class="insp-label" for="scene-modal-color-input" data-i18n="scene_modal_color_label">场景主题色</label>
-        <div class="scene-modal-color-row">
-          <input type="color" id="scene-modal-color-input" class="scene-modal-color-input" value="#38bdf8" />
-          <div id="scene-modal-color-swatches" class="scene-modal-color-swatches"></div>
-        </div>
+        <label class="insp-label" for="preset-modal-label-input" data-i18n="preset_modal_label_label">显示名称</label>
+        <input type="text" id="preset-modal-label-input" class="insp-input" maxlength="64" autocomplete="off" required />
       </div>
-      <div id="scene-modal-error-text" class="modal-error hidden"></div>
+      <div id="preset-modal-error-text" class="modal-error hidden"></div>
       <div class="modal-actions">
-        <button type="button" id="btn-scene-modal-cancel" class="tb-btn" data-i18n="auth_cancel">取消</button>
-        <button type="submit" id="btn-scene-modal-submit" class="tb-btn tb-btn-primary">创建</button>
+        <button type="button" id="btn-preset-modal-cancel" class="tb-btn" data-i18n="auth_cancel">取消</button>
+        <button type="submit" id="btn-preset-modal-submit" class="tb-btn tb-btn-primary">创建</button>
       </div>
     </form>
   </div>

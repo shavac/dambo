@@ -1,6 +1,6 @@
 ---
 name: DAMBO_EDIT_PLUGIN
-description: 存量 Dambo 插件体检、重构与升级的 5 阶段导引向导，支持最小侵入式改动、多 Scene 适配与 plugin.json exports 契约补全。
+description: 存量 Dambo 插件体检、重构与升级的 5 阶段导引向导，支持最小侵入式改动、插件自治 Preset（?preset=）与 4 端体系（display/input/control/settings）适配及 plugin.json exports 契约补全。
 ---
 
 # DAMBO_EDIT_PLUGIN — 存量插件改造与升级向导
@@ -23,17 +23,17 @@ description: 存量 Dambo 插件体检、重构与升级的 5 阶段导引向导
 
 ## 阶段 ② — 存量代码与契约体检报告
 对照 `references/PLUGIN_SPEC.md` 全面检查存量代码，输出简明结构化体检报告：
-1. **目录与路由合规性**：`plugin.html`、目录名合法性、`<base href>`、`./` 相对路径、`<script src="/sdk/dambo.js"></script>` 同步优先加载、零硬编码主机端口。
-2. **安全边界**：`plugin.html` 含 `no-referrer`、自定义 `manage.html` 不含 `no-referrer`、零 `.innerHTML` / `outerHTML` / `insertAdjacentHTML`。
+1. **目录与 4 端路由合规性**：`display.html`（已从旧 `plugin.html` 迁移）、可选 `input.html`/`control.html`/`settings.html`（已从旧 `manage.html` 迁移）、目录名合法性、`<base href>`、`./` 相对路径、`<script src="/sdk/dambo.js"></script>` 同步优先加载、零硬编码主机端口。
+2. **安全边界与透明背景**：`display.html` 含 `no-referrer`、自定义 `settings.html` 不含 `no-referrer`、零 `.innerHTML` / `outerHTML` / `insertAdjacentHTML`、`display`/`input`/`control` 保持纯透明背景。
 3. **`plugin.json` 清单与契约**：JSON 合法性、无 `permissions` 字段、`defaults` 强类型完备度，以及 `exports.variables` / `exports.topics` 是否与实际存储/Topic 行为一致。
-4. **多 Scene 与跨插件 ACL 适配度**：`Dambo.config.get()/watch()` 是否接入、自定义 `manage.html` 是否具备 Scene 切换器与 `Dambo.scene.appendToUrl()`、跨插件调用是否正确处理 `Dambo.acl.check()/request()/onChange()`。
+4. **插件自治 Preset 与跨插件 ACL 适配度**：是否使用 `Dambo.config.subscribe()` / `Dambo.config.get()/watch()`（无旧版 `Dambo.scene` / `followActive`）、自定义 `settings.html` 是否具备 `Dambo.preset` 预设切换与 `Dambo.preset.appendToUrl()`、跨插件调用是否正确处理 `Dambo.acl.check()/request()/onChange()`。
 
 ## 阶段 ③ — 改动目标确认与确认闸门
 结合体检报告与用户确认本次改造目标：
 - 功能新增、Bug 修复或视觉样式调整点
 - 是否需要新增/替换本地素材文件（放入 `assets/`，支持跳过）
-- 是否新增跨插件联动（若需与其他插件联动，直接提示去 `/admin/plugins` 复制目标插件的 **AI 契约** 并粘贴）
-- 多 Scene 适配方案与由你自动推断补全的 `plugin.json` `exports` 清单
+- 是否新增跨插件联动（若需与其他插件联动，直接提示去目标插件设置页 `/<plugin>/s` 复制 **AI 契约** 并粘贴）
+- 4 端体系与 Preset 适配方案，以及由你自动推断补全的 `plugin.json` `exports` 清单
 
 **确认闸门**：
 - 若仍有不明确的改动细节，继续提出简短问题确认；
@@ -44,12 +44,12 @@ description: 存量 Dambo 插件体检、重构与升级的 5 阶段导引向导
 ## 阶段 ④ — 最小侵入式代码重构与 `plugin.json` 更新
 获得用户确认后：
 - 保留原 `plugin_id`、大版本号与既有存储数据结构，采用最小侵入式修改重构代码；
-- 同步更新 `plugin.json`（补齐强类型 `defaults` 与含标准 JSON Schema/示例的 `exports`），并为自定义管理页补齐多 Scene 切换与 URL 拼接；
-- 严格满足 `references/PLUGIN_SPEC.md` 全部硬性不变量。
+- 同步更新 `plugin.json`（补齐强类型 `defaults` 与含标准 JSON Schema/示例的 `exports`），并完成 4 端文件命名与 `Dambo.preset` 切换/URL 拼接升级；
+- 严格满足 `references/PLUGIN_SPEC.md` 全部硬性不变量（零回退提示标记）。
 
 ## 阶段 ⑤ — 回归验证清单
 给出针对本次改动的回归验收清单：
 1. 放入 `static/html/<plugin-name>/` 后约 200ms 自动热重载，桌面悬浮窗与 OBS 浏览器源控制台零报错；
 2. 原有持久化数据与已批准的跨插件 ACL 规则保持完整有效；
-3. 在 `/admin/scene/` 切换 `general (#0)` 与自定义 Scene（`?scene=<id>`）时，独立覆写与继承回退均正常工作；
-4. 在 `/admin/plugins` 点击「复制 AI 契约」可正确导出更新后的变量与 Topic Schema。
+3. `/<plugin>/`、`/i`、`/c`、`/s` 四端路由与静默回退正常，在 `/<plugin>/s` 切换 `default` 与命名 Preset（`?preset=<name>`）时，独立覆写与继承回退均正常工作；
+4. 导出的 AI 契约准确反映更新后的变量与 Topic Schema。

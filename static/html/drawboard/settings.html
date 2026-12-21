@@ -14,8 +14,10 @@
         <span class="brand-dot"></span>
         <span class="tb-title" data-i18n="brand_title">互动画板</span>
       </div>
-      <label class="tb-label" for="scene-select" data-i18n="scene_label">场景</label>
-      <select id="scene-select" class="tb-select tb-select-sm"></select>
+      <label class="tb-label" for="preset-select" data-i18n="preset_label">预设</label>
+      <select id="preset-select" class="tb-select tb-select-sm"></select>
+      <button type="button" id="btn-add-preset" class="tb-btn tb-btn-sm embed-hide" data-action="add-preset" title="新建预设">+</button>
+      <button type="button" id="btn-del-preset" class="tb-btn tb-btn-sm tb-btn-danger embed-hide" data-action="del-preset" title="删除预设">×</button>
       <div class="segmented wb-mode-seg" role="group" aria-label="Display Mode">
         <button type="button" class="seg-btn active" data-action="quick-mode" data-mode="persistent" data-i18n="mode_persistent">常驻保留</button>
         <button type="button" class="seg-btn" data-action="quick-mode" data-mode="fade" data-i18n="mode_fade">临时淡出</button>
@@ -24,8 +26,7 @@
     <div class="tb-right">
       <button type="button" class="tb-btn tb-btn-accent" data-action="open-saves" data-i18n="btn_saves">存档 / 导入导出</button>
       <button type="button" class="tb-btn embed-hide" data-action="open-qr" data-i18n="btn_qr">扫码画板</button>
-      <button type="button" class="tb-btn embed-hide" data-action="copy-locked" data-i18n="btn_copy_locked">复制本场景源</button>
-      <button type="button" class="tb-btn embed-hide" data-action="copy-follow" data-i18n="btn_copy_follow">复制随动源</button>
+      <button type="button" class="tb-btn embed-hide" data-action="copy-url" data-i18n="btn_copy_locked">复制展示链接</button>
       <button type="button" id="btn-toggle-settings" class="tb-btn" data-action="toggle-settings">
         <span class="dirty-dot" id="save-dirty-dot"></span>
         <span data-i18n="btn_settings">背景设置</span>

@@ -114,8 +114,12 @@ pub struct PluginInfo {
     pub major_version: u64,
     pub namedomain: String,
     pub route: String,
-    pub manage_route: String,
-    pub has_custom_manage: bool,
+    pub input_route: String,
+    pub control_route: String,
+    pub settings_route: String,
+    pub has_input: bool,
+    pub has_control: bool,
+    pub has_settings: bool,
     pub is_builtin: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -323,9 +327,7 @@ fn parse_exports_block(raw: Option<serde_json::Value>, plugin_name: &str) -> Plu
             }
             let res = matches!(
                 s.name.as_str(),
-                crate::scene::SCENE_CONFIG_WATCH_TOPIC
-                    | crate::scene::ACTIVE_SCENE_WATCH_TOPIC
-                    | crate::plugin_hub::LOCALE_WATCH_TOPIC
+                crate::preset::PRESET_CONFIG_WATCH_TOPIC | crate::plugin_hub::LOCALE_WATCH_TOPIC
             );
             if is_valid_export_ident(&s.name) && !res && seen_t.insert(s.name.clone()) {
                 exports.topics.push(s);
@@ -380,7 +382,7 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        if !path.is_dir() || !is_valid_plugin_name(name) || !path.join("plugin.html").is_file() {
+        if !path.is_dir() || !is_valid_plugin_name(name) || !path.join("display.html").is_file() {
             continue;
         }
         let m = fs::read_to_string(path.join("plugin.json"))
@@ -405,8 +407,12 @@ pub fn scan_plugins(html_dir: &Path) -> Vec<PluginInfo> {
             major_version,
             namedomain,
             route: format!("/{name}/"),
-            manage_route: format!("/{name}/m"),
-            has_custom_manage: path.join("manage.html").is_file(),
+            input_route: format!("/{name}/i"),
+            control_route: format!("/{name}/c"),
+            settings_route: format!("/{name}/s"),
+            has_input: path.join("input.html").is_file(),
+            has_control: path.join("control.html").is_file(),
+            has_settings: path.join("settings.html").is_file(),
             is_builtin: name == "canvas",
             title: non_empty_trim(m.name).or_else(|| non_empty_trim(m.title)),
             title_i18n: clean_i18n(m.title_i18n),
@@ -617,7 +623,7 @@ mod tests {
         }
         let demo_m = json!({"plugin_id": "demo", "version": "1.0.0", "exports": {
             "variables": [{"store": "persist", "namespace": "scores", "key": "u:<uid>"}, {"store": "persist", "namespace": "config", "key": "x"}],
-            "topics": [{"name": "events", "public": true}, {"name": "dambo-scene-cfg", "public": true}]
+            "topics": [{"name": "events", "public": true}, {"name": "dambo-preset-cfg", "public": true}]
         }});
         write_plugin(&dir, "demo", Some(&demo_m), false);
 

@@ -65,15 +65,8 @@
 .dambo-root.visible .dambo-topbar.dragging,.dambo-root.visible .dambo-topbar:active{background:rgba(255,255,255,.14);cursor:move}
 .dambo-meta{display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;pointer-events:none;overflow:hidden}
 .dambo-title{font-size:11.5px;font-weight:600;color:rgba(248,250,252,.9);text-shadow:0 1px 3px rgba(0,0,0,.85);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dambo-scene-tag{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:600;line-height:1;padding:3px 7px;border-radius:9999px;background:rgba(15,23,42,.76);border:1px solid rgba(255,255,255,.18);color:rgba(248,250,252,.94);white-space:nowrap}
-.dambo-scene-tag.has-color{border:1.5px solid var(--dambo-scene-color);box-shadow:0 0 8px rgba(var(--dambo-scene-rgb),.36)}
-.dambo-scene-tag.has-color::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dambo-scene-color);box-shadow:0 0 6px rgba(var(--dambo-scene-rgb),.75);flex-shrink:0}
-.dambo-scene-signal{position:fixed;top:0;left:0;right:0;height:4px;pointer-events:none;z-index:4;opacity:0;background:var(--dambo-scene-color,transparent)}
-.dambo-scene-signal.pulse{animation:dambo-overlay-scene-pulse .8s ease-out forwards}
-@keyframes dambo-overlay-scene-pulse{0%{opacity:.95;box-shadow:0 0 12px 2px rgba(var(--dambo-scene-rgb),.85)}55%{opacity:.85;box-shadow:0 0 16px 3px rgba(var(--dambo-scene-rgb),.6)}100%{opacity:0;box-shadow:0 0 0 0 rgba(var(--dambo-scene-rgb),0)}}
-.dambo-topbar.scene-pulse{animation:dambo-topbar-glow .8s ease-out}
-@keyframes dambo-topbar-glow{0%{box-shadow:inset 0 2px 0 var(--dambo-scene-color),0 0 14px rgba(var(--dambo-scene-rgb),.55)}100%{box-shadow:inset 0 0 0 transparent,0 0 0 transparent}}
-.dambo-scene-tag.hidden,.dambo-title.hidden{display:none}
+.dambo-preset-tag{flex-shrink:0;display:inline-flex;align-items:center;font-size:10px;font-weight:600;line-height:1;padding:3px 7px;border-radius:9999px;background:rgba(15,23,42,.76);border:1px solid rgba(255,255,255,.18);color:rgba(248,250,252,.94);white-space:nowrap}
+.dambo-preset-tag.hidden,.dambo-title.hidden{display:none}
 .dambo-actions{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;cursor:default}
 .dambo-btn{width:26px;height:26px;padding:0;margin:0;border:1px solid rgba(255,255,255,.16);border-radius:9999px;background:rgba(18,20,26,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:rgba(245,247,250,.92);display:inline-flex;align-items:center;justify-content:center;cursor:default;touch-action:manipulation;transition:background .15s ease,color .15s ease,border-color .15s ease}
 .dambo-btn svg{pointer-events:none}
@@ -90,7 +83,6 @@
 .dambo-close:hover{background:rgba(239,68,68,.88);border-color:rgba(248,113,113,.75);color:#fff}
 </style>
 <div id="dambo-root" class="dambo-root">
-  <div id="dambo-scene-signal" class="dambo-scene-signal"></div>
   <div class="dambo-frame"></div>
   ${[
     ['n', 'North'], ['s', 'South'], ['w', 'West'], ['e', 'East'],
@@ -99,7 +91,7 @@
   <div id="dambo-topbar" class="dambo-topbar">
     <div class="dambo-meta">
       <span id="dambo-plugin-title" class="dambo-title"></span>
-      <span id="dambo-scene-tag" class="dambo-scene-tag hidden"></span>
+      <span id="dambo-preset-tag" class="dambo-preset-tag hidden"></span>
     </div>
     <div id="dambo-actions" class="dambo-actions">
       <button type="button" id="dambo-pin-btn" class="dambo-btn dambo-pin" aria-pressed="false">${svg('dambo-pin-icon', '<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/>')}</button>
@@ -112,10 +104,9 @@
 
     const $ = (id) => shadow.getElementById(id);
     const rootEl = $('dambo-root');
-    const signalEl = $('dambo-scene-signal');
     const topBarEl = $('dambo-topbar');
     const titleEl = $('dambo-plugin-title');
-    const sceneTagEl = $('dambo-scene-tag');
+    const presetTagEl = $('dambo-preset-tag');
     const pinBtn = $('dambo-pin-btn');
     const passthroughBtn = $('dambo-passthrough-btn');
     const settingsBtn = $('dambo-settings-btn');
@@ -126,20 +117,9 @@
     setLabel(settingsBtn, T.settings || 'Plugin settings');
     setLabel(closeBtn, T.close || 'Close window (Esc)');
 
-    let lastSceneSig = '';
-    const parseHexRgb = (hex) => {
-      if (typeof hex !== 'string') return null;
-      const s = hex.trim();
-      if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(s)) return null;
-      const f = s.length === 4 ? s[1] + s[1] + s[2] + s[2] + s[3] + s[3] : s.slice(1);
-      return { hex: '#' + f.toLowerCase(), rgb: [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16)).join(', ') };
-    };
-    const pulseEl = (el, cls) => { if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };
-
-    const renderMeta = (meta, allowPulse) => {
+    const renderMeta = (meta) => {
       const title = typeof meta?.plugin_title === 'string' ? meta.plugin_title.trim() : '';
-      const scene = typeof meta?.scene_label === 'string' ? meta.scene_label.trim() : '';
-      const color = parseHexRgb(meta?.scene_color);
+      const preset = typeof meta?.preset_label === 'string' ? meta.preset_label.trim() : '';
       const loc = typeof meta?.locale === 'string' ? meta.locale.trim() : '';
       if (loc && document.documentElement.dataset.damboLocale !== loc) {
         document.documentElement.dataset.damboLocale = loc;
@@ -147,26 +127,12 @@
       }
       titleEl.textContent = title;
       titleEl.classList.toggle('hidden', !title);
-      sceneTagEl.textContent = scene;
-      sceneTagEl.classList.toggle('hidden', !scene);
-      sceneTagEl.classList.toggle('has-color', Boolean(color));
-      if (color) {
-        rootEl.style.setProperty('--dambo-scene-color', color.hex);
-        rootEl.style.setProperty('--dambo-scene-rgb', color.rgb);
-      } else {
-        rootEl.style.removeProperty('--dambo-scene-color');
-        rootEl.style.removeProperty('--dambo-scene-rgb');
-      }
-      const sig = `${scene}|${color ? color.hex : ''}`;
-      if (allowPulse && color && lastSceneSig && sig !== lastSceneSig) {
-        pulseEl(signalEl, 'pulse');
-        pulseEl(topBarEl, 'scene-pulse');
-      }
-      lastSceneSig = sig;
+      presetTagEl.textContent = preset;
+      presetTagEl.classList.toggle('hidden', !preset);
     };
-    renderMeta(INIT, false);
-    ov('get_overlay_meta').then((m) => m && typeof m === 'object' && renderMeta(m, false)).catch(() => {});
-    host.addEventListener('dambo-overlay-meta', (ev) => ev?.detail && typeof ev.detail === 'object' && renderMeta(ev.detail, true));
+    renderMeta(INIT);
+    ov('get_overlay_meta').then((m) => m && typeof m === 'object' && renderMeta(m)).catch(() => {});
+    host.addEventListener('dambo-overlay-meta', (ev) => ev?.detail && typeof ev.detail === 'object' && renderMeta(ev.detail));
 
     let isPinned = false, isPassthrough = false, hotzoneActive = false, touchHideTimer = null;
     const clearHideTimer = () => { if (touchHideTimer !== null) { clearTimeout(touchHideTimer); touchHideTimer = null; } };
@@ -326,7 +292,7 @@
     [
       [pinBtn, (e) => toggleOverlay('set_always_on_top', () => !isPinned, (n) => ({ pinned: n, passthrough: isPassthrough }), false, e)],
       [passthroughBtn, (e) => toggleOverlay('set_passthrough', () => !isPassthrough, () => ({ pinned: isPinned, passthrough: false }), true, e)],
-      [settingsBtn, () => ov('open_manage').catch((err) => console.error('[dambo overlay] open_manage failed:', err))],
+      [settingsBtn, () => ov('open_settings').catch((err) => console.error('[dambo overlay] open_settings failed:', err))],
       [closeBtn, () => closeWin().catch((err) => console.error('[dambo overlay] close failed:', err))],
     ].forEach(([btn, onClick]) => {
       btn.addEventListener('pointerdown', stop);

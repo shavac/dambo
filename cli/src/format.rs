@@ -393,7 +393,6 @@ pub fn format_room_info_lines(
     st: &RoomStateSnapshot,
     host: &str,
     port: u16,
-    rec_on: bool,
     rec_raw: bool,
 ) -> Vec<FeedEntry> {
     if info.room_id == 0 && st.room_id == 0 {
@@ -443,11 +442,10 @@ pub fn format_room_info_lines(
     } else {
         urls
     };
-    let rec = match (rec_on, rec_raw) {
-        (true, true) => "开启 (.jsonl + *_raw.jsonl)",
-        (true, false) => "开启 (.jsonl)",
-        (false, true) => "仅原始包 (*_raw.jsonl)",
-        (false, false) => "关闭",
+    let rec = if rec_raw {
+        "开启 (*_raw.jsonl)"
+    } else {
+        "关闭"
     };
     let mut rows = vec![
         card_row("房间", room),
@@ -679,7 +677,7 @@ pub fn format_plugins(plugins: &[PluginInfo], host: &str, port: u16) -> Vec<Feed
                 .map_or_else(String::new, |(w, h)| format!(" ({w}x{h})"));
             let url = format!(
                 " -> http://{uh}:{port}{}{sz}  [管理: {}]",
-                p.route, p.manage_route
+                p.route, p.settings_route
             );
             FeedEntry::row(vec![
                 sp(format!("  {tag} "), DarkGray),

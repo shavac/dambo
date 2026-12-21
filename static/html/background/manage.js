@@ -1,6 +1,6 @@
 import {
-    sceneUrlKey, findSceneByRef, updateUrlSceneParam, createToast, copyToClipboard,
-    createI18n, createAuthModalController, delegateActions, bindDropzone, SCENE_PRESET_LABELS,
+    formatPresetLabel, updateUrlPresetParam, renderPresetOptions, createToast, copyToClipboard,
+    createI18n, createAuthModalController, delegateActions, bindDropzone,
 } from '/sdk/shared/manage-kit.js';
 import {
     MAX_ITEMS, isVideoAsset, generateItemId, parseRgbaOrHex, hexAndAlphaToCss,
@@ -13,8 +13,9 @@ const $ = (id) => document.getElementById(id);
 const I18N_ROWS = {
     page_title: ['背景与边框 · 素材与画面编排台', 'Background & Frame · Asset & Layout Composer', '背景・フレーム · 素材＆レイアウト編集'],
     brand_title: ['背景与边框', 'Background & Frame', '背景・フレーム'],
-    scene_label: ['目标场景', 'Scene', 'シーン'],
-    btn_copy_url: ['复制本场景浏览器源', 'Copy Scene URL', 'このシーンのURLをコピー'],
+    preset_label: ['配置预设', 'Preset', 'プリセット'],
+    preset_default: ['默认 (default)', 'Default', 'デフォルト (default)'],
+    btn_copy_url: ['复制展示链接', 'Copy Display URL', '表示URLをコピー'],
     btn_reset: ['恢复默认', 'Reset', '初期化'],
     btn_save: ['保存并同步', 'Save & Sync', '保存して同期'],
     btn_saving: ['保存中…', 'Saving…', '保存中…'],
@@ -27,7 +28,7 @@ const I18N_ROWS = {
     quota_unlimited: ['已用 {{used}} · {{count}} 个上传素材（不限容量）', 'Used {{used}} · {{count}} uploaded (Unlimited)', '使用量 {{used}} · {{count}} 件（容量無制限）'],
     quota_limited: ['已用 {{used}} / {{max}} · {{count}} 个素材', 'Used {{used}} / {{max}} · {{count}} assets', '使用量 {{used}} / {{max}} · {{count}} 件'],
     badge_preset: ['内置预设', 'Preset', 'プリセット'], badge_used_here: ['当前使用', 'In Use', '使用中'],
-    badge_used_other: ['其他场景使用', 'Other Scene', '他シーン使用'], badge_idle: ['闲置', 'Unused', '未使用'],
+    badge_used_other: ['其他预设使用', 'Other Preset', '他プリセット使用'], badge_idle: ['闲置', 'Unused', '未使用'],
     btn_add_to_stage: ['+ 添加', '+ Add', '+ 追加'], btn_delete_asset: ['删除', 'Delete', '削除'],
     assets_empty: ['当前筛选下暂无素材，可点击上方上传图片', 'No matching assets. Upload images above to get started.', '該当する素材がありません。上からアップロードしてください。'],
     mode_label: ['展示模式', 'Display Mode', '表示モード'], mode_stack: ['多图同时叠加', 'Multi-Layer Stack', '複数重ね合わせ'], mode_slideshow: ['多图轮播', 'Slideshow', 'スライドショー'],
@@ -40,7 +41,7 @@ const I18N_ROWS = {
     lbl_brightness: ['整体亮度', 'Brightness', '明るさ'], lbl_global_opacity: ['整体不透明度', 'Opacity', '不透明度'], lbl_radius: ['圆角 (px)', 'Radius (px)', '角丸 (px)'],
     layers_title: ['当前画面图层', 'Active Layers', '配置レイヤー'],
     layers_hint: ['拖拽或点箭头调整叠加顺序（上方图层在前）', 'Drag or use arrows to reorder (top renders in front)', 'ドラッグまたは矢印で重なり順を調整（上が前面）'],
-    layers_empty: ['当前场景暂无图片图层', 'No layers in this scene yet', 'レイヤーがまだありません'],
+    layers_empty: ['当前预设暂无图片图层', 'No layers in this preset yet', 'レイヤーがまだありません'],
     inspector_title: ['单图属性调节', 'Image Inspector', '画像プロパティ'],
     insp_empty_title: ['未选中图层', 'No Layer Selected', 'レイヤー未選択'],
     insp_empty_desc: ['在上方图层列表点选任意图片，即可独立调节适配模式、位置偏移、缩放、不透明度与模糊度。', 'Select any layer above to configure fit mode, offset, scale, opacity, and blur.', '上のレイヤーを選択すると配置方法・位置・拡大率・不透明度・ぼかしを調整できます。'],
@@ -55,9 +56,9 @@ const I18N_ROWS = {
     auth_cancel: ['取消', 'Cancel', 'キャンセル'], auth_submit: ['解锁并重试', 'Unlock & Retry', '解除して再試行'],
     auth_failed: ['令牌验证失败：{{error}}', 'Unlock failed: {{error}}', '認証エラー：{{error}}'],
     scene_unselected: ['暂无可用场景', 'No Scenes', 'シーンなし'],
-    toast_saved: ['已保存并同步到「{{scene}}」', 'Saved & synced to "{{scene}}"', '「{{scene}}」に保存・同期しました'],
+    toast_saved: ['已保存并同步到「{{preset}}」', 'Saved & synced to "{{preset}}"', '「{{preset}}」に保存・同期しました'],
     toast_save_failed: ['保存失败：{{error}}', 'Save failed: {{error}}', '保存失敗：{{error}}'],
-    toast_reset_ok: ['已恢复「{{scene}}」的默认配置', 'Reset "{{scene}}" to default', '「{{scene}}」を初期設定に戻しました'],
+    toast_reset_ok: ['已恢复「{{preset}}」的默认配置', 'Reset "{{preset}}" to default', '「{{preset}}」を初期設定に戻しました'],
     toast_copied_url: ['已复制展示链接：{{url}}', 'Copied overlay URL: {{url}}', 'URLをコピーしました：{{url}}'],
     toast_copy_failed: ['复制失败，请检查剪贴板权限', 'Clipboard copy failed', 'コピーに失敗しました'],
     toast_uploaded: ['已上传 {{count}} 个素材', 'Uploaded {{count}} asset(s)', '{{count}} 件の素材をアップロードしました'],
@@ -66,17 +67,17 @@ const I18N_ROWS = {
     toast_delete_failed: ['删除素材失败：{{error}}', 'Delete failed: {{error}}', '削除失敗：{{error}}'],
     toast_max_items: ['最多支持 {{max}} 个图片图层', 'Maximum {{max}} layers allowed', 'レイヤー上限は {{max}} 件です'],
     toast_added_layer: ['已添加图层：{{name}}', 'Added layer: {{name}}', 'レイヤーを追加：{{name}}'],
-    confirm_unsaved_switch: ['当前场景有未保存的修改，切换场景将丢弃更改，确定继续吗？', 'You have unsaved changes. Discard and switch scene?', '未保存の変更があります。破棄してシーンを切り替えますか？'],
-    confirm_reset_scene: ['确定恢复当前场景为默认透明配置吗？', 'Reset this scene to the default transparent layout?', 'このシーンをデフォルトの透過設定に戻しますか？'],
+    confirm_unsaved_switch: ['当前预设存在未保存的修改，切换将丢弃更改，确定继续吗？', 'You have unsaved changes. Discard and switch preset?', '未保存の変更があります。破棄してプリセットを切り替えますか？'],
+    confirm_reset_scene: ['确定恢复当前预设为默认透明配置吗？', 'Reset this preset to the default transparent layout?', 'このプリセットをデフォルトの透過設定に戻しますか？'],
     confirm_delete_idle: ['确定永久删除闲置素材「{{name}}」吗？', 'Permanently delete unused asset "{{name}}"?', '未使用の素材「{{name}}」を完全に削除しますか？'],
-    confirm_delete_used: ['素材「{{name}}」正被以下场景使用：{{scenes}}。删除后这些图层将无法显示，确定仍要删除吗？', 'Asset "{{name}}" is referenced by: {{scenes}}. Delete anyway?', '素材「{{name}}」は次のシーンで使用中です：{{scenes}}。削除しますか？'],
+    confirm_delete_used: ['素材「{{name}}」正被以下预设使用：{{presets}}。删除后这些图层将无法显示，确定仍要删除吗？', 'Asset "{{name}}" is referenced by: {{presets}}. Delete anyway?', '素材「{{name}}」は次のプリセットで使用中です：{{presets}}。削除しますか？'],
 };
 const I18N = { 'zh-CN': {}, en: {}, ja: {} };
 for (const [k, [zh, en, ja]] of Object.entries(I18N_ROWS)) { I18N['zh-CN'][k] = zh; I18N.en[k] = en; I18N.ja[k] = ja; }
 
-let scenes = [], editingSceneId = Dambo.scene.id, assets = [], assetFilter = 'all';
+let presets = [], editingPreset = Dambo.preset?.name || 'default', assets = [], assetFilter = 'all';
 let quota = { used_bytes: 0, max_total_bytes: 0, max_file_bytes: 0, count: 0, max_count: 0 };
-let otherSceneUsageMap = new Map(), state = normalizeConfig({}), selectedItemId = null;
+let otherPresetUsageMap = new Map(), state = normalizeConfig({}), selectedItemId = null;
 let dirty = false, saving = false, previewAspect = '16x9', previewBg = 'checker';
 let previewSlideId = null, previewSlidePlaying = true, previewSlideTimer = null, draggingLayerId = null;
 const previewNodes = new Map();
@@ -92,33 +93,23 @@ const handleAuthRetry = async (fn) => { if (await authModal.open() && typeof fn 
 
 const formatBytes = (b) => { const n = Number(b || 0); return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(2)} MB` : `${(n / 1073741824).toFixed(2)} GB`; };
 const setDirty = (next) => { dirty = Boolean(next); $('save-dirty-dot')?.classList.toggle('hidden', !dirty); $('save-dirty-dot')?.classList.toggle('active', dirty); };
-const formatBgSceneName = (sc) => {
-    if (!sc || Number(sc.id) <= 0) return t('scene_unselected');
-    const labels = SCENE_PRESET_LABELS[i18n.getLocale()] || SCENE_PRESET_LABELS['zh-CN'];
-    return labels[String(sc.preset_key || '').trim().toLowerCase()] || sc.name || `#${sc.id}`;
-};
-const getSceneKey = (sc) => sc ? (String(sc.url_key || '').trim() || sceneUrlKey(sc)) : '';
-const currentSceneName = () => formatBgSceneName(scenes.find((s) => Number(s.id) === Number(editingSceneId)) || { id: editingSceneId });
+const currentPresetName = () => editingPreset === 'default' ? t('preset_default') : formatPresetLabel(presets.find((p) => p.name === editingPreset) || editingPreset, i18n.getLocale(), editingPreset);
 const getSelectedItem = () => (selectedItemId ? state.items.find((it) => it.id === selectedItemId) || null : null);
 const isUsedHere = (url) => state.items.some((it) => it.asset_url === url);
-const getOtherSceneIds = (url) => [...(otherSceneUsageMap.get(url) || [])].filter((sid) => Number(sid) !== Number(editingSceneId)).sort((a, b) => a - b);
+const getOtherPresetNames = (url) => [...(otherPresetUsageMap.get(url) || [])].filter((p) => p !== editingPreset).sort();
 
 function syncLocaleUI() {
     document.documentElement.lang = i18n.getLocale(); document.title = t('page_title');
     $('ui-save-btn-text').textContent = t(saving ? 'btn_saving' : 'btn_save');
     $('btn-slide-toggle').textContent = t(previewSlidePlaying ? 'btn_slide_pause' : 'btn_slide_play');
-    renderSceneSelector(); renderAssetLibrary(); renderGlobalStyleControls(); renderLayerList(); renderInspector();
+    renderPresetSelector(); renderAssetLibrary(); renderGlobalStyleControls(); renderLayerList(); renderInspector();
 }
 
-function renderSceneSelector() {
-    const sel = $('scene-select'); if (!sel) return;
-    const has = scenes.length > 0;
-    sel.disabled = !has; $('btn-save-sync').disabled = saving || !has; $('btn-reset-scene').disabled = $('btn-copy-url').disabled = !has;
-    if (!has) { sel.replaceChildren(el('option', { value: '', text: t('scene_unselected') })); return; }
-    sel.replaceChildren(...scenes.map((sc) => el('option', {
-        value: String(sc.id), selected: Number(sc.id) === Number(editingSceneId),
-        text: formatBgSceneName(sc) + (String(sc.slug || '').trim() ? ` (${sc.slug.trim()})` : ` (#${sc.id})`),
-    })));
+function renderPresetSelector() {
+    const sel = $('preset-select'); if (!sel) return;
+    renderPresetOptions(sel, presets, editingPreset, { defaultLabel: t('preset_default'), locale: i18n.getLocale() });
+    const delBtn = $('btn-del-preset');
+    if (delBtn) delBtn.style.display = editingPreset === 'default' ? 'none' : '';
 }
 
 function renderAssetLibrary() {
@@ -133,12 +124,12 @@ function renderAssetLibrary() {
     const grid = $('asset-grid'); if (!grid) return;
     const filtered = assets.filter((a) => assetFilter === 'upload' ? a.source === 'upload'
         : assetFilter === 'preset' ? a.source === 'preset'
-        : assetFilter === 'idle' ? (a.source === 'upload' && !isUsedHere(a.url) && !getOtherSceneIds(a.url).length) : true);
+        : assetFilter === 'idle' ? (a.source === 'upload' && !isUsedHere(a.url) && !getOtherPresetNames(a.url).length) : true);
     if (!filtered.length) { grid.replaceChildren(el('div', 'empty-msg', t('assets_empty'))); return; }
     grid.replaceChildren(...filtered.map((asset) => {
         const [pillCls, pillKey] = asset.readonly ? ['mini-pill-preset', 'badge_preset']
             : isUsedHere(asset.url) ? ['mini-pill-used', 'badge_used_here']
-            : getOtherSceneIds(asset.url).length ? ['mini-pill-other', 'badge_used_other'] : ['mini-pill-idle', 'badge_idle'];
+            : getOtherPresetNames(asset.url).length ? ['mini-pill-other', 'badge_used_other'] : ['mini-pill-idle', 'badge_idle'];
         const isVid = isVideoAsset(asset);
         const sub = asset.width > 0 && asset.height > 0 ? `${asset.width}×${asset.height} · ${formatBytes(asset.size)}` : `${isVid ? 'VIDEO' : String(asset.format || '').toUpperCase()} · ${formatBytes(asset.size)}`;
         return el('div', 'asset-card',
@@ -240,12 +231,13 @@ function removeLayer(id) {
     markMutated();
 }
 
-async function refreshOtherScenesUsage() {
-    const results = await Promise.all(scenes.map((s) => Number(s.id)).filter((id) => id > 0).map((sid) =>
-        Dambo.config.getForScene(sid, 'items').then((items) => ({ sid, items: Array.isArray(items) ? items : [] }), () => ({ sid, items: [] }))));
+async function refreshOtherPresetsUsage() {
+    const names = ['default', ...presets.map((p) => p.name).filter((n) => n && n !== 'default')];
+    const results = await Promise.all(names.map((pname) =>
+        Dambo.config.getForPreset(pname, 'items').then((items) => ({ pname, items: Array.isArray(items) ? items : [] }), () => ({ pname, items: [] }))));
     const map = new Map();
-    results.forEach(({ sid, items }) => items.forEach((it) => { const u = Dambo.assets.url(it?.asset_url); if (u) { if (!map.has(u)) map.set(u, new Set()); map.get(u).add(sid); } }));
-    otherSceneUsageMap = map; renderAssetLibrary();
+    results.forEach(({ pname, items }) => items.forEach((it) => { const u = Dambo.assets.url(it?.asset_url); if (u) { if (!map.has(u)) map.set(u, new Set()); map.get(u).add(pname); } }));
+    otherPresetUsageMap = map; renderAssetLibrary();
 }
 
 async function loadAssets() {
@@ -253,26 +245,33 @@ async function loadAssets() {
     catch (err) { showToast(String(err?.message || err), 'danger'); }
 }
 
-async function loadSceneConfig(sceneId) {
-    editingSceneId = Math.max(0, Math.floor(Number(sceneId || 0)));
-    const matched = findSceneByRef(scenes, editingSceneId);
-    updateUrlSceneParam(getSceneKey(matched) || (editingSceneId > 0 ? String(editingSceneId) : '0'));
-    renderSceneSelector();
-    try { state = normalizeConfig(editingSceneId > 0 ? await Dambo.config.getForScene(editingSceneId) : {}); }
+async function refreshPresets() {
+    try {
+        const resp = await Dambo.preset.list();
+        presets = Array.isArray(resp?.presets) ? resp.presets : [];
+    } catch (_) { presets = []; }
+    renderPresetSelector();
+}
+
+async function loadPresetConfig(presetName) {
+    editingPreset = String(presetName || 'default').trim().toLowerCase() || 'default';
+    updateUrlPresetParam(editingPreset);
+    renderPresetSelector();
+    try { state = normalizeConfig(await Dambo.config.getForPreset(editingPreset)); }
     catch (err) { state = normalizeConfig({}); showToast(String(err?.message || err), 'danger'); }
     selectedItemId = state.items[state.items.length - 1]?.id || null; previewSlideId = null; setDirty(false); renderAll();
 }
 
 async function saveConfig() {
-    if (saving || editingSceneId <= 0) return;
+    if (saving) return;
     saving = true; $('btn-save-sync').disabled = true; $('ui-save-btn-text').textContent = t('btn_saving');
     try {
-        await Dambo.config.setForScene(editingSceneId, { mode: state.mode, items: state.items, slideshow: state.slideshow, style: state.style });
-        setDirty(false); showToast(t('toast_saved', { scene: currentSceneName() }), 'ok'); refreshOtherScenesUsage();
+        await Dambo.config.setForPreset(editingPreset, { mode: state.mode, items: state.items, slideshow: state.slideshow, style: state.style });
+        setDirty(false); showToast(t('toast_saved', { preset: currentPresetName() }), 'ok'); refreshOtherPresetsUsage();
     } catch (err) {
         if (err?.status === 401) return handleAuthRetry(saveConfig);
         showToast(t('toast_save_failed', { error: err?.message || String(err) }), 'danger');
-    } finally { saving = false; $('btn-save-sync').disabled = !scenes.length; $('ui-save-btn-text').textContent = t('btn_save'); }
+    } finally { saving = false; $('btn-save-sync').disabled = false; $('ui-save-btn-text').textContent = t('btn_save'); }
 }
 
 async function uploadFiles(fileList) {
@@ -291,8 +290,8 @@ async function uploadFiles(fileList) {
 }
 
 async function handleDeleteAsset(asset) {
-    const refs = [...(isUsedHere(asset.url) ? [currentSceneName()] : []), ...getOtherSceneIds(asset.url).map((sid) => formatBgSceneName(scenes.find((s) => Number(s.id) === sid) || { id: sid }))];
-    if (!confirm(refs.length ? t('confirm_delete_used', { name: asset.name, scenes: refs.join(', ') }) : t('confirm_delete_idle', { name: asset.name }))) return;
+    const refs = [...(isUsedHere(asset.url) ? [currentPresetName()] : []), ...getOtherPresetNames(asset.url)];
+    if (!confirm(refs.length ? t('confirm_delete_used', { name: asset.name, presets: refs.join(', ') }) : t('confirm_delete_idle', { name: asset.name }))) return;
     try {
         const r = await Dambo.assets.remove(asset.id); if (r?.quota) quota = r.quota;
         const before = state.items.length;
@@ -311,13 +310,25 @@ async function handleDeleteAsset(asset) {
 function bindEvents() {
     delegateActions($('bg-manage-root'), {
         'copy-url': () => {
-            if (editingSceneId <= 0) return;
-            const url = Dambo.scene.appendToUrl(`${location.origin}/background/`, getSceneKey(findSceneByRef(scenes, editingSceneId)) || editingSceneId);
+            const url = Dambo.preset.appendToUrl(`${location.origin}/background/`, editingPreset);
             copyToClipboard(url).then(() => showToast(t('toast_copied_url', { url }), 'ok'), () => showToast(t('toast_copy_failed'), 'danger'));
+        },
+        'add-preset': async () => {
+            const raw = window.prompt('输入新预设名称 (小写字母/数字/-/_)：', '');
+            if (!raw) return;
+            const name = raw.trim().toLowerCase();
+            if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') return showToast('预设名不合法', 'danger');
+            try { await Dambo.preset.create({ name, label: name }); await refreshPresets(); await loadPresetConfig(name); }
+            catch (err) { if (err?.status === 401) return handleAuthRetry(() => $('btn-add-preset').click()); showToast(String(err?.message || err), 'danger'); }
+        },
+        'del-preset': async () => {
+            if (editingPreset === 'default' || !confirm(`删除预设 "${editingPreset}"？`)) return;
+            try { await Dambo.preset.remove(editingPreset); await refreshPresets(); await loadPresetConfig('default'); refreshOtherPresetsUsage(); }
+            catch (err) { if (err?.status === 401) return handleAuthRetry(() => $('btn-del-preset').click()); showToast(String(err?.message || err), 'danger'); }
         },
         'reset-scene': async () => {
             if (!confirm(t('confirm_reset_scene'))) return;
-            try { await Dambo.config.reset(); showToast(t('toast_reset_ok', { scene: currentSceneName() }), 'ok'); await loadSceneConfig(editingSceneId); refreshOtherScenesUsage(); }
+            try { await Dambo.config.resetForPreset(editingPreset); showToast(t('toast_reset_ok', { preset: currentPresetName() }), 'ok'); await loadPresetConfig(editingPreset); refreshOtherPresetsUsage(); }
             catch (err) { if (err?.status === 401) return handleAuthRetry(() => $('btn-reset-scene').click()); showToast(String(err?.message || err), 'danger'); }
         },
         save: saveConfig,
@@ -355,10 +366,10 @@ function bindEvents() {
         'insp-del': () => { if (selectedItemId) removeLayer(selectedItemId); },
     });
 
-    $('scene-select').addEventListener('change', (ev) => {
-        const nextId = Number(ev.target.value || 0); if (nextId === editingSceneId) return;
-        if (dirty && !confirm(t('confirm_unsaved_switch'))) { ev.target.value = String(editingSceneId); return; }
-        loadSceneConfig(nextId);
+    $('preset-select').addEventListener('change', (ev) => {
+        const next = ev.target.value || 'default'; if (next === editingPreset) return;
+        if (dirty && !confirm(t('confirm_unsaved_switch'))) { ev.target.value = editingPreset; return; }
+        loadPresetConfig(next);
     });
     bindDropzone($('upload-dropzone'), $('asset-file-input'), uploadFiles);
 
@@ -397,16 +408,9 @@ function bindEvents() {
 
 async function bootstrap() {
     bindEvents(); i18n.applyLocale(); syncLocaleUI();
-    try {
-        const resp = await Dambo.scene.list();
-        scenes = (Array.isArray(resp?.scenes) ? resp.scenes : []).filter((s) => s && Number(s.id) > 0);
-        const urlMatched = findSceneByRef(scenes, Dambo.scene?.key || (Dambo.scene?.id > 0 ? String(Dambo.scene.id) : ''));
-        const activeId = Number(resp?.active_scene || 0);
-        editingSceneId = urlMatched ? Number(urlMatched.id) : (activeId > 0 && scenes.some((s) => Number(s.id) === activeId) ? activeId : Number(scenes[0]?.id || 0));
-    } catch (_) { scenes = []; editingSceneId = 0; }
-    renderSceneSelector();
-    await Promise.all([loadAssets(), loadSceneConfig(editingSceneId)]);
-    refreshOtherScenesUsage();
+    await refreshPresets();
+    await Promise.all([loadAssets(), loadPresetConfig(editingPreset)]);
+    refreshOtherPresetsUsage();
 }
 
 bootstrap();

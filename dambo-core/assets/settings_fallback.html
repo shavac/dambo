@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Dambo 插件控制台</title>
+  <title>Dambo 插件设置</title>
   <link rel="stylesheet" href="/sdk/shared/manage-kit.css" />
   <style>
     body { padding: 16px 18px 36px; font-size: 13.5px; }
-    #dambo-manage-root { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    #dambo-settings-root { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
     .obs-bar { margin-top: 10px; padding: 8px 12px; background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
     .main-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); }
     .main-tab-btn { flex: 1 1 110px; border-color: transparent; background: transparent; color: var(--muted); font-weight: 600; padding: 7px 10px; }
@@ -19,7 +19,7 @@
   </style>
 </head>
 <body>
-  <main id="dambo-manage-root">
+  <main id="dambo-settings-root">
     <section class="card" id="sec-info">
       <div class="between">
         <div class="row">
@@ -34,18 +34,21 @@
       <p class="muted" style="margin:6px 0 0;font-size:13px" id="plugin-desc"></p>
       <div class="obs-bar">
         <div class="row">
-          <span class="muted">当前场景</span>
-          <select id="scene-select" class="tb-select-sm"></select>
-          <span class="badge accent" id="scene-context-badge">-</span>
+          <span class="muted">当前预设 (Preset)</span>
+          <select id="preset-select" class="tb-select-sm"></select>
+          <span class="badge accent" id="preset-context-badge">default</span>
         </div>
-        <button type="button" class="tb-btn tb-btn-sm" data-action="open-scenes">管理 Scene</button>
+        <div class="row">
+          <button type="button" class="tb-btn tb-btn-sm" data-action="create-preset">+ 新建预设</button>
+          <button type="button" class="tb-btn tb-btn-danger tb-btn-sm hidden" id="delete-preset-btn" data-action="delete-preset">删除预设</button>
+        </div>
       </div>
       <div class="obs-bar">
         <div class="row" style="flex:1;min-width:0">
-          <span class="muted">挂件地址</span>
+          <span class="muted">展示端地址</span>
           <code class="obs-url-code" id="obs-url-code">-</code>
         </div>
-        <button type="button" class="tb-btn tb-btn-primary tb-btn-sm" data-action="copy-view">复制浏览器源</button>
+        <button type="button" class="tb-btn tb-btn-primary tb-btn-sm" data-action="copy-view">复制链接</button>
       </div>
       <div class="muted" style="margin-top:8px" id="plugin-tech-meta">-</div>
     </section>
@@ -60,7 +63,7 @@
 
     <section class="card stack" id="sec-config">
       <div class="between">
-        <div><strong>参数配置</strong> <span class="muted">（defaults + persist/config）</span></div>
+        <div><strong>参数配置</strong> <span class="muted">（default + preset 覆写）</span></div>
         <div class="row">
           <button type="button" class="tb-btn tb-btn-primary tb-btn-sm hidden" id="save-all-cfg-btn" data-action="save-all-cfg">保存全部修改</button>
           <button type="button" class="tb-btn tb-btn-danger tb-btn-sm" data-action="reset-all-cfg">全部恢复默认</button>
@@ -127,8 +130,8 @@
   <script src="/sdk/dambo.js"></script>
   <script type="module">
     import {
-      createToast, copyToClipboard, delegateActions, findSceneByRef, sceneUrlKey, renderSceneOptions,
-      updateUrlSceneParam, createAuthModalController, runWithAuthRetry, createTypedInput,
+      createToast, copyToClipboard, delegateActions, renderPresetOptions,
+      updateUrlPresetParam, createAuthModalController, runWithAuthRetry, createTypedInput,
       mountAclPanel, mountTopicsPanel, mountDataBrowser
     } from '/sdk/shared/manage-kit.js';
 
@@ -151,7 +154,7 @@
 
     const tabSections = { config: $('sec-config'), interfaces: $('sec-interfaces'), acl: $('sec-acl'), topics: $('sec-topics'), data: $('sec-data') };
     const unsavedConfigDrafts = new Map();
-    let currentMeta = null, scenes = [], curSceneId = Dambo.scene?.id || 0;
+    let currentMeta = null, presets = [], curPreset = Dambo.preset?.name || 'default';
     let reloadAcl = null, reloadTopics = null, reloadData = null;
 
     function switchMainTab(tab) {
@@ -166,22 +169,19 @@
       btn.textContent = `保存全部修改 (${unsavedConfigDrafts.size})`;
     }
 
-    function updateSceneContextUi() {
-      const sc = findSceneByRef(scenes, $('scene-select').value);
-      const key = sc ? sceneUrlKey(sc) : '0';
-      $('scene-context-badge').textContent = curSceneId > 0 ? `Scene #${curSceneId} (${key})` : '默认场景 (0)';
+    function updatePresetContextUi() {
+      const isDef = !curPreset || curPreset === 'default';
+      $('preset-context-badge').textContent = isDef ? 'default' : curPreset;
+      $('delete-preset-btn').classList.toggle('hidden', isDef);
       const base = `${location.origin}/${encodeURIComponent(Dambo.plugin.name)}/`;
-      $('obs-url-code').textContent = curSceneId > 0 ? Dambo.scene.appendToUrl(base, key) : base;
+      $('obs-url-code').textContent = isDef ? base : Dambo.preset.appendToUrl(base, curPreset);
     }
 
     async function loadConfigPanel() {
       const listEl = $('config-list');
       const defaults = (currentMeta && currentMeta.defaults) || {};
-      const [effective, overrides] = await Promise.all([
-        curSceneId > 0 ? Dambo.config.getForScene(curSceneId).catch(() => ({})) : Dambo.config.get().catch(() => ({})),
-        curSceneId > 0 && Dambo.config.getEntryForScene ? Dambo.config.getEntryForScene(curSceneId).catch(() => ({})) : Promise.resolve({}),
-      ]);
-      const keys = Array.from(new Set([...Object.keys(defaults), ...Object.keys(effective || {})])).sort();
+      const entries = await Dambo.config.getEntryForPreset(curPreset).catch(() => ({}));
+      const keys = Array.from(new Set([...Object.keys(defaults), ...Object.keys(entries || {})])).sort();
       $('tab-count-config').textContent = String(keys.length);
       unsavedConfigDrafts.clear();
       syncSaveAllBtn();
@@ -189,8 +189,9 @@
 
       listEl.replaceChildren(...keys.map((k) => {
         const def = defaults[k] || {};
-        const initVal = effective && k in effective ? effective[k] : def.value;
-        const isOv = Boolean(overrides && k in overrides);
+        const entry = entries && k in entries ? entries[k] : null;
+        const initVal = entry ? entry.value : def.value;
+        const isOv = Boolean(entry && entry.source === 'preset_override');
         const box = el('div', `item-box${isOv ? ' overridden' : ''}`);
         const ctrl = createTypedInput(k, initVal, def.meta || { type: def.type }, (val) => {
           if (JSON.stringify(val) !== JSON.stringify(initVal)) { unsavedConfigDrafts.set(k, val); box.classList.add('is-dirty'); }
@@ -200,9 +201,7 @@
         const saveOne = el('button', {
           type: 'button', className: 'tb-btn tb-btn-primary tb-btn-sm',
           onClick: () => runWithAuthRetry(async () => {
-            const val = ctrl.get();
-            if (curSceneId > 0) await Dambo.config.setForScene(curSceneId, k, val);
-            else await Dambo.config.set(k, val);
+            await Dambo.config.setForPreset(curPreset, k, ctrl.get());
             unsavedConfigDrafts.delete(k);
             showToast(`已保存 ${k}`);
             await loadConfigPanel();
@@ -211,13 +210,13 @@
         const resetOne = el('button', {
           type: 'button', className: 'tb-btn tb-btn-sm',
           onClick: () => runWithAuthRetry(async () => {
-            await Dambo.config.reset(curSceneId > 0 ? { key: k, scene: curSceneId } : { key: k });
+            await Dambo.config.resetForPreset(curPreset, k);
             showToast(`已恢复默认 ${k}`);
             await loadConfigPanel();
           }, authModal).catch((e) => showToast(e?.message || String(e), true)),
         }, '恢复默认');
         box.append(
-          el('div', 'between', el('div', 'row', el('strong', 'mono', k), def.type && el('span', 'badge', def.type), isOv && el('span', 'badge accent', '场景覆写')), el('div', 'row', saveOne, resetOne)),
+          el('div', 'between', el('div', 'row', el('strong', 'mono', k), def.type && el('span', 'badge', def.type), isOv && el('span', 'badge accent', '预设覆写')), el('div', 'row', saveOne, resetOne)),
           def.description && el('div', 'muted', def.description),
           ctrl.node
         );
@@ -243,20 +242,19 @@
     }
 
     async function refreshAll() {
-      currentMeta = await Dambo.plugin.meta().catch(() => null);
+      currentMeta = await Dambo.plugin.meta({ force: true }).catch(() => null);
       $('plugin-title').textContent = (currentMeta && (currentMeta.name || currentMeta.plugin_name)) || Dambo.plugin.name;
       $('plugin-desc').textContent = (currentMeta && currentMeta.description) || '';
       $('plugin-badges').replaceChildren(
         el('span', 'badge', `v${(currentMeta && currentMeta.version) || '1.0.0'}`),
         el('span', 'badge mono', (currentMeta && currentMeta.namedomain) || Dambo.plugin.name)
       );
-      $('plugin-tech-meta').textContent = `入口：/${Dambo.plugin.name}/ · 管理页：/${Dambo.plugin.name}/m`;
-      const scenePayload = await Dambo.scene.list().catch(() => ({ scenes: [] }));
-      scenes = Array.isArray(scenePayload) ? scenePayload : (scenePayload?.scenes || []);
-      renderSceneOptions($('scene-select'), scenes, Dambo.scene?.key || curSceneId);
-      const matched = findSceneByRef(scenes, $('scene-select').value);
-      curSceneId = matched ? Number(matched.id || 0) : 0;
-      updateSceneContextUi();
+      $('plugin-tech-meta').textContent = `展示：/${Dambo.plugin.name}/ · 输入：/${Dambo.plugin.name}/i · 控制：/${Dambo.plugin.name}/c · 设置：/${Dambo.plugin.name}/s`;
+      const presetResp = await Dambo.preset.list().catch(() => ({ presets: [] }));
+      presets = Array.isArray(presetResp?.presets) ? presetResp.presets : [];
+      renderPresetOptions($('preset-select'), presets, curPreset);
+      curPreset = $('preset-select').value || 'default';
+      updatePresetContextUi();
       renderInterfacesPanel();
       await Promise.all([
         loadConfigPanel(),
@@ -270,22 +268,44 @@
       $('tab-count-acl').classList.toggle('hidden', pending === 0);
     }
 
-    delegateActions($('dambo-manage-root'), {
+    delegateActions($('dambo-settings-root'), {
       'main-tab': (b) => switchMainTab(b.dataset.mainTab),
       'jump-tab': (b) => switchMainTab(b.dataset.tab),
       'reload-all': () => refreshAll().then(() => showToast('已刷新')),
-      'open-scenes': () => { window.open('/canvas/m', '_blank', 'noopener'); },
-      'copy-view': () => copyToClipboard($('obs-url-code').textContent).then(() => showToast('已复制挂件链接')),
-      'copy-contract': () => Dambo.plugin.contract().then((md) => copyToClipboard(md)).then(() => showToast('已复制 AI 联动契约')).catch((e) => showToast(e?.message || String(e), true)),
+      'create-preset': () => {
+        const raw = window.prompt('输入新预设英文标识（小写字母/数字/-/_，如 night）：');
+        if (!raw || !raw.trim()) return;
+        const name = raw.trim().toLowerCase();
+        const label = window.prompt('输入显示名称（选填）：', name) || name;
+        runWithAuthRetry(async () => {
+          await Dambo.preset.create({ name, label });
+          curPreset = name;
+          updateUrlPresetParam(curPreset);
+          showToast(`已创建预设 ${name}`);
+          await refreshAll();
+        }, authModal).catch((e) => showToast(e?.message || String(e), true));
+      },
+      'delete-preset': () => {
+        if (!curPreset || curPreset === 'default') return;
+        if (!window.confirm(`确定删除预设「${curPreset}」及其全部覆写配置吗？`)) return;
+        runWithAuthRetry(async () => {
+          await Dambo.preset.remove(curPreset);
+          curPreset = 'default';
+          updateUrlPresetParam('default');
+          showToast('已删除预设');
+          await refreshAll();
+        }, authModal).catch((e) => showToast(e?.message || String(e), true));
+      },
+      'copy-view': () => copyToClipboard($('obs-url-code').textContent).then(() => showToast('已复制链接')),
+      'copy-contract': () => Dambo.plugin.contract().then((c) => copyToClipboard(typeof c === 'string' ? c : (c?.contract_markdown || ''))).then(() => showToast('已复制 AI 联动契约')).catch((e) => showToast(e?.message || String(e), true)),
       'save-all-cfg': () => runWithAuthRetry(async () => {
         const patch = Object.fromEntries(unsavedConfigDrafts.entries());
-        if (curSceneId > 0) await Dambo.config.setForScene(curSceneId, patch);
-        else await Dambo.config.set(patch);
+        await Dambo.config.setForPreset(curPreset, patch);
         showToast(`已保存 ${unsavedConfigDrafts.size} 项修改`);
         await loadConfigPanel();
       }, authModal).catch((e) => showToast(e?.message || String(e), true)),
       'reset-all-cfg': () => runWithAuthRetry(async () => {
-        await Dambo.config.reset(curSceneId > 0 ? { scene: curSceneId } : undefined);
+        await Dambo.config.resetForPreset(curPreset);
         showToast('已全部恢复默认');
         await loadConfigPanel();
       }, authModal).catch((e) => showToast(e?.message || String(e), true)),
@@ -300,11 +320,10 @@
       }, authModal).catch((e) => showToast(e?.message || String(e), true)),
     });
 
-    $('scene-select').addEventListener('change', async () => {
-      const sc = findSceneByRef(scenes, $('scene-select').value);
-      curSceneId = sc ? Number(sc.id || 0) : 0;
-      updateUrlSceneParam($('scene-select').value);
-      updateSceneContextUi();
+    $('preset-select').addEventListener('change', async () => {
+      curPreset = $('preset-select').value || 'default';
+      updateUrlPresetParam(curPreset);
+      updatePresetContextUi();
       await loadConfigPanel();
     });
 

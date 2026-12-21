@@ -18,7 +18,7 @@ const rerender = () => {
 };
 
 applyStyleVars(document.documentElement, vp, cfg);
-Dambo.config?.followActive?.((raw) => {
+Dambo.config?.subscribe?.((raw) => {
     const prev = `${cfg.show_avatar}|${cfg.show_medal}|${cfg.show_guard}`;
     cfg = normalizeConfig(raw);
     applyStyleVars(document.documentElement, vp, cfg);

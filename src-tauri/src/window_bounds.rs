@@ -194,7 +194,7 @@ impl BoundsDebouncer {
         &self,
         rt: Arc<DamboRuntime>,
         key: String,
-        scene_id: u32,
+        scope: String,
         bounds: WindowBounds,
     ) {
         if !bounds.is_valid() {
@@ -212,7 +212,7 @@ impl BoundsDebouncer {
                     false
                 }
             });
-            if latest && let Err(e) = rt.state_store.set_window_bounds(&key, scene_id, bounds) {
+            if latest && let Err(e) = rt.state_store.set_window_bounds(&key, &scope, bounds) {
                 log::warn!("Failed to persist window bounds for '{key}': {e:#}");
             }
         });
@@ -222,21 +222,21 @@ impl BoundsDebouncer {
         &self,
         rt: &DamboRuntime,
         key: &str,
-        scene_id: u32,
+        scope: &str,
         bounds: WindowBounds,
     ) {
         if !bounds.is_valid() {
             return;
         }
         self.remove_key(key);
-        if let Err(e) = rt.state_store.set_window_bounds(key, scene_id, bounds) {
+        if let Err(e) = rt.state_store.set_window_bounds(key, scope, bounds) {
             log::warn!("Failed to flush window bounds for '{key}': {e:#}");
         }
     }
 }
 
-pub(crate) fn overlay_bounds_key(plugin_name: &str) -> String {
-    format!("plugin:{plugin_name}")
+pub(crate) fn overlay_bounds_key(plugin_name: &str, role: &str) -> String {
+    format!("plugin:{plugin_name}:{role}")
 }
 
 pub(crate) trait BoundsWindow {
@@ -275,19 +275,16 @@ pub(crate) fn apply_bounds_to_webview(win: &WebviewWindow, b: WindowBounds) {
     let _ = win.set_position(Position::Physical(PhysicalPosition::new(b.x, b.y)));
 }
 
-pub(crate) fn restore_overlay_bounds_for_scene(
+pub(crate) fn restore_overlay_bounds(
     app: &AppHandle,
     win: &WebviewWindow,
     rt: &DamboRuntime,
-    plugin_name: &str,
-    scene_id: u32,
+    bounds_key: &str,
+    preset: &str,
     default_logical: (f64, f64),
     min_logical: (f64, f64),
 ) -> bool {
-    let Some(saved) = rt
-        .state_store
-        .get_window_bounds(&overlay_bounds_key(plugin_name), scene_id)
-    else {
+    let Some(saved) = rt.state_store.get_window_bounds(bounds_key, preset) else {
         return false;
     };
     let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
@@ -304,10 +301,10 @@ pub(crate) fn restore_overlay_bounds_for_scene(
     true
 }
 
-pub(crate) fn restore_panel_bounds_for_scene(app: &AppHandle, rt: &DamboRuntime, scene_id: u32) {
+pub(crate) fn restore_panel_bounds(app: &AppHandle, rt: &DamboRuntime) {
     let (Some(win), Some(saved)) = (
         app.main_win(),
-        rt.state_store.get_window_bounds("main", scene_id),
+        rt.state_store.get_window_bounds("main", "default"),
     ) else {
         return;
     };

@@ -547,38 +547,21 @@
     const activeSceneListeners = new Set();
     const isCanvasPreviewMode = () => getQueryBool('canvas_preview', false);
 
-    function notifyActiveSceneListeners(rawSceneId) {
-        const n = Number(rawSceneId);
-        if (!Number.isFinite(n) || n < 0) return;
-        const id = Math.floor(n);
-        activeSceneListeners.forEach((fn) => { try { fn(id); } catch (e) { console.error('[dambo-sdk] active_scene listener error:', e); } });
-    }
-
-    function getOrCreateInstanceId() {
-        if (cachedInstanceId) return cachedInstanceId;
-        try { const s = hasWin && window.sessionStorage?.getItem(INSTANCE_ID_KEY); if (s?.trim()) return (cachedInstanceId = s.trim()); } catch (_) {}
-        let gen = '';
-        try { if (typeof crypto?.randomUUID === 'function') gen = crypto.randomUUID(); } catch (_) {}
-        cachedInstanceId = gen || `inst-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
-        try { if (hasWin) window.sessionStorage?.setItem(INSTANCE_ID_KEY, cachedInstanceId); } catch (_) {}
-        return cachedInstanceId;
-    }
-
     function detectPresenceContext() {
         const ctx = parsePluginContext();
         let isObs = Boolean(hasWin && window.obsstudio);
         if (!isObs && hasWin) { try { if (window.parent && window.parent !== window && window.parent.obsstudio) isObs = true; } catch (_) {} }
         return {
-            pluginName: ctx.pluginName, mode: ctx.mode, pageKind: ctx.mode === 'manage' ? 'manage' : 'display',
-            sceneId: ctx.sceneId, sceneParam: ctx.sceneParam, instanceId: getOrCreateInstanceId(),
+            pluginName: ctx.pluginName, role: ctx.role, preset: ctx.preset,
+            instanceId: getOrCreateInstanceId(),
             isCanvasPreview: isCanvasPreviewMode(), isDesktopOverlay: Boolean(hasWin && window.__DAMBO_OVERLAY_CTRL__), isObs,
         };
     }
 
     function applyPresenceParams(params, p) {
         params.set('plugin', p.pluginName);
-        params.set('scene', p.sceneParam || String(p.sceneId));
-        params.set('page_kind', p.pageKind);
+        params.set('preset', p.preset || DEFAULT_PRESET);
+        params.set('role', p.role || 'display');
         params.set('instance_id', p.instanceId);
         if (p.isObs) params.set('obs', '1');
     }
@@ -593,30 +576,24 @@
         }
     }
 
-    function openPresenceWebSocket(forceForSceneEvents) {
+    function openPresenceWebSocket() {
         if (!hasWin || typeof WebSocket === 'undefined' || !window.location?.host || presenceSocket) return;
         const p = detectPresenceContext();
         if (p.isCanvasPreview) return;
         const needPresence = Boolean(p.pluginName && !p.isDesktopOverlay && !presenceWsActive);
-        if (!needPresence && !forceForSceneEvents && activeSceneListeners.size === 0) return;
+        if (!needPresence) return;
         const qs = new URLSearchParams();
-        if (needPresence) applyPresenceParams(qs, p); else qs.set('desktop', '1');
+        applyPresenceParams(qs, p);
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         presenceManuallyStopped = false;
         try {
             const ws = new WebSocket(`${proto}//${window.location.host}/ws/hb?${qs.toString()}`);
             presenceSocket = ws;
-            ws.onmessage = (ev) => {
-                try {
-                    const msg = JSON.parse(ev.data || '{}');
-                    if (msg && (msg.type === 'active_scene' || msg.type === 'connected') && msg.active_scene !== undefined) notifyActiveSceneListeners(msg.active_scene);
-                } catch (_) {}
-            };
             ws.onerror = () => { try { ws.close(); } catch (_) {} };
             ws.onclose = () => {
                 if (presenceSocket === ws) presenceSocket = null;
                 if (presenceManuallyStopped || presenceReconnectTimer !== null) return;
-                presenceReconnectTimer = setTimeout(() => { presenceReconnectTimer = null; openPresenceWebSocket(activeSceneListeners.size > 0); }, 1500);
+                presenceReconnectTimer = setTimeout(() => { presenceReconnectTimer = null; openPresenceWebSocket(); }, 1500);
             };
         } catch (_) { presenceSocket = null; }
     }
@@ -815,9 +792,8 @@
     }
     const rejectError = (msg, code, status) => Promise.reject(new DamboError(msg, { code, status }));
 
-    const SCENE_CONFIG_TOPIC = 'dambo-scene-cfg', ACTIVE_SCENE_TOPIC = 'dambo-active-scene', LOCALE_TOPIC = 'dambo-locale';
-    const resolvedSceneMap = Object.create(null);
-    const cacheSceneSlug = (sc) => { if (sc?.id > 0 && typeof sc.slug === 'string' && sc.slug.trim()) resolvedSceneMap[sc.slug.trim().toLowerCase()] = Number(sc.id); };
+    const PRESET_CONFIG_TOPIC = 'dambo-preset-cfg', LOCALE_TOPIC = 'dambo-locale';
+    const DEFAULT_PRESET = 'default';
 
     function decodePluginSegment(raw) {
         if (!raw) return '';
@@ -825,38 +801,35 @@
         return ['sdk', 'api', 'ws', 'admin'].includes(d.toLowerCase()) ? '' : d;
     }
 
-    function normalizeSceneRefParam(raw) {
-        if (raw == null) return '';
-        if (typeof raw === 'object') return normalizeSceneRefParam(raw.url_key?.trim?.() || raw.slug?.trim?.() || raw.id);
-        const t = String(raw).trim();
-        if (!t || t === '0' || t.toLowerCase() === 'general') return '';
-        if (/^\d+$/.test(t)) { const n = Number(t); return Number.isSafeInteger(n) && n > 0 && n <= 4294967295 ? String(n) : ''; }
-        return t;
-    }
-
-    function resolveNumericSceneIdFromParam(p) {
-        if (!p) return 0;
-        if (/^\d+$/.test(p)) { const n = Number(p); return Number.isSafeInteger(n) && n > 0 && n <= 4294967295 ? n : 0; }
-        const c = resolvedSceneMap[p.toLowerCase()];
-        return typeof c === 'number' && c > 0 ? c : 0;
+    function normalizePresetParam(raw) {
+        if (raw == null) return DEFAULT_PRESET;
+        if (typeof raw === 'object') return normalizePresetParam(raw.name);
+        const t = String(raw).trim().toLowerCase();
+        if (!t || t === DEFAULT_PRESET) return DEFAULT_PRESET;
+        return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(t) ? t : DEFAULT_PRESET;
     }
 
     function parsePluginContext() {
-        if (!hasWin || !window.location?.pathname) return { pluginName: '', mode: 'view', sceneId: 0, sceneParam: '' };
-        let sceneParam = '';
-        try { sceneParam = normalizeSceneRefParam(new URLSearchParams(window.location.search || '').get('scene')); } catch (_) {}
-        const sceneId = resolveNumericSceneIdFromParam(sceneParam);
+        if (!hasWin || !window.location?.pathname) return { pluginName: '', role: 'display', preset: DEFAULT_PRESET };
+        let preset = DEFAULT_PRESET;
+        try { preset = normalizePresetParam(new URLSearchParams(window.location.search || '').get('preset')); } catch (_) {}
         const segs = window.location.pathname.split('/').filter(Boolean);
         const pluginName = segs.length ? decodePluginSegment(segs[0]) : '';
-        return { pluginName, mode: pluginName && segs[1] === 'm' ? 'manage' : 'view', sceneId, sceneParam };
+        const sub = (segs[1] || '').toLowerCase();
+        const role = !pluginName ? 'display'
+            : sub === 'i' ? 'input'
+            : sub === 'c' ? 'control'
+            : sub === 's' ? 'settings'
+            : 'display';
+        return { pluginName, role, preset };
     }
 
-    let metaCache = null, metaCacheScene = null, metaInflight = null;
+    let metaCache = null, metaCachePreset = null, metaInflight = null;
     const globalScope = typeof globalThis !== 'undefined' ? globalThis : (hasWin ? window : null);
     const pekvWebLib = globalScope?.PekvWeb || (typeof module === 'object' && typeof require === 'function' ? require('pekv-web') : null);
     const platform = pekvWebLib ? pekvWebLib.createPlatformClient({
         baseUrl: '/api/v1', caller: () => parsePluginContext().pluginName, callerHeader: 'X-Dambo-Plugin',
-        sseCallerParam: 'plugin', sseMode: () => parsePluginContext().mode,
+        sseCallerParam: 'plugin', sseMode: () => parsePluginContext().role,
         baseReconnectDelayMs: 1000, maxReconnectDelayMs: 15000, withCredentials: false,
         errorFactory: (status, code, message, details) => new DamboError(message || `HTTP ${status}`, { code: code || 'HTTP_ERROR', status, details }),
     }) : null;
@@ -899,21 +872,18 @@
 
     const pluginApi = {
         get name() { return parsePluginContext().pluginName; },
-        get mode() { return parsePluginContext().mode; },
-        get scene() { return parsePluginContext().sceneId; },
+        get role() { return parsePluginContext().role; },
+        get preset() { return parsePluginContext().preset; },
         meta(opts) {
-            const sKey = parsePluginContext().sceneParam || '';
-            if (!opts?.force && metaCacheScene === sKey) {
+            const pKey = parsePluginContext().preset || DEFAULT_PRESET;
+            if (!opts?.force && metaCachePreset === pKey) {
                 if (metaCache !== null) return Promise.resolve(metaCache);
                 if (metaInflight !== null) return metaInflight;
             }
-            metaCacheScene = sKey;
-            const p = apiFetch('GET', `/api/v1/plugins/${encodeURIComponent('@self')}${sKey ? `?scene=${encodeURIComponent(sKey)}` : ''}`).then((meta) => {
-                if (typeof meta?.scene === 'number' && meta.scene > 0) {
-                    if (sKey && !/^\d+$/.test(sKey)) resolvedSceneMap[sKey.toLowerCase()] = meta.scene;
-                    if (typeof meta.scene_slug === 'string' && meta.scene_slug.trim()) resolvedSceneMap[meta.scene_slug.trim().toLowerCase()] = meta.scene;
-                }
-                metaCache = meta; metaCacheScene = sKey; metaInflight = null;
+            metaCachePreset = pKey;
+            const qs = pKey !== DEFAULT_PRESET ? `?preset=${encodeURIComponent(pKey)}` : '';
+            const p = apiFetch('GET', `/api/v1/plugins/${encodeURIComponent('@self')}${qs}`).then((meta) => {
+                metaCache = meta; metaCachePreset = pKey; metaInflight = null;
                 return meta;
             }, (err) => { metaInflight = null; throw err; });
             return (metaInflight = p);
@@ -922,65 +892,27 @@
         contract: () => apiFetch('GET', `/api/v1/plugins/${encodeURIComponent('@self')}/contract`),
     };
 
-    const sceneApi = {
-        get id() { return parsePluginContext().sceneId; },
-        get key() { return parsePluginContext().sceneParam; },
-        get isGeneral() { return !parsePluginContext().sceneParam; },
-        list: () => apiFetch('GET', '/api/v1/scenes', undefined, { skipPluginHeader: true }).then((d) => { d?.scenes?.forEach?.(cacheSceneSlug); return d; }),
-        active: () => apiFetch('GET', '/api/v1/scenes', undefined, { skipPluginHeader: true }).then((d) => Number(d?.active_scene || 0)),
-        activePlugins(sceneRef) {
-            let path = '/api/v1/active-plugins';
-            if (sceneRef != null) {
-                const raw = typeof sceneRef === 'object' ? normalizeSceneRefParam(sceneRef) : String(sceneRef).trim();
-                if (raw !== '') path += `?scene=${encodeURIComponent(raw)}`;
-            }
-            return apiFetch('GET', path, undefined, { skipPluginHeader: true });
+    const presetApi = {
+        get name() { return parsePluginContext().preset; },
+        get isDefault() { return parsePluginContext().preset === DEFAULT_PRESET; },
+        list: (target = '@self') => apiFetch('GET', `/api/v1/plugins/${encodeURIComponent(String(target || '@self'))}/presets`),
+        create: (payload, target = '@self') => apiFetch('POST', `/api/v1/plugins/${encodeURIComponent(String(target || '@self'))}/presets`, payload && typeof payload === 'object' ? payload : {}),
+        update(name, payload, target = '@self') {
+            const clean = normalizePresetParam(name);
+            if (clean === DEFAULT_PRESET) return rejectError('Cannot update default preset metadata', 'INVALID_ARGUMENT', 400);
+            return apiFetch('PUT', `/api/v1/plugins/${encodeURIComponent(String(target || '@self'))}/presets/${encodeURIComponent(clean)}`, payload && typeof payload === 'object' ? payload : {});
         },
-        create: (payload) => apiFetch('POST', '/api/v1/scenes', payload && typeof payload === 'object' ? payload : {}, { skipPluginHeader: true }).then((d) => { cacheSceneSlug(d?.scene); return d; }),
-        update(sceneRef, payload) {
-            const ref = normalizeSceneRefParam(sceneRef);
-            if (!ref) return rejectError('Invalid scene reference', 'INVALID_ARGUMENT', 400);
-            return apiFetch('PUT', `/api/v1/scenes/${encodeURIComponent(ref)}`, payload && typeof payload === 'object' ? payload : {}, { skipPluginHeader: true }).then((d) => { cacheSceneSlug(d?.scene); return d; });
+        remove(name, target = '@self') {
+            const clean = normalizePresetParam(name);
+            if (clean === DEFAULT_PRESET) return rejectError('Cannot delete default preset', 'INVALID_ARGUMENT', 400);
+            return apiFetch('DELETE', `/api/v1/plugins/${encodeURIComponent(String(target || '@self'))}/presets/${encodeURIComponent(clean)}`);
         },
-        remove(sceneRef) {
-            const ref = normalizeSceneRefParam(sceneRef);
-            return ref ? apiFetch('DELETE', `/api/v1/scenes/${encodeURIComponent(ref)}`, undefined, { skipPluginHeader: true }) : rejectError('Invalid scene reference', 'INVALID_ARGUMENT', 400);
-        },
-        onActiveChange(cb) {
-            if (typeof cb !== 'function') throw new TypeError('Dambo.scene.onActiveChange callback must be a function');
-            if (isCanvasPreviewMode()) return () => {};
-            let closed = false, lastDelivered = null;
-            const deliver = (rawId) => {
-                if (closed) return;
-                const n = Number(rawId);
-                if (!Number.isFinite(n) || n < 0) return;
-                const id = Math.floor(n);
-                if (lastDelivered === id) return;
-                lastDelivered = id;
-                cb(id);
-            };
-            activeSceneListeners.add(deliver);
-            openPresenceWebSocket(true);
-            let offTopic = null;
-            if (platform && parsePluginContext().pluginName) {
-                try { offTopic = platform.subscribeTopic('@self', ACTIVE_SCENE_TOPIC, (p) => { if (p?.active_scene !== undefined) deliver(p.active_scene); }); } catch (_) {}
-            }
-            const onDomEvent = (ev) => { if (ev?.detail?.active_scene !== undefined) deliver(ev.detail.active_scene); };
-            if (hasWin) window.addEventListener('dambo-active-scene', onDomEvent);
-            return () => {
-                if (closed) return;
-                closed = true;
-                activeSceneListeners.delete(deliver);
-                try { offTopic?.(); } catch (_) {}
-                if (hasWin) window.removeEventListener('dambo-active-scene', onDomEvent);
-            };
-        },
-        appendToUrl(urlStr, overrideSceneRef) {
-            const ref = overrideSceneRef != null ? normalizeSceneRefParam(overrideSceneRef) : parsePluginContext().sceneParam;
+        appendToUrl(urlStr, overridePreset) {
+            const p = overridePreset != null ? normalizePresetParam(overridePreset) : parsePluginContext().preset;
             const str = String(urlStr || '');
-            if (!ref) return str;
+            if (!p || p === DEFAULT_PRESET) return str;
             const hi = str.indexOf('#'), base = hi === -1 ? str : str.slice(0, hi), hash = hi === -1 ? '' : str.slice(hi);
-            return `${base}${base.includes('?') ? '&' : '?'}scene=${encodeURIComponent(ref)}${hash}`;
+            return `${base}${base.includes('?') ? '&' : '?'}preset=${encodeURIComponent(p)}${hash}`;
         },
     };
 
@@ -1008,13 +940,14 @@
     }
 
     const SELF_CFG_PATH = `/api/v1/plugins/${encodeURIComponent('@self')}/config`;
-    function writeSceneConfig(ref, keyOrMap, val) {
+    function writePresetConfig(presetName, keyOrMap, val) {
+        const pName = normalizePresetParam(presetName);
         const isMap = keyOrMap && typeof keyOrMap === 'object' && !Array.isArray(keyOrMap);
-        if (!ref) {
+        if (pName === DEFAULT_PRESET) {
             const p = isMap ? storageSelf.mset('config', keyOrMap) : storageSelf.set('config', String(keyOrMap), val);
             return p.then((r) => { notifyParentConfigSaved(); return r; });
         }
-        const qs = `?scene=${encodeURIComponent(ref)}`;
+        const qs = `?preset=${encodeURIComponent(pName)}`;
         if (isMap) {
             const entries = {};
             Object.keys(keyOrMap).forEach((k) => { entries[k] = { value: keyOrMap[k] }; });
@@ -1023,74 +956,69 @@
         return apiFetch('PUT', `${SELF_CFG_PATH}/${encodeURIComponent(String(keyOrMap))}${qs}`, { value: val }).then((r) => { metaCache = null; notifyParentConfigSaved(); return r?.entry ?? r; });
     }
 
+    function resetPresetConfig(presetName, key) {
+        const pName = normalizePresetParam(presetName);
+        const hasKey = key != null;
+        if (pName === DEFAULT_PRESET) {
+            const p = hasKey ? storageSelf.delete('config', String(key)) : storageSelf.clearNamespace('config');
+            return p.then((r) => { notifyParentConfigSaved(); return r; });
+        }
+        const path = `${SELF_CFG_PATH}${hasKey ? `/${encodeURIComponent(String(key))}` : ''}?preset=${encodeURIComponent(pName)}`;
+        return apiFetch('DELETE', path).then((r) => { metaCache = null; notifyParentConfigSaved(); return hasKey ? Boolean(r?.deleted) : Number(r?.deleted || 0); });
+    }
+
     const configApi = {
         get: (key) => pluginApi.meta().then((m) => unwrapConfigValues(m?.config, key)),
-        set: (keyOrMap, val) => writeSceneConfig(parsePluginContext().sceneParam, keyOrMap, val),
-        reset(key) {
-            const ref = parsePluginContext().sceneParam, hasKey = key != null;
-            if (!ref) {
-                const p = hasKey ? storageSelf.delete('config', String(key)) : storageSelf.clearNamespace('config');
-                return p.then((r) => { notifyParentConfigSaved(); return r; });
-            }
-            const path = `${SELF_CFG_PATH}${hasKey ? `/${encodeURIComponent(String(key))}` : ''}?scene=${encodeURIComponent(ref)}`;
-            return apiFetch('DELETE', path).then((r) => { metaCache = null; notifyParentConfigSaved(); return hasKey ? Boolean(r?.deleted) : Number(r?.deleted || 0); });
-        },
+        set: (keyOrMap, val) => writePresetConfig(parsePluginContext().preset, keyOrMap, val),
+        reset: (key) => resetPresetConfig(parsePluginContext().preset, key),
         schema: () => pluginApi.meta().then((m) => m?.config || {}),
-        getEntryForScene(sceneRef, key) {
-            const ref = normalizeSceneRefParam(sceneRef);
-            return apiFetch('GET', `/api/v1/plugins/${encodeURIComponent('@self')}${ref ? `?scene=${encodeURIComponent(ref)}` : ''}`).then((m) => {
+        getEntryForPreset(presetName, key) {
+            const pName = normalizePresetParam(presetName);
+            const qs = pName !== DEFAULT_PRESET ? `?preset=${encodeURIComponent(pName)}` : '';
+            return apiFetch('GET', `/api/v1/plugins/${encodeURIComponent('@self')}${qs}`).then((m) => {
                 const cfg = m?.config || {};
                 if (key == null) return cfg;
                 const k = String(key);
                 return Object.prototype.hasOwnProperty.call(cfg, k) ? cfg[k] : null;
             });
         },
-        getForScene: (sceneRef, key) => configApi.getEntryForScene(sceneRef, key).then((r) => (key != null ? (r ? r.value : undefined) : unwrapConfigValues(r))),
-        setForScene: (sceneRef, keyOrMap, val) => writeSceneConfig(normalizeSceneRefParam(sceneRef), keyOrMap, val),
-        watchAllScenes(cb, opts) {
+        getForPreset: (presetName, key) => configApi.getEntryForPreset(presetName, key).then((r) => (key != null ? (r ? r.value : undefined) : unwrapConfigValues(r))),
+        setForPreset: (presetName, keyOrMap, val) => writePresetConfig(presetName, keyOrMap, val),
+        resetForPreset: (presetName, key) => resetPresetConfig(presetName, key),
+        watchAllPresets(cb, opts) {
             if (isCanvasPreviewMode()) return () => {};
-            const offBase = storageSelf.watch('config', (ev) => { metaCache = null; cb(Object.assign({ scene: 0, store: 'persist', namespace: 'config' }, ev || {})); }, opts);
-            const offScene = platform?.subscribeTopic('@self', SCENE_CONFIG_TOPIC, (p) => { metaCache = null; cb(p || { store: 'persist', namespace: 'config', scene: 0 }); });
-            return () => { offBase?.(); offScene?.(); };
+            const offBase = storageSelf.watch('config', (ev) => { metaCache = null; cb(Object.assign({ preset: DEFAULT_PRESET, store: 'persist', namespace: 'config' }, ev || {})); }, opts);
+            const offPreset = platform?.subscribeTopic('@self', PRESET_CONFIG_TOPIC, (p) => { metaCache = null; cb(p || { store: 'persist', namespace: 'config', preset: DEFAULT_PRESET }); });
+            return () => { offBase?.(); offPreset?.(); };
         },
         watch(cb, opts) {
             if (isCanvasPreviewMode()) return () => {};
             const offBase = storageSelf.watch('config', (ev) => { metaCache = null; cb(ev); }, opts);
-            const offScene = parsePluginContext().sceneParam && platform
-                ? platform.subscribeTopic('@self', SCENE_CONFIG_TOPIC, (p) => {
-                    const { sceneParam: curParam, sceneId: curId } = parsePluginContext();
-                    const evScene = p?.scene !== undefined ? Number(p.scene) : curId;
-                    const evSlug = typeof p?.scene_slug === 'string' ? p.scene_slug.trim().toLowerCase() : '';
-                    if (evScene === 0 || (curId > 0 && evScene === curId) || (curParam && evSlug && curParam.toLowerCase() === evSlug) || curId === 0) {
-                        metaCache = null; cb(p || { store: 'persist', namespace: 'config', scene: curId });
+            const offPreset = platform
+                ? platform.subscribeTopic('@self', PRESET_CONFIG_TOPIC, (p) => {
+                    const curPreset = parsePluginContext().preset;
+                    const evPreset = normalizePresetParam(p?.preset);
+                    if (evPreset === DEFAULT_PRESET || evPreset === curPreset) {
+                        metaCache = null; cb(p || { store: 'persist', namespace: 'config', preset: curPreset });
                     }
                 }) : null;
-            return () => { offBase?.(); offScene?.(); };
+            return () => { offBase?.(); offPreset?.(); };
         },
-        followActive(onConfig, opts) {
+        subscribe(onConfig, opts) {
             const cb = typeof onConfig === 'function' ? onConfig : () => {};
             const normalize = typeof opts?.normalize === 'function' ? opts.normalize : (x) => x || {};
             const onError = typeof opts?.onError === 'function' ? opts.onError : () => {};
-            const ctx = parsePluginContext(), rawScene = String(ctx.sceneParam || '').trim().toLowerCase();
-            const isStaticLocked = Boolean(rawScene && rawScene !== '0' && rawScene !== 'active');
-            let seq = 0, activeSceneId = ctx.sceneId || 0, disposed = false;
-            const load = (sid) => {
+            const preset = parsePluginContext().preset;
+            let seq = 0, disposed = false;
+            const load = () => {
                 const cur = ++seq;
-                return Promise.resolve(sid > 0 ? configApi.getForScene(sid) : configApi.get())
-                    .then((cfg) => { if (!disposed && cur === seq) cb(normalize(cfg), { sceneId: sid || 0, isStaticLocked }); })
+                return Promise.resolve(configApi.getForPreset(preset))
+                    .then((cfg) => { if (!disposed && cur === seq) cb(normalize(cfg), { preset }); })
                     .catch((err) => { if (!disposed) onError(err); });
             };
-            const unsubs = [];
-            if (isStaticLocked) {
-                load(ctx.sceneId || 0);
-                unsubs.push(configApi.watch(() => load(ctx.sceneId || 0)));
-            } else {
-                const parseId = (info) => positiveInt(typeof info === 'number' ? info : info?.scene_id || info?.id);
-                Promise.resolve(sceneApi.active()).then((info) => { if (!disposed) { activeSceneId = parseId(info); return load(activeSceneId); } }).catch(() => { if (!disposed) load(0); });
-                unsubs.push(sceneApi.onActiveChange((info) => { if (!disposed) { activeSceneId = parseId(info); load(activeSceneId); } }));
-                unsubs.push(configApi.watchAllScenes((ev) => { if (!disposed) { const s = Number(ev?.scene || 0); if (!s || s === activeSceneId) load(activeSceneId); } }));
-            }
-            return () => { disposed = true; unsubs.forEach((fn) => fn?.()); };
+            load();
+            const off = configApi.watch(() => load());
+            return () => { disposed = true; off?.(); };
         },
     };
 
@@ -1129,7 +1057,7 @@
     function checkAssetContext(manageAction) {
         const ctx = parsePluginContext();
         if (!ctx.pluginName) return { err: rejectError('Unable to determine current plugin context', 'INVALID_ARGUMENT', 400) };
-        if (manageAction && ctx.mode !== 'manage') return { err: rejectError(`${manageAction} on plugin manage pages`, 'FORBIDDEN', 403) };
+        if (manageAction && ctx.role !== 'settings' && ctx.role !== 'control') return { err: rejectError(`${manageAction} on plugin settings/control pages`, 'FORBIDDEN', 403) };
         return { ctx };
     }
 
@@ -1460,7 +1388,7 @@
         simulateEvent: (p) => apiFetch('POST', '/api/v1/system/simulate', p && typeof p === 'object' ? p : { content: String(p || '') }, { skipPluginHeader: true }),
     };
 
-    // Auto-sync system locale + manage page Scene Edge Ring
+    // Auto-sync system locale + transparent web browser direct-open fallback backdrop
     if (hasWin && hasDoc) {
         const applySysLocale = (raw) => {
             const loc = typeof raw === 'string' ? raw.trim() : '';
@@ -1473,63 +1401,31 @@
             try { platform.subscribeTopic('@self', LOCALE_TOPIC, (p) => { if (typeof p?.locale === 'string') applySysLocale(p.locale); }); } catch (_) {}
         }
 
-        if (parsePluginContext().mode === 'manage') {
-            let lastHex = '', lastKey = '';
-            const ensureEdge = () => {
-                if (!document.getElementById('dambo-manage-scene-edge-style')) {
+        const ctx = parsePluginContext();
+        if (ctx.pluginName && (ctx.role === 'display' || ctx.role === 'input' || ctx.role === 'control')) {
+            const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
+            const isTransparentHost = Boolean(
+                window.obsstudio ||
+                window.__DAMBO_OVERLAY_CTRL__ ||
+                window.__TAURI_INTERNALS__ ||
+                /OBS|obsstudio|LiveHime/i.test(ua) ||
+                (() => { try { return window.self !== window.top; } catch (_) { return true; } })()
+            );
+            if (!isTransparentHost) {
+                document.documentElement.classList.add('dambo-web-fallback');
+                if (!document.getElementById('dambo-web-backdrop-style')) {
                     const st = document.createElement('style');
-                    st.id = 'dambo-manage-scene-edge-style';
-                    st.textContent = '#dambo-manage-scene-edge-bar{position:fixed;top:0;left:0;right:0;height:5px;z-index:99999;pointer-events:none;background:var(--dambo-scene-color,transparent);box-shadow:0 1px 10px rgba(var(--dambo-scene-rgb),0.45);transition:background-color 0.25s ease,box-shadow 0.25s ease;}#dambo-manage-scene-edge-bar.pulse{animation:dambo-manage-edge-pulse 0.8s ease-out;}@keyframes dambo-manage-edge-pulse{0%{box-shadow:0 2px 18px 3px rgba(var(--dambo-scene-rgb),0.92);height:6px;}60%{box-shadow:0 2px 16px 2px rgba(var(--dambo-scene-rgb),0.62);height:5px;}100%{box-shadow:0 1px 10px rgba(var(--dambo-scene-rgb),0.45);height:5px;}}html.dambo-has-scene-edge #scene-select{border:1.5px solid var(--dambo-scene-color) !important;box-shadow:0 0 8px rgba(var(--dambo-scene-rgb),0.26) !important;transition:border-color 0.2s ease,box-shadow 0.2s ease;}';
+                    st.id = 'dambo-web-backdrop-style';
+                    st.textContent = 'html.dambo-web-fallback{background-color:rgba(15,23,42,0.88) !important;color-scheme:dark;}';
                     (document.head || document.documentElement).appendChild(st);
                 }
-                let bar = document.getElementById('dambo-manage-scene-edge-bar');
-                if (!bar && document.body) {
-                    bar = Object.assign(document.createElement('div'), { id: 'dambo-manage-scene-edge-bar' });
-                    bar.setAttribute('aria-hidden', 'true');
-                    document.body.appendChild(bar);
-                }
-                return bar;
-            };
-            const applyColor = (hex, sceneKey, allowPulse) => {
-                const bar = ensureEdge(), c = parseHexRgb(hex, ''), rootEl = document.documentElement;
-                if (c) {
-                    rootEl.style.setProperty('--dambo-scene-color', c.hex);
-                    rootEl.style.setProperty('--dambo-scene-rgb', `${c.r}, ${c.g}, ${c.b}`);
-                    rootEl.classList.add('dambo-has-scene-edge');
-                    if (allowPulse && bar && ((lastHex && lastHex !== c.hex) || (lastKey && lastKey !== sceneKey))) {
-                        bar.classList.remove('pulse'); void bar.offsetWidth; bar.classList.add('pulse');
-                    }
-                    lastHex = c.hex; lastKey = sceneKey;
-                } else {
-                    rootEl.classList.remove('dambo-has-scene-edge');
-                    rootEl.style.removeProperty('--dambo-scene-color');
-                    rootEl.style.removeProperty('--dambo-scene-rgb');
-                    lastHex = lastKey = '';
-                }
-            };
-            const matchScene = (list, ref) => {
-                const raw = String(ref || '').trim().toLowerCase();
-                if (!raw || raw === '0') return null;
-                return list.find((s) => s && Number(s.id) > 0 && (String(s.id) === raw || String(s.slug || '').trim().toLowerCase() === raw || String(s.url_key || '').trim().toLowerCase() === raw)) || null;
-            };
-            const syncEdge = (allowPulse) => sceneApi.list().then((p) => {
-                const list = Array.isArray(p?.scenes) ? p.scenes : [];
-                const selVal = document.getElementById('scene-select')?.value?.trim() || '';
-                const matched = matchScene(list, selVal) || matchScene(list, getQueryParam('scene', '') || '') || (Number(p?.active_scene || 0) > 0 ? list.find((s) => Number(s?.id) === Number(p.active_scene)) : null);
-                applyColor(matched?.color || '', matched ? String(matched.slug || matched.id) : '', Boolean(matched?.color && allowPulse));
-            }).catch(() => {});
-            const start = () => {
-                ensureEdge(); syncEdge(false);
-                document.addEventListener('change', (ev) => { if (ev?.target?.id === 'scene-select') setTimeout(() => syncEdge(true), 30); });
-                try { configApi.watch(() => syncEdge(true)); } catch (_) {}
-            };
-            document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start, { once: true }) : start();
+            }
         }
     }
 
     return {
         VERSION: '2.0.0', DamboClient, DamboError, connect,
-        plugin: pluginApi, plugins: pluginsApi, scene: sceneApi, config: configApi,
+        plugin: pluginApi, plugins: pluginsApi, preset: presetApi, config: configApi,
         storage: storageApi, memory: memoryApi, topics: topicsApi, acl: aclApi, assets: assetsApi, sessions: sessionsApi, system: systemApi,
         i18n: { getLocale: resolveLocale, createTranslator },
         utils: {
@@ -1549,11 +1445,11 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
             const mount = () => {
                 document.body?.classList.add('is-embedded');
                 if (!document.getElementById('dambo-embed-lock-style')) {
-                    const st = Object.assign(document.createElement('style'), { id: 'dambo-embed-lock-style', textContent: 'body.is-embedded #scene-select{opacity:0.62;cursor:not-allowed;pointer-events:none;}' });
+                    const st = Object.assign(document.createElement('style'), { id: 'dambo-embed-lock-style', textContent: 'body.is-embedded #preset-select{opacity:0.62;cursor:not-allowed;pointer-events:none;}' });
                     (document.head || document.documentElement).appendChild(st);
                 }
-                const sel = document.getElementById('scene-select');
-                if (sel && !sel.disabled) { sel.disabled = true; sel.setAttribute('aria-disabled', 'true'); if (!sel.title) sel.title = '已在画布中锁定当前场景'; }
+                const sel = document.getElementById('preset-select');
+                if (sel && !sel.disabled) { sel.disabled = true; sel.setAttribute('aria-disabled', 'true'); }
             };
             document.body ? mount() : document.addEventListener('DOMContentLoaded', mount, { once: true });
         }

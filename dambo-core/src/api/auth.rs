@@ -24,16 +24,7 @@ pub fn dambo_security_config(cfg: &ServerConfig) -> SecurityConfig {
 }
 
 pub fn dambo_web_config(cfg: &ServerConfig) -> WebConfig {
-    let exempt = [
-        "/auth/manage",
-        "/system/",
-        "/admin",
-        "/admin/",
-        "/scenes",
-        "/scenes/",
-        "/active-plugins",
-        "/active-plugins/",
-    ];
+    let exempt = ["/auth/manage", "/system/", "/admin", "/admin/"];
     WebConfig::new()
         .with_security(dambo_security_config(cfg))
         .with_caller_header("X-Dambo-Plugin")

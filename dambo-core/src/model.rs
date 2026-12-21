@@ -1,4 +1,4 @@
-use crate::config::SecurityMode;
+use crate::config::{QrHostMode, SecurityMode};
 use crate::state::RoomHistoryEntry;
 pub use blive_proto::models::{
     AuthState, BiliEvent, EventEnvelope, GuardLevel, InteractType, RoomContext, RoomInfoSnapshot,
@@ -511,12 +511,14 @@ pub struct InitialUiState {
     pub server_port: u16,
     #[serde(default)]
     pub security_mode: SecurityMode,
+    #[serde(default)]
+    pub qr_host_mode: QrHostMode,
     pub history_rooms: Vec<RoomHistoryEntry>,
     pub record_raw: bool,
     #[serde(default)]
     pub connecting: bool,
     #[serde(default)]
-    pub active_scene: u32,
+    pub role_last_actions: BTreeMap<String, String>,
 }
 
 #[cfg(test)]

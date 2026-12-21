@@ -1,17 +1,15 @@
 pub(crate) mod hotzone;
 
 use crate::app_util::{AppExt, CmdResult, WindowSpec, build_webview_window};
-use crate::bridge::{AppContext, active_locale, sync_scene_ui_state_excluding};
+use crate::bridge::{AppContext, active_locale, sync_ui_state_excluding};
 use crate::i18n;
 use crate::os::open_in_os;
-use crate::window_bounds::{
-    capture_overlay_bounds, overlay_bounds_key, restore_overlay_bounds_for_scene,
-};
+use crate::window_bounds::{capture_overlay_bounds, overlay_bounds_key, restore_overlay_bounds};
 use dambo_core::{
     DamboRuntime,
     plugin::PluginInfo,
-    presence::PluginOpenSummary,
-    scene::{DEFAULT_SCENE_ID, append_scene_query_ref},
+    presence::{PageRole, PluginOpenSummary},
+    preset::{DEFAULT_PRESET_NAME, normalize_preset_name},
 };
 use hotzone::{
     OverlayHotzoneHit, cursor_overlay_hotzone, is_linux_wayland_session, primary_cursor_scale,
@@ -25,7 +23,7 @@ use std::{
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow};
 
 pub(crate) const PLUGIN_OVERLAY_PREFIX: &str = "plugin-overlay-";
-const OVERLAY_SCENE_LOCK_SEP: &str = "--scene-";
+const OVERLAY_SEP: &str = "--";
 const OVERLAY_MIN_SIZE: (f64, f64) = (136.0, 100.0);
 const HOTZONE_POLL: Duration = Duration::from_millis(33);
 const INTERACT_GRACE: Duration = Duration::from_millis(700);
@@ -33,26 +31,34 @@ const GEOMETRY_GRACE: Duration = Duration::from_millis(300);
 const OVERLAY_HOST_TARGET: &str = "document.getElementById('dambo-overlay-host')?.";
 
 #[derive(Clone, Serialize)]
+pub(crate) struct PresetRowDto {
+    pub(crate) name: String,
+    pub(crate) label: String,
+    pub(crate) display_count: usize,
+    pub(crate) open_overlay_roles: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
 pub(crate) struct PluginDto {
     pub(crate) name: String,
     pub(crate) route: String,
-    pub(crate) url: String,
-    pub(crate) manage_route: String,
-    pub(crate) manage_url: String,
+    pub(crate) input_route: String,
+    pub(crate) control_route: String,
+    pub(crate) settings_route: String,
+    pub(crate) has_input: bool,
+    pub(crate) has_control: bool,
+    pub(crate) has_settings: bool,
     pub(crate) is_builtin: bool,
     pub(crate) disabled: bool,
-    pub(crate) is_desktop_open: bool,
+    pub(crate) display_count: usize,
+    pub(crate) open_overlay_roles: Vec<String>,
+    pub(crate) presets: Vec<PresetRowDto>,
     pub(crate) title: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) title_i18n: BTreeMap<String, String>,
     pub(crate) description: Option<String>,
     pub(crate) obs_width: Option<u32>,
     pub(crate) obs_height: Option<u32>,
-    pub(crate) active_scene: u32,
-    pub(crate) scene_override_count: usize,
-    pub(crate) canvas_referenced: bool,
-    pub(crate) display_active_in_scene: bool,
-    pub(crate) is_active_in_scene: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) open_instances: Option<PluginOpenSummary>,
 }
@@ -66,8 +72,7 @@ pub(crate) struct OverlayPinStateDto {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct OverlayMetaDto {
     pub(crate) plugin_title: String,
-    pub(crate) scene_label: String,
-    pub(crate) scene_color: String,
+    pub(crate) preset_label: String,
     pub(crate) locale: String,
 }
 
@@ -109,21 +114,34 @@ pub(crate) struct OverlayRegistry {
     inner: Arc<Mutex<OverlayRegistryInner>>,
 }
 
-pub(crate) fn parse_overlay_label(label: &str) -> Option<(&str, Option<u32>)> {
+/// Overlay window label format: `plugin-overlay-<plugin>--<role>--<preset>`
+pub(crate) fn plugin_overlay_label(name: &str, role: PageRole, preset: Option<&str>) -> String {
+    let p = normalize_preset_name(preset);
+    format!(
+        "{PLUGIN_OVERLAY_PREFIX}{name}{OVERLAY_SEP}{}{OVERLAY_SEP}{p}",
+        role.as_str()
+    )
+}
+
+pub(crate) fn parse_overlay_label(label: &str) -> Option<(&str, PageRole, &str)> {
     let rest = label
         .strip_prefix(PLUGIN_OVERLAY_PREFIX)
         .filter(|s| !s.is_empty())?;
-    if let Some((name, sid_raw)) = rest.rsplit_once(OVERLAY_SCENE_LOCK_SEP)
-        && !name.is_empty()
-        && let Ok(sid) = sid_raw.parse::<u32>()
-        && sid > DEFAULT_SCENE_ID
-    {
-        return Some((name, Some(sid)));
+    let (head, preset) = rest.rsplit_once(OVERLAY_SEP)?;
+    let (name, role_raw) = head.rsplit_once(OVERLAY_SEP)?;
+    if name.is_empty() || preset.is_empty() {
+        return None;
     }
-    Some((rest, None))
+    let role = match role_raw {
+        "display" => PageRole::Display,
+        "input" => PageRole::Input,
+        "control" => PageRole::Control,
+        _ => return None,
+    };
+    Some((name, role, preset))
 }
 
-fn require_overlay_target(label: &str) -> CmdResult<(&str, Option<u32>)> {
+fn require_overlay_target(label: &str) -> CmdResult<(&str, PageRole, &str)> {
     parse_overlay_label(label)
         .ok_or_else(|| "Command is restricted to plugin overlay windows".into())
 }
@@ -392,9 +410,9 @@ async fn set_passthrough(window: WebviewWindow, enabled: bool) -> CmdResult<Over
 }
 
 #[tauri::command]
-async fn open_manage(window: WebviewWindow) -> CmdResult<String> {
-    let (name, locked) = require_overlay_target(window.label())?;
-    open_plugin_manage_page(&window.ctx().runtime, name, locked)
+async fn open_settings(window: WebviewWindow) -> CmdResult<String> {
+    let (name, _role, preset) = require_overlay_target(window.label())?;
+    open_plugin_settings_page(&window.ctx().runtime, name, Some(preset))
 }
 
 #[tauri::command]
@@ -413,42 +431,87 @@ async fn set_interacting(
 
 #[tauri::command]
 async fn get_overlay_meta(window: WebviewWindow) -> CmdResult<OverlayMetaDto> {
-    let (name, locked) = require_overlay_target(window.label())?;
+    let (name, _role, preset) = require_overlay_target(window.label())?;
     let rt = &window.ctx().runtime;
-    let sid = locked.unwrap_or_else(|| rt.active_scene());
-    Ok(resolve_overlay_meta_for_scene(
-        rt,
-        name,
-        sid,
-        active_locale(rt),
-    ))
+    Ok(resolve_overlay_meta(rt, name, preset, active_locale(rt)))
 }
 
 #[tauri::command]
 pub(crate) async fn open_plugin_desktop(
     app: AppHandle,
     plugin_name: String,
-    scene_id: Option<u32>,
+    role: Option<String>,
+    preset: Option<String>,
 ) -> CmdResult<()> {
-    open_plugin_desktop_window(&app, &app.ctx().runtime, &plugin_name, scene_id)
+    let page_role = parse_overlay_role(role.as_deref());
+    open_plugin_desktop_window(
+        &app,
+        &app.ctx().runtime,
+        &plugin_name,
+        page_role,
+        preset.as_deref(),
+    )
 }
 
 #[tauri::command]
 pub(crate) async fn close_plugin_desktop(
     app: AppHandle,
     plugin_name: String,
-    scene_id: Option<u32>,
+    role: Option<String>,
+    preset: Option<String>,
 ) -> CmdResult<()> {
-    close_plugin_desktop_window(&app, &app.ctx().runtime, &plugin_name, scene_id)
+    let page_role = parse_overlay_role(role.as_deref());
+    close_plugin_desktop_window(
+        &app,
+        &app.ctx().runtime,
+        &plugin_name,
+        page_role,
+        preset.as_deref(),
+    )
 }
 
 #[tauri::command]
-pub(crate) async fn open_plugin_manage(
+pub(crate) async fn open_plugin_settings(
     plugin_name: String,
-    scene_id: Option<u32>,
+    preset: Option<String>,
     ctx: State<'_, AppContext>,
 ) -> CmdResult<String> {
-    open_plugin_manage_page(&ctx.runtime, &plugin_name, scene_id)
+    open_plugin_settings_page(&ctx.runtime, &plugin_name, preset.as_deref())
+}
+
+#[tauri::command]
+pub(crate) async fn open_plugin_web(
+    plugin_name: String,
+    role: Option<String>,
+    preset: Option<String>,
+    ctx: State<'_, AppContext>,
+) -> CmdResult<String> {
+    let r = PageRole::from_raw(role.as_deref());
+    let plugin = ctx
+        .runtime
+        .plugins
+        .get(&plugin_name)
+        .ok_or_else(|| format!("Plugin '{plugin_name}' not found"))?;
+    if ctx.runtime.state_store.is_plugin_disabled(&plugin.name) {
+        return Err(format!("Plugin '{}' is disabled", plugin.name).into());
+    }
+    let url = if r == PageRole::Settings {
+        ctx.runtime
+            .plugin_external_url(&plugin.name, PageRole::Settings, preset.as_deref(), true)
+    } else {
+        // display / input / control local browser open uses 127.0.0.1:<port>
+        ctx.runtime
+            .plugin_local_url(&plugin.name, r, preset.as_deref())
+    };
+    Ok(open_url(url))
+}
+
+fn parse_overlay_role(raw: Option<&str>) -> PageRole {
+    match PageRole::from_raw(raw) {
+        PageRole::Input => PageRole::Input,
+        PageRole::Control => PageRole::Control,
+        _ => PageRole::Display,
+    }
 }
 
 pub(crate) fn init_overlay_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
@@ -457,60 +520,30 @@ pub(crate) fn init_overlay_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             get_overlay_state,
             set_always_on_top,
             set_passthrough,
-            open_manage,
+            open_settings,
             set_interacting,
             get_overlay_meta,
         ])
         .build()
 }
 
-pub(crate) fn plugin_overlay_label(name: &str) -> String {
-    format!("{PLUGIN_OVERLAY_PREFIX}{name}")
-}
-
-pub(crate) fn plugin_overlay_label_for_scene(name: &str, locked: Option<u32>) -> String {
-    match locked.filter(|&sid| sid > DEFAULT_SCENE_ID) {
-        Some(sid) => format!("{PLUGIN_OVERLAY_PREFIX}{name}{OVERLAY_SCENE_LOCK_SEP}{sid}"),
-        None => plugin_overlay_label(name),
-    }
-}
-
-pub(crate) fn is_plugin_desktop_open(app: &AppHandle, name: &str, excl: Option<&str>) -> bool {
-    let label = plugin_overlay_label(name);
+pub(crate) fn is_overlay_open(
+    app: &AppHandle,
+    name: &str,
+    role: PageRole,
+    preset: Option<&str>,
+    excl: Option<&str>,
+) -> bool {
+    let label = plugin_overlay_label(name, role, preset);
     excl != Some(label.as_str()) && app.win(&label).is_some()
 }
 
-pub(crate) fn list_desktop_open_canvas_scenes(
-    app: &AppHandle,
-    rt: &DamboRuntime,
-    excl: Option<&str>,
-) -> Vec<u32> {
-    let mut ids: Vec<u32> = app
-        .webview_windows()
-        .into_keys()
-        .filter(|l| excl != Some(l.as_str()))
-        .filter_map(|l| {
-            let (name, locked) = parse_overlay_label(&l)?;
-            name.eq_ignore_ascii_case("canvas")
-                .then(|| locked.unwrap_or_else(|| rt.active_scene()))
-                .filter(|&sid| sid > DEFAULT_SCENE_ID)
-        })
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
-}
-
-fn desktop_overlay_url(rt: &DamboRuntime, name: &str, scene_id: u32) -> String {
-    let scene_ref = rt.scene_store.url_key_for_id(scene_id);
-    if let Some(loopback) = rt.local_loopback_host() {
-        let base = format!("http://{loopback}:{}/{name}/", rt.config.server.port);
-        append_scene_query_ref(&base, scene_ref.as_deref())
-    } else {
-        let fb = rt.plugin_url_for_scene(name, scene_id);
-        log::warn!("Companion loopback unavailable for '{name}'; opening overlay via {fb}");
-        fb
-    }
+fn open_roles_for(app: &AppHandle, name: &str, preset: &str, excl: Option<&str>) -> Vec<String> {
+    [PageRole::Display, PageRole::Input, PageRole::Control]
+        .into_iter()
+        .filter(|&r| is_overlay_open(app, name, r, Some(preset), excl))
+        .map(|r| r.as_str().to_string())
+        .collect()
 }
 
 pub(crate) fn build_plugin_dtos(
@@ -519,47 +552,7 @@ pub(crate) fn build_plugin_dtos(
     list: &[PluginInfo],
     excl: Option<&str>,
 ) -> Vec<PluginDto> {
-    let active_scene = rt.active_scene();
-    let summaries = rt.scene_store.list_summaries_sync(
-        active_scene,
-        &rt.plugins,
-        &rt.plugin_store,
-        &rt.instances,
-    );
-    let active_snap = rt.active_plugins_snapshot();
-    build_plugin_dtos_with_snapshot(app, rt, list, excl, active_scene, &summaries, &active_snap)
-}
-
-pub(crate) fn build_plugin_dtos_with_snapshot(
-    app: &AppHandle,
-    rt: &DamboRuntime,
-    list: &[PluginInfo],
-    excl: Option<&str>,
-    active_scene: u32,
-    summaries: &[dambo_core::scene::SceneSummaryDto],
-    active_snap: &dambo_core::active_plugins::GlobalActivePluginsSnapshot,
-) -> Vec<PluginDto> {
-    let scene_ref = rt.scene_store.url_key_for_id(active_scene);
-    let usage: HashMap<String, usize> = summaries
-        .iter()
-        .find(|s| s.id == active_scene)
-        .map(|s| {
-            s.plugins
-                .iter()
-                .map(|u| (u.namedomain.clone(), u.override_count))
-                .collect()
-        })
-        .unwrap_or_default();
-    let active: HashMap<String, (bool, bool)> = active_snap
-        .active_scene_plugins
-        .iter()
-        .map(|p| {
-            (
-                p.plugin_name.clone(),
-                (p.referenced_by_canvas, p.has_active_display),
-            )
-        })
-        .collect();
+    let locale = active_locale(rt);
     let mut open: HashMap<String, PluginOpenSummary> = rt
         .instances
         .snapshot()
@@ -567,73 +560,76 @@ pub(crate) fn build_plugin_dtos_with_snapshot(
         .into_iter()
         .map(|s| (s.plugin_name.clone(), s))
         .collect();
-
     let disabled = rt.state_store.disabled_plugins();
     list.iter()
         .map(|p| {
-            let flags = active.get(&p.name).copied();
-            let (canvas_referenced, display_active_in_scene) = flags.unwrap_or((false, false));
+            let presets: Vec<PresetRowDto> = rt
+                .preset_store
+                .list(&p.namedomain)
+                .into_iter()
+                .map(|pr| {
+                    let label = i18n::preset_display_name(locale, &pr.name, &pr.label);
+                    let display_count = rt.instances.display_count_for(&p.name, Some(&pr.name));
+                    let open_overlay_roles = open_roles_for(app, &p.name, &pr.name, excl);
+                    PresetRowDto {
+                        name: pr.name,
+                        label,
+                        display_count,
+                        open_overlay_roles,
+                    }
+                })
+                .collect();
+            let display_count = rt.instances.display_count_for(&p.name, None);
+            let open_overlay_roles = open_roles_for(app, &p.name, DEFAULT_PRESET_NAME, excl);
             PluginDto {
                 name: p.name.clone(),
-                route: append_scene_query_ref(&p.route, scene_ref.as_deref()),
-                url: rt.plugin_url_for_scene(&p.name, active_scene),
-                manage_route: append_scene_query_ref(&p.manage_route, scene_ref.as_deref()),
-                manage_url: rt.plugin_manage_url_for_scene(&p.name, active_scene),
+                route: p.route.clone(),
+                input_route: p.input_route.clone(),
+                control_route: p.control_route.clone(),
+                settings_route: p.settings_route.clone(),
+                has_input: p.has_input,
+                has_control: p.has_control,
+                has_settings: p.has_settings,
                 is_builtin: p.is_builtin,
                 disabled: disabled.contains(&p.name),
-                is_desktop_open: is_plugin_desktop_open(app, &p.name, excl),
+                display_count,
+                open_overlay_roles,
+                presets,
                 title: p.title.clone(),
                 title_i18n: p.title_i18n.clone(),
                 description: p.description.clone(),
                 obs_width: p.obs_width,
                 obs_height: p.obs_height,
-                active_scene,
-                scene_override_count: usage.get(&p.namedomain).copied().unwrap_or(0),
-                canvas_referenced,
-                display_active_in_scene,
-                is_active_in_scene: flags.is_some(),
                 open_instances: open.remove(&p.name),
             }
         })
         .collect()
 }
 
-pub(crate) fn resolve_overlay_meta_for_scene(
+pub(crate) fn resolve_overlay_meta(
     rt: &DamboRuntime,
     name: &str,
-    scene_id: u32,
+    preset: &str,
     locale: &str,
 ) -> OverlayMetaDto {
-    let plugin_title = rt.plugins.get(name).map_or_else(
+    let plugin = rt.plugins.get(name);
+    let plugin_title = plugin.as_ref().map_or_else(
         || name.into(),
         |p| p.display_title_for_locale(locale).into(),
     );
-    let (scene_label, scene_color) = if scene_id == DEFAULT_SCENE_ID {
-        (String::new(), String::new())
+    let preset_label = if preset == DEFAULT_PRESET_NAME {
+        String::new()
     } else {
-        rt.scene_store
-            .list()
-            .into_iter()
-            .find(|s| s.id == scene_id)
-            .map_or_else(
-                || (String::new(), String::new()),
-                |s| {
-                    (
-                        i18n::scene_display_name(
-                            locale,
-                            s.preset_key.as_deref(),
-                            s.slug.as_deref(),
-                            &s.name,
-                        ),
-                        s.resolved_color(),
-                    )
-                },
-            )
+        let fb = plugin
+            .as_ref()
+            .and_then(|p| rt.preset_store.get(&p.namedomain, preset))
+            .map(|r| r.label)
+            .unwrap_or_default();
+        i18n::preset_display_name(locale, preset, &fb)
     };
     OverlayMetaDto {
         plugin_title,
-        scene_label,
-        scene_color,
+        preset_label,
         locale: locale.into(),
     }
 }
@@ -647,15 +643,10 @@ fn push_overlay_meta(win: &WebviewWindow, meta: &OverlayMetaDto) {
 pub(crate) fn refresh_open_overlay_meta(app: &AppHandle, rt: &DamboRuntime) {
     let locale = active_locale(rt);
     for (label, win) in app.webview_windows() {
-        let Some((name, locked)) = parse_overlay_label(&label) else {
+        let Some((name, _role, preset)) = parse_overlay_label(&label) else {
             continue;
         };
-        let meta = resolve_overlay_meta_for_scene(
-            rt,
-            name,
-            locked.unwrap_or_else(|| rt.active_scene()),
-            locale,
-        );
+        let meta = resolve_overlay_meta(rt, name, preset, locale);
         let _ = win.set_title(&meta.plugin_title);
         push_overlay_meta(&win, &meta);
     }
@@ -664,13 +655,11 @@ pub(crate) fn refresh_open_overlay_meta(app: &AppHandle, rt: &DamboRuntime) {
 pub(crate) fn build_overlay_control_script(
     locale: &str,
     plugin_title: &str,
-    scene_label: &str,
-    scene_color: &str,
+    preset_label: &str,
 ) -> String {
     let init = serde_json::json!({
         "plugin_title": plugin_title,
-        "scene_label": scene_label,
-        "scene_color": scene_color,
+        "preset_label": preset_label,
         "locale": locale,
         "titles": {
             "drag": i18n::t(locale, "overlay.drag_title"),
@@ -692,7 +681,8 @@ pub(crate) fn open_plugin_desktop_window(
     app: &AppHandle,
     rt: &DamboRuntime,
     name: &str,
-    scene_id: Option<u32>,
+    role: PageRole,
+    preset: Option<&str>,
 ) -> CmdResult<()> {
     let plugin = rt
         .plugins
@@ -701,13 +691,12 @@ pub(crate) fn open_plugin_desktop_window(
     if rt.state_store.is_plugin_disabled(&plugin.name) {
         return Err(format!("Plugin '{}' is disabled", plugin.name).into());
     }
-    let locked = scene_id.filter(|&sid| sid > DEFAULT_SCENE_ID);
-    let sid = locked.unwrap_or_else(|| rt.active_scene());
-    let raw_url = desktop_overlay_url(rt, &plugin.name, sid);
+    let norm_preset = normalize_preset_name(preset);
+    let raw_url = rt.plugin_local_url(&plugin.name, role, Some(&norm_preset));
     let parsed_url: tauri::Url = raw_url
         .parse()
         .map_err(|e| format!("Invalid plugin URL '{raw_url}': {e}"))?;
-    let label = plugin_overlay_label_for_scene(&plugin.name, locked);
+    let label = plugin_overlay_label(&plugin.name, role, Some(&norm_preset));
 
     if let Some(win) = app.win(&label) {
         if win.url().ok().as_ref() != Some(&parsed_url) {
@@ -716,18 +705,10 @@ pub(crate) fn open_plugin_desktop_window(
         let _ = win.unminimize();
         let _ = win.show();
     } else {
-        if plugin.name.eq_ignore_ascii_case("canvas") && sid == DEFAULT_SCENE_ID {
-            return Err("Select a business scene first".into());
-        }
         let size = default_overlay_size(Some(&plugin));
         let locale = active_locale(rt);
-        let meta = resolve_overlay_meta_for_scene(rt, &plugin.name, sid, locale);
-        let script = build_overlay_control_script(
-            locale,
-            &meta.plugin_title,
-            &meta.scene_label,
-            &meta.scene_color,
-        );
+        let meta = resolve_overlay_meta(rt, &plugin.name, &norm_preset, locale);
+        let script = build_overlay_control_script(locale, &meta.plugin_title, &meta.preset_label);
         let spec = WindowSpec {
             label: &label,
             url: WebviewUrl::External(parsed_url),
@@ -746,15 +727,24 @@ pub(crate) fn open_plugin_desktop_window(
                 .initialization_script(script)
         })?;
         let _ = win.set_ignore_cursor_events(false);
-        restore_overlay_bounds_for_scene(app, &win, rt, &plugin.name, sid, size, OVERLAY_MIN_SIZE);
+        let bounds_key = overlay_bounds_key(&plugin.name, role.as_str());
+        restore_overlay_bounds(
+            app,
+            &win,
+            rt,
+            &bounds_key,
+            &norm_preset,
+            size,
+            OVERLAY_MIN_SIZE,
+        );
         let _ = win.show();
         if let Some(ctx) = app.try_ctx() {
             ctx.overlays.register_window(&label);
         }
     }
     rt.instances
-        .register_desktop_locked(&plugin.name, &plugin.plugin_id, sid, locked);
-    sync_scene_ui_state_excluding(app, None);
+        .register_desktop(&plugin.name, &plugin.plugin_id, role, Some(&norm_preset));
+    sync_ui_state_excluding(app, None);
     Ok(())
 }
 
@@ -762,27 +752,32 @@ pub(crate) fn close_plugin_desktop_window(
     app: &AppHandle,
     rt: &DamboRuntime,
     name: &str,
-    scene_id: Option<u32>,
+    role: PageRole,
+    preset: Option<&str>,
 ) -> CmdResult<()> {
-    let locked = scene_id.filter(|&sid| sid > DEFAULT_SCENE_ID);
-    let sid = locked.unwrap_or_else(|| rt.active_scene());
-    let label = plugin_overlay_label_for_scene(name, locked);
+    let norm_preset = normalize_preset_name(preset);
+    let label = plugin_overlay_label(name, role, Some(&norm_preset));
     if let Some(ctx) = app.try_ctx() {
         ctx.overlays.remove_window(&label);
     }
-    rt.instances.unregister_desktop_locked(name, locked);
+    rt.instances
+        .unregister_desktop(name, role, Some(&norm_preset));
     if let Some(win) = app.win(&label) {
         if let Some(ctx) = app.try_ctx()
             && let Some(bounds) = capture_overlay_bounds(&win)
         {
-            ctx.bounds
-                .flush_save(rt, &overlay_bounds_key(name), sid, bounds);
+            ctx.bounds.flush_save(
+                rt,
+                &overlay_bounds_key(name, role.as_str()),
+                &norm_preset,
+                bounds,
+            );
         }
         if win.close().is_err() {
             win.destroy()?;
         }
     }
-    sync_scene_ui_state_excluding(app, Some(&label));
+    sync_ui_state_excluding(app, Some(&label));
     Ok(())
 }
 
@@ -791,65 +786,16 @@ pub(crate) fn close_all_desktop_windows_for_plugin(
     rt: &DamboRuntime,
     plugin_name: &str,
 ) {
-    let labels: Vec<(String, Option<u32>)> = app
+    let targets: Vec<(String, PageRole, String)> = app
         .webview_windows()
         .keys()
         .filter_map(|label| {
-            let (name, locked) = parse_overlay_label(label)?;
-            (name == plugin_name).then(|| (label.clone(), locked))
+            let (name, role, preset) = parse_overlay_label(label)?;
+            (name == plugin_name).then(|| (label.clone(), role, preset.to_string()))
         })
         .collect();
-    for (_, locked) in labels {
-        let _ = close_plugin_desktop_window(app, rt, plugin_name, locked);
-    }
-}
-
-pub(crate) fn sync_open_overlays_to_scene(app: &AppHandle, rt: &DamboRuntime, scene_id: u32) {
-    for (label, win) in app.webview_windows() {
-        let Some((name, None)) = parse_overlay_label(&label) else {
-            continue;
-        };
-        let is_canvas = name.eq_ignore_ascii_case("canvas");
-        if is_canvas && scene_id == DEFAULT_SCENE_ID {
-            let _ = close_plugin_desktop_window(app, rt, name, None);
-            continue;
-        }
-        let info = rt.plugins.get(name);
-        let pid = info
-            .as_ref()
-            .map_or_else(|| name.into(), |p| p.plugin_id.clone());
-        let def_size = default_overlay_size(info.as_ref());
-        rt.instances.register_desktop(name, &pid, scene_id);
-        restore_overlay_bounds_for_scene(app, &win, rt, name, scene_id, def_size, OVERLAY_MIN_SIZE);
-        if is_canvas {
-            let key = rt
-                .scene_store
-                .url_key_for_id(scene_id)
-                .unwrap_or_else(|| scene_id.to_string());
-            let key_json = serde_json::to_string(&key).unwrap_or_else(|_| "\"\"".into());
-            dispatch_overlay_event(
-                &win,
-                "window.",
-                "dambo-active-scene",
-                &format!("{{active_scene:{scene_id},scene_url_key:{key_json}}}"),
-            );
-            push_overlay_meta(
-                &win,
-                &resolve_overlay_meta_for_scene(rt, name, scene_id, active_locale(rt)),
-            );
-            continue;
-        }
-        let raw_url = desktop_overlay_url(rt, name, scene_id);
-        match raw_url.parse::<tauri::Url>() {
-            Ok(url) => {
-                if let Err(e) = win.navigate(url) {
-                    log::warn!("Failed to navigate overlay '{label}' to scene #{scene_id}: {e}");
-                }
-            }
-            Err(e) => {
-                log::warn!("Invalid overlay URL '{raw_url}' while switching scene #{scene_id}: {e}")
-            }
-        }
+    for (_, role, preset) in targets {
+        let _ = close_plugin_desktop_window(app, rt, plugin_name, role, Some(&preset));
     }
 }
 
@@ -858,10 +804,10 @@ pub(crate) fn open_url(url: String) -> String {
     url
 }
 
-pub(crate) fn open_plugin_manage_page(
+pub(crate) fn open_plugin_settings_page(
     rt: &DamboRuntime,
     name: &str,
-    scene_id: Option<u32>,
+    preset: Option<&str>,
 ) -> CmdResult<String> {
     let plugin = rt
         .plugins
@@ -870,8 +816,10 @@ pub(crate) fn open_plugin_manage_page(
     if rt.state_store.is_plugin_disabled(&plugin.name) {
         return Err(format!("Plugin '{}' is disabled", plugin.name).into());
     }
-    let sid = scene_id
-        .filter(|&s| s > DEFAULT_SCENE_ID)
-        .unwrap_or_else(|| rt.active_scene());
-    Ok(open_url(rt.plugin_manage_url_for_scene(&plugin.name, sid)))
+    Ok(open_url(rt.plugin_external_url(
+        &plugin.name,
+        PageRole::Settings,
+        preset,
+        true,
+    )))
 }

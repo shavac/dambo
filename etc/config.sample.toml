@@ -26,7 +26,8 @@ html_dir = "static/html"           # Plugin root directory watched for hot reloa
 db_file = "var/dambo.redb"         # Unified embedded redb database for login session, runtime state, plugin storage, ACLs, and topics
 assets_dir = "var/assets"          # Persistent per-plugin user-uploaded asset sandbox (preserved across app upgrades)
 security_mode = "open"             # "open" (permissive CORS/iframe/LAN manage/auto Read+Subscribe ACL) | "strict" (zero-trust)
-allow_remote_manage = false        # Strict mode: allow non-loopback LAN clients to access /{plugin}/m management pages
+qr_host_mode = "mdns"              # External URL & QR host mode: "mdns" (<hostname>.local -> LAN IP -> 127.0.0.1) | "lan_ip" | "localhost"
+allow_remote_manage = false        # Strict mode: allow non-loopback LAN clients to access /{plugin}/c control & /{plugin}/s settings pages
 # admin_token = ""                 # Strict mode: optional remote management password when allow_remote_manage = true or binding 0.0.0.0
 # allowed_hosts = []               # Strict mode: optional extra allowed Host headers (e.g., Tailscale/LAN hostnames)
 
@@ -35,8 +36,7 @@ level = "warn"                 # off | error | warn | info | debug | trace
 path = "var/logs"
 
 [record]
-enabled = true                 # Enable lossless JSONL event recording
-record_raw = false             # Sidecar raw packet capture (*_raw.jsonl)
+record_raw = false             # Optional raw packet capture (*_raw.jsonl) for protocol debugging
 dir = "var/records"
 # Placeholders: {room_name} (sanitized streamer name), {room_id}, and chrono strftime specifiers
 filename_pattern = "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl"

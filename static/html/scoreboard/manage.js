@@ -5,7 +5,7 @@ import {
 } from './shared.js';
 import {
     copyToClipboard, createArmedConfirmButton, createAuthModalController, createToast, createTypedInput,
-    delegateActions, findSceneByRef, mountAclPanel, mountDataBrowser, mountTopicsPanel, sceneUrlKey, consumeHashUnlockToken,
+    delegateActions, mountAclPanel, mountDataBrowser, mountTopicsPanel, renderPresetOptions, consumeHashUnlockToken,
 } from '/sdk/shared/manage-kit.js';
 
 const { el, clamp } = Dambo.utils, $ = (id) => document.getElementById(id);
@@ -22,41 +22,27 @@ const authModal = createAuthModalController({
 const handleApiError = (err, fb) => (err?.code === 'UNAUTHORIZED' ? authModal.open('') : showToast(err?.message || fb || '操作失败', true));
 const safeRun = (fb, fn) => Promise.resolve().then(fn).catch((err) => handleApiError(err, fb));
 
-let currentMeta = null, currentCfg = {}, installedPlugins = [], scenesList = [], currentEditingScene = null;
+let currentMeta = null, currentCfg = {}, installedPlugins = [], presetsList = [];
 let filterCategory = 'all', filterScene = 'all', filterPeriod = 'all', editingCategories = [];
 let offCfgWatch = null, offAclWatch = null, dirtyConfigReaders = [], lastRankedList = [], lastDiscoveredCategories = [];
 let reloadAcl = null, reloadTopics = null, reloadData = null;
 
-const sceneKeyOf = (s) => String(s?.url_key || s?.slug || (Number(s?.id) > 0 ? s.id : '')).trim();
-const sceneLabelOf = (s) => (!s ? '暂无直播场景' : (String(s.slug || '').trim() ? `${s.name} (${s.slug.trim()})` : `${s.name} (#${s.id})`));
-const getActiveEditingSceneKey = () => (currentEditingScene ? normalizeSceneKey(sceneKeyOf(currentEditingScene)) : '');
+const getActivePresetKey = () => normalizeSceneKey(Dambo.preset?.name || 'default');
 const getEffectiveManualCategory = () => (filterCategory && filterCategory !== 'all' ? filterCategory : 'manual');
-const resolveObsUrl = (meta) => new URL(meta?.route || (Dambo.scene?.appendToUrl ? Dambo.scene.appendToUrl(`/${Dambo.plugin.name}/`) : `/${Dambo.plugin.name}/`), window.location.origin).toString();
-const engine = createScoreboardEngine({ getConfig: () => currentCfg, getInstalledPlugins: () => installedPlugins, getActiveSceneRef: getActiveEditingSceneKey, onUpdate: () => renderManageRankList(), eventWriteDelayMin: 110, eventWriteDelaySpan: 80, trackBreakdown: true });
+const resolveObsUrl = (meta) => new URL(meta?.route || Dambo.preset.appendToUrl(`/${Dambo.plugin.name}/`), window.location.origin).toString();
+const engine = createScoreboardEngine({ getConfig: () => currentCfg, getInstalledPlugins: () => installedPlugins, getActiveSceneRef: getActivePresetKey, onUpdate: () => renderManageRankList(), eventWriteDelayMin: 110, eventWriteDelaySpan: 80, trackBreakdown: true });
 
-function applySceneTheme(node, hex) {
-    if (!node) return;
-    const v = hex ? computeSceneContrastVars(hex) : null;
-    node.classList.toggle('scene-themed', Boolean(v));
-    for (const [k, val] of [['--scene-bg', v?.bg], ['--scene-fg', v?.fg], ['--scene-border', v?.border]]) if (val) node.style.setProperty(k, val); else node.style.removeProperty(k);
-}
-async function loadSceneSelector() {
-    const sel = $('scene-select'), sb = $('scene-context-badge');
-    if (!sel || !Dambo.scene?.list) return;
-    const curRef = String(Dambo.scene.key || '').trim() || (Dambo.scene.id > 0 ? String(Dambo.scene.id) : '');
+async function loadPresetSelector() {
+    const sel = $('preset-select'), sb = $('preset-context-badge'), delBtn = $('btn-del-preset');
+    if (!sel || !Dambo.preset?.list) return;
+    const curPreset = Dambo.preset.name || 'default';
     try {
-        const payload = await Dambo.scene.list();
-        scenesList = (Array.isArray(payload?.scenes) ? payload.scenes : []).filter((s) => s && Number(s.id) > 0);
-        if (!scenesList.length) { currentEditingScene = null; sel.disabled = true; sel.replaceChildren(el('option', { value: '' }, '暂无直播场景')); sb.textContent = '暂无直播场景'; applySceneTheme(sb, null); return; }
-        sel.disabled = false;
-        const activeId = Number(payload?.active_scene || 0);
-        const matched = findSceneByRef(scenesList, curRef) || (activeId > 0 && scenesList.find((s) => Number(s.id) === activeId)) || scenesList[0];
-        currentEditingScene = matched;
-        const targetKey = sceneKeyOf(matched) || sceneUrlKey(matched);
-        if (targetKey && targetKey.toLowerCase() !== curRef.toLowerCase()) { try { const u = new URL(window.location.href); u.searchParams.set('scene', targetKey); window.history.replaceState(null, '', u.pathname + u.search + u.hash); } catch (_) {} }
-        sel.replaceChildren(...scenesList.map((s) => el('option', { value: sceneKeyOf(s), selected: Number(s.id) === Number(matched.id) }, sceneLabelOf(s))));
-        sb.textContent = sceneLabelOf(matched); applySceneTheme(sb, matched?.color || null);
-    } catch (_) { sb.textContent = curRef ? `Scene ${curRef}` : '未选场景'; }
+        const payload = await Dambo.preset.list();
+        presetsList = Array.isArray(payload?.presets) ? payload.presets : [];
+        renderPresetOptions(sel, presetsList, curPreset);
+        if (sb) sb.textContent = curPreset;
+        if (delBtn) delBtn.style.display = curPreset === 'default' ? 'none' : '';
+    } catch (_) { if (sb) sb.textContent = curPreset; }
 }
 const TABS = ['scores', 'sources', 'config', 'push', 'data'];
 function switchMainTab(tab) {
@@ -66,15 +52,14 @@ function switchMainTab(tab) {
 }
 function getSceneAliasesByKey(key) {
     if (!key || key === 'all') return [];
-    const m = scenesList.find((s) => normalizeSceneKey(sceneKeyOf(s)) === normalizeSceneKey(key) || String(s.id) === String(key));
-    return m ? Array.from(new Set([m.slug, m.url_key, String(m.id)].map(normalizeSceneKey).filter(Boolean))) : [normalizeSceneKey(key)];
+    return [normalizeSceneKey(key)];
 }
 function renderDimensionFilters() {
     const { list: catList } = resolveCategoriesCatalog(currentCfg, lastDiscoveredCategories), enabledCats = catList.filter((c) => c.enabled);
     if (filterCategory !== 'all' && !enabledCats.some((c) => c.id === filterCategory)) filterCategory = 'all';
     const chip = (action, value, active, ...ch) => el('button', { type: 'button', className: `filter-chip${active ? ' active' : ''}`, dataset: { action, value } }, ...ch);
     $('filter-category-bar').replaceChildren(chip('filter-cat', 'all', filterCategory === 'all', '全部'), ...enabledCats.map((c) => chip('filter-cat', c.id, filterCategory === c.id, el('span', { className: 'cat-dot', style: { backgroundColor: c.color } }), c.name)));
-    $('filter-scene-bar').replaceChildren(chip('filter-scene', 'all', filterScene === 'all', '全部场景'), ...scenesList.map((s) => { const k = normalizeSceneKey(sceneKeyOf(s)), b = chip('filter-scene', k, filterScene === k, s.name || `#${s.id}`); if (s.color) applySceneTheme(b, s.color); return b; }));
+    $('filter-scene-bar').replaceChildren(chip('filter-scene', 'all', filterScene === 'all', '全部预设'), chip('filter-scene', 'default', filterScene === 'default', 'default'), ...presetsList.map((p) => { const k = normalizeSceneKey(p.name); return chip('filter-scene', k, filterScene === k, p.label || p.name); }));
     $('filter-period-bar').replaceChildren(...PERIOD_DEFINITIONS.map((p) => chip('filter-period', p.id, filterPeriod === p.id, p.label)));
     const mc = $('m-category'), desired = filterCategory !== 'all' ? filterCategory : (mc.value || 'manual');
     mc.replaceChildren(...catList.map((c) => el('option', { value: c.id, selected: c.id === desired }, `${c.name} (${c.id})`)));
@@ -113,7 +98,7 @@ const saveDimensionSettings = () => safeRun('保存维度设置失败', async ()
     showToast('已保存维度显示、分类别名与本场景默认维度设置'); await refreshConfigAndData();
 });
 const adjustPlayerScore = (entry, val, isSet, explicitCat = '', explicitTag = '') => safeRun('调整积分失败', async () => {
-    const cat = normalizeCategoryId(explicitCat || getEffectiveManualCategory(), 'manual'), scene = filterScene !== 'all' ? filterScene : getActiveEditingSceneKey();
+    const cat = normalizeCategoryId(explicitCat || getEffectiveManualCategory(), 'manual'), scene = filterScene !== 'all' ? filterScene : getActivePresetKey();
     const identity = { playerKey: entry.playerKey, uid: entry.uid || 0, uname: entry.uname, face: entry.face || '' };
     if (isSet) {
         const prev = engine.selfScoresMap.get(sanitizeKvKey(`cat:${cat}:${entry.playerKey}`, 'cat'));
@@ -301,12 +286,26 @@ createArmedConfirmButton($('clear-filtered-btn'), { armedText: '再次点击确�
 createArmedConfirmButton($('reset-all-scores-btn'), { armedText: '再次点击确认清空', onConfirm: resetAllScores });
 
 delegateActions($('dambo-manage-root'), {
-    'main-tab': (b) => switchMainTab(b.dataset.mainTab), 'open-scenes': () => window.open('/admin/scene/', '_blank', 'noopener'), 'reload-all': () => initManagePage(),
+    'main-tab': (b) => switchMainTab(b.dataset.mainTab), 'reload-all': () => initManagePage(),
+    'add-preset': () => safeRun('创建预设失败', async () => {
+        const raw = window.prompt('输入新预设名称 (小写字母/数字/-/_)：', '');
+        if (!raw) return;
+        const name = raw.trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') return showToast('预设名不合法', true);
+        await Dambo.preset.create({ name, label: name });
+        const u = new URL(window.location.href); u.searchParams.set('preset', name); window.location.assign(u.toString());
+    }),
+    'del-preset': () => safeRun('删除预设失败', async () => {
+        const cur = Dambo.preset.name || 'default';
+        if (cur === 'default' || !window.confirm(`删除预设 "${cur}"？`)) return;
+        await Dambo.preset.remove(cur);
+        const u = new URL(window.location.href); u.searchParams.delete('preset'); window.location.assign(u.toString());
+    }),
     'copy-view': () => { const u = resolveObsUrl(currentMeta); copyToClipboard(u).then(() => showToast('已复制挂件链接')).catch(() => showToast(`挂件链接: ${u}`)); },
     'copy-contract': () => safeRun('复制 AI 联动契约失败', async () => { const md = String((await Dambo.plugin.contract())?.contract_markdown || ''); if (!md) return showToast('契约内容为空', true); await copyToClipboard(md); showToast('已复制 AI 联动契约'); }),
     'sim-push': () => safeRun('模拟推送失败', async () => {
         const names = ['测试玩家Alpha', '测试玩家Beta', '测试玩家Gamma'], i = Math.floor(Math.random() * 3), uid = 9001 + i, cat = getEffectiveManualCategory();
-        await engine.recordManualDelta({ identity: { playerKey: `uid:${uid}`, uid, uname: names[i], face: '' }, delta: 10, category: cat, scene: filterScene !== 'all' ? filterScene : getActiveEditingSceneKey(), tag: '模拟测试' });
+        await engine.recordManualDelta({ identity: { playerKey: `uid:${uid}`, uid, uname: names[i], face: '' }, delta: 10, category: cat, scene: filterScene !== 'all' ? filterScene : getActivePresetKey(), tag: '模拟测试' });
         renderManageRankList(); showToast(`已模拟为 ${names[i]} 在「${cat}」增加 10 分`);
     }),
     'filter-cat': (b) => { filterCategory = b.dataset.value || 'all'; renderManageRankList(); },
@@ -347,7 +346,7 @@ delegateActions($('dambo-manage-root'), {
     }),
 });
 
-$('scene-select')?.addEventListener('change', (e) => { const ref = e.target.value.trim(); if (!ref) return; const u = new URL(window.location.href); u.searchParams.set('scene', ref); window.location.assign(u.toString()); });
+$('preset-select')?.addEventListener('change', (e) => { const ref = e.target.value.trim(); const u = new URL(window.location.href); if (!ref || ref === 'default') u.searchParams.delete('preset'); else u.searchParams.set('preset', ref); window.location.assign(u.toString()); });
 $('new-src-plugin').addEventListener('change', updateNewSourcePlaceholder);
 $('new-src-mode').addEventListener('change', updateNewSourcePlaceholder);
 $('manual-score-form').addEventListener('submit', async (ev) => {
@@ -372,7 +371,7 @@ $('add-source-form').addEventListener('submit', async (ev) => {
 });
 
 async function initManagePage() {
-    renderProtocolExamples(); await loadSceneSelector();
+    renderProtocolExamples(); await loadPresetSelector();
     if (!offCfgWatch) offCfgWatch = Dambo.config.watch(refreshConfigAndData);
     if (!offAclWatch) offAclWatch = Dambo.acl.onChange(() => { reloadSharedPanels(); refreshConfigAndData(); });
     await refreshConfigAndData(); await reloadSharedPanels();

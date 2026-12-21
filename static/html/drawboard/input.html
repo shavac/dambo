@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <base href="/drawboard/" />
+  <title>互动画板 · 输入端</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; touch-action: none; user-select: none; font-family: system-ui, -apple-system, sans-serif; }
+    .in-root { position: relative; width: 100%; height: 100%; }
+    .in-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+    .in-bar { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.28); backdrop-filter: blur(10px); z-index: 10; }
+    .in-btn { appearance: none; border: 1px solid rgba(148, 163, 184, 0.25); background: rgba(30, 41, 59, 0.78); color: #f8fafc; border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+    .in-btn.active { border-color: #38bdf8; background: rgba(56, 189, 248, 0.25); color: #e0f2fe; }
+    .in-btn.danger { border-color: rgba(248, 113, 113, 0.5); color: #fca5a5; }
+    .in-swatch { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+    .in-swatch.active { border-color: #38bdf8; transform: scale(1.12); }
+    .in-range { width: 64px; accent-color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <div id="in-root" class="in-root">
+    <canvas id="in-canvas" class="in-canvas"></canvas>
+    <div class="in-bar" role="toolbar" aria-label="画板输入工具栏">
+      <button type="button" class="in-btn active" data-tool="pen">画笔</button>
+      <button type="button" class="in-btn" data-tool="highlighter">荧光笔</button>
+      <button type="button" class="in-btn" data-tool="eraser">橡皮</button>
+      <div id="in-swatches" style="display:flex;gap:4px;align-items:center;"></div>
+      <input type="range" id="in-size" class="in-range" min="2" max="24" step="1" value="6" />
+      <button type="button" class="in-btn" id="in-undo">撤销</button>
+      <button type="button" class="in-btn danger" id="in-clear">清屏</button>
+    </div>
+  </div>
+  <script src="/sdk/dambo.js"></script>
+  <script type="module">
+    import {
+      COLOR_PALETTE, DEFAULTS, DEFAULT_VIEW, STORE_BOARDS_NS, TOPIC_OPS,
+      applyBoardOp, boardKeyForPreset, computeFitRect, computeViewRect,
+      hitTestItem, normalizeConfig, normalizeView, renderBoard, renderBoardBackground,
+      sanitizeItem, sanitizeItems, simplifyPoints, toNormPoint,
+    } from './shared.js';
+
+    const $ = (id) => document.getElementById(id);
+    const rootEl = $('in-root'), canvas = $('in-canvas'), ctx = canvas.getContext('2d');
+    const clientId = `wbi_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    let cfg = { ...DEFAULTS }, currentPreset = Dambo.preset?.name || 'default';
+    let items = [], view = { ...DEFAULT_VIEW }, undoStack = [];
+    const liveMap = new Map();
+    let localLive = null, tool = 'pen', color = DEFAULTS.default_color, size = DEFAULTS.default_size;
+    let activePid = null, lastSend = 0, persistTimer = null, rafId = null;
+    let viewW = 1280, viewH = 720, dpr = 1, fitRect = { x: 0, y: 0, width: 1280, height: 720 };
+
+    const scheduleDraw = () => { if (rafId === null) rafId = requestAnimationFrame(draw); };
+    const publishOp = (p) => Dambo.topics.publish(TOPIC_OPS, { ...p, preset: currentPreset, clientId }).catch(() => {});
+    const persistBoard = () => {
+      clearTimeout(persistTimer);
+      persistTimer = setTimeout(() => {
+        Dambo.storage.set(STORE_BOARDS_NS, boardKeyForPreset(currentPreset), { version: 1, updatedAt: Date.now(), view, items }).catch(() => {});
+      }, 350);
+    };
+
+    function resize() {
+      const r = rootEl.getBoundingClientRect();
+      viewW = Math.max(1, Math.round(r.width || window.innerWidth));
+      viewH = Math.max(1, Math.round(r.height || window.innerHeight));
+      dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      canvas.width = Math.round(viewW * dpr); canvas.height = Math.round(viewH * dpr);
+      fitRect = computeFitRect(viewW, viewH, cfg.aspect_ratio);
+      scheduleDraw();
+    }
+
+    function draw() {
+      rafId = null;
+      ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, viewW, viewH);
+      const vr = computeViewRect(fitRect, view);
+      renderBoardBackground(ctx, vr, cfg, null);
+      const lives = [...liveMap.values()].map((e) => e.item);
+      if (localLive) lives.push(localLive);
+      renderBoard(ctx, items, lives, vr, { cfg, nowMs: Date.now(), applyFade: false });
+      ctx.restore();
+    }
+
+    function getNormPt(ev) {
+      const r = canvas.getBoundingClientRect();
+      const vr = computeViewRect(fitRect, view);
+      const pt = toNormPoint(ev.clientX - r.left, ev.clientY - r.top, vr);
+      return [pt.nx, pt.ny, ev.pressure > 0 ? Math.round(ev.pressure * 100) / 100 : 0.5];
+    }
+
+    canvas.addEventListener('pointerdown', (ev) => {
+      if (activePid !== null) return;
+      activePid = ev.pointerId; canvas.setPointerCapture(ev.pointerId);
+      const pt = getNormPt(ev);
+      if (tool === 'eraser') {
+        const hit = hitTestItem(items, pt[0], pt[1], computeViewRect(fitRect, view));
+        if (hit) {
+          undoStack.push(JSON.parse(JSON.stringify(items)));
+          items = items.filter((it) => it.id !== hit.id);
+          publishOp({ op: 'item-remove', ids: [hit.id] }); persistBoard(); scheduleDraw();
+        }
+        return;
+      }
+      localLive = sanitizeItem({
+        id: `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        type: tool === 'highlighter' ? 'highlighter' : 'stroke',
+        color, size, points: [pt], createdAt: Date.now(),
+      });
+      scheduleDraw();
+    });
+
+    canvas.addEventListener('pointermove', (ev) => {
+      if (ev.pointerId !== activePid) return;
+      const pt = getNormPt(ev);
+      if (tool === 'eraser') {
+        const hit = hitTestItem(items, pt[0], pt[1], computeViewRect(fitRect, view));
+        if (hit) {
+          items = items.filter((it) => it.id !== hit.id);
+          publishOp({ op: 'item-remove', ids: [hit.id] }); persistBoard(); scheduleDraw();
+        }
+        return;
+      }
+      if (!localLive) return;
+      localLive.points.push(pt);
+      const now = Date.now();
+      if (now - lastSend >= 33) { lastSend = now; publishOp({ op: 'stroke-live', item: localLive }); }
+      scheduleDraw();
+    });
+
+    const finishPointer = (ev) => {
+      if (ev.pointerId !== activePid) return;
+      activePid = null;
+      if (!localLive) return;
+      const done = { ...localLive, points: simplifyPoints(localLive.points), createdAt: Date.now() };
+      localLive = null;
+      undoStack.push(JSON.parse(JSON.stringify(items)));
+      if (undoStack.length > 40) undoStack.shift();
+      items.push(done);
+      publishOp({ op: 'item-add', item: done }); persistBoard(); scheduleDraw();
+    };
+    canvas.addEventListener('pointerup', finishPointer);
+    canvas.addEventListener('pointercancel', finishPointer);
+
+    // Toolbar
+    document.querySelectorAll('[data-tool]').forEach((btn) => btn.addEventListener('click', () => {
+      tool = btn.dataset.tool;
+      document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('active', b === btn));
+    }));
+    const swatchBox = $('in-swatches');
+    COLOR_PALETTE.slice(0, 6).forEach((hex) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = `in-swatch${hex.toLowerCase() === color.toLowerCase() ? ' active' : ''}`;
+      b.style.background = hex;
+      b.addEventListener('click', () => {
+        color = hex;
+        swatchBox.querySelectorAll('.in-swatch').forEach((x) => x.classList.toggle('active', x === b));
+      });
+      swatchBox.appendChild(b);
+    });
+    $('in-size').addEventListener('input', (e) => { size = Number(e.target.value) || 6; });
+    $('in-undo').addEventListener('click', () => {
+      if (!undoStack.length) return;
+      items = undoStack.pop();
+      publishOp({ op: 'board-replace', items, view }); persistBoard(); scheduleDraw();
+    });
+    $('in-clear').addEventListener('click', () => {
+      undoStack.push(JSON.parse(JSON.stringify(items)));
+      items = [];
+      publishOp({ op: 'board-replace', items: [], view }); persistBoard(); scheduleDraw();
+    });
+
+    new ResizeObserver(resize).observe(rootEl);
+    resize();
+
+    Dambo.config.subscribe(async (nextCfg, meta) => {
+      cfg = normalizeConfig(nextCfg);
+      currentPreset = String(meta?.preset || Dambo.preset?.name || 'default').trim().toLowerCase() || 'default';
+      fitRect = computeFitRect(viewW, viewH, cfg.aspect_ratio);
+      try {
+        const snap = await Dambo.storage.get(STORE_BOARDS_NS, boardKeyForPreset(currentPreset));
+        items = sanitizeItems(Array.isArray(snap?.items) ? snap.items : []);
+        view = normalizeView(snap?.view);
+      } catch (_) {}
+      scheduleDraw();
+    }, { normalize: normalizeConfig });
+
+    try {
+      Dambo.topics.subscribe('@self', TOPIC_OPS, (msg) => {
+        const res = applyBoardOp(items, liveMap, msg, { preset: currentPreset, ignoreClientId: clientId });
+        if (!res.changed) return;
+        items = res.items;
+        if (res.view) view = res.view;
+        scheduleDraw();
+      });
+    } catch (_) {}
+  </script>
+</body>
+</html>

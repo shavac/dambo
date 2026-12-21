@@ -589,6 +589,9 @@ fn run_ws_session(
                         }
                         hub.set_room_info(st.meta.clone(), true);
                         if started {
+                            if let Err(e) = rec.open_or_continue_session(&st.meta, now_ms) {
+                                log::warn!("Rotate raw recorder on LIVE failed: {e}");
+                            }
                             let _ = raw_tx.send(CollectorPacket::from(
                                 RawBiliEvent::from_room_info(&st.meta, now_ms),
                             ));

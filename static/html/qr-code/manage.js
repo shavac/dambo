@@ -1,7 +1,7 @@
 import {
-  sceneUrlKey, findSceneByRef, updateUrlSceneParam, createToast, copyToClipboard, createI18n,
+  formatPresetLabel, updateUrlPresetParam, renderPresetOptions, createToast, copyToClipboard, createI18n,
   createAuthModalController, delegateActions, createActionLock, runWithAuthRetry, bindDropzone,
-  bindColorPair, bindRange, SCENE_PRESET_LABELS,
+  bindColorPair, bindRange,
 } from '/sdk/shared/manage-kit.js';
 import {
   MAX_PRESETS, FALLBACK_CONFIG, I18N, normalizeConfig, normalizeHex, generatePresetId,
@@ -11,7 +11,7 @@ import {
 const { el } = Dambo.utils;
 const $ = (id) => document.getElementById(id);
 
-let scenes = [], editingSceneId = 0, state = normalizeConfig(FALLBACK_CONFIG);
+let cfgPresets = [], editingPreset = Dambo.preset?.name || 'default', state = normalizeConfig(FALLBACK_CONFIG);
 let selectedPresetId = state.active_preset_id, assets = [], dirty = false, previewBg = 'checker';
 const withLock = createActionLock();
 const i18n = createI18n({ dict: I18N, defaultLocale: 'zh-CN' });
@@ -25,13 +25,7 @@ const authModal = createAuthModalController({
 
 const setDirty = (next) => { dirty = Boolean(next); $('save-dirty-dot')?.classList.toggle('hidden', !dirty); };
 const resolveLocale = () => (state.locale && state.locale !== 'auto' && I18N[state.locale]) ? state.locale : Dambo.i18n.getLocale();
-const getSceneKey = (sc) => sc ? (String(sc.url_key || '').trim() || sceneUrlKey(sc)) : '';
-const formatSceneName = (sc) => {
-  if (!sc || Number(sc.id) <= 0) return t('scene_unselected');
-  const labels = SCENE_PRESET_LABELS[resolveLocale()] || SCENE_PRESET_LABELS['zh-CN'];
-  return labels[String(sc.preset_key || '').trim().toLowerCase()] || sc.name || `#${sc.id}`;
-};
-const currentSceneName = () => formatSceneName(scenes.find((s) => Number(s.id) === Number(editingSceneId)) || { id: editingSceneId });
+const currentPresetName = () => editingPreset === 'default' ? 'default' : formatPresetLabel(cfgPresets.find((p) => p.name === editingPreset) || editingPreset, resolveLocale(), editingPreset);
 const getSelectedPreset = () => state.presets.find((p) => p.id === selectedPresetId) || resolveActivePreset(state);
 
 function ensureValidSelection() {
@@ -40,10 +34,12 @@ function ensureValidSelection() {
   if (!state.presets.some((p) => p.id === selectedPresetId)) selectedPresetId = state.active_preset_id;
 }
 
-function renderSceneOptions() {
-  const sel = $('scene-select');
-  if (!scenes.length) { sel.replaceChildren(el('option', { value: '0', text: t('scene_unselected') })); return; }
-  sel.replaceChildren(...scenes.map((sc) => el('option', { value: String(sc.id), text: formatSceneName(sc), selected: Number(sc.id) === Number(editingSceneId) })));
+function renderCfgPresetOptions() {
+  const sel = $('preset-select');
+  if (!sel) return;
+  renderPresetOptions(sel, cfgPresets, editingPreset, { locale: resolveLocale() });
+  const delBtn = $('btn-del-cfg-preset');
+  if (delBtn) delBtn.style.display = editingPreset === 'default' ? 'none' : '';
 }
 
 function renderPresetList() {
@@ -137,7 +133,7 @@ function applyI18n() {
   $('inp-preset-subtitle').placeholder = t('ph_preset_subtitle');
   $('inp-preset-content').placeholder = t('ph_preset_content');
   $('auth-token-input').placeholder = t('auth_placeholder');
-  renderSceneOptions(); renderPresetList(); renderAssetGrid(); renderPreview();
+  renderCfgPresetOptions(); renderPresetList(); renderAssetGrid(); renderPreview();
 }
 
 async function refreshAssets() {
@@ -172,14 +168,21 @@ async function deleteAsset(assetId) {
   } catch (err) { showToast(t('toast_delete_failed', { error: err?.message || String(err) }), 'danger'); }
 }
 
-async function loadSceneConfig(sceneId) {
-  editingSceneId = Number(sceneId || 0);
-  const matched = findSceneByRef(scenes, editingSceneId);
-  if (matched) updateUrlSceneParam(getSceneKey(matched) || matched.id);
-  try { state = normalizeConfig(editingSceneId > 0 ? await Dambo.config.getForScene(editingSceneId) : await Dambo.config.get()); }
+async function refreshCfgPresets() {
+  try {
+    const res = await Dambo.preset.list();
+    cfgPresets = Array.isArray(res?.presets) ? res.presets : [];
+  } catch (_) { cfgPresets = []; }
+  renderCfgPresetOptions();
+}
+
+async function loadPresetConfig(name) {
+  editingPreset = String(name || 'default').trim().toLowerCase() || 'default';
+  updateUrlPresetParam(editingPreset);
+  try { state = normalizeConfig(await Dambo.config.getForPreset(editingPreset)); }
   catch (_) { state = normalizeConfig(FALLBACK_CONFIG); }
   selectedPresetId = state.active_preset_id;
-  setDirty(false); renderSceneOptions(); renderAll();
+  setDirty(false); renderCfgPresetOptions(); renderAll();
 }
 
 async function saveConfig() {
@@ -188,30 +191,27 @@ async function saveConfig() {
     try {
       const payload = normalizeConfig(state);
       const ok = await runWithAuthRetry(async () => {
-        if (editingSceneId > 0) await Dambo.config.setForScene(editingSceneId, payload);
-        else await Dambo.config.set(payload);
+        await Dambo.config.setForPreset(editingPreset, payload);
         return true;
       }, authModal);
       if (!ok) return;
       state = payload; setDirty(false);
-      showToast(t('toast_saved', { scene: currentSceneName() }), 'ok');
+      showToast(t('toast_saved', { scene: currentPresetName() }), 'ok');
     } catch (err) { showToast(t('toast_save_failed', { error: err?.message || String(err) }), 'danger'); }
     finally { $('ui-save-btn-text').textContent = t('btn_save'); $('btn-save-sync').disabled = false; }
   });
 }
 
-async function resetCurrentScene() {
+async function resetCurrentPreset() {
   if (!confirm(t('confirm_reset_scene'))) return;
   try {
-    const payload = normalizeConfig(FALLBACK_CONFIG);
     const ok = await runWithAuthRetry(async () => {
-      if (editingSceneId > 0) await Dambo.config.setForScene(editingSceneId, payload);
-      else await Dambo.config.reset();
+      await Dambo.config.resetForPreset(editingPreset);
       return true;
     }, authModal);
     if (!ok) return;
-    state = payload; selectedPresetId = state.active_preset_id; setDirty(false); renderAll();
-    showToast(t('toast_reset_ok', { scene: currentSceneName() }), 'ok');
+    await loadPresetConfig(editingPreset);
+    showToast(t('toast_reset_ok', { scene: currentPresetName() }), 'ok');
   } catch (err) { showToast(t('toast_save_failed', { error: err?.message || String(err) }), 'danger'); }
 }
 
@@ -219,9 +219,21 @@ const copyUrl = (url) => copyToClipboard(url).then(() => showToast(t('toast_copi
 
 function bindEvents() {
   delegateActions(document, {
-    'copy-scene-url': () => { if (editingSceneId > 0) copyUrl(Dambo.scene.appendToUrl(`${location.origin}/qr-code/`, getSceneKey(findSceneByRef(scenes, editingSceneId)) || editingSceneId)); },
-    'copy-follow-url': () => copyUrl(`${location.origin}/qr-code/`),
-    'reset-scene': resetCurrentScene, save: saveConfig,
+    'copy-url': () => copyUrl(Dambo.preset.appendToUrl(`${location.origin}/qr-code/`, editingPreset)),
+    'add-cfg-preset': () => runWithAuthRetry(async () => {
+      const raw = window.prompt('输入新预设名称 (小写字母/数字/-/_)：', '');
+      if (!raw) return;
+      const name = raw.trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') return showToast('预设名不合法', 'danger');
+      await Dambo.preset.create({ name, label: name });
+      await refreshCfgPresets(); await loadPresetConfig(name);
+    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')),
+    'del-cfg-preset': () => runWithAuthRetry(async () => {
+      if (editingPreset === 'default' || !confirm(`删除预设 "${editingPreset}"？`)) return;
+      await Dambo.preset.remove(editingPreset);
+      await refreshCfgPresets(); await loadPresetConfig('default');
+    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')),
+    'reset-scene': resetCurrentPreset, save: saveConfig,
     'add-preset': () => {
       if (state.presets.length >= MAX_PRESETS) return showToast(t('toast_max_presets', { max: MAX_PRESETS }), 'danger');
       const next = { id: generatePresetId(), title: t('new_preset_title'), subtitle: t('new_preset_subtitle'), content: 'https://' };
@@ -269,11 +281,11 @@ function bindEvents() {
     },
   });
 
-  $('scene-select').addEventListener('change', (ev) => {
-    const nextId = Number(ev.target.value || 0);
-    if (nextId === editingSceneId) return;
-    if (dirty && !confirm(t('confirm_unsaved_switch'))) { ev.target.value = String(editingSceneId); return; }
-    loadSceneConfig(nextId);
+  $('preset-select').addEventListener('change', (ev) => {
+    const next = ev.target.value || 'default';
+    if (next === editingPreset) return;
+    if (dirty && !confirm(t('confirm_unsaved_switch'))) { ev.target.value = editingPreset; return; }
+    loadPresetConfig(next);
   });
   $('locale-select').addEventListener('change', (ev) => { state.locale = ev.target.value || 'auto'; setDirty(true); applyI18n(); });
   [['inp-preset-title', 'title'], ['inp-preset-subtitle', 'subtitle'], ['inp-preset-content', 'content']].forEach(([id, f]) =>
@@ -296,16 +308,8 @@ function bindEvents() {
 
 async function boot() {
   bindEvents();
-  let activeSceneId = 0;
-  try {
-    const res = await Dambo.scene.list();
-    scenes = Array.isArray(res?.scenes) ? res.scenes : (Array.isArray(res) ? res : []);
-    activeSceneId = Number(res?.active_scene_id || res?.active_scene || 0);
-  } catch (_) { scenes = []; }
-  const qs = Dambo.utils.getQueryParam('scene');
-  const matched = qs ? findSceneByRef(scenes, qs) : null;
-  await refreshAssets();
-  await loadSceneConfig(matched ? Number(matched.id) : (activeSceneId || Number(scenes[0]?.id || 0)));
+  await Promise.all([refreshCfgPresets(), refreshAssets()]);
+  await loadPresetConfig(editingPreset);
   applyI18n();
 }
 

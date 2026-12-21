@@ -6,7 +6,7 @@ import {
     setDropdownOpen, setMoreMenuOpen, setPluginMenuOpen, stopPointerEastResize, stopPointerPanelMove,
     syncWindowHeight, waitForViewportHeightAtLeast,
 } from '../panel-window.js';
-import { syncRoomActionButton, updateRecordRawDisplay } from './room.js';
+import { syncRoomActionButton } from './room.js';
 import { clearMiniGesture } from './mini-mode.js';
 
 export const setLangSubmenuOpen = (open) => syncFields({
@@ -85,11 +85,6 @@ export function bindDanmakuAndMoreEvents({ applyTranslations }) {
         'more-open-log-btn': () => { setMoreMenuOpen(false); invoke?.('open_folder', { kind: 'log' }).catch(console.error); },
     }).forEach(([id, fn]) => $id(id)?.addEventListener('click', fn));
 
-    $id('more-record-raw-btn')?.addEventListener('click', async () => {
-        const next = await safeInvoke('set_record_raw', { enabled: !state.recordRawEnabled }, { errLabel: 'toggle record_raw' });
-        if (next !== undefined) { updateRecordRawDisplay(next); showToast(t(next ? 'toast.record_raw_on' : 'toast.record_raw_off')); }
-        setMoreMenuOpen(false);
-    });
     const langGroup = $id('more-lang-submenu-group');
     langGroup?.addEventListener('mouseenter', () => setLangSubmenuOpen(true));
     langGroup?.addEventListener('mouseleave', () => setLangSubmenuOpen(false));

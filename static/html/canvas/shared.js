@@ -6,6 +6,7 @@ export const MIN_LAYER_SIZE = 40;
 export const MIN_CANVAS_RES = 320;
 export const MAX_CANVAS_RES = 7680;
 export const ALLOWED_BLEND_MODES = new Set(['normal', 'screen', 'multiply', 'overlay', 'lighten', 'darken', 'color-dodge']);
+export const ALLOWED_LAYER_ROLES = new Set(['display', 'input']);
 export const FILTER_DEFAULTS = {
     enabled: false, blur: 0, brightness: 100, contrast: 100, saturate: 100, hue_rotate: 0,
     grayscale: 0, sepia: 0, invert: 0, drop_shadow_blur: 0, drop_shadow_x: 0, drop_shadow_y: 4,
@@ -14,27 +15,18 @@ export const FILTER_DEFAULTS = {
 
 export function isSelfCanvasId(raw) {
     const s = String(raw || '').trim().toLowerCase();
-    return s === 'canvas' || s === 'scene';
+    return s === 'canvas';
 }
 
-export function sceneUrlKey(sc) {
-    if (!sc) return '';
-    const key = String(sc.url_key || sc.slug || '').trim();
-    return key || (Number(sc.id || 0) > 0 ? String(sc.id) : '');
+export function normalizeLayerRole(raw) {
+    const r = String(raw || '').trim().toLowerCase();
+    return ALLOWED_LAYER_ROLES.has(r) ? r : 'display';
 }
 
-export function findSceneByRef(list, ref) {
-    const raw = String(ref ?? '').trim();
-    if (!raw || !Array.isArray(list)) return null;
-    if (/^\d+$/.test(raw)) {
-        const n = Number(raw);
-        return n > 0 ? (list.find((s) => Number(s.id) === n) || null) : null;
-    }
-    const lower = raw.toLowerCase();
-    return list.find((s) =>
-        String(s.slug || '').trim().toLowerCase() === lower ||
-        String(s.url_key || '').trim().toLowerCase() === lower
-    ) || null;
+export function normalizeLayerPreset(raw) {
+    const p = String(raw || '').trim().toLowerCase();
+    if (!p || p === 'default') return 'default';
+    return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(p) ? p : 'default';
 }
 
 export function normalizeLayerFilters(raw) {
@@ -86,6 +78,8 @@ export function normalizeLayout(raw, { generateId, includeLocked = false } = {})
         seen.add(id);
         const layer = {
             id, plugin_id: pluginId, name: String(item.name || pluginId).trim().slice(0, 64),
+            role: normalizeLayerRole(item.role),
+            preset: normalizeLayerPreset(item.preset),
             x: Math.round(clamp(item.x, -MAX_CANVAS_RES, MAX_CANVAS_RES, 0)),
             y: Math.round(clamp(item.y, -MAX_CANVAS_RES, MAX_CANVAS_RES, 0)),
             width: Math.round(clamp(item.width, MIN_LAYER_SIZE, MAX_CANVAS_RES, 480)),
@@ -94,7 +88,6 @@ export function normalizeLayout(raw, { generateId, includeLocked = false } = {})
             scale: roundTo(clamp(item.scale, 0.1, 4, 1), 3),
             opacity: roundTo(clamp(item.opacity, 0, 1, 1), 3),
             visible: item.visible !== false,
-            use_default_params: Boolean(item.use_default_params),
             filters: normalizeLayerFilters(item.filters),
         };
         if (includeLocked) layer.locked = Boolean(item.locked);

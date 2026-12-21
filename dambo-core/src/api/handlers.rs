@@ -3,19 +3,17 @@ use super::auth::{
     optional_caller_plugin,
 };
 use crate::{
-    active_plugins::{
-        GlobalActivePluginsSnapshot, compute_global_active_plugins, compute_scene_active_plugins,
-    },
     auth::{QrPollStatus, SendDanmakuError as DmErr},
     collector::CollectorContext,
     contract::{merge_exported_topics, render_plugin_ai_contract_with_topics},
     db::PLUGIN_CONFIG_NAMESPACE,
     model::{RawBiliEvent, RoomStateSnapshot, SnapshotItem},
     plugin::{PluginApiError, PluginInfo, PluginRegistry, plugin_not_found_error},
-    plugin_hub::{publish_active_scene_changed, publish_admin_event, publish_scene_config_changed},
-    scene::{
-        DEFAULT_SCENE_ID, SceneConfigEntryView, SceneStore, append_scene_query_ref,
-        merge_config_for_scene,
+    plugin_hub::{publish_admin_event, publish_preset_config_changed},
+    preset::{
+        DEFAULT_PRESET_NAME, PresetConfigEntryView, PresetRecord, append_preset_query,
+        is_default_preset, merge_config_for_preset, normalize_preset_name,
+        validate_custom_preset_name,
     },
     server::{AppState, referer_segments},
     session_store::{DEFAULT_FETCH_LIMIT, FetchBeforeQuery, UpsertGiftInput},
@@ -52,13 +50,6 @@ fn api_err(st: Sc, code: &'static str, msg: impl Into<String>) -> ApiError {
 fn forbidden(msg: impl Into<String>) -> ApiError {
     api_err(Sc::FORBIDDEN, "FORBIDDEN", msg)
 }
-fn scene_404(s: impl std::fmt::Display) -> ApiError {
-    api_err(
-        Sc::NOT_FOUND,
-        "SCENE_NOT_FOUND",
-        format!("Scene {s} not found"),
-    )
-}
 fn upstream(lbl: &str, e: impl std::fmt::Display) -> ApiError {
     api_err(Sc::BAD_GATEWAY, "UPSTREAM_ERROR", format!("{lbl}: {e}"))
 }
@@ -79,28 +70,39 @@ fn resolve_target(reg: &PluginRegistry, c: Option<&PluginInfo>, t: &str) -> Res<
 fn plugin_json(
     info: &PluginInfo,
     topics: Vec<TopicMeta>,
-    config: Option<BTreeMap<String, SceneConfigEntryView>>,
-    sid: u32,
-    url_key: Option<&str>,
-    slug: Option<String>,
+    presets: Vec<PresetRecord>,
+    config: Option<BTreeMap<String, PresetConfigEntryView>>,
+    preset: &str,
     disabled: bool,
 ) -> Value {
-    let id_fb = (sid > DEFAULT_SCENE_ID).then(|| sid.to_string());
-    let sref = url_key.or(id_fb.as_deref());
+    let p_opt = (!is_default_preset(preset)).then_some(preset);
     let mut val = serde_json::to_value(info).unwrap_or_default();
     if let Some(m) = val.as_object_mut() {
         for k in ["title", "obs_width", "obs_height"] {
             m.remove(k);
         }
-        let route = append_scene_query_ref(&info.route, sref);
-        let mroute = append_scene_query_ref(&info.manage_route, sref);
         m.extend([
             ("plugin_name".into(), json!(info.name)),
             ("name".into(), json!(info.display_title())),
-            ("route".into(), json!(route)),
-            ("manage_route".into(), json!(mroute)),
+            (
+                "route".into(),
+                json!(append_preset_query(&info.route, p_opt)),
+            ),
+            (
+                "input_route".into(),
+                json!(append_preset_query(&info.input_route, p_opt)),
+            ),
+            (
+                "control_route".into(),
+                json!(append_preset_query(&info.control_route, p_opt)),
+            ),
+            (
+                "settings_route".into(),
+                json!(append_preset_query(&info.settings_route, p_opt)),
+            ),
             ("defaults".into(), json!(&*info.parsed_defaults)),
-            ("scene".into(), json!(sid)),
+            ("preset".into(), json!(preset)),
+            ("presets".into(), json!(presets)),
             ("topics".into(), json!(topics)),
             ("disabled".into(), json!(disabled)),
         ]);
@@ -114,18 +116,14 @@ fn plugin_json(
         if let Some(cfg) = config {
             m.insert("config".into(), json!(cfg));
         }
-        if let Some(sl) = slug {
-            m.insert("scene_slug".into(), json!(sl));
-        }
     }
     val
 }
 
 #[derive(Deserialize, Default)]
 struct ApiQuery {
-    scene: Option<String>,
+    preset: Option<String>,
     format: Option<String>,
-    include_hidden: Option<String>,
     path: Option<String>,
     lang: Option<String>,
     text: Option<String>,
@@ -133,12 +131,16 @@ struct ApiQuery {
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct SceneUpsertBody {
+struct PresetCreateBody {
     name: String,
+    label: String,
     description: String,
-    slug: Option<String>,
-    color: Option<String>,
-    visible: Option<bool>,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PresetUpdateBody {
+    label: String,
+    description: String,
 }
 #[derive(Deserialize)]
 struct BatchConfigBody {
@@ -196,9 +198,10 @@ async fn sys_status(State(st): St) -> J {
         .recorder
         .current_path()
         .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()));
-    let rec = json!({"enabled": st.recorder.is_enabled(), "record_raw": st.recorder.is_record_raw_enabled(), "active": f.is_some(), "current_file": f});
+    let raw_on = st.recorder.is_record_raw_enabled();
+    let rec =
+        json!({"enabled": raw_on, "record_raw": raw_on, "active": f.is_some(), "current_file": f});
     let a = st.auth.current_state();
-    let (active_scene, active_scene_slug) = st.active_scene_meta();
     let pending = st.plugin_store.list_all_acl().map_or(0, |r| {
         r.into_iter()
             .filter(|x| x.status == AclStatus::Pending)
@@ -211,16 +214,13 @@ async fn sys_status(State(st): St) -> J {
         "history_rooms": st.state_store.room_history(),
         "recording": rec,
         "security_mode": st.config.server.security_mode,
+        "qr_host_mode": st.config.server.qr_host_mode,
         "plugin_count": st.plugins.len(),
-        "active_scene": active_scene,
-        "active_scene_slug": active_scene_slug,
-        "scenes": st.scene_store.list(),
         "started_at_ms": st.started_at_ms,
         "uptime_secs": st.started_at.elapsed().as_secs(),
         "locale": locale,
         "pending_acl_count": pending,
         "active_instances": st.instances.snapshot(),
-        "active_plugins": active_plugins_snap(&st),
         "auth": {"is_login": a.is_login, "mid": a.mid, "uname": a.uname},
     }))
 }
@@ -501,165 +501,6 @@ async fn auth_logout(_: AdminGuard, State(st): St) -> Res {
     Ok(Json(json!({"ok": true})))
 }
 
-fn resolve_write_scene(st: &AppState, q: &ApiQuery) -> Res<u32> {
-    let Some(raw) = trimmed(q.scene.as_deref()).filter(|&s| s != "0") else {
-        return Ok(DEFAULT_SCENE_ID);
-    };
-    if raw.eq_ignore_ascii_case("general") {
-        return Err(bad_req("'general' is not a valid scene"));
-    }
-    st.scene_store
-        .resolve_write_scene_query(Some(raw))
-        .map_err(ApiError)
-}
-fn resolve_scene_id(sc: &SceneStore, sref: &str) -> Res<u32> {
-    sc.resolve_scene_ref(sref)
-        .map(|r| r.id)
-        .ok_or_else(|| scene_404(format!("'{sref}'")))
-}
-fn set_active_scene_and_pub(st: &AppState, sc: &SceneStore, id: u32) -> Res<Option<String>> {
-    st.state_store.set_active_scene(id).map_err(internal)?;
-    let slug = sc.slug_for_id(id);
-    publish_active_scene_changed(&st.plugin_hub, &st.plugins, id, slug.as_deref());
-    Ok(slug)
-}
-fn active_plugins_snap(st: &AppState) -> GlobalActivePluginsSnapshot {
-    let (active, _) = st.active_scene_meta();
-    compute_global_active_plugins(active, &st.scene_store, &st.plugins, &st.instances)
-}
-
-async fn active_plugins(Query(q): Q, State(st): St) -> Res {
-    let (active_scene, active_scene_slug) = st.active_scene_meta();
-    let Some(raw) = trimmed(q.scene.as_deref()) else {
-        return Ok(Json(
-            serde_json::to_value(active_plugins_snap(&st)).unwrap_or_default(),
-        ));
-    };
-    if raw == "0" {
-        return Ok(Json(json!({
-            "active_scene": active_scene, "active_scene_slug": active_scene_slug,
-            "scene_id": DEFAULT_SCENE_ID, "active_plugin_count": 0, "active_plugins": [],
-        })));
-    }
-    let s = compute_scene_active_plugins(
-        raw,
-        active_scene,
-        &st.scene_store,
-        &st.plugins,
-        &st.instances,
-    )
-    .ok_or_else(|| scene_404(format!("'{raw}'")))?;
-    let mut val = serde_json::to_value(&s).unwrap_or_default();
-    if let Some(m) = val.as_object_mut() {
-        m.insert("active_scene".into(), json!(active_scene));
-        m.insert("active_scene_slug".into(), json!(active_scene_slug));
-    }
-    Ok(Json(val))
-}
-
-async fn scenes_list(Query(q): Q, State(st): St) -> Res {
-    let hidden = q
-        .include_hidden
-        .as_deref()
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
-    let (active_scene, active_scene_slug) = st.active_scene_meta();
-    let mut scenes = st.scene_store.list_summaries_sync(
-        active_scene,
-        &st.plugins,
-        &st.plugin_store,
-        &st.instances,
-    );
-    if !hidden {
-        scenes.retain(|s| s.visible);
-    }
-    Ok(Json(
-        json!({"active_scene": active_scene, "active_scene_slug": active_scene_slug, "scenes": scenes}),
-    ))
-}
-
-async fn scenes_create(
-    _: AdminGuard,
-    State(st): St,
-    Json(b): J<SceneUpsertBody>,
-) -> Res<impl IntoResponse> {
-    let created = st.scene_store.create_scene_with_options(
-        &b.name,
-        &b.description,
-        b.slug.as_deref(),
-        b.color.as_deref(),
-    )?;
-    publish_admin_event(&st.plugin_hub, "scenes.changed");
-    Ok((Sc::CREATED, Json(json!({"scene": created}))))
-}
-
-async fn scenes_update(
-    _: AdminGuard,
-    Path(sref): P<String>,
-    State(st): St,
-    Json(b): J<SceneUpsertBody>,
-) -> Res {
-    let sc = &st.scene_store;
-    let id = resolve_scene_id(sc, &sref)?;
-    let slug = b.slug.as_deref().map(|s| trimmed(Some(s)));
-    let color = b.color.as_deref().map(|s| trimmed(Some(s)));
-    let updated = sc.update_scene_full(id, &b.name, &b.description, slug, color, b.visible)?;
-    if !updated.visible
-        && st.state_store.active_scene() == id
-        && let Some(next) = sc.list().into_iter().find(|s| s.visible)
-    {
-        set_active_scene_and_pub(&st, sc, next.id)?;
-    }
-    publish_admin_event(&st.plugin_hub, "scenes.changed");
-    Ok(Json(json!({"scene": updated})))
-}
-
-async fn scenes_delete(_: AdminGuard, Path(sref): P<String>, State(st): St) -> Res {
-    let sc = &st.scene_store;
-    let id = resolve_scene_id(sc, &sref)?;
-    let del = sc.delete_scene_cascade(id)?;
-    let _ = st.state_store.prune_scene_window_bounds(id);
-    let (mut active_scene, mut active_scene_slug) = st.active_scene_meta();
-    if st.state_store.active_scene() == id {
-        active_scene = sc
-            .list()
-            .into_iter()
-            .next()
-            .map_or(DEFAULT_SCENE_ID, |s| s.id);
-        active_scene_slug = set_active_scene_and_pub(&st, sc, active_scene)?;
-    }
-    for dom in &del.affected_namedomains {
-        publish_scene_config_changed(&st.plugin_hub, dom, id, None, "clear", &[]);
-    }
-    publish_admin_event(&st.plugin_hub, "scenes.changed");
-    Ok(Json(json!({
-        "ok": true, "deleted_scene_id": del.scene_id, "deleted_entries": del.deleted_entries,
-        "affected_namedomains": del.affected_namedomains, "active_scene": active_scene, "active_scene_slug": active_scene_slug,
-    })))
-}
-
-async fn sys_active_scene(_: AdminGuard, State(st): St, Json(b): J) -> Res {
-    let sc = &st.scene_store;
-    let id = match b.get("scene").or_else(|| b.get("scene_id")) {
-        None | Some(Value::Null) => DEFAULT_SCENE_ID,
-        Some(Value::Number(n)) => {
-            let id = u32::try_from(n.as_u64().unwrap_or(0)).unwrap_or(0);
-            if id != DEFAULT_SCENE_ID && !sc.contains(id) {
-                return Err(scene_404(format!("#{id}")));
-            }
-            id
-        }
-        Some(Value::String(raw)) => match raw.trim() {
-            "" | "0" => DEFAULT_SCENE_ID,
-            t => resolve_scene_id(sc, t)?,
-        },
-        _ => return Err(bad_req("Invalid scene parameter")),
-    };
-    let slug = set_active_scene_and_pub(&st, sc, id)?;
-    Ok(Json(
-        json!({"ok": true, "active_scene": id, "active_scene_slug": slug}),
-    ))
-}
-
 async fn plugins_list(State(st): St) -> Res {
     let mut by_owner = st.plugin_store.list_all_topics_grouped()?;
     let disabled = st.state_store.disabled_plugins();
@@ -669,13 +510,13 @@ async fn plugins_list(State(st): St) -> Res {
         .iter()
         .map(|i| {
             let topics = by_owner.remove(&i.namedomain).unwrap_or_default();
+            let presets = st.preset_store.list(&i.namedomain);
             plugin_json(
                 i,
                 topics,
+                presets,
                 None,
-                DEFAULT_SCENE_ID,
-                None,
-                None,
+                DEFAULT_PRESET_NAME,
                 disabled.contains(&i.name),
             )
         })
@@ -714,9 +555,8 @@ async fn plugin_get(Path(target): P<String>, Query(q): Q, h: H, State(st): St) -
     let caller = optional_caller_plugin(&h, &st.plugins)?;
     let info = resolve_target(&st.plugins, caller.as_ref(), &target)?;
     let topics = st.plugin_store.list_topics(&info.namedomain)?;
-    let sc = &st.scene_store;
-    let eff = sc.resolve_effective_read_scene_ref(q.scene.as_deref());
-    let (url_key, slug) = (sc.url_key_for_id(eff), sc.slug_for_id(eff));
+    let presets = st.preset_store.list(&info.namedomain);
+    let preset = normalize_preset_name(q.preset.as_deref());
     let mut config = None;
     if let Some(ref c) = caller {
         let ps = &st.plugin_store;
@@ -728,23 +568,124 @@ async fn plugin_get(Path(target): P<String>, Query(q): Q, h: H, State(st): St) -
             let base = ps
                 .get_merged_config_cached(&c.namedomain, &info.namedomain, &info.parsed_defaults)
                 .await?;
-            let ov = if eff > DEFAULT_SCENE_ID {
-                sc.get_scene_overrides(eff, &info.namedomain)?
+            let ov = if !is_default_preset(&preset) {
+                st.preset_store.get_overrides(&info.namedomain, &preset)?
             } else {
                 BTreeMap::new()
             };
-            config = Some(merge_config_for_scene(eff, base, ov));
+            config = Some(merge_config_for_preset(&preset, base, ov));
         }
     }
     Ok(Json(plugin_json(
         &info,
         topics,
+        presets,
         config,
-        eff,
-        url_key.as_deref(),
-        slug,
+        &preset,
         st.state_store.is_plugin_disabled(&info.name),
     )))
+}
+
+async fn plugin_presets_list(Path(target): P<String>, h: H, State(st): St) -> Res {
+    let caller = optional_caller_plugin(&h, &st.plugins)?;
+    let info = resolve_target(&st.plugins, caller.as_ref(), &target)?;
+    let presets = st.preset_store.list(&info.namedomain);
+    let counts = st.preset_store.override_counts_for_plugin(&info.namedomain);
+    Ok(Json(json!({
+        "plugin_name": info.name,
+        "namedomain": info.namedomain,
+        "presets": presets,
+        "override_counts": counts,
+    })))
+}
+
+async fn plugin_presets_create(
+    _: AdminGuard,
+    Path(target): P<String>,
+    h: H,
+    State(st): St,
+    Json(b): J<PresetCreateBody>,
+) -> Res<impl IntoResponse> {
+    let caller = optional_caller_plugin(&h, &st.plugins)?;
+    let info = resolve_target(&st.plugins, caller.as_ref(), &target)?;
+    if caller
+        .as_ref()
+        .is_some_and(|c| c.namedomain != info.namedomain)
+    {
+        return Err(forbidden(format!(
+            "Cross-plugin preset creation on '{}' is forbidden",
+            info.namedomain
+        )));
+    }
+    let created = st
+        .preset_store
+        .create(&info.namedomain, &b.name, &b.label, &b.description)?;
+    publish_preset_config_changed(
+        &st.plugin_hub,
+        &info.namedomain,
+        &created.name,
+        "create",
+        &[],
+    );
+    Ok((Sc::CREATED, Json(json!({"preset": created}))))
+}
+
+async fn plugin_presets_update(
+    _: AdminGuard,
+    Path((target, pname)): P<(String, String)>,
+    h: H,
+    State(st): St,
+    Json(b): J<PresetUpdateBody>,
+) -> Res {
+    let caller = optional_caller_plugin(&h, &st.plugins)?;
+    let info = resolve_target(&st.plugins, caller.as_ref(), &target)?;
+    if caller
+        .as_ref()
+        .is_some_and(|c| c.namedomain != info.namedomain)
+    {
+        return Err(forbidden(format!(
+            "Cross-plugin preset update on '{}' is forbidden",
+            info.namedomain
+        )));
+    }
+    let updated = st
+        .preset_store
+        .update(&info.namedomain, &pname, &b.label, &b.description)?;
+    publish_preset_config_changed(
+        &st.plugin_hub,
+        &info.namedomain,
+        &updated.name,
+        "update",
+        &[],
+    );
+    Ok(Json(json!({"preset": updated})))
+}
+
+async fn plugin_presets_delete(
+    _: AdminGuard,
+    Path((target, pname)): P<(String, String)>,
+    h: H,
+    State(st): St,
+) -> Res {
+    let caller = optional_caller_plugin(&h, &st.plugins)?;
+    let info = resolve_target(&st.plugins, caller.as_ref(), &target)?;
+    if caller
+        .as_ref()
+        .is_some_and(|c| c.namedomain != info.namedomain)
+    {
+        return Err(forbidden(format!(
+            "Cross-plugin preset deletion on '{}' is forbidden",
+            info.namedomain
+        )));
+    }
+    let clean = validate_custom_preset_name(&pname)?;
+    let deleted_entries = st.preset_store.delete_cascade(&info.namedomain, &clean)?;
+    publish_preset_config_changed(&st.plugin_hub, &info.namedomain, &clean, "delete", &[]);
+    Ok(Json(json!({
+        "ok": true,
+        "deleted_preset": clean,
+        "deleted_entries": deleted_entries,
+    })))
 }
 
 async fn plugin_contract(Path(t): P<String>, Query(q): Q, h: H, State(st): St) -> Res<Response> {
@@ -776,7 +717,11 @@ enum CfgOp {
 }
 
 async fn exec_cfg(st: &AppState, q: &ApiQuery, h: &H, target_ref: &str, op: CfgOp) -> Res {
-    let sid = resolve_write_scene(st, q)?;
+    let preset = match trimmed(q.preset.as_deref()) {
+        None => DEFAULT_PRESET_NAME.to_string(),
+        Some(raw) if is_default_preset(raw) => DEFAULT_PRESET_NAME.to_string(),
+        Some(raw) => validate_custom_preset_name(raw)?,
+    };
     let caller = optional_caller_plugin(h, &st.plugins)?;
     let target = resolve_target(&st.plugins, caller.as_ref(), target_ref)?;
     if caller
@@ -795,7 +740,7 @@ async fn exec_cfg(st: &AppState, q: &ApiQuery, h: &H, target_ref: &str, op: CfgO
         &st.plugin_store,
         &st.plugin_hub,
     );
-    let (slug, mut body) = if sid == DEFAULT_SCENE_ID {
+    let mut body = if is_default_preset(&preset) {
         let ns = NamespaceRef::new(StoreKind::Persist, dom, PLUGIN_CONFIG_NAMESPACE);
         let (mut_ev, body) = match op {
             CfgOp::Put(k, inp) => {
@@ -818,28 +763,26 @@ async fn exec_cfg(st: &AppState, q: &ApiQuery, h: &H, target_ref: &str, op: CfgO
         if let Some(ref m) = mut_ev {
             ph.publish_data_changed(m, actor);
         }
-        st.scene_store.notify_config_changed();
-        publish_admin_event(ph, "scenes.changed");
-        (None, body)
+        publish_preset_config_changed(ph, dom, DEFAULT_PRESET_NAME, "set", &[]);
+        body
     } else {
-        let sc = &st.scene_store;
-        let slug = sc.slug_for_id(sid);
+        let pstore = &st.preset_store;
         let (op_name, keys, body) = match op {
             CfgOp::Put(k, inp) => {
-                let e = sc.put_scene_entry(sid, dom, &k, *inp, defs)?;
+                let e = pstore.put_entry(dom, &preset, &k, *inp, defs)?;
                 (Some("set"), vec![k.clone()], json!({"key": k, "entry": e}))
             }
             CfgOp::Batch(entries) => {
-                let c = sc.mset_scene_entries(sid, dom, entries, defs)?;
+                let c = pstore.mset_entries(dom, &preset, entries, defs)?;
                 let ks: Vec<_> = c.keys().cloned().collect();
                 (Some("mset"), ks, json!({"entries": c}))
             }
             CfgOp::Delete(k) => {
-                let del = sc.delete_scene_entry(sid, dom, &k)?;
+                let del = pstore.delete_entry(dom, &preset, &k)?;
                 (del.then_some("delete"), vec![k], json!({"deleted": del}))
             }
             CfgOp::Clear => {
-                let del = sc.clear_scene_plugin_config(sid, dom)?;
+                let del = pstore.clear_preset_config(dom, &preset)?;
                 (
                     (del > 0).then_some("clear"),
                     Vec::new(),
@@ -848,16 +791,12 @@ async fn exec_cfg(st: &AppState, q: &ApiQuery, h: &H, target_ref: &str, op: CfgO
             }
         };
         if let Some(name) = op_name {
-            publish_scene_config_changed(ph, dom, sid, slug.as_deref(), name, &keys);
-            publish_admin_event(ph, "scenes.changed");
+            publish_preset_config_changed(ph, dom, &preset, name, &keys);
         }
-        (Some(slug), body)
+        body
     };
     if let Some(m) = body.as_object_mut() {
-        m.insert("scene".into(), json!(sid));
-        if let Some(s) = slug {
-            m.insert("scene_slug".into(), json!(s));
-        }
+        m.insert("preset".into(), json!(preset));
     }
     Ok(Json(body))
 }
@@ -900,11 +839,12 @@ fn require_asset_caller(h: &H, plugins: &PluginRegistry, manage: bool) -> Res<Pl
         .ok_or_else(|| bad_req("Missing required 'X-Dambo-Plugin' header"))?;
     let segs = referer_segments(h);
     if manage {
-        let segs = segs.ok_or_else(|| forbidden("Asset writes require a manage page Referer"))?;
-        if segs.len() != 2 || segs[0] != caller.name || segs[1] != "m" {
+        let segs =
+            segs.ok_or_else(|| forbidden("Asset writes require a settings/control page Referer"))?;
+        if segs.len() != 2 || segs[0] != caller.name || !matches!(segs[1].as_str(), "s" | "c") {
             return Err(forbidden(format!(
-                "Asset writes only allowed from '/{}/m'",
-                caller.name
+                "Asset writes only allowed from '/{}/s' or '/{}/c'",
+                caller.name, caller.name
             )));
         }
     } else if let Some(first) = segs.as_ref().and_then(|s| s.first())
@@ -986,12 +926,14 @@ fn snapshot_to_raw(it: SnapshotItem, rs: &RoomStateSnapshot) -> RawBiliEvent {
 
 async fn sys_current_session(State(st): St) -> Res {
     let (rs, snap) = (st.hub.room_state(), st.hub.snapshot());
-    let r = st.recorder.clone();
-    let from_rec = tokio::task::spawn_blocking(move || r.read_current_session_events(2000))
-        .await
-        .ok()
-        .flatten();
-    let (mut summary, mut events) = from_rec.unwrap_or_else(|| {
+    let sess = st.session_store.clone();
+    let rid = rs.room_id;
+    let from_store =
+        tokio::task::spawn_blocking(move || sess.read_current_session_events(rid, 2000))
+            .await
+            .ok()
+            .flatten();
+    let (mut summary, mut events) = from_store.unwrap_or_else(|| {
         let mut s = crate::model::SessionSummary::default();
         let evs = snap
             .items
@@ -1126,27 +1068,28 @@ pub fn api_router(state: Arc<AppState>) -> Router {
         .route("/system/room/disconnect", post(room_disconnect))
         .route("/system/room/history/{room_id}", delete(room_history_del))
         .route("/system/record-raw", put(put_record_raw))
-        .route("/system/active-scene", put(sys_active_scene))
         .route("/system/auth/qr", post(auth_qr))
         .route("/system/auth/qr/poll", post(auth_qr_poll))
         .route("/system/auth/logout", post(auth_logout))
-        .route("/active-plugins", get(active_plugins))
         .route(
             "/rooms/{room_id}/gifts",
             get(room_gifts_list).post(room_gifts_upsert),
         )
         .route("/qr", get(qr_matrix))
-        .route("/scenes", get(scenes_list).post(scenes_create))
-        .route(
-            "/scenes/{scene_id}",
-            put(scenes_update).delete(scenes_delete),
-        )
         .route("/assets", get(asset_list).post(upload))
         .route("/assets/{asset_id}", delete(asset_del))
         .route("/plugins", get(plugins_list))
         .route("/admin/plugins/{target}/enabled", put(plugin_set_enabled))
         .route("/plugins/{target}", get(plugin_get))
         .route("/plugins/{target}/contract", get(plugin_contract))
+        .route(
+            "/plugins/{target}/presets",
+            get(plugin_presets_list).post(plugin_presets_create),
+        )
+        .route(
+            "/plugins/{target}/presets/{preset}",
+            put(plugin_presets_update).delete(plugin_presets_delete),
+        )
         .route("/plugins/{target}/config", put(cfg_batch).delete(cfg_clear))
         .route(
             "/plugins/{target}/config/{key}",

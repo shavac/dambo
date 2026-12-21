@@ -342,7 +342,6 @@ impl TuiApp {
             &self.room,
             &c.server.host,
             c.server.port,
-            c.record.enabled,
             self.rt.is_record_raw_enabled(),
         );
         self.push_all(lines);
@@ -686,11 +685,10 @@ impl TuiApp {
         } else {
             "○ 游客模式".fg(Yellow)
         };
-        let rec = match (cfg.record.enabled, self.rt.is_record_raw_enabled()) {
-            (true, true) => "REC+RAW".fg(Magenta),
-            (true, false) => "REC".fg(Green),
-            (false, true) => "RAW".fg(Magenta),
-            (false, false) => "未录制".fg(DarkGray),
+        let rec = if self.rt.is_record_raw_enabled() {
+            "RAW".fg(Magenta)
+        } else {
+            "未抓包".fg(DarkGray)
         };
         let listen = format!(
             "监听 {}:{}",

@@ -1,14 +1,14 @@
 import {
-    sceneUrlKey, formatSceneName, formatSceneLabelWithKey, findSceneByRef, updateUrlSceneParam, renderSceneOptions,
+    formatPresetLabel, updateUrlPresetParam, renderPresetOptions,
     createToast, copyToClipboard, createI18n, createDirtyTracker, createAuthModalController, delegateActions,
-    runWithAuthRetry, renderSchemaFields, SCENE_PRESET_LABELS,
+    runWithAuthRetry, renderSchemaFields,
 } from '/sdk/shared/manage-kit.js';
 import { DEFAULTS, CONFIG_KEYS, FIELD_SPECS, normalizeField, applyVisualStyles, buildUserIdentity, buildPinCard, buildChatItem, buildSuperChatItem, buildGuardItem, buildGiftCard } from './shared.js';
 
 const I18N = [
     ['page_title', '透明弹幕 · 参数配置与实时预览', 'Transparent Danmaku · Settings & Preview', '透過弾幕 · 設定とプレビュー'],
-    ['brand_title', '透明弹幕', 'Transparent Danmaku', '透過弾幕'], ['scene_label', '直播场景', 'Live Scene', '配信シーン'],
-    ['btn_copy_locked', '复制本场景浏览器源', 'Copy Scene URL', 'シーンURLをコピー'], ['btn_copy_follow', '复制随动浏览器源', 'Copy Follow URL', '連動URLをコピー'],
+    ['brand_title', '透明弹幕', 'Transparent Danmaku', '透過弾幕'], ['preset_label', '配置预设', 'Preset', 'プリセット'],
+    ['btn_copy_url', '复制展示链接', 'Copy Display URL', '表示URLをコピー'],
     ['btn_reset', '恢复默认', 'Reset', 'デフォルトに戻す'], ['btn_save', '保存并同步', 'Save & Sync', '保存して同期'], ['btn_saving', '保存中…', 'Saving…', '保存中…'],
     ['preview_title', '实时预览', 'Live Preview', 'リアルタイムプレビュー'], ['btn_clear_preview', '清空预览', 'Clear', 'クリア'],
     ['bg_checker', '棋盘格', 'Checker', '市松模様'], ['bg_dark', '深色', 'Dark', 'ダーク'], ['bg_light', '浅色', 'Light', 'ライト'],
@@ -28,14 +28,14 @@ const I18N = [
     ['lbl_max_pin_cards', '顶部置顶 SC/上舰卡片数', 'Max Pinned Cards', '上部ピン留め数'], ['lbl_enter_ttl_ms', '进房提示停留时长 (ms)', 'Enter Dock TTL (ms)', '入室表示時間 (ms)'],
     ['lbl_show_avatar', '显示观众头像', 'Show Avatar', 'アバターを表示'], ['lbl_show_medal', '显示粉丝牌', 'Show Fan Medal', 'ファンバッジを表示'],
     ['lbl_show_enter', '显示底部进房停靠栏', 'Show Enter Dock', '下部入室ドックを表示'], ['lbl_show_like', '显示观众点赞提醒', 'Show Like Events', 'いいね通知を表示'],
-    ['override_badge', '已覆写', 'Custom', '個別設定'], ['scene_empty', '暂无直播场景（编辑全局默认）', 'No Live Scenes (Defaults)', '配信シーンなし（既定）'],
+    ['override_badge', '已覆写', 'Custom', '個別設定'], ['preset_default', '默认 (default)', 'Default', 'デフォルト (default)'],
     ['auth_title', '管理员解锁', 'Admin Unlock', '管理者ロック解除'], ['auth_desc', '当前处于 Strict 安全模式，请输入管理令牌以保存配置。', 'Strict mode requires admin token.', 'Strict モードでは管理トークンが必要です。'],
     ['auth_placeholder', '输入管理员令牌…', 'Enter admin token…', '管理トークンを入力…'], ['auth_cancel', '取消', 'Cancel', 'キャンセル'], ['auth_submit', '解锁并重试', 'Unlock & Retry', '解除して再試行'],
-    ['toast_saved', '已保存并同步到「{{scene}}」', 'Saved & synced to "{{scene}}"', '「{{scene}}」に保存・同期しました'], ['toast_save_failed', '保存失败：{{error}}', 'Save failed: {{error}}', '保存失敗：{{error}}'],
-    ['toast_reset_ok', '已恢复「{{scene}}」为默认继承配置', 'Reset "{{scene}}" to defaults', '「{{scene}}」をデフォルトに戻しました'],
+    ['toast_saved', '已保存并同步到「{{preset}}」', 'Saved & synced to "{{preset}}"', '「{{preset}}」に保存・同期しました'], ['toast_save_failed', '保存失败：{{error}}', 'Save failed: {{error}}', '保存失敗：{{error}}'],
+    ['toast_reset_ok', '已恢复「{{preset}}」为默认配置', 'Reset "{{preset}}" to defaults', '「{{preset}}」をデフォルトに戻しました'],
     ['toast_copied', '已复制展示链接：{{url}}', 'Copied URL: {{url}}', 'URLをコピーしました：{{url}}'], ['toast_copy_failed', '复制失败，请检查剪贴板权限', 'Clipboard copy failed', 'コピーに失敗しました'],
-    ['confirm_unsaved', '当前场景有未保存修改，确定切换场景吗？', 'Discard unsaved changes and switch scene?', '未保存の変更を破棄して切り替えますか？'],
-    ['confirm_reset', '确定清除当前场景覆写并恢复默认继承值吗？', 'Reset all overrides back to defaults?', '個別設定をクリアして既定値に戻しますか？'],
+    ['confirm_unsaved', '当前预设存在未保存修改，确定切换吗？', 'Discard unsaved changes and switch preset?', '未保存の変更を破棄して切り替えますか？'],
+    ['confirm_reset', '确定清除当前预设覆写并恢复默认继承值吗？', 'Reset all overrides back to defaults?', '個別設定をクリアして既定値に戻しますか？'],
 ].reduce((d, [k, z, e, j]) => (d['zh-CN'][k] = z, d.en[k] = e, d.ja[k] = j, d), { 'zh-CN': {}, en: {}, ja: {} });
 
 const svg = (s) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s);
@@ -55,13 +55,13 @@ const showToast = createToast($('toast')), dirtyTracker = createDirtyTracker();
 dirtyTracker.onChange((d) => $('save-dirty-dot')?.classList.toggle('active', d));
 const authModal = createAuthModalController({ modalEl: $('auth-modal'), inputEl: $('auth-token-input'), submitBtn: $('btn-auth-submit'), cancelBtn: $('btn-auth-cancel'), errorEl: $('auth-error-text'), onUnlock: (tok) => Dambo.plugin.unlockManage(tok) });
 
-let liveScenes = [], editingSceneId = 0, draft = { ...DEFAULTS }, overridden = new Set(), dirtyKeys = new Set(), saving = false, sampleIdx = 0, formApi = null, previewEnter = null;
+let presets = [], editingPreset = Dambo.preset?.name || 'default', draft = { ...DEFAULTS }, overridden = new Set(), dirtyKeys = new Set(), saving = false, sampleIdx = 0, formApi = null, previewEnter = null;
 const previewItems = [], previewPinned = [];
 const activeOverrides = () => new Set([...overridden, ...dirtyKeys]);
 
 const i18n = createI18n({
     dict: I18N, storageKey: 'dambo_admin_locale', selectEl: $('locale-select'),
-    onChange: () => { document.documentElement.lang = i18n.getLocale(); document.title = t('page_title'); $('ui-save-btn-text').textContent = t(saving ? 'btn_saving' : 'btn_save'); renderSceneSelect(); mountFields(); },
+    onChange: () => { document.documentElement.lang = i18n.getLocale(); document.title = t('page_title'); $('ui-save-btn-text').textContent = t(saving ? 'btn_saving' : 'btn_save'); renderPresetSelect(); mountFields(); },
 });
 const t = i18n.t;
 
@@ -90,20 +90,17 @@ function mountFields() {
     syncConditionalUi();
 }
 
-function formatSceneLabel(sc) {
-    if (!sc) return t('scene_empty');
-    const presets = SCENE_PRESET_LABELS[i18n.getLocale()] || SCENE_PRESET_LABELS['zh-CN'];
-    if (sc.preset_key && presets[sc.preset_key]) { const key = sceneUrlKey(sc), name = presets[sc.preset_key]; return key && key.toLowerCase() !== name.toLowerCase() ? `${name} (${key})` : name; }
-    return formatSceneLabelWithKey(sc, formatSceneName(sc));
+function curPresetLabel() {
+    if (editingPreset === 'default') return t('preset_default');
+    const found = presets.find((p) => p.name === editingPreset);
+    return formatPresetLabel(found || editingPreset, i18n.getLocale(), editingPreset);
 }
 
-function renderSceneSelect() {
-    const sel = $('scene-select'), copyLocked = $('btn-copy-locked-url'), pill = $('preview-scene-pill');
-    if (!liveScenes.length) { sel.replaceChildren(Dambo.utils.el('option', { value: '0', text: t('scene_empty') })); sel.disabled = copyLocked.disabled = true; pill.textContent = t('scene_empty'); return; }
-    sel.disabled = copyLocked.disabled = false;
-    const m = findSceneByRef(liveScenes, editingSceneId);
-    renderSceneOptions(sel, liveScenes, m ? sceneUrlKey(m) : editingSceneId, { formatLabel: formatSceneLabel });
-    pill.textContent = m ? formatSceneLabel(m) : t('scene_empty');
+function renderPresetSelect() {
+    const sel = $('preset-select'), pill = $('preview-scene-pill'), delBtn = $('btn-del-preset');
+    renderPresetOptions(sel, presets, editingPreset, { defaultLabel: t('preset_default'), locale: i18n.getLocale() });
+    if (pill) pill.textContent = curPresetLabel();
+    if (delBtn) delBtn.style.display = editingPreset === 'default' ? 'none' : '';
 }
 
 function renderPreview() {
@@ -116,26 +113,33 @@ function renderPreview() {
     dock.replaceChildren(...(draft.show_enter && previewEnter ? [Dambo.utils.el('div', 'item-enter', buildUserIdentity(previewEnter, draft, { showAvatar: true }), Dambo.utils.el('span', 'event-action', Dambo.utils.formatInteract(previewEnter).summaryText))] : []));
 }
 
-async function loadScene(sid) {
-    editingSceneId = Number(sid || 0);
-    const m = findSceneByRef(liveScenes, editingSceneId);
-    updateUrlSceneParam(m ? sceneUrlKey(m) : editingSceneId > 0 ? String(editingSceneId) : ''); renderSceneSelect();
+async function refreshPresets() {
     try {
-        const map = (await Dambo.config.getEntryForScene(editingSceneId)) || {};
+        const d = await Dambo.preset.list();
+        presets = Array.isArray(d?.presets) ? d.presets : [];
+    } catch (_) { presets = []; }
+    renderPresetSelect();
+}
+
+async function loadPreset(name) {
+    editingPreset = String(name || 'default').trim().toLowerCase() || 'default';
+    updateUrlPresetParam(editingPreset); renderPresetSelect();
+    try {
+        const map = (await Dambo.config.getEntryForPreset(editingPreset)) || {};
         draft = { ...DEFAULTS }; overridden = new Set(); dirtyKeys = new Set();
-        for (const k of CONFIG_KEYS) if (map[k]?.value != null) { draft[k] = normalizeField(k, map[k].value); if (map[k].is_overridden) overridden.add(k); }
+        for (const k of CONFIG_KEYS) if (map[k]?.value != null) { draft[k] = normalizeField(k, map[k].value); if (map[k].overridden) overridden.add(k); }
         dirtyTracker.setInitial(draft); formApi.sync(draft, activeOverrides()); syncConditionalUi(); renderPreview();
     } catch (e) { showToast(t('toast_save_failed', { error: e?.message || String(e) }), 'danger'); }
 }
 
 async function saveConfig() {
     if (saving) return;
-    const keys = [...activeOverrides()], payload = Object.fromEntries((keys.length && editingSceneId > 0 ? keys : CONFIG_KEYS).map((k) => [k, draft[k]]));
+    const keys = [...activeOverrides()], payload = Object.fromEntries((keys.length && editingPreset !== 'default' ? keys : CONFIG_KEYS).map((k) => [k, draft[k]]));
     saving = true; $('btn-save-sync').disabled = true; $('ui-save-btn-text').textContent = t('btn_saving');
     try {
-        if (await runWithAuthRetry(() => Dambo.config.setForScene(editingSceneId, payload).then(() => true), authModal)) {
+        if (await runWithAuthRetry(() => Dambo.config.setForPreset(editingPreset, payload).then(() => true), authModal)) {
             Object.keys(payload).forEach((k) => overridden.add(k)); dirtyKeys.clear(); dirtyTracker.setInitial(draft); formApi.sync(draft, activeOverrides());
-            showToast(t('toast_saved', { scene: formatSceneLabel(findSceneByRef(liveScenes, editingSceneId)) }), 'ok');
+            showToast(t('toast_saved', { preset: curPresetLabel() }), 'ok');
         }
     } catch (e) { showToast(t('toast_save_failed', { error: e?.message || String(e) }), 'danger'); }
     finally { saving = false; $('btn-save-sync').disabled = false; $('ui-save-btn-text').textContent = t('btn_save'); }
@@ -144,27 +148,40 @@ async function saveConfig() {
 async function resetConfig() {
     if (!window.confirm(t('confirm_reset'))) return;
     try {
-        const m = findSceneByRef(liveScenes, editingSceneId);
-        if (editingSceneId > 0) updateUrlSceneParam((m && sceneUrlKey(m)) || String(editingSceneId));
-        if (await runWithAuthRetry(() => Dambo.config.reset().then(() => true), authModal)) { showToast(t('toast_reset_ok', { scene: formatSceneLabel(m) }), 'ok'); await loadScene(editingSceneId); }
+        if (await runWithAuthRetry(() => Dambo.config.resetForPreset(editingPreset).then(() => true), authModal)) {
+            showToast(t('toast_reset_ok', { preset: curPresetLabel() }), 'ok'); await loadPreset(editingPreset);
+        }
     } catch (e) { showToast(t('toast_save_failed', { error: e?.message || String(e) }), 'danger'); }
 }
 
-async function copyUrl(locked) {
-    const m = findSceneByRef(liveScenes, editingSceneId), rel = locked && editingSceneId > 0 ? Dambo.scene.appendToUrl('/transparent-danmu/', m ? sceneUrlKey(m) : editingSceneId) : '/transparent-danmu/';
+async function copyUrl() {
+    const rel = Dambo.preset.appendToUrl('/transparent-danmu/', editingPreset);
     const url = new URL(rel, location.origin).href;
     try { await copyToClipboard(url); showToast(t('toast_copied', { url }), 'ok'); } catch { showToast(t('toast_copy_failed'), 'warn'); }
 }
 
 delegateActions(document.body, {
-    'copy-locked': () => copyUrl(true), 'copy-follow': () => copyUrl(false), 'reset-scene': resetConfig, 'save-sync': saveConfig,
+    'copy-url': copyUrl, 'reset-scene': resetConfig, 'save-sync': saveConfig,
+    'add-preset': () => runWithAuthRetry(async () => {
+        const raw = window.prompt('输入新预设名称 (小写字母/数字/-/_)：', '');
+        if (!raw) return;
+        const name = raw.trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') return showToast('预设名不合法', 'danger');
+        await Dambo.preset.create({ name, label: name });
+        await refreshPresets(); await loadPreset(name);
+    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')),
+    'del-preset': () => runWithAuthRetry(async () => {
+        if (editingPreset === 'default' || !window.confirm(`删除预设 "${editingPreset}"？`)) return;
+        await Dambo.preset.remove(editingPreset);
+        await refreshPresets(); await loadPreset('default');
+    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')),
     'clear-preview': () => { previewItems.length = 0; previewPinned.length = 0; previewEnter = null; renderPreview(); },
     'set-bg': (btn) => { $('preview-frame').className = `preview-frame bg-${btn.dataset.pbg || 'checker'}`; document.querySelectorAll('[data-pbg]').forEach((b) => b.classList.toggle('active', b === btn)); },
     'test-sc': () => { const sc = { kind: 'superchat', uname: '热心老板', face: AVS[sampleIdx++ % AVS.length], medal_name: '星光团', medal_level: 30, guard_level: 1, price: 50000, content: '测试 SC 醒目留言：字体和描边清晰度检查！' }; previewPinned.unshift(sc); previewItems.push(sc); renderPreview(); },
     'test-guard': () => { const g = { kind: 'guard', uname: '星辰守护者', face: AVS[sampleIdx++ % AVS.length], medal_name: '星光团', medal_level: 26, guard_level: 3, price: 198000, content: '开通了舰长' }; previewPinned.unshift(g); previewItems.push(g); renderPreview(); },
     'test-enter': () => { previewEnter = { kind: 'enter', uname: '围观路人_' + ((sampleIdx % 90) + 10), face: AVS[sampleIdx++ % AVS.length], medal_name: '星光团', medal_level: 14, content: '进入了直播间' }; renderPreview(); },
 });
-$('scene-select').addEventListener('change', (ev) => { const m = findSceneByRef(liveScenes, ev.target.value), id = m ? Number(m.id) : 0; if (id !== editingSceneId) { if (dirtyTracker.isDirty() && !window.confirm(t('confirm_unsaved'))) return renderSceneSelect(); loadScene(id); } });
+$('preset-select').addEventListener('change', (ev) => { const next = ev.target.value || 'default'; if (next !== editingPreset) { if (dirtyTracker.isDirty() && !window.confirm(t('confirm_unsaved'))) return renderPresetSelect(); loadPreset(next); } });
 $('test-danmu-form').addEventListener('submit', (ev) => { ev.preventDefault(); const txt = $('test-danmu-input').value.trim(), it = { ...SAMPLES[sampleIdx++ % SAMPLES.length] }; if (txt) { it.content = txt; delete it.emots; $('test-danmu-input').value = ''; } previewItems.push(it); renderPreview(); });
 window.addEventListener('keydown', (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveConfig(); } else if (ev.key === 'Escape') authModal.close(false); });
 
@@ -172,4 +189,4 @@ i18n.applyLocale(); document.documentElement.lang = i18n.getLocale(); document.t
 previewPinned.push({ kind: 'superchat', uname: '夜航老板', face: AVS[0], medal_name: '星光团', medal_level: 28, guard_level: 1, price: 30000, content: '加油直播！新样式看着特别舒服！' });
 previewItems.push(...SAMPLES.map((m) => ({ ...m })), { kind: 'gift', uname: '星见小夜', face: AVS[1], medal_name: '星光团', medal_level: 24, gift_name: '小花花', num: 6, price: 600 }, { kind: 'guard', uname: '月光舰长', face: AVS[2], medal_name: '星光团', medal_level: 21, guard_level: 3, price: 198000, content: '开通了舰长' });
 previewEnter = { kind: 'enter', uname: '新来的小伙伴', face: AVS[0], medal_name: '星光团', medal_level: 12, content: '进入了直播间' }; renderPreview();
-Dambo.scene.list().then((d) => { liveScenes = (Array.isArray(d?.scenes) ? d.scenes : []).filter((s) => s && Number(s.id) > 0); const sc = findSceneByRef(liveScenes, Dambo.utils.getQueryParam('scene', '')) || findSceneByRef(liveScenes, Number(d?.active_scene || 0)) || liveScenes[0] || null; return loadScene(sc ? sc.id : 0); }).catch(() => loadScene(0));
+refreshPresets().then(() => loadPreset(editingPreset));

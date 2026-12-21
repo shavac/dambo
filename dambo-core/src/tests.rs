@@ -24,10 +24,10 @@ async fn recv_b(rx: &mut broadcast::Receiver<ChannelBMessage>) -> ChannelBMessag
 
 #[tokio::test]
 async fn test_runtime_pipeline_persistence_and_combo_end() {
-    let toml = "[bilibili]\nroom_id = 0\n[server]\nport = 0\nhtml_dir = \"static/html\"\n[event]\nwindow_ms = 60\n[record]\nenabled = true\ndir = \"var/records\"\n";
+    let toml = "[bilibili]\nroom_id = 0\n[server]\nport = 0\nhtml_dir = \"static/html\"\n[event]\nwindow_ms = 60\n[record]\nrecord_raw = false\ndir = \"var/records\"\n";
     let (_dir, cfg) = setup_env("rt_pipe", &["transparent-danmu", "list"], toml);
     let rt = DamboRuntime::from_config_path(&cfg).unwrap();
-    assert_eq!(rt.active_scene(), 1);
+    assert_eq!(rt.preset_store.list("canvas@1").len(), 4);
     rt.start().await.unwrap();
 
     rt.hub
@@ -83,16 +83,19 @@ async fn test_runtime_pipeline_persistence_and_combo_end() {
     let rt2 = DamboRuntime::from_config_path(&cfg).unwrap();
     assert_eq!(rt2.state_store.locale().as_deref(), Some("ja"));
     assert!(rt2.is_record_raw_enabled());
+    let (summary, events) = rt2
+        .session_store
+        .read_current_session_events(21452505, 2000)
+        .expect("session events persisted in redb");
+    assert_eq!(summary.superchat_total_coin, 30_000);
+    assert!(events.iter().any(|e| e.kind == "superchat"));
+    assert!(!events.iter().any(|e| e.kind == "combo_end"));
     rt2.shutdown_and_wait().await;
 
-    let rec_file = fs::read_dir(&rec_dir)
-        .unwrap()
-        .filter_map(Result::ok)
-        .next()
-        .unwrap()
-        .path();
-    let content = fs::read_to_string(rec_file).unwrap();
-    assert!(content.contains("\"kind\":\"superchat\"") && !content.contains("combo_end"));
+    assert!(
+        !rec_dir.exists() || fs::read_dir(&rec_dir).unwrap().next().is_none(),
+        "no regular .jsonl file should be created when record_raw is false"
+    );
 }
 
 #[tokio::test]

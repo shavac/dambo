@@ -37,13 +37,17 @@ pub(crate) fn write_plugin_raw(
     html: &Path,
     name: &str,
     manifest: Option<&str>,
-    manage: bool,
+    settings: bool,
 ) -> PathBuf {
     let dir = html.join(name);
     fs::create_dir_all(&dir).expect("mkdir");
-    fs::write(dir.join("plugin.html"), format!("<h1>{name}</h1>")).expect("plugin.html");
-    if manage {
-        fs::write(dir.join("manage.html"), format!("<h1>{name} manage</h1>")).expect("manage.html");
+    fs::write(dir.join("display.html"), format!("<h1>{name}</h1>")).expect("display.html");
+    if settings {
+        fs::write(
+            dir.join("settings.html"),
+            format!("<h1>{name} settings</h1>"),
+        )
+        .expect("settings.html");
     }
     if let Some(raw) = manifest {
         fs::write(dir.join("plugin.json"), raw).expect("plugin.json");
@@ -83,7 +87,6 @@ pub(crate) async fn spawn_test_server(
     cfg.server.security_mode = SecurityMode::Strict;
     cfg.server.html_dir = html_dir.to_string_lossy().into();
     cfg.event.window_ms = 80;
-    cfg.record.enabled = false;
 
     let rt = DamboRuntime::from_parts(
         ConfigManager::new(dir.join("etc/config.toml")),
@@ -95,11 +98,10 @@ pub(crate) async fn spawn_test_server(
         crate::plugin::sync_declared_topics_for_plugins(&rt.plugin_store, &rt.plugins.list()).await;
         spawn_hub_watchers(
             rt.plugin_hub.clone(),
-            rt.scene_store.clone(),
+            rt.preset_store.clone(),
             rt.plugins.clone(),
             rt.plugin_store.clone(),
             rt.instances.clone(),
-            rt.state_store.clone(),
             rt.cancel.child_token(),
         );
         let (ee, tok) = (rt.event_engine.clone(), rt.cancel.child_token());

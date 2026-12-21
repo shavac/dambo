@@ -8,8 +8,8 @@ use crate::hub::StateHub;
 use crate::model::{ChannelAMessage, ChannelBMessage};
 use crate::plugin::{PluginRegistry, is_valid_plugin_name};
 use crate::presence::{InstanceGuard, InstanceRegistry, PresenceQuery, classify_web_client};
+use crate::preset::PresetStore;
 use crate::recorder::Recorder;
-use crate::scene::{DEFAULT_SCENE_ID, SceneStore};
 use crate::session_store::SessionEventStore;
 use crate::state::StateStore;
 use anyhow::{Context, Result};
@@ -54,7 +54,7 @@ pub fn display_listen_host(host: &str) -> String {
 }
 pub fn connect_host(host: &str) -> &str {
     match host.trim() {
-        "" | "0.0.0.0" | "::" | "[::]" | "::1" | "[::1]" => "localhost",
+        "" | "0.0.0.0" | "::" | "[::]" | "::1" | "[::1]" => "127.0.0.1",
         t => t,
     }
 }
@@ -73,7 +73,7 @@ pub struct AppState {
     pub collector: Arc<CollectorManager>,
     pub event_engine: Arc<EventEngine>,
     pub state_store: Arc<StateStore>,
-    pub scene_store: Arc<SceneStore>,
+    pub preset_store: Arc<PresetStore>,
     pub session_store: Arc<SessionEventStore>,
     pub last_danmaku_sent_at: Arc<Mutex<Option<Instant>>>,
     pub started_at: Instant,
@@ -82,20 +82,9 @@ pub struct AppState {
     pub cancel: CancellationToken,
 }
 
-impl AppState {
-    pub(crate) fn active_scene_meta(&self) -> (u32, Option<String>) {
-        let raw = self.state_store.active_scene();
-        let id = self.scene_store.resolve_effective_read_scene(Some(raw));
-        let slug = (id != DEFAULT_SCENE_ID)
-            .then(|| self.scene_store.slug_for_id(id))
-            .flatten();
-        (id, slug)
-    }
-}
-
 pub const DAMBO_SDK_JS: &str = include_str!("../assets/dambo.js");
 pub const ADMIN_CONSOLE_HTML: &str = include_str!("../assets/admin.html");
-pub const MANAGE_FALLBACK_HTML: &str = include_str!("../assets/manage_fallback.html");
+pub const SETTINGS_FALLBACK_HTML: &str = include_str!("../assets/settings_fallback.html");
 
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
@@ -186,6 +175,10 @@ async fn serve_file(path: &Path) -> Response {
     }
 }
 
+async fn is_existing_file(path: &Path) -> bool {
+    tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file())
+}
+
 fn redirect(target: &str, uri: &Uri) -> Response {
     let loc = match uri.query().filter(|q| !q.is_empty()) {
         Some(q) => format!("{target}?{q}"),
@@ -242,7 +235,7 @@ fn clean_rel_parts(rel: &str) -> Option<Vec<&OsStr>> {
 async fn safe_join_subpath(plugin_dir: &Path, rel: &str) -> Option<PathBuf> {
     let parts = clean_rel_parts(rel)?;
     if parts.is_empty() {
-        return Some(plugin_dir.join("plugin.html"));
+        return Some(plugin_dir.join("display.html"));
     }
     let mut cand = plugin_dir.to_path_buf();
     parts.into_iter().for_each(|p| cand.push(p));
@@ -273,14 +266,30 @@ fn plugin_redirect(suf: &'static str) -> MethodRouter<Arc<AppState>> {
     })
 }
 
-async fn serve_plugin_view(AxumPath(p): P1, State(st): St) -> Response {
+async fn serve_plugin_display(AxumPath(p): P1, State(st): St) -> Response {
     if let Some(err) = missing_plugin(&st, &p) {
         return err;
     }
-    serve_file(&st.html_dir.join(&p).join("plugin.html")).await
+    serve_file(&st.html_dir.join(&p).join("display.html")).await
 }
 
-async fn serve_plugin_manage(
+/// `/<plugin>/i` -> `input.html`, silently falling back internally (200) to `display.html`.
+async fn serve_plugin_input(AxumPath(p): P1, State(st): St) -> Response {
+    if let Some(err) = missing_plugin(&st, &p) {
+        return err;
+    }
+    let dir = st.html_dir.join(&p);
+    let inp = dir.join("input.html");
+    if is_existing_file(&inp).await {
+        serve_file(&inp).await
+    } else {
+        serve_file(&dir.join("display.html")).await
+    }
+}
+
+/// `/<plugin>/c` -> `control.html`, silently falling back internally (200) to `input.html` then `display.html`.
+/// Protected by `guard_manage` (Strict mode requires admin token).
+async fn serve_plugin_control(
     AxumPath(p): P1,
     PeerIp(ip): PeerIp,
     h: HeaderMap,
@@ -289,11 +298,35 @@ async fn serve_plugin_manage(
     if let Some(err) = missing_plugin(&st, &p) {
         return err;
     }
-    let path = st.html_dir.join(&p).join("manage.html");
-    let res = if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
+    let dir = st.html_dir.join(&p);
+    let ctrl = dir.join("control.html");
+    let inp = dir.join("input.html");
+    let res = if is_existing_file(&ctrl).await {
+        serve_file(&ctrl).await
+    } else if is_existing_file(&inp).await {
+        serve_file(&inp).await
+    } else {
+        serve_file(&dir.join("display.html")).await
+    };
+    guard_manage(&st, &h, ip, "SAMEORIGIN", "frame-ancestors 'self'", res)
+}
+
+/// `/<plugin>/s` -> `settings.html`, silently falling back internally (200) to `SETTINGS_FALLBACK_HTML`.
+/// Protected by `guard_manage` (Strict mode requires admin token).
+async fn serve_plugin_settings(
+    AxumPath(p): P1,
+    PeerIp(ip): PeerIp,
+    h: HeaderMap,
+    State(st): St,
+) -> Response {
+    if let Some(err) = missing_plugin(&st, &p) {
+        return err;
+    }
+    let path = st.html_dir.join(&p).join("settings.html");
+    let res = if is_existing_file(&path).await {
         serve_file(&path).await
     } else {
-        ([(header::CONTENT_TYPE, HTML)], MANAGE_FALLBACK_HTML).into_response()
+        ([(header::CONTENT_TYPE, HTML)], SETTINGS_FALLBACK_HTML).into_response()
     };
     guard_manage(&st, &h, ip, "SAMEORIGIN", "frame-ancestors 'self'", res)
 }
@@ -314,7 +347,7 @@ async fn serve_user_asset(AxumPath((p, f)): P2, h: HeaderMap, State(st): St) -> 
     if let Some(segs) = referer_segments(&h)
         && let Some(first) = segs.first()
         && first != &info.name
-        && !matches!(first.as_str(), "scene" | "canvas" | "admin")
+        && !matches!(first.as_str(), "canvas" | "admin")
     {
         return (StatusCode::FORBIDDEN, "Cross-plugin asset access denied").into_response();
     }
@@ -347,14 +380,17 @@ async fn serve_plugin_asset(
     if let Some(err) = missing_plugin(&st, &p) {
         return err;
     }
-    let is_m = clean_rel_parts(&sub).is_some_and(|ps| {
-        ps.len() == 1
-            && ps[0]
-                .to_str()
-                .is_some_and(|s| s.eq_ignore_ascii_case("manage.html"))
-    });
-    if is_m {
-        return redirect(&format!("/{p}/m"), &uri);
+    // Redirect direct access to guarded entry HTML files through their canonical guarded routes.
+    if let Some(ps) = clean_rel_parts(&sub)
+        && ps.len() == 1
+        && let Some(fname) = ps[0].to_str()
+    {
+        if fname.eq_ignore_ascii_case("settings.html") {
+            return redirect(&format!("/{p}/s"), &uri);
+        }
+        if fname.eq_ignore_ascii_case("control.html") {
+            return redirect(&format!("/{p}/c"), &uri);
+        }
     }
     match safe_join_subpath(&st.html_dir.join(&p), &sub).await {
         Some(t) => serve_path_with_range(&t, content_type(&t), &h, &[]).await,
@@ -380,16 +416,17 @@ pub(crate) fn register_web_presence(
         .plugins
         .get(raw)
         .or_else(|| st.plugins.resolve_target(None, raw))?;
-    let sid = st
-        .scene_store
-        .resolve_effective_read_scene_ref(q.scene.as_deref());
     let ua = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
     let ct = classify_web_client(ua, q.is_obs_injected(), ip);
     let iid = q.instance_id.as_deref();
-    Some(
-        st.instances
-            .connect_web(iid, &info.name, &info.plugin_id, sid, q.page_kind(), ct),
-    )
+    Some(st.instances.connect_web(
+        iid,
+        &info.name,
+        &info.plugin_id,
+        q.preset.as_deref(),
+        q.page_role(),
+        ct,
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -503,24 +540,15 @@ async fn run_ws_bcast<T: Clone + serde::Serialize>(
 }
 
 async fn handle_ws_hb(sock: &mut WebSocket, st: &AppState) {
-    let (mut last, slug) = st.active_scene_meta();
-    let hello =
-        serde_json::json!({"type": "connected", "active_scene": last, "active_scene_slug": slug});
+    let hello = serde_json::json!({"type": "connected"});
     if !send_ws(sock, &hello).await {
         return;
     }
-    let mut rx = st.state_store.subscribe();
-    ws_select_loop!(sock, st.cancel, async {
-        rx.changed().await.ok()?;
-        let _ = rx.borrow_and_update();
-        let (next, nslug) = st.active_scene_meta();
-        if next == last {
-            return Some(None);
-        }
-        last = next;
-        let m = serde_json::json!({"type": "active_scene", "active_scene": next, "active_scene_slug": nslug});
-        Some(serde_json::to_string(&m).ok())
-    });
+    ws_select_loop!(
+        sock,
+        st.cancel,
+        std::future::pending::<Option<Option<String>>>()
+    );
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -528,19 +556,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     for (from, to) in [
         ("/admin", "/"),
         ("/admin/", "/"),
-        ("/admin/scenes/", "/admin/scenes"),
         ("/admin/plugins/", "/admin/plugins"),
         ("/admin/acl/", "/admin/acl"),
         ("/admin/data/", "/admin/data"),
     ] {
         r = r.route(from, get(move |uri: Uri| async move { redirect(to, &uri) }));
     }
-    for p in [
-        "/admin/scenes",
-        "/admin/plugins",
-        "/admin/acl",
-        "/admin/data",
-    ] {
+    for p in ["/admin/plugins", "/admin/acl", "/admin/data"] {
         r = r.route(p, get(serve_admin));
     }
     r = r.route(
@@ -558,9 +580,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/ws/hb", ws_route(WsKind::Hb))
         .nest_service("/api/v1", api::api_router(state.clone()))
         .route("/{plugin}", plugin_redirect("/"))
-        .route("/{plugin}/", get(serve_plugin_view))
-        .route("/{plugin}/m", get(serve_plugin_manage))
-        .route("/{plugin}/m/", plugin_redirect("/m"))
+        .route("/{plugin}/", get(serve_plugin_display))
+        .route("/{plugin}/i", get(serve_plugin_input))
+        .route("/{plugin}/i/", plugin_redirect("/i"))
+        .route("/{plugin}/c", get(serve_plugin_control))
+        .route("/{plugin}/c/", plugin_redirect("/c"))
+        .route("/{plugin}/s", get(serve_plugin_settings))
+        .route("/{plugin}/s/", plugin_redirect("/s"))
         .route("/{plugin}/_assets/{filename}", get(serve_user_asset))
         .route("/{plugin}/{*path}", get(serve_plugin_asset))
         .layer(middleware::from_fn(no_cache))
@@ -706,10 +732,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_http_routing_security_headers_and_dual_ws() {
+    async fn test_four_end_routing_fallbacks_and_dual_ws() {
         let dir = TempDirGuard::new("srv_test");
-        write_plugin_raw(&dir, "list", None, false);
+        write_plugin_raw(&dir, "minimal", None, false);
         write_plugin_raw(&dir, "custom", None, true);
+        std::fs::write(
+            dir.join("custom").join("input.html"),
+            "<h1>custom input</h1>",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("custom").join("control.html"),
+            "<h1>custom control</h1>",
+        )
+        .unwrap();
         let srv = spawn_test_server(&dir, dir.to_path_buf(), false).await;
         let info = sample_room_info(21452505, "主播A", 1, Some(1_763_280_000));
         srv.state.hub.set_room_info(info, true);
@@ -718,30 +754,39 @@ mod tests {
         let root = http_get(addr, "/").await;
         assert!(root.contains("200 OK") && root.to_lowercase().contains("x-frame-options: deny"));
         for (p, expect) in [
-            ("/admin/scenes", "200 OK"),
+            ("/admin/plugins", "200 OK"),
             ("/sdk/shared/plugin-overlay.css", "200 OK"),
-            ("/custom/m", "<h1>custom manage</h1>"),
-            ("/list/m", "dambo-manage-root"),
-            ("/list?a=1", "301 Moved Permanently"),
-            ("/custom/manage.html", "301 Moved Permanently"),
-            ("/list/..%2F..%2Fetc%2Fpasswd", "404 Not Found"),
+            ("/custom/", "<h1>custom</h1>"),
+            ("/custom/i", "<h1>custom input</h1>"),
+            ("/custom/c", "<h1>custom control</h1>"),
+            ("/custom/s", "<h1>custom settings</h1>"),
+            // Silent internal 200 fallbacks
+            ("/minimal/i?preset=chat", "<h1>minimal</h1>"),
+            ("/minimal/c?preset=chat", "<h1>minimal</h1>"),
+            ("/minimal/s?preset=chat", "dambo-settings-root"),
+            // Old /m route is gone (404)
+            ("/custom/m", "404 Not Found"),
+            ("/minimal?a=1", "301 Moved Permanently"),
+            ("/custom/settings.html", "301 Moved Permanently"),
+            ("/custom/control.html", "301 Moved Permanently"),
+            ("/minimal/..%2F..%2Fetc%2Fpasswd", "404 Not Found"),
         ] {
             assert!(http_get(addr, p).await.contains(expect), "failed on {p}");
         }
         srv.state
             .state_store
-            .set_plugin_disabled("list", true)
+            .set_plugin_disabled("minimal", true)
             .unwrap();
-        assert!(http_get(addr, "/list/").await.contains("403 Forbidden"));
-        assert!(http_get(addr, "/list/m").await.contains("403 Forbidden"));
+        assert!(http_get(addr, "/minimal/").await.contains("403 Forbidden"));
+        assert!(http_get(addr, "/minimal/s").await.contains("403 Forbidden"));
         srv.state
             .state_store
-            .set_plugin_disabled("list", false)
+            .set_plugin_disabled("minimal", false)
             .unwrap();
         assert!(
-            http_get(addr, "/list/m")
+            http_get(addr, "/minimal/s")
                 .await
-                .contains("dambo-manage-root")
+                .contains("dambo-settings-root")
         );
 
         let (mut ws_a, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
@@ -770,7 +815,7 @@ mod tests {
     fn test_embedded_assets_non_empty_and_no_inner_html() {
         for (n, b) in [
             ("sdk", DAMBO_SDK_JS),
-            ("manage_fallback", MANAGE_FALLBACK_HTML),
+            ("settings_fallback", SETTINGS_FALLBACK_HTML),
             ("admin_console", ADMIN_CONSOLE_HTML),
         ] {
             assert!(!b.trim().is_empty() && !b.contains("innerHTML"), "{n}");

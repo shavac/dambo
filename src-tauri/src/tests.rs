@@ -135,24 +135,32 @@ fn test_panel_geometry_clamping_and_anchoring() {
 
 #[test]
 fn test_overlay_labels_control_script_and_hotzones() {
+    use dambo_core::presence::PageRole;
+
     assert_eq!(
-        overlay::plugin_overlay_label("transparent-danmu"),
-        "plugin-overlay-transparent-danmu"
+        overlay::plugin_overlay_label("transparent-danmu", PageRole::Display, None),
+        "plugin-overlay-transparent-danmu--display--default"
     );
     assert_eq!(
-        overlay::plugin_overlay_label_for_scene("canvas", Some(5)),
-        "plugin-overlay-canvas--scene-5"
+        overlay::plugin_overlay_label("canvas", PageRole::Display, Some("chat")),
+        "plugin-overlay-canvas--display--chat"
     );
     assert_eq!(
-        overlay::plugin_overlay_label_for_scene("canvas", Some(0)),
-        "plugin-overlay-canvas"
+        overlay::plugin_overlay_label("scoreboard", PageRole::Control, Some("match1")),
+        "plugin-overlay-scoreboard--control--match1"
     );
     for (label, expected) in [
-        ("plugin-overlay-scoreboard", Some(("scoreboard", None))),
-        ("plugin-overlay-canvas--scene-5", Some(("canvas", Some(5)))),
         (
-            "plugin-overlay-canvas--scene-0",
-            Some(("canvas--scene-0", None)),
+            "plugin-overlay-scoreboard--display--default",
+            Some(("scoreboard", PageRole::Display, "default")),
+        ),
+        (
+            "plugin-overlay-canvas--input--chat",
+            Some(("canvas", PageRole::Input, "chat")),
+        ),
+        (
+            "plugin-overlay-canvas--control--game",
+            Some(("canvas", PageRole::Control, "game")),
         ),
         ("plugin-overlay-", None),
         ("main", None),
@@ -164,8 +172,7 @@ fn test_overlay_labels_control_script_and_hotzones() {
         );
     }
 
-    let zh_script =
-        overlay::build_overlay_control_script(i18n::LOCALE_ZH_CN, "透明弹幕", "杂谈", "#38bdf8");
+    let zh_script = overlay::build_overlay_control_script(i18n::LOCALE_ZH_CN, "透明弹幕", "杂谈");
     for needle in [
         "__DAMBO_OVERLAY_INIT__",
         "dambo-overlay-host",
@@ -175,7 +182,6 @@ fn test_overlay_labels_control_script_and_hotzones() {
         "dambo-close-btn",
         "透明弹幕",
         "杂谈",
-        "#38bdf8",
         "拖动窗口",
         "关闭窗口 (Esc)",
     ] {
@@ -184,8 +190,7 @@ fn test_overlay_labels_control_script_and_hotzones() {
             "Missing '{needle}' in zh script"
         );
     }
-    let ja_script =
-        overlay::build_overlay_control_script(i18n::LOCALE_JA, "透過弾幕", "雑談", "#38bdf8");
+    let ja_script = overlay::build_overlay_control_script(i18n::LOCALE_JA, "透過弾幕", "雑談");
     assert!(ja_script.contains("ウィンドウをドラッグ") && ja_script.contains("プラグイン設定"));
 
     let (w, h) = (420.0, 720.0);

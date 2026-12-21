@@ -1,6 +1,6 @@
 import {
     copyToClipboard, createArmedConfirmButton, createAuthModalController, createToast,
-    delegateActions, findSceneByRef, renderSchemaFields, sceneUrlKey,
+    delegateActions, renderPresetOptions, renderSchemaFields,
 } from '/sdk/shared/manage-kit.js';
 
 const Engine = window.UsStockEngine, { el, clamp } = Dambo.utils, $ = (id) => document.getElementById(id);
@@ -49,23 +49,20 @@ const authModal = createAuthModalController({
 });
 const handleApiError = (err, fb) => (err?.code === 'UNAUTHORIZED' ? authModal.open('') : showToast(err?.message || fb || '操作失败', true));
 const schemaForm = renderSchemaFields($('cfg-schema-mount'), SCHEMA_FIELDS, { ...currentCfg });
-const resolveObsUrl = (meta, extra) => { const u = new URL(meta?.route || (Dambo.scene?.appendToUrl ? Dambo.scene.appendToUrl(`/${Dambo.plugin.name}/`) : `/${Dambo.plugin.name}/`), window.location.origin); if (extra) Object.entries(extra).forEach(([k, v]) => u.searchParams.set(k, v)); return u.toString(); };
-const sceneLabel = (s) => (!s ? '暂无直播场景' : (String(s.slug || '').trim() ? `${s.name} (${s.slug.trim()})` : `${s.name} (#${s.id})`));
+const resolveObsUrl = (meta, extra) => { const u = new URL(meta?.route || Dambo.preset.appendToUrl(`/${Dambo.plugin.name}/`), window.location.origin); if (extra) Object.entries(extra).forEach(([k, v]) => u.searchParams.set(k, v)); return u.toString(); };
 const copyText = (str, label) => copyToClipboard(str).then(() => showToast(`已复制${label}：${str}`)).catch(() => showToast(`请手动复制：${str}`));
 
-async function loadSceneSelector() {
-    const selEl = $('scene-select'), sb = $('scene-context-badge'); if (!selEl || !Dambo.scene?.list) return;
-    const curRef = String(Dambo.scene.key || '').trim() || (Dambo.scene.id > 0 ? String(Dambo.scene.id) : '');
+async function loadPresetSelector() {
+    const selEl = $('preset-select'), sb = $('preset-context-badge'), delBtn = $('btn-del-preset');
+    if (!selEl || !Dambo.preset?.list) return;
+    const curPreset = Dambo.preset.name || 'default';
     try {
-        const payload = await Dambo.scene.list(), list = (Array.isArray(payload?.scenes) ? payload.scenes : []).filter((s) => s && Number(s.id) > 0);
-        if (!list.length) { selEl.disabled = true; selEl.replaceChildren(el('option', { value: '' }, '暂无直播场景')); if (sb) sb.textContent = '暂无直播场景'; return; }
-        selEl.disabled = false;
-        const activeId = Number(payload?.active_scene || 0), matched = findSceneByRef(list, curRef) || (activeId > 0 && list.find((s) => Number(s.id) === activeId)) || list[0];
-        const key = String(matched.url_key || '').trim() || sceneUrlKey(matched);
-        if (key && key.toLowerCase() !== curRef.toLowerCase()) { try { const u = new URL(window.location.href); u.searchParams.set('scene', key); window.history.replaceState(null, '', u.pathname + u.search + u.hash); } catch (_) {} }
-        selEl.replaceChildren(...list.map((s) => el('option', { value: String(s.url_key || '').trim() || sceneUrlKey(s), selected: Number(s.id) === Number(matched.id) }, sceneLabel(s))));
-        if (sb) sb.textContent = sceneLabel(matched);
-    } catch (_) { if (sb) sb.textContent = curRef ? `Scene ${curRef}` : '未选场景'; }
+        const payload = await Dambo.preset.list();
+        const list = Array.isArray(payload?.presets) ? payload.presets : [];
+        renderPresetOptions(selEl, list, curPreset);
+        if (sb) sb.textContent = curPreset;
+        if (delBtn) delBtn.style.display = curPreset === 'default' ? 'none' : '';
+    } catch (_) { if (sb) sb.textContent = curPreset; }
 }
 function populateConfigForm(cfg) {
     currentCfg = { ...Engine.DEFAULT_CONFIG, ...(cfg || {}) }; $('cfg-finnhub-key').value = String(currentCfg.finnhub_api_key || ''); schemaForm.sync(currentCfg);
@@ -127,7 +124,21 @@ delegateActions($('manage-root'), {
     'switch-tab': (b) => { TABS.forEach((k) => $(`panel-${k}`).classList.toggle('hidden', k !== b.dataset.tab)); document.querySelectorAll('[data-tab]').forEach((t) => t.classList.toggle('active', t === b)); },
     'copy-obs': () => copyText(resolveObsUrl(currentMeta), '挂件链接'), 'copy-obs-transparent': () => copyText(resolveObsUrl(currentMeta, { bg_mode: 'transparent' }), '纯透明挂件链接'),
     'copy-contract': async () => { try { const md = String((await Dambo.plugin.contract())?.contract_markdown || ''); if (!md) return showToast('契约内容为空', true); await copyText(md, 'AI 联动契约'); } catch (e) { handleApiError(e, '复制契约失败'); } },
-    'reload-all': () => loadAll(), 'open-scenes': () => window.open('/admin/scene/', '_blank', 'noopener'),
+    'reload-all': () => loadAll(),
+    'add-preset': async () => {
+        const raw = window.prompt('输入新预设名称 (小写字母/数字/-/_)：', '');
+        if (!raw) return;
+        const name = raw.trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') return showToast('预设名不合法', true);
+        try { await Dambo.preset.create({ name, label: name }); const u = new URL(window.location.href); u.searchParams.set('preset', name); window.location.assign(u.toString()); }
+        catch (e) { handleApiError(e, '创建预设失败'); }
+    },
+    'del-preset': async () => {
+        const cur = Dambo.preset.name || 'default';
+        if (cur === 'default' || !window.confirm(`删除预设 "${cur}"？`)) return;
+        try { await Dambo.preset.remove(cur); const u = new URL(window.location.href); u.searchParams.delete('preset'); window.location.assign(u.toString()); }
+        catch (e) { handleApiError(e, '删除预设失败'); }
+    },
     'toggle-key': (b) => { const k = $('cfg-finnhub-key'), p = k.type === 'password'; k.type = p ? 'text' : 'password'; b.textContent = p ? '隐藏' : '显示'; },
     'save-key': async () => { try { await Dambo.config.set('finnhub_api_key', $('cfg-finnhub-key').value.trim()); showToast('Finnhub API Key 已保存并热同步'); } catch (e) { handleApiError(e, '保存 Key 失败'); } },
     'test-key': async () => {
@@ -153,7 +164,7 @@ delegateActions($('manage-root'), {
     'del-account': async (b) => { try { await Dambo.storage.delete('accounts', b.dataset.key); accountsMap.delete(b.dataset.key); renderAccounts(); showToast(`已删除账户 ${b.dataset.name}`); } catch (e) { handleApiError(e, '删除账户失败'); } },
 });
 
-$('scene-select')?.addEventListener('change', (e) => { const ref = e.target.value.trim(); if (!ref) return; const u = new URL(window.location.href); u.searchParams.set('scene', ref); window.location.assign(u.toString()); });
+$('preset-select')?.addEventListener('change', (e) => { const ref = e.target.value.trim(); const u = new URL(window.location.href); if (!ref || ref === 'default') u.searchParams.delete('preset'); else u.searchParams.set('preset', ref); window.location.assign(u.toString()); });
 $('sim-danmaku-form').addEventListener('submit', async (e) => {
     e.preventDefault(); const content = $('sim-content').value.trim(); if (!content) return;
     const medal = $('sim-medal-name').value.trim(), guard = Number($('sim-guard-level').value || 0);
@@ -173,7 +184,7 @@ $('adjust-cash-form').addEventListener('submit', async (e) => {
 const fillMap = (m, obj, fn) => { m.clear(); Object.entries(obj || {}).forEach(([k, v]) => m.set(k, fn ? fn(v) : v)); };
 async function loadAll() {
     try {
-        await loadSceneSelector();
+        await loadPresetSelector();
         if (!cfgWatchBound) { cfgWatchBound = true; Dambo.config.watch(() => Dambo.config.get().then(populateConfigForm).catch(() => {})); }
         const [meta, cfg, accts, guards, quotes, rt] = await Promise.all([Dambo.plugin.meta({ force: true }), Dambo.config.get(), Dambo.storage.list('accounts').catch(() => ({})), Dambo.storage.list('guard_overrides').catch(() => ({})), Dambo.memory.list('quotes').catch(() => ({})), Dambo.memory.list('runtime').catch(() => ({}))]);
         currentMeta = meta; populateConfigForm(cfg); fillMap(accountsMap, accts); fillMap(guardOverridesMap, guards, Number); fillMap(quotesMap, quotes);

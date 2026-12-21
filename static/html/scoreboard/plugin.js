@@ -22,12 +22,12 @@ const FALLBACK_CONFIG = {
 const dom = Object.fromEntries(['app-shell', 'board', 'board-header', 'board-title', 'board-subtitle', 'dim-pill', 'page-pill', 'source-pill', 'podium-stage', 'rank-list', 'empty-state', 'empty-text', 'rotation-dots', 'board-footer', 'footer-stats', 'footer-store'].map((id) => [id.replace(/-([a-z])/g, (_, c) => c.toUpperCase()), $(id)]));
 if (U.getQueryBool('safe_top', true) === false) dom.appShell.classList.add('no-safe-top');
 
-let cfg = { ...FALLBACK_CONFIG }, installedPlugins = [], currentSceneObj = null, hasHydrated = false;
+let cfg = { ...FALLBACK_CONFIG }, installedPlugins = [], hasHydrated = false;
 const prevDisplayScores = new Map(), activeDeltas = new Map(), timers = U.createTimerBag();
 let currentPage = 0, totalPages = 1, pageTimerId = null, enabledDimensions = [], currentDimIndex = 0, rotateTimerId = null, lastDimKey = '', publishDebounceId = null, lastPublishedSig = '';
 
-const getActiveSceneKey = () => currentSceneObj ? normalizeSceneKey(currentSceneObj.slug || currentSceneObj.url_key || (currentSceneObj.id > 0 ? String(currentSceneObj.id) : '')) : '';
-const engine = createScoreboardEngine({ getConfig: () => cfg, getInstalledPlugins: () => installedPlugins, getActiveSceneRef: getActiveSceneKey, onUpdate: () => renderLeaderboard(), eventWriteDelayMin: 25, eventWriteDelaySpan: 65, cleanStaleBaselines: true });
+const getActivePresetKey = () => normalizeSceneKey(Dambo.preset?.name || 'default');
+const engine = createScoreboardEngine({ getConfig: () => cfg, getInstalledPlugins: () => installedPlugins, getActiveSceneRef: getActivePresetKey, onUpdate: () => renderLeaderboard(), eventWriteDelayMin: 25, eventWriteDelaySpan: 65, cleanStaleBaselines: true });
 
 function applyQueryOverrides(raw) {
     const n = { ...FALLBACK_CONFIG, ...(raw || {}) }, q = (k) => U.getQueryParam(k);
@@ -42,28 +42,8 @@ function applyQueryOverrides(raw) {
     return n;
 }
 
-async function refreshSceneContext() {
-    if (!Dambo.scene?.list) return;
-    try {
-        const payload = await Dambo.scene.list(), list = (Array.isArray(payload?.scenes) ? payload.scenes : []).filter((s) => s && Number(s.id) > 0);
-        const ref = (String(Dambo.scene.key || '').trim() || (Dambo.scene.id > 0 ? String(Dambo.scene.id) : '')).toLowerCase(), activeId = Number(payload?.active_scene || 0);
-        currentSceneObj = ref ? (/^\d+$/.test(ref) ? list.find((s) => Number(s.id) === Number(ref)) : list.find((s) => [s.slug, s.url_key].some((k) => String(k || '').trim().toLowerCase() === ref))) || null
-            : (activeId > 0 ? list.find((s) => Number(s.id) === activeId) || null : null);
-    } catch (_) { currentSceneObj = null; }
-    applySceneThemeSignature();
-}
-
-function applySceneThemeSignature() {
-    const v = cfg.use_scene_color && currentSceneObj?.color ? computeSceneContrastVars(currentSceneObj.color) : null;
-    dom.board.classList.toggle('has-scene-theme', Boolean(v)); dom.dimPill.classList.toggle('scene-themed', Boolean(v));
-    for (const [p, val] of [['--scene-bg', v?.bg], ['--scene-fg', v?.fg], ['--scene-fg-muted', v?.fgMuted], ['--scene-border', v?.border], ['--scene-control-bg', v?.controlBg]]) {
-        if (val) dom.board.style.setProperty(p, val); else dom.board.style.removeProperty(p);
-    }
-}
-
 function applyVisualStyles() {
     dom.board.className = `board theme-${THEMES.includes(cfg.theme) ? cfg.theme : 'glass-dark'} layout-${LAYOUTS.includes(cfg.layout) ? cfg.layout : 'list'}`;
-    applySceneThemeSignature();
     const sv = (k, v) => dom.board.style.setProperty(k, String(v));
     for (const [name, raw, fb] of [['accent', cfg.accent_color, '#38bdf8'], ['gold', cfg.gold_color, '#f59e0b'], ['text', cfg.text_color, '#f8fafc']]) {
         const c = U.computeContrastVars(normalizeHexColorSafe(raw, fb)); sv(`--sb-${name}`, c.hex); sv(`--sb-${name}-rgb`, c.rgb);
@@ -105,7 +85,7 @@ function scheduleLeaderboardBroadcast(ranked, activeDim) {
     if (!cfg.publish_leaderboard_topic) return;
     const top20 = ranked.slice(0, 20);
     const payload = {
-        event: 'snapshot', title: cfg.title, storage_mode: cfg.storage_mode, category: activeDim.category, period: activeDim.period, scene: getActiveSceneKey() || 'all',
+        event: 'snapshot', title: cfg.title, storage_mode: cfg.storage_mode, category: activeDim.category, period: activeDim.period, preset: getActivePresetKey() || 'default',
         total_players: ranked.length, total: ranked.length,
         entries: top20.map((r) => ({ rank: r.rank, uid: r.uid, uname: r.uname, score: r.score, categories: r.categoryTotals || {}, tags: Array.from(r.tags || []) })),
         top: top20.map((r) => ({ rank: r.rank, uid: r.uid, uname: r.uname, score: r.score, tags: Array.from(r.tags || []) })),
@@ -137,15 +117,14 @@ function renderLeaderboard() {
     if (dimsChanged) syncTimers();
 
     const activeDim = enabledDimensions[currentDimIndex] || { key: 'all::all', category: 'all', period: 'all', categoryLabel: '总分榜', periodLabel: '总榜' };
-    const scopeScene = cfg.default_scene_scope === 'current' && currentSceneObj ? getActiveSceneKey() : 'all';
-    const sceneAliases = scopeScene !== 'all' ? Array.from(new Set([currentSceneObj.slug, currentSceneObj.url_key, Number(currentSceneObj.id) > 0 ? String(currentSceneObj.id) : ''].map(normalizeSceneKey).filter(Boolean))) : [];
-    const { ranked, activeSourceCount } = engine.queryLeaderboard({ category: activeDim.category, scene: scopeScene, sceneAliases, period: activeDim.period, applyFilters: true });
+    const scopePreset = cfg.default_scene_scope === 'current' ? getActivePresetKey() : 'all';
+    const { ranked, activeSourceCount } = engine.queryLeaderboard({ category: activeDim.category, scene: scopePreset, sceneAliases: scopePreset !== 'all' ? [scopePreset] : [], period: activeDim.period, applyFilters: true });
     const catCatalog = resolveCategoriesCatalog(cfg, probe.discoveredCategories);
 
     updateDeltaAnimations(ranked, activeDim.key);
     dom.sourcePill.textContent = `${activeSourceCount} 源`; dom.footerStats.textContent = `共 ${ranked.length} 位上榜`;
     const showDim = cfg.show_dimension_badge !== false; dom.dimPill.classList.toggle('hidden', !showDim);
-    if (showDim) dom.dimPill.textContent = `${activeDim.categoryLabel} · ${activeDim.periodLabel}${scopeScene !== 'all' && currentSceneObj?.name ? ` · ${currentSceneObj.name}` : ''}`;
+    if (showDim) dom.dimPill.textContent = `${activeDim.categoryLabel} · ${activeDim.periodLabel}${scopePreset !== 'all' ? ` · ${scopePreset}` : ''}`;
     const showDots = cfg.auto_rotate_dimensions && enabledDimensions.length > 1; dom.rotationDots.classList.toggle('hidden', !showDots);
     dom.rotationDots.replaceChildren(...(showDots ? enabledDimensions.map((d, i) => el('span', { className: `rotation-dot${i === currentDimIndex ? ' active' : ''}`, title: `${d.categoryLabel} · ${d.periodLabel}` })) : []));
 
@@ -188,11 +167,11 @@ function renderLeaderboard() {
 const syncSourcesAndPlugins = async () => { installedPlugins = await Dambo.plugins.list().catch(() => []); engine.syncSources(); renderLeaderboard(); };
 async function loadConfigAndApply() {
     cfg = applyQueryOverrides(await Dambo.config.get().catch(() => FALLBACK_CONFIG));
-    await refreshSceneContext(); applyVisualStyles();
+    applyVisualStyles();
     await engine.ensureStoreModeSynced(() => { hasHydrated = false; renderLeaderboard(); hasHydrated = true; });
     currentDimIndex = 0; syncTimers(); await syncSourcesAndPlugins();
 }
 Dambo.config.watch(loadConfigAndApply);
 Dambo.acl.onChange(() => engine.refreshExternalKvAfterAclChange());
-setInterval(() => refreshSceneContext().then(() => (cfg.auto_discover_topics ? syncSourcesAndPlugins() : renderLeaderboard())), 15000);
+setInterval(() => (cfg.auto_discover_topics ? syncSourcesAndPlugins() : renderLeaderboard()), 15000);
 loadConfigAndApply();

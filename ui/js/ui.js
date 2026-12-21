@@ -96,20 +96,11 @@ export async function copyWithFeedback(url, btn, { mode = 'icon', toastOk = '', 
     }
 }
 
-export function applySceneColor(node, hex) {
-    if (!node) return;
-    const color = typeof hex === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(hex.trim()) ? hex.trim() : '';
-    node.classList.toggle('scene-themed', Boolean(color));
-    color ? node.style.setProperty('--scene-color', color) : node.style.removeProperty('--scene-color');
-}
-
-export function formatSceneDisplayName(scene) {
-    if (!scene || Number(scene.id) <= 0) return t('scene.unselected');
-    if (['host', 'chat', 'game', 'sing', 'watch'].includes(scene.preset_key)) return t(`scene.preset_${scene.preset_key}`);
-    if (String(state.locale || '').toLowerCase().startsWith('en') && scene.slug?.trim()) {
-        return scene.slug.trim().split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ');
-    }
-    return scene.name || `#${scene.id}`;
+export function formatPresetDisplayName(preset) {
+    if (!preset) return '';
+    const key = String(preset.name || '').trim().toLowerCase();
+    if (['chat', 'game', 'sing', 'watch'].includes(key)) return t(`preset.${key}`);
+    return preset.label || preset.name || '';
 }
 
 export function formatPluginDisplayName(p) {

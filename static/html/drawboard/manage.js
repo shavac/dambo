@@ -1,10 +1,7 @@
 import {
-    sceneUrlKey,
-    formatSceneName,
-    formatSceneLabelWithKey,
-    findSceneByRef,
-    updateUrlSceneParam,
-    renderSceneOptions,
+    formatPresetLabel,
+    updateUrlPresetParam,
+    renderPresetOptions,
     createToast,
     copyToClipboard,
     createI18n,
@@ -28,7 +25,7 @@ import {
     STORE_SAVES_NS,
     TOPIC_OPS,
     applyBoardOp,
-    boardKeyForScene,
+    boardKeyForPreset,
     computeFitRect,
     computeViewRect,
     exportTransparentPng,
@@ -67,8 +64,8 @@ const authModal = createAuthModalController({
 });
 
 // State
-let liveScenes = [];
-let editingSceneId = 0;
+let presets = [];
+let editingPreset = Dambo.preset?.name || 'default';
 let draft = { ...DEFAULTS };
 let overridden = new Set();
 let dirtyKeys = new Set();
@@ -125,7 +122,7 @@ const i18n = createI18n({
     onChange: () => {
         document.documentElement.lang = i18n.getLocale();
         document.title = t('page_title');
-        renderSceneSelect();
+        renderPresetSelect();
         mountSettingsFields();
         updateStageHint();
         updateClearButtonLabel(false);
@@ -133,13 +130,10 @@ const i18n = createI18n({
 });
 const t = i18n.t;
 
-function getEditingSceneObj() {
-    return liveScenes.find((s) => Number(s.id) === Number(editingSceneId)) || null;
-}
-
-function getEditingSceneLabel() {
-    const sc = getEditingSceneObj();
-    return sc ? formatSceneName(sc) : 'Default (0)';
+function getEditingPresetLabel() {
+    if (editingPreset === 'default') return 'default';
+    const found = presets.find((p) => p.name === editingPreset);
+    return formatPresetLabel(found || editingPreset, i18n.getLocale(), editingPreset);
 }
 
 function activeOverrides() {
@@ -174,7 +168,7 @@ function handleWriteError(err) {
 function publishOp(payload) {
     Dambo.topics.publish(TOPIC_OPS, {
         ...payload,
-        sceneId: editingSceneId,
+        preset: editingPreset,
         clientId,
     }).catch(handleWriteError);
 }
@@ -204,11 +198,11 @@ function applyViewChange(next, { immediatePersist = false } = {}) {
 
 function schedulePersistBoard(immediate = false) {
     clearTimeout(persistTimer);
-    const sid = editingSceneId;
+    const pname = editingPreset;
     const snap = { version: 1, updatedAt: Date.now(), view: { ...view }, items: cloneItems(items) };
     const run = () => {
         persistTimer = null;
-        Dambo.storage.set(STORE_BOARDS_NS, boardKeyForScene(sid), snap).catch(handleWriteError);
+        Dambo.storage.set(STORE_BOARDS_NS, boardKeyForPreset(pname), snap).catch(handleWriteError);
     };
     if (immediate) run();
     else persistTimer = setTimeout(run, 400);
@@ -1050,8 +1044,7 @@ async function openQrModal() {
     urlEl.textContent = '';
     currentQrUrl = '';
 
-    const sc = getEditingSceneObj();
-    const path = sc ? `/drawboard/m?scene=${encodeURIComponent(sceneUrlKey(sc))}` : '/drawboard/m';
+    const path = Dambo.preset.appendToUrl('/drawboard/i', editingPreset);
     try {
         const res = await fetch(`/api/v1/system/lan-urls?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
         const data = await res.json();
@@ -1072,12 +1065,19 @@ async function openQrModal() {
     }
 }
 
-// Scene & Config Management
-function renderSceneSelect() {
-    const list = [{ id: 0, name: '默认配置', slug: '0' }, ...liveScenes];
-    renderSceneOptions($('scene-select'), list, editingSceneId === 0 ? '0' : String(editingSceneId), {
-        formatLabel: (sc) => formatSceneLabelWithKey(sc),
-    });
+// Preset & Config Management
+function renderPresetSelect() {
+    renderPresetOptions($('preset-select'), presets, editingPreset, { locale: i18n.getLocale() });
+    const delBtn = $('btn-del-preset');
+    if (delBtn) delBtn.style.display = editingPreset === 'default' ? 'none' : '';
+}
+
+async function refreshPresets() {
+    try {
+        const res = await Dambo.preset.list();
+        presets = Array.isArray(res?.presets) ? res.presets : [];
+    } catch (_) { presets = []; }
+    renderPresetSelect();
 }
 
 function syncModeButtons() {
@@ -1178,19 +1178,18 @@ function mountSettingsFields() {
     });
 }
 
-async function loadSceneContext(sceneId) {
-    editingSceneId = Math.max(0, Math.floor(Number(sceneId) || 0));
-    const sc = getEditingSceneObj();
-    updateUrlSceneParam(sc ? sceneUrlKey(sc) : '0');
+async function loadPresetContext(presetName) {
+    editingPreset = String(presetName || 'default').trim().toLowerCase() || 'default';
+    updateUrlPresetParam(editingPreset);
+    renderPresetSelect();
 
-    const ref = editingSceneId > 0 ? String(editingSceneId) : '';
-    const entries = await Dambo.config.getEntryForScene(ref).catch(() => ({}));
+    const entries = await Dambo.config.getEntryForPreset(editingPreset).catch(() => ({}));
     const rawVals = {};
     overridden = new Set();
     for (const k of CONFIG_KEYS) {
         if (entries && entries[k]) {
             rawVals[k] = entries[k].value;
-            if (entries[k].is_overridden) overridden.add(k);
+            if (entries[k].overridden) overridden.add(k);
         }
     }
     draft = normalizeConfig(rawVals);
@@ -1202,13 +1201,13 @@ async function loadSceneContext(sceneId) {
     syncBgControls();
     mountSettingsFields();
 
-    // Load scene-isolated drawboard snapshot
+    // Load preset-isolated drawboard snapshot
     remoteLiveStrokes.clear();
     localLive = null;
     undoStack.length = 0;
     redoStack.length = 0;
     try {
-        const snap = await Dambo.storage.get(STORE_BOARDS_NS, boardKeyForScene(editingSceneId));
+        const snap = await Dambo.storage.get(STORE_BOARDS_NS, boardKeyForPreset(editingPreset));
         items = sanitizeItems(Array.isArray(snap?.items) ? snap.items : []);
         view = normalizeView(snap?.view);
     } catch (_) {
@@ -1226,15 +1225,14 @@ async function saveConfig(keysToSave = null) {
     savingCfg = true;
     $('btn-save-cfg').textContent = t('btn_saving');
     try {
-        const ref = editingSceneId > 0 ? String(editingSceneId) : '';
         const payload = {};
         const keys = keysToSave || CONFIG_KEYS;
         keys.forEach((k) => { payload[k] = draft[k]; });
-        await runWithAuthRetry(() => Dambo.config.setForScene(ref, payload), authModal);
+        await runWithAuthRetry(() => Dambo.config.setForPreset(editingPreset, payload), authModal);
         keys.forEach((k) => { overridden.add(k); dirtyKeys.delete(k); });
         dirtyTracker.setInitial(draft);
         formApi?.setOverrides?.(activeOverrides());
-        showToast(t('toast_saved_cfg', { scene: getEditingSceneLabel() }), 'ok');
+        showToast(t('toast_saved_cfg', { scene: getEditingPresetLabel() }), 'ok');
     } catch (err) {
         showToast(t('toast_save_failed', { error: err?.message || String(err) }), 'err');
     } finally {
@@ -1243,12 +1241,11 @@ async function saveConfig(keysToSave = null) {
     }
 }
 
-async function resetSceneConfig() {
+async function resetPresetConfig() {
     try {
-        const ref = editingSceneId > 0 ? String(editingSceneId) : '';
-        await runWithAuthRetry(() => (ref ? fetch(`/api/v1/plugins/@self/config?scene=${encodeURIComponent(ref)}`, { method: 'DELETE', credentials: 'same-origin', headers: { 'X-Dambo-Plugin': 'drawboard' } }) : Dambo.config.reset()), authModal);
-        showToast(t('toast_reset_ok', { scene: getEditingSceneLabel() }), 'ok');
-        await loadSceneContext(editingSceneId);
+        await runWithAuthRetry(() => Dambo.config.resetForPreset(editingPreset), authModal);
+        showToast(t('toast_reset_ok', { scene: getEditingPresetLabel() }), 'ok');
+        await loadPresetContext(editingPreset);
     } catch (err) {
         showToast(t('toast_save_failed', { error: err?.message || String(err) }), 'err');
     }
@@ -1256,7 +1253,7 @@ async function resetSceneConfig() {
 
 // Remote collaborator sync
 function handleRemoteOp(msg) {
-    const res = applyBoardOp(items, remoteLiveStrokes, msg, { sceneId: editingSceneId, ignoreClientId: clientId });
+    const res = applyBoardOp(items, remoteLiveStrokes, msg, { preset: editingPreset, ignoreClientId: clientId });
     if (!res.changed) return;
     items = res.items;
     if (res.view) {
@@ -1289,7 +1286,22 @@ delegateActions(document.body, {
     },
     'toggle-settings': () => $('settings-drawer').classList.toggle('hidden'),
     'save-cfg': () => saveConfig(),
-    'reset-scene': () => resetSceneConfig(),
+    'reset-scene': () => resetPresetConfig(),
+    'add-preset': () => runWithAuthRetry(async () => {
+        const raw = window.prompt('输入新预设名称 (小写字母/数字/-/_)：', '');
+        if (!raw) return;
+        const name = raw.trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') return showToast('预设名不合法', 'err');
+        await Dambo.preset.create({ name, label: name });
+        await refreshPresets();
+        await loadPresetContext(name);
+    }, authModal).catch((e) => showToast(e?.message || String(e), 'err')),
+    'del-preset': () => runWithAuthRetry(async () => {
+        if (editingPreset === 'default' || !window.confirm(`删除预设 "${editingPreset}"？`)) return;
+        await Dambo.preset.remove(editingPreset);
+        await refreshPresets();
+        await loadPresetContext('default');
+    }, authModal).catch((e) => showToast(e?.message || String(e), 'err')),
     'open-saves': async () => {
         $('saves-modal').classList.add('open');
         await renderSavesModal();
@@ -1328,14 +1340,9 @@ delegateActions(document.body, {
         await copyToClipboard(currentQrUrl);
         showToast(t('toast_copied'), 'ok');
     },
-    'copy-locked': async () => {
-        const sc = getEditingSceneObj();
-        const url = `${window.location.origin}/drawboard/${sc ? `?scene=${encodeURIComponent(sceneUrlKey(sc))}` : ''}`;
+    'copy-url': async () => {
+        const url = Dambo.preset.appendToUrl(`${window.location.origin}/drawboard/`, editingPreset);
         await copyToClipboard(url);
-        showToast(t('toast_copied'), 'ok');
-    },
-    'copy-follow': async () => {
-        await copyToClipboard(`${window.location.origin}/drawboard/`);
         showToast(t('toast_copied'), 'ok');
     },
     'set-bg-mode': (btn) => updateBgDraft({ bg_mode: btn.dataset.bgMode }),
@@ -1358,9 +1365,8 @@ delegateActions(document.body, {
     'cancel-text': () => closeTextEditor(false),
 });
 
-$('scene-select').addEventListener('change', (e) => {
-    const matched = findSceneByRef([{ id: 0, slug: '0' }, ...liveScenes], e.target.value);
-    loadSceneContext(matched ? Number(matched.id) : 0);
+$('preset-select').addEventListener('change', (e) => {
+    loadPresetContext(e.target.value || 'default');
 });
 
 $('grid-select').addEventListener('change', (e) => {
@@ -1473,19 +1479,8 @@ async function init() {
         onError: (err) => authModal.open(err?.message || ''),
     });
 
-    try {
-        const res = await Dambo.scene.list();
-        liveScenes = (Array.isArray(res?.scenes) ? res.scenes : []).filter((s) => s && Number(s.id) > 0);
-        const urlRef = U.getQueryParam('scene', '');
-        const matched = urlRef ? findSceneByRef(liveScenes, urlRef) : null;
-        const initId = matched ? Number(matched.id) : Number(res?.active_scene || 0);
-        editingSceneId = initId;
-        renderSceneSelect();
-        await loadSceneContext(initId);
-    } catch (_) {
-        renderSceneSelect();
-        await loadSceneContext(0);
-    }
+    await refreshPresets();
+    await loadPresetContext(editingPreset);
 
     try {
         Dambo.topics.subscribe('@self', TOPIC_OPS, handleRemoteOp);

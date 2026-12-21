@@ -1,11 +1,9 @@
-use crate::active_plugins::compute_global_active_plugins;
 use crate::model::now_unix_ms;
 use crate::plugin::{
     PluginApiError, PluginInfo, PluginRegistry, is_valid_plugin_id, plugin_not_found_error,
 };
 use crate::presence::InstanceRegistry;
-use crate::scene::SceneStore;
-use crate::state::StateStore;
+use crate::preset::{PRESET_CONFIG_WATCH_TOPIC, PresetStore};
 use pekv_web::{TenantIdentity, TenantResolver, TypedEntry, WebEventHub, WebStateStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -40,22 +38,6 @@ fn broadcast_system_event(
     let _ = hub.broadcast_topic_message(list.iter().map(|i| i.namedomain.as_str()), topic, payload);
 }
 
-pub fn publish_active_scene_changed(
-    hub: &WebEventHub,
-    plugins: &PluginRegistry,
-    id: u32,
-    slug: Option<&str>,
-) {
-    let payload = json!({ "active_scene": id, "active_scene_slug": slug, "ts": now_unix_ms() });
-    broadcast_system_event(
-        hub,
-        plugins,
-        "scene.active_changed",
-        crate::scene::ACTIVE_SCENE_WATCH_TOPIC,
-        &payload,
-    );
-}
-
 pub fn publish_locale_changed(hub: &WebEventHub, plugins: &PluginRegistry, locale: &str) {
     let payload = json!({ "locale": locale, "ts": now_unix_ms() });
     broadcast_system_event(
@@ -67,33 +49,29 @@ pub fn publish_locale_changed(hub: &WebEventHub, plugins: &PluginRegistry, local
     );
 }
 
-pub fn publish_scene_config_changed(
+pub fn publish_preset_config_changed(
     hub: &WebEventHub,
     owner: &str,
-    scene_id: u32,
-    slug: Option<&str>,
+    preset: &str,
     op: &str,
     keys: &[String],
 ) {
-    let payload = json!({ "scene": scene_id, "scene_slug": slug, "op": op, "keys": keys, "ts": now_unix_ms() });
-    let _ = hub.publish_topic_message(owner, crate::scene::SCENE_CONFIG_WATCH_TOPIC, &payload);
+    let payload = json!({ "preset": preset, "op": op, "keys": keys, "ts": now_unix_ms() });
+    let _ = hub.publish_topic_message(owner, PRESET_CONFIG_WATCH_TOPIC, &payload);
 }
 
 pub fn spawn_hub_watchers(
     hub: Arc<WebEventHub>,
-    scene_store: Arc<SceneStore>,
+    preset_store: Arc<PresetStore>,
     plugins: Arc<PluginRegistry>,
     plugin_store: Arc<WebStateStore>,
     instances: Arc<InstanceRegistry>,
-    state_store: Arc<StateStore>,
     cancel: CancellationToken,
 ) {
-    let (mut plugins_rx, mut inst_rx, mut scenes_rx, mut cfg_rx, mut state_rx) = (
+    let (mut plugins_rx, mut inst_rx, mut preset_rx) = (
         plugins.subscribe(),
         instances.subscribe(),
-        scene_store.subscribe(),
-        scene_store.subscribe_config_rev(),
-        state_store.subscribe(),
+        preset_store.subscribe(),
     );
     let mut known: HashMap<String, String> = plugins_rx
         .borrow()
@@ -102,22 +80,15 @@ pub fn spawn_hub_watchers(
         .collect();
 
     tokio::spawn(async move {
-        let mut last_active = compute_global_active_plugins(
-            state_store.active_scene(),
-            &scene_store,
-            &plugins,
-            &instances,
-        );
         let mut last_inst_ver = *inst_rx.borrow();
+        let mut last_preset_ver = *preset_rx.borrow();
         loop {
             let mut plugins_changed = false;
             let ok = tokio::select! {
                 _ = cancel.cancelled() => break,
                 res = plugins_rx.changed() => { plugins_changed = true; res.is_ok() }
                 res = inst_rx.changed() => res.is_ok(),
-                res = scenes_rx.changed() => res.is_ok(),
-                res = cfg_rx.changed() => res.is_ok(),
-                res = state_rx.changed() => res.is_ok(),
+                res = preset_rx.changed() => res.is_ok(),
             };
             if !ok {
                 break;
@@ -144,24 +115,14 @@ pub fn spawn_hub_watchers(
             }
 
             let cur_inst = *inst_rx.borrow_and_update();
-            let _ = (
-                scenes_rx.borrow_and_update(),
-                *cfg_rx.borrow_and_update(),
-                state_rx.borrow_and_update(),
-            );
+            let cur_preset = *preset_rx.borrow_and_update();
             if cur_inst != last_inst_ver {
                 last_inst_ver = cur_inst;
                 hub.publish_admin_json("instances.changed", &instances.snapshot());
             }
-            let next_active = compute_global_active_plugins(
-                state_store.active_scene(),
-                &scene_store,
-                &plugins,
-                &instances,
-            );
-            if next_active != last_active {
-                hub.publish_admin_json("active_plugins.changed", &next_active);
-                last_active = next_active;
+            if cur_preset != last_preset_ver {
+                last_preset_ver = cur_preset;
+                publish_admin_event(&hub, "presets.changed");
             }
         }
     });
@@ -271,7 +232,7 @@ impl TenantResolver for PluginTenantResolver {
     }
 
     fn is_manage_referer(&self, caller: &str, path: &str) -> bool {
-        path == format!("/{caller}/m")
+        path == format!("/{caller}/s") || path == format!("/{caller}/c")
     }
 
     fn allow_manage_referer(&self, caller: &str, path: &str) -> bool {
@@ -279,13 +240,14 @@ impl TenantResolver for PluginTenantResolver {
     }
 
     fn allow_admin_referer(&self, path: &str) -> bool {
-        is_admin_referer(path) || (path.starts_with('/') && path.ends_with("/m"))
+        is_admin_referer(path)
+            || (path.starts_with('/') && (path.ends_with("/s") || path.ends_with("/c")))
     }
 }
 
 fn is_admin_referer(path: &str) -> bool {
     matches!(
         path.trim_end_matches('/'),
-        "" | "/admin" | "/admin/scenes" | "/admin/plugins" | "/admin/acl" | "/admin/data"
+        "" | "/admin" | "/admin/plugins" | "/admin/acl" | "/admin/data"
     )
 }

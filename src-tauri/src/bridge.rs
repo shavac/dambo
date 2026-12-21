@@ -1,20 +1,12 @@
 use crate::app_util::{AppExt, CmdResult, EmitExt, MAIN_TRAY, MAIN_WINDOW};
-use crate::overlay::{
-    self, OverlayRegistry, PLUGIN_OVERLAY_PREFIX, list_desktop_open_canvas_scenes,
-    parse_overlay_label, sync_open_overlays_to_scene,
-};
+use crate::overlay::{self, OverlayRegistry, PLUGIN_OVERLAY_PREFIX, parse_overlay_label};
 use crate::panel::PanelGeometry;
 use crate::qr::{QrPollSlot, cancel_qr_poll, ensure_qr_window};
-use crate::window_bounds::{
-    BoundsDebouncer, capture_overlay_bounds, overlay_bounds_key, restore_panel_bounds_for_scene,
-};
+use crate::window_bounds::{BoundsDebouncer, capture_overlay_bounds, overlay_bounds_key};
 use crate::{i18n, os, tray};
 use dambo_core::DamboRuntime;
-use dambo_core::active_plugins::GlobalActivePluginsSnapshot;
 use dambo_core::model::RoomStateSnapshot;
-use dambo_core::scene::SceneSummaryDto;
 use dambo_core::state::normalize_locale;
-use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -38,8 +30,6 @@ pub(crate) fn quit_app(app: &AppHandle) {
         cancel_qr_poll(&ctx.qr_poll_cancel);
         ctx.runtime.shutdown();
     }
-    // AppKit requires NSStatusItem removal (`remove_tray_by_id` dropping `TrayIcon`) and window
-    // teardown to run on the main thread; `quit_app` may be invoked from an async Tokio command.
     let app_main = app.clone();
     if app
         .run_on_main_thread(move || {
@@ -53,64 +43,23 @@ pub(crate) fn quit_app(app: &AppHandle) {
     {
         app.exit(0);
     }
-    // Fallback watchdog in case the OS event loop fails to exit promptly after `app.exit(0)`.
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(600));
         std::process::exit(0);
     });
 }
 
-#[derive(Clone, Serialize)]
-pub(crate) struct ScenesStateDto {
-    pub(crate) active_scene: u32,
-    pub(crate) active_scene_slug: Option<String>,
-    pub(crate) scenes: Vec<SceneSummaryDto>,
-    pub(crate) active_plugins: GlobalActivePluginsSnapshot,
-    pub(crate) desktop_open_scene_ids: Vec<u32>,
-}
-
 pub(crate) fn active_locale(runtime: &DamboRuntime) -> &'static str {
     i18n::resolve_locale(runtime.state_store.locale().as_deref())
 }
 
-pub(crate) fn build_scenes_state(
-    app: &AppHandle,
-    runtime: &DamboRuntime,
-    excluding_label: Option<&str>,
-) -> ScenesStateDto {
-    let active_scene = runtime.active_scene();
-    ScenesStateDto {
-        active_scene,
-        active_scene_slug: runtime.scene_store.slug_for_id(active_scene),
-        scenes: runtime.scene_store.list_summaries_sync(
-            active_scene,
-            &runtime.plugins,
-            &runtime.plugin_store,
-            &runtime.instances,
-        ),
-        active_plugins: runtime.active_plugins_snapshot(),
-        desktop_open_scene_ids: list_desktop_open_canvas_scenes(app, runtime, excluding_label),
-    }
-}
-
-pub(crate) fn sync_scene_ui_state_excluding(app: &AppHandle, excluding_label: Option<&str>) {
+pub(crate) fn sync_ui_state_excluding(app: &AppHandle, excluding_label: Option<&str>) {
     let runtime = &app.ctx().runtime;
-    let payload = build_scenes_state(app, runtime, excluding_label);
-    app.emit_main("scenes-updated", &payload);
-    app.emit_main("active-plugins-updated", &payload.active_plugins);
     tray::sync_macos_dock_policy_with_main_visible(app, excluding_label, None);
     let list = runtime.list_plugins();
     app.emit_main(
         "plugins-updated",
-        &overlay::build_plugin_dtos_with_snapshot(
-            app,
-            runtime,
-            &list,
-            excluding_label,
-            payload.active_scene,
-            &payload.scenes,
-            &payload.active_plugins,
-        ),
+        &overlay::build_plugin_dtos(app, runtime, &list, excluding_label),
     );
     tray::refresh_tray_ui_excluding(app, excluding_label);
 }
@@ -130,6 +79,7 @@ pub(crate) fn apply_locale_change(
     overlay::refresh_open_overlay_meta(app, runtime);
     let payload = i18n::build_payload(norm);
     let _ = app.emit("i18n-updated", &payload);
+    sync_ui_state_excluding(app, None);
     Ok(payload)
 }
 
@@ -172,7 +122,7 @@ pub(crate) fn handle_window_event(
                 ctx.bounds.schedule_save(
                     runtime.clone(),
                     MAIN_WINDOW.to_string(),
-                    runtime.active_scene(),
+                    "default".to_string(),
                     bounds,
                 );
             }
@@ -181,15 +131,14 @@ pub(crate) fn handle_window_event(
             if label.starts_with(PLUGIN_OVERLAY_PREFIX) =>
         {
             overlays.note_geometry_activity(label);
-            if let Some((plugin_name, locked_scene)) = parse_overlay_label(label)
+            if let Some((plugin_name, role, preset)) = parse_overlay_label(label)
                 && let Some(ctx) = window.try_ctx()
                 && let Some(bounds) = capture_overlay_bounds(window)
             {
-                let effective_scene = locked_scene.unwrap_or_else(|| runtime.active_scene());
                 ctx.bounds.schedule_save(
                     runtime.clone(),
-                    overlay_bounds_key(plugin_name),
-                    effective_scene,
+                    overlay_bounds_key(plugin_name, role.as_str()),
+                    preset.to_string(),
                     bounds,
                 );
             }
@@ -197,18 +146,19 @@ pub(crate) fn handle_window_event(
         WindowEvent::Destroyed if label.starts_with(PLUGIN_OVERLAY_PREFIX) => {
             let destroyed_label = label.to_string();
             let was_tracked = overlays.remove_window(&destroyed_label);
-            if let Some((plugin_name, locked_scene)) = parse_overlay_label(&destroyed_label) {
+            if let Some((plugin_name, role, preset)) = parse_overlay_label(&destroyed_label) {
                 if let Some(ctx) = window.app_handle().try_ctx() {
-                    ctx.bounds.remove_key(&overlay_bounds_key(plugin_name));
+                    ctx.bounds
+                        .remove_key(&overlay_bounds_key(plugin_name, role.as_str()));
                 }
                 runtime
                     .instances
-                    .unregister_desktop_locked(plugin_name, locked_scene);
+                    .unregister_desktop(plugin_name, role, Some(preset));
             }
             if was_tracked {
                 let app_c = window.app_handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    sync_scene_ui_state_excluding(&app_c, Some(&destroyed_label));
+                    sync_ui_state_excluding(&app_c, Some(&destroyed_label));
                 });
             }
         }
@@ -347,22 +297,19 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
         }
     });
 
-    // 2. Consolidated persisted state / scene / config / plugin / open-instance UI sync watcher
+    // 2. Consolidated persisted state / preset / plugin / open-instance UI sync watcher
     let mut state_rx = runtime.state_rx();
-    let mut scenes_rx = runtime.scenes_rx();
-    let mut scene_cfg_rx = runtime.scene_store.subscribe_config_rev();
+    let mut presets_rx = runtime.presets_rx();
     let mut plugins_rx = runtime.plugins_rx();
     let mut inst_rx = runtime.instances.subscribe();
     let (app_sync, rt_sync) = (app.clone(), runtime.clone());
-    let mut last_active_scene = runtime.active_scene();
     let mut last_disabled = runtime.state_store.disabled_plugins();
     tauri::async_runtime::spawn(async move {
         loop {
-            let should_sync_scene = tokio::select! {
+            let should_sync = tokio::select! {
                 res = state_rx.changed() => {
                     if res.is_err() { break; }
                     app_sync.emit_main("app_state_changed", &*state_rx.borrow());
-                    let next_scene = rt_sync.active_scene();
                     let next_disabled = rt_sync.state_store.disabled_plugins();
                     let disabled_changed = next_disabled != last_disabled;
                     if disabled_changed {
@@ -370,25 +317,13 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
                             overlay::close_all_desktop_windows_for_plugin(&app_sync, &rt_sync, name);
                         }
                         last_disabled = next_disabled;
-                    }
-                    if next_scene != last_active_scene {
-                        last_active_scene = next_scene;
-                        let app_main = app_sync.clone();
-                        let rt_main = rt_sync.clone();
-                        let _ = app_sync.run_on_main_thread(move || {
-                            restore_panel_bounds_for_scene(&app_main, &rt_main, next_scene);
-                        });
-                        sync_open_overlays_to_scene(&app_sync, &rt_sync, next_scene);
-                        true
-                    } else if disabled_changed {
                         true
                     } else {
                         tray::refresh_tray_ui_excluding(&app_sync, None);
                         false
                     }
                 }
-                res = scenes_rx.changed() => { if res.is_err() { break; } true }
-                res = scene_cfg_rx.changed() => { if res.is_err() { break; } true }
+                res = presets_rx.changed() => { if res.is_err() { break; } true }
                 res = plugins_rx.changed() => { if res.is_err() { break; } true }
                 res = inst_rx.changed() => {
                     if res.is_err() { break; }
@@ -397,8 +332,8 @@ pub(crate) fn spawn_event_bridges(app: &AppHandle, runtime: &Arc<DamboRuntime>) 
                     true
                 }
             };
-            if should_sync_scene {
-                sync_scene_ui_state_excluding(&app_sync, None);
+            if should_sync {
+                sync_ui_state_excluding(&app_sync, None);
             }
         }
     });

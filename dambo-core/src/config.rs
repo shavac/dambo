@@ -77,6 +77,15 @@ cfg_struct!(EventConfig {
     max_combo_wait_secs: u64 = 8,
 });
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum QrHostMode {
+    #[default]
+    Mdns,
+    LanIp,
+    Localhost,
+}
+
 cfg_struct!(ServerConfig {
     host: String = "0.0.0.0".into(),
     port: u16 = 3838,
@@ -90,6 +99,7 @@ cfg_struct!(ServerConfig {
     allow_remote_manage: bool,
     admin_token: Option<String>,
     allowed_hosts: Vec<String>,
+    qr_host_mode: QrHostMode = QrHostMode::Mdns,
 });
 
 impl ServerConfig {
@@ -124,7 +134,6 @@ impl LogConfig {
 }
 
 cfg_struct!(RecordConfig {
-    enabled: bool = true,
     record_raw: bool,
     dir: String = "var/records".into(),
     filename_pattern: String = "dambo_{room_name}_%Y%m%d_%H%M%S.jsonl".into(),

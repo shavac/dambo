@@ -1,6 +1,6 @@
 import {
-    DEFAULT_WIDTH, DEFAULT_HEIGHT, isSelfCanvasId, sceneUrlKey,
-    findSceneByRef, buildLayerFilterCss, normalizeLayout,
+    DEFAULT_WIDTH, DEFAULT_HEIGHT, isSelfCanvasId,
+    normalizeLayerRole, normalizeLayerPreset, buildLayerFilterCss, normalizeLayout,
 } from './shared.js';
 
 const { el, getQueryBool, resolveLocale } = Dambo.utils;
@@ -8,27 +8,20 @@ const viewportEl = document.getElementById('canvas-viewport');
 const stageEl = document.getElementById('canvas-stage');
 const debugBannerEl = document.getElementById('canvas-debug-banner');
 
-const explicitSceneKey =
-    (typeof Dambo.scene?.key === 'string' && Dambo.scene.key.trim()) ||
-    (Dambo.scene?.id > 0 ? String(Dambo.scene.id) : '');
-const isDesktopOverlay = Boolean(window.__DAMBO_OVERLAY_CTRL__);
-const isStaticLocked = Boolean(explicitSceneKey);
+const currentPreset = Dambo.preset?.name || 'default';
 const isDebugMode = getQueryBool('debug', false);
 if (isDebugMode) document.body.classList.add('canvas-debug-mode');
 
 let logicalWidth = DEFAULT_WIDTH, logicalHeight = DEFAULT_HEIGHT, currentStageScale = 1;
-let targetSceneId = 0, targetSceneUrlKey = '', sceneDirectory = [], renderSeq = 0, reloadTimer = null;
+let renderSeq = 0, reloadTimer = null;
 const pluginRouteMap = new Map();
 const mountedLayers = new Map();
 
-function debugMessage(reason, sceneId) {
+function debugMessage(preset) {
     const loc = resolveLocale(navigator?.language || 'zh-CN');
-    if (reason === 'no_scene') {
-        return loc === 'en' ? 'No active Scene selected (Default / empty canvas)'
-            : loc === 'ja' ? 'シーン未選択（デフォルト状態 / 空キャンバス）' : '当前未选择直播场景（默认状态 / 空画布）';
-    }
-    return loc === 'en' ? `Scene #${sceneId} canvas is empty`
-        : loc === 'ja' ? `シーン #${sceneId} のキャンバスは空です` : `场景 #${sceneId} 暂无画布图层（空画布）`;
+    return loc === 'en' ? `Canvas preset "${preset}" is empty`
+        : loc === 'ja' ? `キャンバスプリセット「${preset}」は空です`
+        : `画布预设「${preset}」暂无图层（空画布）`;
 }
 
 function setDebugHint(text) {
@@ -71,13 +64,14 @@ function updateStageTransform() {
     mountedLayers.forEach((e) => { if (e.layer) applyLayerStyles(e.wrapEl, e.iframeEl, e.layer); });
 }
 
-function buildChildIframeSrc(layer, sceneRef) {
+function buildChildIframeSrc(layer) {
     const clean = String(layer.plugin_id || '').trim();
     const routeName = !clean || isSelfCanvasId(clean) ? '' : (pluginRouteMap.get(clean) || clean);
     if (!routeName || isSelfCanvasId(routeName)) return '';
-    const base = `/${encodeURIComponent(routeName)}/`;
-    const refStr = String(sceneRef || '').trim();
-    return layer.use_default_params || !refStr || refStr === '0' ? base : Dambo.scene.appendToUrl(base, refStr);
+    const role = normalizeLayerRole(layer.role);
+    const preset = normalizeLayerPreset(layer.preset);
+    const base = `/${encodeURIComponent(routeName)}/${role === 'input' ? 'i' : ''}`;
+    return preset !== 'default' ? Dambo.preset.appendToUrl(base, preset) : base;
 }
 
 function patchChildIframeCompositing(iframeEl) {
@@ -91,14 +85,14 @@ function patchChildIframeCompositing(iframeEl) {
     } catch (_) {}
 }
 
-function reconcileStage(layout, sceneRef, debugSceneLabel) {
+function reconcileStage(layout) {
     logicalWidth = layout.resolution.width;
     logicalHeight = layout.resolution.height;
     updateStageTransform();
 
     const nextIds = new Set();
     layout.layers.forEach((layer) => {
-        const src = buildChildIframeSrc(layer, sceneRef);
+        const src = buildChildIframeSrc(layer);
         if (!src) return;
         nextIds.add(layer.id);
         const existing = mountedLayers.get(layer.id);
@@ -123,16 +117,7 @@ function reconcileStage(layout, sceneRef, debugSceneLabel) {
     mountedLayers.forEach((entry, id) => {
         if (!nextIds.has(id)) { entry.wrapEl?.remove(); mountedLayers.delete(id); }
     });
-    if (!sceneRef || String(sceneRef) === '0') setDebugHint(debugMessage('no_scene', 0));
-    else if (nextIds.size === 0) setDebugHint(debugMessage('empty', debugSceneLabel || sceneRef));
-    else setDebugHint('');
-}
-
-async function refreshSceneDirectory() {
-    try {
-        const resp = await Dambo.scene.list();
-        sceneDirectory = (Array.isArray(resp?.scenes) ? resp.scenes : []).filter((s) => s && Number(s.id) > 0);
-    } catch (err) { console.warn('[canvas] failed to refresh scene directory:', err); }
+    setDebugHint(nextIds.size === 0 ? debugMessage(currentPreset) : '');
 }
 
 async function refreshPluginRoutes() {
@@ -149,31 +134,19 @@ async function refreshPluginRoutes() {
     } catch (err) { console.warn('[canvas] failed to refresh plugin list:', err); }
 }
 
-async function loadAndRenderScene(sceneRef) {
-    const rawRef = String(sceneRef ?? '').trim();
-    const matched = findSceneByRef(sceneDirectory, rawRef);
-    const sid = matched ? Number(matched.id) : /^\d+$/.test(rawRef) ? Math.max(0, Math.floor(Number(rawRef))) : 0;
-    const urlKey = matched ? sceneUrlKey(matched) : (rawRef && rawRef !== '0' ? rawRef : sid > 0 ? String(sid) : '');
-    targetSceneId = sid;
-    targetSceneUrlKey = urlKey;
+async function loadAndRender() {
     const seq = ++renderSeq;
     const emptyLayout = { resolution: { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }, layers: [] };
-    if (!urlKey && sid === 0) return reconcileStage(emptyLayout, '', 0);
     try {
-        const entry = await Dambo.config.getEntryForScene(urlKey || sid, 'layout');
+        const val = await Dambo.config.getForPreset(currentPreset, 'layout');
         if (seq !== renderSeq) return;
-        const layout = entry?.source === 'scene_override' && entry.value ? normalizeLayout(entry.value) : emptyLayout;
-        reconcileStage(layout, urlKey, urlKey || sid);
-    } catch (err) { console.error('[canvas] failed to load scene layout:', err); }
+        reconcileStage(val ? normalizeLayout(val) : emptyLayout);
+    } catch (err) { console.error('[canvas] failed to load preset layout:', err); }
 }
 
-function scheduleReload(sceneRef) {
+function scheduleReload() {
     clearTimeout(reloadTimer);
-    reloadTimer = setTimeout(async () => {
-        reloadTimer = null;
-        if (!findSceneByRef(sceneDirectory, sceneRef) && sceneRef && String(sceneRef) !== '0') await refreshSceneDirectory();
-        loadAndRenderScene(sceneRef);
-    }, 40);
+    reloadTimer = setTimeout(() => { reloadTimer = null; loadAndRender(); }, 40);
 }
 
 updateStageTransform();
@@ -181,36 +154,7 @@ window.addEventListener('resize', updateStageTransform);
 if (typeof ResizeObserver === 'function' && viewportEl) new ResizeObserver(updateStageTransform).observe(viewportEl);
 
 try {
-    Dambo.config.watchAllScenes((ev) => {
-        const evScene = ev?.scene !== undefined ? Number(ev.scene) : null;
-        const evSlug = typeof ev?.scene_slug === 'string' ? ev.scene_slug.trim().toLowerCase() : '';
-        const curKey = targetSceneUrlKey.toLowerCase();
-        if ((targetSceneId > 0 || targetSceneUrlKey) && (evScene === null || (targetSceneId > 0 && evScene === targetSceneId) || (evSlug && curKey && evSlug === curKey))) {
-            scheduleReload(targetSceneUrlKey || targetSceneId);
-        }
-    });
-} catch (err) { console.warn('[canvas] watchAllScenes unavailable:', err); }
+    Dambo.config.watch(() => scheduleReload());
+} catch (err) { console.warn('[canvas] config.watch unavailable:', err); }
 
-if (isDesktopOverlay && isStaticLocked) {
-    window.addEventListener('dambo-active-scene', (ev) => {
-        const detail = ev?.detail || {};
-        const nextId = Number(detail.active_scene || 0);
-        const explicitKey = typeof detail.scene_url_key === 'string' ? detail.scene_url_key.trim() : '';
-        const nextKey = explicitKey || sceneUrlKey(nextId > 0 ? findSceneByRef(sceneDirectory, nextId) : null) || (nextId > 0 ? String(nextId) : '');
-        try { window.history?.replaceState?.(null, '', nextKey ? `/canvas/?scene=${encodeURIComponent(nextKey)}` : '/canvas/'); } catch (_) {}
-        if (nextId !== targetSceneId || nextKey !== targetSceneUrlKey) scheduleReload(nextKey || nextId);
-    });
-}
-
-if (!isStaticLocked) {
-    try { Dambo.scene.onActiveChange((id) => { if (Number(id || 0) !== targetSceneId) scheduleReload(id); }); } catch (_) {}
-    document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-            Dambo.scene.active().then((id) => { if (Number(id || 0) !== targetSceneId) scheduleReload(id); }, () => {});
-        }
-    });
-}
-
-Promise.all([refreshPluginRoutes(), refreshSceneDirectory()]).then(() =>
-    isStaticLocked ? loadAndRenderScene(explicitSceneKey) : Dambo.scene.active().then(loadAndRenderScene, () => loadAndRenderScene(0))
-);
+refreshPluginRoutes().then(() => loadAndRender());

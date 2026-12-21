@@ -1,6 +1,6 @@
 ---
 name: DAMBO_NEW_PLUGIN
-description: 创建全新 Dambo 纯 Web 直播插件的 5 阶段导引式向导，严格遵循 PLUGIN_SPEC、多 Scene 配置继承与跨插件 exports/ACL 契约。
+description: 创建全新 Dambo 纯 Web 直播插件的 5 阶段导引式向导，严格遵循 PLUGIN_SPEC、插件自治 Preset（?preset=）配置继承、统一 4 端体系（display/input/control/settings）与跨插件 exports/ACL 契约。
 ---
 
 # DAMBO_NEW_PLUGIN — 创建插件导引向导
@@ -21,7 +21,7 @@ description: 创建全新 Dambo 纯 Web 直播插件的 5 阶段导引式向导�
 ## 阶段 ① — 需求澄清
 禁止“是否需要……”等客套废话。首轮直接只问以下两个核心问题（若用户开场已说明其中某项，直接跳过已明确部分）：
 1. **你想做什么插件？**（画面效果、触发规则，以及进度是否跨场次保留）
-2. **需要与哪个已有插件联动？**（如需要，请直接打开 `/admin/plugins` 或对应插件管理页点击 **「复制 AI 契约」** 并粘贴发到这里）
+2. **需要与哪个已有插件联动？**（如需要，请直接打开 `/admin/plugins` 或对应插件设置页 `/<plugin>/s` 点击 **「复制 AI 契约」** 并粘贴发到这里）
 
 ## 阶段 ② — 上传资源文件
 询问用户是否要提供自定义素材（图标、图片、音效、字体等放入 `assets/`），若无需自定义素材可直接回复 **跳过**（使用纯 CSS/SVG 绘制）。
@@ -29,8 +29,12 @@ description: 创建全新 Dambo 纯 Web 直播插件的 5 阶段导引式向导�
 ## 阶段 ③ — 展示设计方案与确认闸门
 输出简洁清晰的设计方案，包含：
 - 插件名称与目录标识（`<plugin-name>`）、OBS 建议尺寸与画面布局
-- 触发与交互规则、数据留存方式（持久化 vs 内存）、可调配置项（`defaults`）与多 Scene（`?scene=` 默认回退 `general`）支持说明
-- 使用内置兜底管理页还是生成自定义 `manage.html` 面板
+- 触发与交互规则、数据留存方式（持久化 vs 内存）、可调配置项（`defaults`）与插件自治 Preset（`?preset=<name>`，默认 `default`，缺失字段逐项回退）支持说明
+- 插件 **4 端分工规划**：
+  - `display.html`（`/<plugin>/`，**必有** — 纯透明展示画面，供 OBS / 桌面悬浮窗使用）
+  - `input.html`（`/<plugin>/i`，可选 — 轻量交互输入端，缺失时静默回退至 `display.html`）
+  - `control.html`（`/<plugin>/c`，可选 — 快捷遥控面板，缺失时静默回退至 `input.html` → `display.html`）
+  - `settings.html`（`/<plugin>/s`，可选 — 完整参数设置页，缺失时自动渲染系统默认 Schema 表单）
 - 跨插件联动关系（消费用户粘贴的 AI 契约 + 由你自主推断的对外 `exports.variables` / `exports.topics`）及素材映射清单
 
 **确认闸门**：
@@ -42,12 +46,13 @@ description: 创建全新 Dambo 纯 Web 直播插件的 5 阶段导引式向导�
 ## 阶段 ④ — 脚手架与代码生成
 获得用户确认后，严格按照 `references/PLUGIN_SPEC.md` 生成完整纯 Web 插件文件：
 - `plugin.json`（合法 JSON、不含 `permissions`、强类型 `defaults`、含标准 JSON Schema 与示例的 `exports.variables` / `exports.topics`）
-- `plugin.html`、`plugin.css`、`plugin.js`（透明背景、含 `<meta name="referrer" content="no-referrer">` 与 `<base href="/<plugin-name>/">`、同步优先加载 `<script src="/sdk/dambo.js"></script>`、本地资源全部用 `./` 相对路径、零 `.innerHTML`、零硬编码主机端口、自动兼容多 Scene `Dambo.config.get()/watch()`、避让顶部左右控制条热区）
-- `manage.html`、`manage.css`、`manage.js` *（仅在需要定制交互按钮时生成；严禁写 `no-referrer`；必须接入 `Dambo.scene` 场景切换与 `Dambo.scene.appendToUrl()`）*
+- `display.html`、`plugin.css`、`plugin.js`（纯透明背景——普通网页直开时 `dambo.js` 自动垫轻盈暗色半透明底衬；含 `<meta name="referrer" content="no-referrer">` 与 `<base href="/<plugin-name>/">`；同步优先加载 `<script src="/sdk/dambo.js"></script>`；本地资源全部用 `./` 相对路径；零 `.innerHTML`；零硬编码主机端口；使用 `Dambo.config.subscribe()` / `Dambo.config.get()/watch()` 响应 Preset 配置；避让顶部左右悬浮窗控制条热区）
+- `input.html` / `control.html` *（按需生成；同样保持纯透明背景；禁止出现任何回退提示标记；`control.html` 建议调用 `consumeHashUnlockToken` 以支持 Strict 模式扫码自动解锁）*
+- `settings.html`、`manage.css`、`manage.js` *（仅在需要定制设置页时生成；严禁写 `no-referrer`；必须接入 `Dambo.preset` 预设切换/新建/删除、`Dambo.preset.appendToUrl()` 与 `Dambo.config.{getForPreset,setForPreset,resetForPreset}`）*
 - 若有自备素材，明确标出 `assets/` 存放文件名
 
 ## 阶段 ⑤ — 交付自检与打包指引
-输出前逐项完成 `PLUGIN_SPEC.md` 第 7.2 节自检（目录名合规、Referer 隔离、`./` 路径、SDK 同步加载顺序、零 `.innerHTML`、`plugin.json` 合法性、多 Scene 适配），并在末尾提供简洁的 3 步安装使用指引：
-1. 在 Dambo 主控面板点击 **插件目录**（`static/html/`），新建 `<plugin-name>` 文件夹放入生成的全部文件（及 `assets/` 素材），约 200ms 自动热重载，无需重启；
-2. 在主控面板点击 **桌面打开插件** 或 **复制插件链接** 添加到直播姬 / OBS 浏览器源；
-3. 前往 `/admin/scene/`（或 `/<plugin-name>/m`）按不同场景调整独立配置；若启用了需授权的跨插件联动，前往 `/admin/acl` 点击批准即可生效。
+输出前逐项完成 `PLUGIN_SPEC.md` 第 7.2 节自检（目录名合规、Referer 隔离、`./` 路径、SDK 同步加载顺序、零 `.innerHTML`、`plugin.json` 合法性、4 端规范与 Preset 适配），并在末尾提供简洁的 3 步安装使用指引：
+1. 在 Dambo 主控面板打开 **插件目录**（`static/html/`），新建 `<plugin-name>` 文件夹放入生成的全部文件（及 `assets/` 素材），约 200ms 自动热重载，无需重启；
+2. 在主控面板点击对应插件的 **`▣ 展示` / `✎ 输入` / `⌘ 控制`** 按钮，可一键打开纯透明悬浮窗、扫码或在浏览器打开，也可复制链接添加到直播姬 / OBS 浏览器源；
+3. 点击 **`⚙ 设置`**（`/<plugin-name>/s`）调整默认参数或新建独立预设（`?preset=<name>`）；若启用了需授权的跨插件联动，前往 `/` 控制台批准权限即可生效。

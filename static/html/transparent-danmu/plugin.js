@@ -101,7 +101,7 @@ function renderItem(item, opts = {}) {
 }
 
 applyVisualStyles(document.documentElement?.style, overlayLayout, enterDock, cfg);
-Dambo.config?.followActive?.((next) => {
+Dambo.config?.subscribe?.((next) => {
     if (!next || typeof next !== 'object') return;
     for (const k of CONFIG_KEYS) if (!hasQ[k] && next[k] != null) cfg[k] = normalizeField(k, next[k]);
     pruneOverflow();

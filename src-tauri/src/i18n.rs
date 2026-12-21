@@ -13,12 +13,11 @@ pub(crate) const SUPPORTED_LOCALES: &[(&str, &str)] = &[
     (LOCALE_EN, "English"),
 ];
 
-const SCENE_PRESET_I18N_KEYS: &[(&str, &str)] = &[
-    ("host", "scene.preset_host"),
-    ("chat", "scene.preset_chat"),
-    ("game", "scene.preset_game"),
-    ("sing", "scene.preset_sing"),
-    ("watch", "scene.preset_watch"),
+const CANVAS_PRESET_I18N_KEYS: &[(&str, &str)] = &[
+    ("chat", "preset.chat"),
+    ("game", "preset.game"),
+    ("sing", "preset.sing"),
+    ("watch", "preset.watch"),
 ];
 
 pub(crate) fn dicts() -> &'static [HashMap<String, String>; 3] {
@@ -89,25 +88,21 @@ fn title_case_slug(raw: &str) -> String {
         .join(" ")
 }
 
-pub(crate) fn scene_display_name(
-    locale: &str,
-    preset_key: Option<&str>,
-    slug: Option<&str>,
-    fallback: &str,
-) -> String {
-    if let Some(translated) = preset_key.and_then(|key| {
-        SCENE_PRESET_I18N_KEYS
-            .iter()
-            .find_map(|&(k, i18n_key)| (k == key).then(|| t(locale, i18n_key)))
-    }) {
+pub(crate) fn preset_display_name(locale: &str, preset_name: &str, fallback: &str) -> String {
+    if let Some(translated) = CANVAS_PRESET_I18N_KEYS
+        .iter()
+        .find_map(|&(k, i18n_key)| (k == preset_name).then(|| t(locale, i18n_key)))
+    {
         return translated.to_string();
     }
-    if normalize_locale(locale) == Some(LOCALE_EN)
-        && let Some(s) = slug.map(str::trim).filter(|s| !s.is_empty())
-    {
-        return title_case_slug(s);
+    if normalize_locale(locale) == Some(LOCALE_EN) && !preset_name.trim().is_empty() {
+        return title_case_slug(preset_name);
     }
-    fallback.to_string()
+    if !fallback.trim().is_empty() {
+        fallback.to_string()
+    } else {
+        preset_name.to_string()
+    }
 }
 
 pub(crate) fn t_fmt(locale: &str, key: &str, args: &[(&str, &str)]) -> String {

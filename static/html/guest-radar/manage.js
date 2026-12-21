@@ -4,8 +4,8 @@ import {
 } from './shared.js';
 import {
     copyToClipboard, createArmedConfirmButton, createAuthModalController,
-    createDirtyTracker, createToast, findSceneByRef, renderSceneOptions,
-    renderSchemaFields, runWithAuthRetry, updateUrlSceneParam,
+    createDirtyTracker, createToast, renderPresetOptions,
+    renderSchemaFields, runWithAuthRetry, updateUrlPresetParam,
 } from '/sdk/shared/manage-kit.js';
 
 const { el, clamp, normalizeHexColor } = Dambo.utils;
@@ -40,7 +40,9 @@ const SCHEMA_FIELDS = [
 if (new URLSearchParams(location.search).get('embed') === '1') document.body.classList.add('is-embedded');
 
 const root = document.getElementById('dambo-manage-root') || document.body;
-const sceneSel = el('select', { className: 'tb-select tb-select-sm', id: 'scene-select' });
+const presetSel = el('select', { className: 'tb-select tb-select-sm', id: 'preset-select' });
+const addPresetBtn = el('button', { className: 'tb-btn tb-btn-sm embed-hide', id: 'btn-add-preset', title: '新建预设' }, '+');
+const delPresetBtn = el('button', { className: 'tb-btn tb-btn-sm tb-btn-danger embed-hide', id: 'btn-del-preset', title: '删除预设' }, '×');
 const dirtyDot = el('span', { className: 'dirty-dot', id: 'dirty-dot' });
 const clearBtn = el('button', { className: 'tb-btn tb-btn-danger', id: 'btn-clear-room' }, t('btn_clear_room'));
 const copyBtn = el('button', { className: 'tb-btn embed-hide', id: 'btn-copy-url', dataset: { action: 'copy-url' } }, '复制 OBS 链接');
@@ -65,12 +67,12 @@ const roomBadge = el('span', 'badge mono', t('room_none'));
 const roomCard = el('div', 'card between', el('span', 'muted', t('room_label')), roomBadge);
 
 const topbar = el('header', 'topbar',
-    el('div', 'tb-left', el('div', 'brand', el('span', 'brand-dot'), el('span', 'brand-title', t('manage_title'))), sceneSel, dirtyDot),
+    el('div', 'tb-left', el('div', 'brand', el('span', 'brand-dot'), el('span', 'brand-title', t('manage_title'))), presetSel, addPresetBtn, delPresetBtn, dirtyDot),
     el('div', 'tb-right', clearBtn, copyBtn, resetBtn, saveBtn)
 );
 root.replaceChildren(topbar, el('main', 'manage-shell', catHost, formBox, roomCard), authBackdrop, toastEl);
 
-let scenes = [], curSceneId = D.scene?.id || 0, draft = normalizeConfig({}), overrides = new Set();
+let presets = [], curPreset = D.preset?.name || 'default', draft = normalizeConfig({}), overrides = new Set();
 const tracker = createDirtyTracker();
 tracker.onChange((d) => dirtyDot.classList.toggle('active', d));
 
@@ -144,14 +146,25 @@ const formApi = renderSchemaFields(formBox, SCHEMA_FIELDS, draft, {
     overrides, translate: t, onFieldChange: (k, v) => { draft[k] = v; tracker.update(k, v); },
 });
 
-async function loadScene(sid) {
-    curSceneId = Number(sid || 0);
+async function refreshPresets() {
+    try {
+        const res = await D.preset.list();
+        presets = Array.isArray(res?.presets) ? res.presets : [];
+    } catch (_) { presets = []; }
+    renderPresetOptions(presetSel, presets, curPreset);
+    delPresetBtn.style.display = curPreset === 'default' ? 'none' : '';
+}
+
+async function loadPreset(name) {
+    curPreset = String(name || 'default').trim().toLowerCase() || 'default';
+    updateUrlPresetParam(curPreset);
+    delPresetBtn.style.display = curPreset === 'default' ? 'none' : '';
     const [cfg, entryMap] = await Promise.all([
-        curSceneId > 0 ? D.config.getForScene(curSceneId) : D.config.get(),
-        curSceneId > 0 && D.config.getEntryForScene ? D.config.getEntryForScene(curSceneId).catch(() => ({})) : Promise.resolve({}),
+        D.config.getForPreset(curPreset),
+        curPreset !== 'default' && D.config.getEntryForPreset ? D.config.getEntryForPreset(curPreset).catch(() => ({})) : Promise.resolve({}),
     ]);
     draft = normalizeConfig(cfg || {});
-    overrides = new Set(Object.keys(entryMap || {}));
+    overrides = new Set(Object.entries(entryMap || {}).filter(([, v]) => v?.overridden).map(([k]) => k));
     syncCategoryMatrix();
     formApi.sync(draft, overrides);
     tracker.setInitial(draft);
@@ -166,40 +179,48 @@ createArmedConfirmButton(clearBtn, {
     }, authModal),
 });
 
-sceneSel.addEventListener('change', () => {
-    const sc = findSceneByRef(scenes, sceneSel.value);
-    updateUrlSceneParam(sceneSel.value);
-    loadScene(sc ? sc.id : 0);
+presetSel.addEventListener('change', () => {
+    loadPreset(presetSel.value);
 });
+addPresetBtn.addEventListener('click', () => runWithAuthRetry(async () => {
+    const raw = window.prompt('输入新预设名称 (小写字母/数字/-/_)：', '');
+    if (!raw) return;
+    const name = raw.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') return showToast('预设名不合法', 'danger');
+    await D.preset.create({ name, label: name });
+    curPreset = name;
+    await refreshPresets();
+    await loadPreset(curPreset);
+}, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
+delPresetBtn.addEventListener('click', () => runWithAuthRetry(async () => {
+    if (curPreset === 'default' || !window.confirm(`删除预设 "${curPreset}"？`)) return;
+    await D.preset.remove(curPreset);
+    curPreset = 'default';
+    await refreshPresets();
+    await loadPreset('default');
+}, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
 copyBtn.addEventListener('click', async () => {
     const base = `${location.origin}/${encodeURIComponent(D.plugin.name)}/`;
-    await copyToClipboard(curSceneId > 0 ? D.scene.appendToUrl(base, sceneSel.value) : base);
+    await copyToClipboard(D.preset.appendToUrl(base, curPreset));
     showToast('已复制链接', 'ok');
 });
 saveBtn.addEventListener('click', () => runWithAuthRetry(async () => {
     const next = normalizeConfig({ ...draft, ...formApi.read() });
-    curSceneId > 0 ? await D.config.setForScene(curSceneId, next) : await D.config.set(next);
-    await loadScene(curSceneId);
+    await D.config.setForPreset(curPreset, next);
+    await loadPreset(curPreset);
     showToast('配置已保存', 'ok');
 }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
 resetBtn.addEventListener('click', () => runWithAuthRetry(async () => {
-    await D.config.reset();
-    await loadScene(curSceneId);
+    await D.config.resetForPreset(curPreset);
+    await loadPreset(curPreset);
     showToast('已恢复默认配置', 'ok');
 }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
 window.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveBtn.click(); }
 });
 
-try {
-    const res = await D.scene.list();
-    scenes = Array.isArray(res?.scenes) ? res.scenes : (Array.isArray(res) ? res : []);
-    if (!curSceneId && Number(res?.active_scene || 0) > 0) curSceneId = Number(res.active_scene);
-} catch (_) { scenes = []; }
-renderSceneOptions(sceneSel, scenes, D.scene?.key || curSceneId);
-const matched = findSceneByRef(scenes, D.scene?.key || curSceneId);
-if (matched) curSceneId = Number(matched.id || 0);
-await loadScene(curSceneId);
+await refreshPresets();
+await loadPreset(curPreset);
 
 const syncRoom = () => { roomBadge.textContent = session.roomId > 0 ? `Room #${session.roomId}` : t('room_none'); };
 session.on('ready', syncRoom);

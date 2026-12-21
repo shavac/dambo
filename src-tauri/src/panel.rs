@@ -298,8 +298,7 @@ pub(crate) async fn set_panel_mini_mode(
                 (g.mini_width, g.base_height.max(PANEL_COLLAPSED_HEIGHT), pre)
             };
             if let (Some(ctx), Some(b)) = (win.try_ctx(), pre_bounds) {
-                ctx.bounds
-                    .flush_save(&ctx.runtime, "main", ctx.runtime.active_scene(), b);
+                ctx.bounds.flush_save(&ctx.runtime, "main", "default", b);
             }
             win.set_always_on_top(true)?;
             apply_logical_bounds(

@@ -574,7 +574,7 @@ async function init() {
     });
 
     let initialApplied = false;
-    Dambo.config.followActive((nextCfg) => {
+    Dambo.config.subscribe((nextCfg) => {
         config = nextCfg;
         if (!initialApplied) { initialApplied = true; activeChartWindow = config.default_chart_window; }
         applyConfigStyles();

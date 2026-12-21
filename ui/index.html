@@ -62,6 +62,25 @@
           </div>
           <div class="hub-menu-body">
             <div class="hub-plugins-section"><div id="plugin-cards-list" class="plugin-rows-list"></div></div>
+            <div id="role-popover" class="role-popover hidden" role="dialog" aria-hidden="true">
+              <div class="role-popover-head">
+                <span id="role-popover-title" class="role-popover-title"></span>
+                <button type="button" id="role-popover-close" class="hub-qr-close-btn" data-i18n-title="hub.qr_close_title" title="Close" aria-label="Close">×</button>
+              </div>
+              <div class="role-popover-actions">
+                <button type="button" id="role-act-overlay" class="role-act-btn" data-role-act="overlay" data-i18n="popover.overlay_open">Overlay</button>
+                <button type="button" id="role-act-copy" class="role-act-btn" data-role-act="copy" data-i18n="popover.copy_link">Copy Link</button>
+                <button type="button" id="role-act-web" class="role-act-btn" data-role-act="web" data-i18n="popover.open_web">Open Web</button>
+              </div>
+              <div class="role-popover-qr">
+                <img id="role-popover-qr-img" class="role-popover-qr-img hidden" alt="QR" />
+                <div class="role-popover-qr-meta">
+                  <div id="role-popover-ip-tabs" class="hub-qr-ip-tabs hidden"></div>
+                  <button type="button" id="role-popover-url" class="role-popover-url" data-i18n-title="popover.click_to_copy" title="Click to copy URL"></button>
+                  <div class="role-popover-hint" data-i18n="popover.shortcut_hint">Right-click or Alt/Cmd+Click to repeat last action</div>
+                </div>
+              </div>
+            </div>
             <div id="plugin-qr-panel" class="hub-qr-drawer" aria-hidden="true">
               <div class="hub-qr-drawer-inner">
                 <div class="hub-qr-header">
@@ -69,19 +88,15 @@
                     <span id="plugin-qr-title" class="hub-qr-title">Admin Console</span>
                     <span id="plugin-qr-mode-badge" class="lan-mode-badge">Open</span>
                   </div>
-                  <button type="button" id="plugin-qr-close-btn" class="hub-qr-close-btn" data-i18n-title="hub.qr_close_title" title="Close QR drawer" aria-label="Close QR drawer">×</button>
+                  <button type="button" id="plugin-qr-close-btn" class="hub-qr-close-btn" data-i18n-title="hub.qr_close_title" title="Close" aria-label="Close">×</button>
                 </div>
                 <div class="hub-qr-body">
                   <img id="plugin-qr-img" class="hub-qr-img hidden" alt="QR" />
                   <div class="hub-qr-controls">
-                    <div id="plugin-qr-page-row" class="hub-qr-seg hidden" role="tablist">
-                      <button type="button" id="qr-mode-view-btn" class="hub-qr-seg-btn active" data-qr-page="view" data-i18n="hub.qr_mode_view">View</button>
-                      <button type="button" id="qr-mode-manage-btn" class="hub-qr-seg-btn" data-qr-page="manage" data-i18n="hub.qr_mode_manage">Manage</button>
-                    </div>
                     <div id="plugin-qr-ip-tabs" class="hub-qr-ip-tabs hidden"></div>
                     <div id="plugin-qr-url-text" class="hub-qr-url-text"></div>
                     <div id="plugin-qr-local-note" class="lan-local-note hidden"></div>
-                    <button type="button" id="plugin-qr-copy-btn" class="hub-qr-copy-btn" data-i18n="lan.copy_url">Copy URL</button>
+                    <button type="button" id="plugin-qr-copy-btn" class="hub-qr-copy-btn" data-i18n="lan.copy_url">Copy Link</button>
                   </div>
                 </div>
               </div>
@@ -119,8 +134,6 @@
               <button type="button" class="more-menu-item more-lang-option" role="menuitemradio" aria-checked="false" data-locale="en"><span class="menu-item-label">English</span><span class="menu-check"></span></button>
             </div>
           </div>
-          <div class="menu-separator"></div>
-          <button id="more-record-raw-btn" class="more-menu-item" role="menuitem"><span class="menu-item-label" data-i18n="more.record_raw">📦 Record Raw Packets (*_raw.jsonl)</span><span id="more-record-raw-check" class="menu-check"></span></button>
           <div class="menu-separator"></div>
           <button id="more-open-config-btn" class="more-menu-item" role="menuitem"><span class="menu-item-label" data-i18n="more.open_config">📄 Open Config File</span></button>
           <button id="more-open-rec-btn" class="more-menu-item" role="menuitem"><span class="menu-item-label" data-i18n="more.open_records">📼 Open Recordings Folder</span></button>

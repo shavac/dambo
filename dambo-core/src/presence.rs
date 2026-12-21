@@ -1,3 +1,4 @@
+use crate::preset::normalize_preset_name;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -23,9 +24,40 @@ pub enum ClientType {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PageKind {
+pub enum PageRole {
     Display,
-    Manage,
+    Input,
+    Control,
+    Settings,
+}
+
+impl PageRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Display => "display",
+            Self::Input => "input",
+            Self::Control => "control",
+            Self::Settings => "settings",
+        }
+    }
+
+    pub const fn route_suffix(self) -> &'static str {
+        match self {
+            Self::Display => "/",
+            Self::Input => "/i",
+            Self::Control => "/c",
+            Self::Settings => "/s",
+        }
+    }
+
+    pub fn from_raw(raw: Option<&str>) -> Self {
+        match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            Some("input" | "i") => Self::Input,
+            Some("control" | "c") => Self::Control,
+            Some("settings" | "s") => Self::Settings,
+            _ => Self::Display,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,26 +88,30 @@ impl ClientTypeCounts {
 }
 
 #[derive(Default)]
-struct PageTypeCounts {
+struct RoleTypeCounts {
     by_type: ClientTypeCounts,
     display: ClientTypeCounts,
-    manage: ClientTypeCounts,
+    input: ClientTypeCounts,
+    control: ClientTypeCounts,
+    settings: ClientTypeCounts,
 }
 
-impl PageTypeCounts {
-    fn add(&mut self, pk: PageKind, ct: ClientType) {
+impl RoleTypeCounts {
+    fn add(&mut self, role: PageRole, ct: ClientType) {
         self.by_type.add(ct, 1);
-        match pk {
-            PageKind::Display => self.display.add(ct, 1),
-            PageKind::Manage => self.manage.add(ct, 1),
+        match role {
+            PageRole::Display => self.display.add(ct, 1),
+            PageRole::Input => self.input.add(ct, 1),
+            PageRole::Control => self.control.add(ct, 1),
+            PageRole::Settings => self.settings.add(ct, 1),
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginInstanceBreakdown {
-    pub scene: u32,
-    pub page_kind: PageKind,
+    pub preset: String,
+    pub role: PageRole,
     pub client_type: ClientType,
     pub count: usize,
 }
@@ -85,12 +121,16 @@ pub struct PluginOpenSummary {
     pub plugin_name: String,
     pub plugin_id: String,
     pub total: usize,
+    pub display_count: usize,
+    pub input_count: usize,
+    pub control_count: usize,
+    pub settings_count: usize,
     pub desktop_running: bool,
-    pub display_web_count: usize,
-    pub manage_count: usize,
     pub by_type: ClientTypeCounts,
     pub display_by_type: ClientTypeCounts,
-    pub manage_by_type: ClientTypeCounts,
+    pub input_by_type: ClientTypeCounts,
+    pub control_by_type: ClientTypeCounts,
+    pub settings_by_type: ClientTypeCounts,
     pub breakdown: Vec<PluginInstanceBreakdown>,
 }
 
@@ -98,21 +138,24 @@ pub struct PluginOpenSummary {
 pub struct ActiveInstancesSnapshot {
     pub total: usize,
     pub desktop_count: usize,
-    pub display_web_count: usize,
-    pub manage_count: usize,
+    pub display_count: usize,
+    pub input_count: usize,
+    pub control_count: usize,
+    pub settings_count: usize,
     pub by_type: ClientTypeCounts,
     pub display_by_type: ClientTypeCounts,
-    pub manage_by_type: ClientTypeCounts,
+    pub input_by_type: ClientTypeCounts,
+    pub control_by_type: ClientTypeCounts,
+    pub settings_by_type: ClientTypeCounts,
     pub plugins: Vec<PluginOpenSummary>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub struct PresenceQuery {
     pub plugin: Option<String>,
-    pub scene: Option<String>,
+    pub preset: Option<String>,
     pub instance_id: Option<String>,
-    pub page_kind: Option<String>,
-    pub mode: Option<String>,
+    pub role: Option<String>,
     pub obs: Option<String>,
     pub desktop: Option<String>,
 }
@@ -129,17 +172,8 @@ impl PresenceQuery {
     pub fn is_obs_injected(&self) -> bool {
         Self::is_truthy(self.obs.as_deref())
     }
-    pub fn page_kind(&self) -> PageKind {
-        let raw = self
-            .page_kind
-            .as_deref()
-            .or(self.mode.as_deref())
-            .map(str::trim);
-        if raw.is_some_and(|s| s.eq_ignore_ascii_case("manage")) {
-            PageKind::Manage
-        } else {
-            PageKind::Display
-        }
+    pub fn page_role(&self) -> PageRole {
+        PageRole::from_raw(self.role.as_deref())
     }
 }
 
@@ -163,8 +197,8 @@ pub fn classify_web_client(ua: Option<&str>, obs: bool, ip: Option<IpAddr>) -> C
 struct InstanceEntry {
     plugin_name: String,
     plugin_id: String,
-    scene: u32,
-    page_kind: PageKind,
+    preset: String,
+    role: PageRole,
     client_type: ClientType,
     conn_count: usize,
     managed_desktop: bool,
@@ -212,24 +246,18 @@ impl InstanceRegistry {
     fn notify(&self) {
         self.version_tx.send_modify(|v| *v = v.wrapping_add(1));
     }
-    fn desktop_key(name: &str, locked: Option<u32>) -> String {
-        match locked.filter(|&sid| sid > 0) {
-            Some(sid) => format!("desktop:{name}@{sid}"),
-            None => format!("desktop:{name}"),
-        }
+    fn desktop_key(name: &str, role: PageRole, preset: &str) -> String {
+        format!("desktop:{name}:{}:{}", role.as_str(), preset)
     }
 
-    pub fn register_desktop(&self, name: &str, pid: &str, scene: u32) {
-        self.register_desktop_locked(name, pid, scene, None);
-    }
-
-    pub fn register_desktop_locked(&self, name: &str, pid: &str, scene: u32, locked: Option<u32>) {
-        let key = Self::desktop_key(name, locked);
+    pub fn register_desktop(&self, name: &str, pid: &str, role: PageRole, preset: Option<&str>) {
+        let norm_preset = normalize_preset_name(preset);
+        let key = Self::desktop_key(name, role, &norm_preset);
         let next = InstanceEntry {
             plugin_name: name.into(),
             plugin_id: pid.into(),
-            scene,
-            page_kind: PageKind::Display,
+            preset: norm_preset,
+            role,
             client_type: ClientType::Desktop,
             conn_count: 0,
             managed_desktop: true,
@@ -247,13 +275,11 @@ impl InstanceRegistry {
         }
     }
 
-    pub fn unregister_desktop(&self, name: &str) {
-        self.unregister_desktop_locked(name, None);
-    }
-    pub fn unregister_desktop_locked(&self, name: &str, locked: Option<u32>) {
+    pub fn unregister_desktop(&self, name: &str, role: PageRole, preset: Option<&str>) {
+        let norm_preset = normalize_preset_name(preset);
         if self
             .lock()
-            .remove(&Self::desktop_key(name, locked))
+            .remove(&Self::desktop_key(name, role, &norm_preset))
             .is_some()
         {
             self.notify();
@@ -265,8 +291,8 @@ impl InstanceRegistry {
         raw_id: Option<&str>,
         name: &str,
         pid: &str,
-        scene: u32,
-        page_kind: PageKind,
+        preset: Option<&str>,
+        role: PageRole,
         client_type: ClientType,
     ) -> InstanceGuard {
         let key = match raw_id.map(str::trim).filter(|s| {
@@ -281,8 +307,8 @@ impl InstanceRegistry {
         let next = InstanceEntry {
             plugin_name: name.into(),
             plugin_id: pid.into(),
-            scene,
-            page_kind,
+            preset: normalize_preset_name(preset),
+            role,
             client_type,
             conn_count: 1,
             managed_desktop: false,
@@ -334,38 +360,38 @@ impl InstanceRegistry {
         }
     }
 
-    pub fn display_instances_by_scene(&self) -> BTreeMap<u32, BTreeMap<String, ClientTypeCounts>> {
+    /// Count active `display` instances for a plugin, optionally filtered to a specific preset.
+    pub fn display_count_for(&self, plugin_name: &str, preset: Option<&str>) -> usize {
         let g = self.lock();
-        let mut by_scene: BTreeMap<u32, BTreeMap<String, ClientTypeCounts>> = BTreeMap::new();
-        for e in g.values().filter(|e| {
-            e.scene != crate::scene::DEFAULT_SCENE_ID && e.page_kind == PageKind::Display
-        }) {
-            by_scene
-                .entry(e.scene)
-                .or_default()
-                .entry(e.plugin_name.clone())
-                .or_default()
-                .add(e.client_type, 1);
-        }
-        by_scene
+        let target_preset = preset.map(|p| normalize_preset_name(Some(p)));
+        g.values()
+            .filter(|e| {
+                e.plugin_name == plugin_name
+                    && e.role == PageRole::Display
+                    && target_preset
+                        .as_deref()
+                        .is_none_or(|tp| e.preset.eq_ignore_ascii_case(tp))
+            })
+            .count()
     }
 
     pub fn snapshot(&self) -> ActiveInstancesSnapshot {
-        type Bd = BTreeMap<(u32, PageKind, ClientType), usize>;
+        type Bd = BTreeMap<(String, PageRole, ClientType), usize>;
         let g = self.lock();
-        let mut tot = PageTypeCounts::default();
-        let mut grouped: BTreeMap<String, (String, PageTypeCounts, Bd)> = BTreeMap::new();
+        let mut tot = RoleTypeCounts::default();
+        let mut grouped: BTreeMap<String, (String, RoleTypeCounts, Bd)> = BTreeMap::new();
         for e in g.values() {
-            tot.add(e.page_kind, e.client_type);
+            tot.add(e.role, e.client_type);
             let (_, c, bd) = grouped.entry(e.plugin_name.clone()).or_insert_with(|| {
                 (
                     e.plugin_id.clone(),
-                    PageTypeCounts::default(),
+                    RoleTypeCounts::default(),
                     BTreeMap::new(),
                 )
             });
-            c.add(e.page_kind, e.client_type);
-            *bd.entry((e.scene, e.page_kind, e.client_type)).or_insert(0) += 1;
+            c.add(e.role, e.client_type);
+            *bd.entry((e.preset.clone(), e.role, e.client_type))
+                .or_insert(0) += 1;
         }
         let plugins = grouped
             .into_iter()
@@ -373,18 +399,22 @@ impl InstanceRegistry {
                 plugin_name,
                 plugin_id,
                 total: c.by_type.total(),
-                desktop_running: c.display.desktop > 0,
-                display_web_count: c.display.non_desktop_total(),
-                manage_count: c.manage.total(),
+                display_count: c.display.total(),
+                input_count: c.input.total(),
+                control_count: c.control.total(),
+                settings_count: c.settings.total(),
+                desktop_running: c.by_type.desktop > 0,
                 by_type: c.by_type,
                 display_by_type: c.display,
-                manage_by_type: c.manage,
+                input_by_type: c.input,
+                control_by_type: c.control,
+                settings_by_type: c.settings,
                 breakdown: bd
                     .into_iter()
                     .map(
-                        |((scene, page_kind, client_type), count)| PluginInstanceBreakdown {
-                            scene,
-                            page_kind,
+                        |((preset, role, client_type), count)| PluginInstanceBreakdown {
+                            preset,
+                            role,
                             client_type,
                             count,
                         },
@@ -394,12 +424,16 @@ impl InstanceRegistry {
             .collect();
         ActiveInstancesSnapshot {
             total: tot.by_type.total(),
-            desktop_count: tot.display.desktop,
-            display_web_count: tot.display.non_desktop_total(),
-            manage_count: tot.manage.total(),
+            desktop_count: tot.by_type.desktop,
+            display_count: tot.display.total(),
+            input_count: tot.input.total(),
+            control_count: tot.control.total(),
+            settings_count: tot.settings.total(),
             by_type: tot.by_type,
             display_by_type: tot.display,
-            manage_by_type: tot.manage,
+            input_by_type: tot.input,
+            control_by_type: tot.control,
+            settings_by_type: tot.settings,
             plugins,
         }
     }
@@ -411,7 +445,7 @@ mod tests {
     use std::net::Ipv4Addr;
 
     #[test]
-    fn test_classify_and_registry_refcount() {
+    fn test_classify_and_four_role_registry() {
         let lo = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
         let lan = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 88)));
         assert_eq!(
@@ -432,24 +466,48 @@ mod tests {
         );
 
         let reg = Arc::new(InstanceRegistry::new());
-        reg.register_desktop("p", "p", 2);
-        let g1 = reg.connect_web(Some("t1"), "p", "p", 1, PageKind::Display, ClientType::Obs);
-        let g2 = reg.connect_web(Some("t1"), "p", "p", 1, PageKind::Display, ClientType::Obs);
-        let g3 = reg.connect_web(Some("m1"), "p", "p", 1, PageKind::Manage, ClientType::Lan);
+        reg.register_desktop("canvas", "canvas", PageRole::Display, Some("chat"));
+        reg.register_desktop("canvas", "canvas", PageRole::Control, Some("chat"));
+        let g1 = reg.connect_web(
+            Some("t1"),
+            "canvas",
+            "canvas",
+            Some("chat"),
+            PageRole::Display,
+            ClientType::Obs,
+        );
+        let g2 = reg.connect_web(
+            Some("i1"),
+            "canvas",
+            "canvas",
+            Some("chat"),
+            PageRole::Input,
+            ClientType::Browser,
+        );
+        let g3 = reg.connect_web(
+            Some("s1"),
+            "canvas",
+            "canvas",
+            Some("chat"),
+            PageRole::Settings,
+            ClientType::Lan,
+        );
+        assert_eq!(reg.display_count_for("canvas", Some("chat")), 2);
+        assert_eq!(reg.display_count_for("canvas", Some("game")), 0);
         let s = reg.snapshot();
         assert_eq!(
             (
                 s.total,
-                s.desktop_count,
-                s.display_web_count,
-                s.manage_count
+                s.display_count,
+                s.input_count,
+                s.control_count,
+                s.settings_count
             ),
-            (3, 1, 1, 1)
+            (5, 2, 1, 1, 1)
         );
-        drop(g1);
-        assert_eq!(reg.snapshot().display_web_count, 1);
-        drop((g2, g3));
-        reg.unregister_desktop("p");
+        drop((g1, g2, g3));
+        reg.unregister_desktop("canvas", PageRole::Display, Some("chat"));
+        reg.unregister_desktop("canvas", PageRole::Control, Some("chat"));
         assert_eq!(reg.snapshot().total, 0);
     }
 }

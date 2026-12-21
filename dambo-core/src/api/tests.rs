@@ -117,7 +117,7 @@ impl TestServer {
             ts: self,
             plugin: Some(p),
             cookie: Some(ck),
-            referer: Some(format!("/{p}/m")),
+            referer: Some(format!("/{p}/s")),
         }
     }
 
@@ -197,11 +197,11 @@ async fn next_sse(br: &mut BufReader<TcpStream>, want: &str) -> Value {
 }
 
 #[tokio::test]
-async fn test_plugins_scenes_config_inheritance_and_contract() {
+async fn test_plugins_presets_config_inheritance_and_contract() {
     let ts = TestServer::start_default().await;
     let ck = ts.mint_cookie().await;
-    let (anon, adm) = (ts.anon(), ts.admin(&ck));
-    let (g24, g24m, sb) = (
+    let (anon, _adm) = (ts.anon(), ts.admin(&ck));
+    let (g24, g24s, sb) = (
         ts.plug("game24"),
         ts.manage("game24", &ck),
         ts.plug("scoreboard"),
@@ -216,43 +216,39 @@ async fn test_plugins_scenes_config_inheritance_and_contract() {
     let (st, cj) = sb.get("/plugins/game24/contract").await;
     assert!(st == StatusCode::OK && cj["contract_markdown"].as_str().unwrap().contains("game24"));
 
-    let (st, cr) = adm
-        .post("/scenes", json!({"name": "测试场", "slug": "demo"}))
+    let (st, cr) = g24s
+        .post(
+            "/plugins/@self/presets",
+            json!({"name": "demo", "label": "测试预设"}),
+        )
         .await;
     assert_eq!(st, StatusCode::CREATED);
-    let sid = cr["scene"]["id"].as_u64().unwrap();
+    assert_eq!(cr["preset"]["name"].as_str(), Some("demo"));
 
     let p = "/plugins/@self/config/timeout";
-    let pd = "/plugins/@self/config/timeout?scene=demo";
-    assert_eq!(g24m.put(p, json!({"value": 240})).await.0, StatusCode::OK);
-    assert_eq!(g24m.put(pd, json!({"value": 90})).await.0, StatusCode::OK);
-    let (st, info) = g24.get("/plugins/@self?scene=demo").await;
+    let pd = "/plugins/@self/config/timeout?preset=demo";
+    assert_eq!(g24s.put(p, json!({"value": 240})).await.0, StatusCode::OK);
+    assert_eq!(g24s.put(pd, json!({"value": 90})).await.0, StatusCode::OK);
+    let (st, info) = g24.get("/plugins/@self?preset=demo").await;
     let cfg = &info["config"]["timeout"];
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
         (&cfg["value"], &cfg["source"]),
-        (&json!(90), &json!("scene_override"))
+        (&json!(90), &json!("preset_override"))
     );
 
-    assert_eq!(g24m.del(pd).await.0, StatusCode::OK);
-    let (_, info2) = g24.get("/plugins/@self?scene=demo").await;
+    assert_eq!(g24s.del(pd).await.0, StatusCode::OK);
+    let (_, info2) = g24.get("/plugins/@self?preset=demo").await;
     let cfg2 = &info2["config"]["timeout"];
     assert_eq!(
         (&cfg2["value"], &cfg2["source"]),
-        (&json!(240), &json!("general_scene"))
+        (&json!(240), &json!("default_override"))
     );
 
-    let (st, act) = adm
-        .put("/system/active-scene", json!({"scene": "demo"}))
-        .await;
+    let (st, del) = g24s.del("/plugins/@self/presets/demo").await;
     assert_eq!(
-        (st, act["active_scene"].as_u64()),
-        (StatusCode::OK, Some(sid))
-    );
-    let (st, del) = adm.del("/scenes/demo").await;
-    assert_eq!(
-        (st, del["deleted_scene_id"].as_u64()),
-        (StatusCode::OK, Some(sid))
+        (st, del["deleted_preset"].as_str()),
+        (StatusCode::OK, Some("demo"))
     );
     ts.stop().await;
 }
@@ -372,7 +368,7 @@ async fn test_plugin_assets_and_ws_presence_tracking() {
         .header("X-Dambo-Asset-Name", "dot.png")
         .header(header::COOKIE, &ck)
         .header(header::ORIGIN, &ts.base)
-        .header(header::REFERER, format!("{}/game24/m", ts.base))
+        .header(header::REFERER, format!("{}/game24/s", ts.base))
         .body(png_1x1.to_vec())
         .send()
         .await
@@ -400,20 +396,23 @@ async fn test_plugin_assets_and_ws_presence_tracking() {
     assert_eq!(g24m.del(&format!("/assets/{aid}")).await.0, StatusCode::OK);
 
     let ws_url = format!(
-        "ws://{}/ws?plugin=game24&scene=host&instance_id=obs-1&obs=1",
+        "ws://{}/ws?plugin=game24&preset=night&role=display&instance_id=obs-1&obs=1",
         ts.srv.addr
     );
     let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
     let _ = ws.next().await;
-    let (st, ap) = anon.get("/active-plugins?scene=host").await;
+    let (st, status) = anon.get("/system/status").await;
     assert_eq!(
-        (st, ap["active_plugin_count"].as_u64()),
+        (st, status["active_instances"]["display_count"].as_u64()),
         (StatusCode::OK, Some(1))
     );
     let _ = ws.close(None).await;
     drop(ws);
     tokio::time::sleep(Duration::from_millis(80)).await;
-    let (_, ap2) = anon.get("/active-plugins?scene=host").await;
-    assert_eq!(ap2["active_plugin_count"].as_u64(), Some(0));
+    let (_, status2) = anon.get("/system/status").await;
+    assert_eq!(
+        status2["active_instances"]["display_count"].as_u64(),
+        Some(0)
+    );
     ts.stop().await;
 }
