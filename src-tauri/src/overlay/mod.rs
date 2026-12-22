@@ -20,7 +20,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow};
+use tauri::{AppHandle, Manager, PhysicalPosition, Position, State, WebviewUrl, WebviewWindow};
 
 pub(crate) const PLUGIN_OVERLAY_PREFIX: &str = "plugin-overlay-";
 const OVERLAY_SEP: &str = "--";
@@ -85,6 +85,9 @@ struct OverlayWindowState {
     top_bar_hot: bool,
     touch_interacting: bool,
     interacting_until: Option<Instant>,
+    drag_origin: Option<(PhysicalPosition<i32>, f64)>,
+    pending_drag_delta: Option<(f64, f64)>,
+    drag_dispatch_scheduled: bool,
 }
 
 impl OverlayWindowState {
@@ -161,6 +164,22 @@ fn set_hotzone_ui(win: &WebviewWindow, active: bool, in_top_bar: bool) {
     );
 }
 
+fn valid_scale(s: f64) -> f64 {
+    if s > 0.0 && s.is_finite() { s } else { 1.0 }
+}
+
+fn compute_drag_pos(
+    origin: PhysicalPosition<i32>,
+    scale: f64,
+    dx: f64,
+    dy: f64,
+) -> PhysicalPosition<i32> {
+    PhysicalPosition::new(
+        origin.x.saturating_add((dx * scale).round() as i32),
+        origin.y.saturating_add((dy * scale).round() as i32),
+    )
+}
+
 fn default_overlay_size(plugin: Option<&PluginInfo>) -> (f64, f64) {
     let w = f64::from(plugin.and_then(|p| p.obs_width).unwrap_or(420)).max(OVERLAY_MIN_SIZE.0);
     let h = f64::from(plugin.and_then(|p| p.obs_height).unwrap_or(720)).max(OVERLAY_MIN_SIZE.1);
@@ -198,7 +217,167 @@ impl OverlayRegistry {
         }
     }
 
-    pub(crate) fn set_interacting(&self, win: &WebviewWindow, active: bool, touch: bool) {
+    pub(crate) fn is_touch_interacting(&self, label: &str) -> bool {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| g.windows.get(label).map(|s| s.touch_interacting))
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn begin_touch_drag(&self, win: &WebviewWindow) {
+        let label = win.label().to_string();
+        if win.app_handle().get_webview_window(&label).is_none() {
+            return;
+        }
+        let mut unignore = false;
+        if let Ok(mut g) = self.inner.lock() {
+            let st = g.windows.entry(label.clone()).or_default();
+            st.touch_interacting = true;
+            st.drag_origin = None;
+            st.pending_drag_delta = None;
+            st.drag_dispatch_scheduled = false;
+            if st.passthrough && st.ignoring_cursor {
+                (st.ignoring_cursor, st.hotzone_visible, unignore) = (false, true, true);
+            }
+        }
+        if unignore {
+            let _ = win.set_ignore_cursor_events(false);
+            set_hotzone_ui(win, true, false);
+        }
+        let reg = self.clone();
+        let win_c = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            let Ok(pos) = win_c.outer_position() else {
+                return;
+            };
+            let scale = valid_scale(win_c.scale_factor().unwrap_or(1.0));
+            if let Ok(mut g) = reg.inner.lock()
+                && let Some(st) = g.windows.get_mut(&label)
+                && st.touch_interacting
+                && st.drag_origin.is_none()
+            {
+                st.drag_origin = Some((pos, scale));
+            }
+        });
+    }
+
+    pub(crate) fn move_touch_drag(&self, win: &WebviewWindow, dx: f64, dy: f64) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        let label = win.label().to_string();
+        let should_dispatch = if let Ok(mut g) = self.inner.lock() {
+            let st = g.windows.entry(label.clone()).or_default();
+            st.touch_interacting = true;
+            st.pending_drag_delta = Some((dx, dy));
+            if st.drag_dispatch_scheduled {
+                false
+            } else {
+                st.drag_dispatch_scheduled = true;
+                true
+            }
+        } else {
+            return;
+        };
+        if !should_dispatch {
+            return;
+        }
+        let reg = self.clone();
+        let reg_err = self.clone();
+        let label_err = label.clone();
+        let win_c = win.clone();
+        if win
+            .run_on_main_thread(move || {
+                loop {
+                    let next = {
+                        let Ok(mut g) = reg.inner.lock() else {
+                            return;
+                        };
+                        let Some(st) = g.windows.get_mut(&label) else {
+                            return;
+                        };
+                        match st.pending_drag_delta.take() {
+                            Some(delta) => (delta, st.drag_origin),
+                            None => {
+                                st.drag_dispatch_scheduled = false;
+                                return;
+                            }
+                        }
+                    };
+                    let ((dx, dy), origin_opt) = next;
+                    let (origin, scale) = match origin_opt {
+                        Some(v) => v,
+                        None => {
+                            let Ok(pos) = win_c.outer_position() else {
+                                if let Ok(mut g) = reg.inner.lock()
+                                    && let Some(st) = g.windows.get_mut(&label)
+                                {
+                                    st.drag_dispatch_scheduled = false;
+                                }
+                                return;
+                            };
+                            let s = valid_scale(win_c.scale_factor().unwrap_or(1.0));
+                            if let Ok(mut g) = reg.inner.lock()
+                                && let Some(st) = g.windows.get_mut(&label)
+                            {
+                                st.drag_origin = Some((pos, s));
+                            }
+                            (pos, s)
+                        }
+                    };
+                    let pos = compute_drag_pos(origin, scale, dx, dy);
+                    let _ = win_c.set_position(Position::Physical(pos));
+                }
+            })
+            .is_err()
+            && let Ok(mut g) = reg_err.inner.lock()
+            && let Some(st) = g.windows.get_mut(&label_err)
+        {
+            st.drag_dispatch_scheduled = false;
+        }
+    }
+
+    pub(crate) fn end_touch_drag(&self, win: &WebviewWindow, dx: Option<f64>, dy: Option<f64>) {
+        let label = win.label().to_string();
+        let final_delta = match (dx, dy) {
+            (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some((x, y)),
+            _ => None,
+        };
+        let (origin_opt, pending) = if let Ok(mut g) = self.inner.lock() {
+            if let Some(st) = g.windows.get_mut(&label) {
+                let origin = st.drag_origin.take();
+                let pend = final_delta.or_else(|| st.pending_drag_delta.take());
+                st.touch_interacting = false;
+                st.drag_dispatch_scheduled = false;
+                (origin, pend)
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+        let win_c = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            if let (Some((origin, scale)), Some((dx, dy))) = (origin_opt, pending) {
+                let _ =
+                    win_c.set_position(Position::Physical(compute_drag_pos(origin, scale, dx, dy)));
+            }
+            if let Some((plugin_name, role, preset)) = parse_overlay_label(&label)
+                && let Some(ctx) = win_c.app_handle().try_ctx()
+                && let Some(bounds) = capture_overlay_bounds(&win_c)
+            {
+                ctx.bounds.schedule_save(
+                    ctx.runtime.clone(),
+                    overlay_bounds_key(plugin_name, role.as_str()),
+                    preset.to_string(),
+                    bounds,
+                );
+            }
+        });
+    }
+
+    pub(crate) fn set_interacting(&self, win: &WebviewWindow, active: bool) {
         let label = win.label();
         if win.app_handle().get_webview_window(label).is_none() {
             return;
@@ -206,11 +385,7 @@ impl OverlayRegistry {
         let mut unignore = false;
         if let Ok(mut g) = self.inner.lock() {
             let st = g.windows.entry(label.into()).or_default();
-            if touch {
-                st.touch_interacting = active;
-            } else {
-                st.interacting_until = active.then(|| Instant::now() + INTERACT_GRACE);
-            }
+            st.interacting_until = active.then(|| Instant::now() + INTERACT_GRACE);
             if active && st.passthrough && st.ignoring_cursor {
                 (st.ignoring_cursor, st.hotzone_visible, unignore) = (false, true, true);
             }
@@ -416,16 +591,30 @@ async fn open_settings(window: WebviewWindow) -> CmdResult<String> {
 }
 
 #[tauri::command]
-async fn set_interacting(
-    window: WebviewWindow,
-    active: bool,
-    touch: Option<bool>,
-) -> CmdResult<()> {
+async fn set_interacting(window: WebviewWindow, active: bool) -> CmdResult<()> {
     require_overlay_target(window.label())?;
-    window
-        .ctx()
-        .overlays
-        .set_interacting(&window, active, touch.unwrap_or(false));
+    window.ctx().overlays.set_interacting(&window, active);
+    Ok(())
+}
+
+#[tauri::command]
+async fn begin_touch_drag(window: WebviewWindow) -> CmdResult<()> {
+    require_overlay_target(window.label())?;
+    window.ctx().overlays.begin_touch_drag(&window);
+    Ok(())
+}
+
+#[tauri::command]
+async fn move_touch_drag(window: WebviewWindow, dx: f64, dy: f64) -> CmdResult<()> {
+    require_overlay_target(window.label())?;
+    window.ctx().overlays.move_touch_drag(&window, dx, dy);
+    Ok(())
+}
+
+#[tauri::command]
+async fn end_touch_drag(window: WebviewWindow, dx: Option<f64>, dy: Option<f64>) -> CmdResult<()> {
+    require_overlay_target(window.label())?;
+    window.ctx().overlays.end_touch_drag(&window, dx, dy);
     Ok(())
 }
 
@@ -523,6 +712,9 @@ pub(crate) fn init_overlay_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             open_settings,
             set_interacting,
             get_overlay_meta,
+            begin_touch_drag,
+            move_touch_drag,
+            end_touch_drag,
         ])
         .build()
 }

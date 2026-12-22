@@ -1,5 +1,5 @@
 (function () {
-    const invoke = window.__TAURI__?.core?.invoke || window.__TAURI__?.invoke;
+    const invoke = window.__TAURI__?.core?.invoke;
     const listen = window.__TAURI__?.event?.listen;
     const refreshBtn = document.getElementById('refresh-btn');
     const qrContainer = document.getElementById('qr-container');

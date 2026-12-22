@@ -131,7 +131,8 @@ pub(crate) fn handle_window_event(
             if label.starts_with(PLUGIN_OVERLAY_PREFIX) =>
         {
             overlays.note_geometry_activity(label);
-            if let Some((plugin_name, role, preset)) = parse_overlay_label(label)
+            if !overlays.is_touch_interacting(label)
+                && let Some((plugin_name, role, preset)) = parse_overlay_label(label)
                 && let Some(ctx) = window.try_ctx()
                 && let Some(bounds) = capture_overlay_bounds(window)
             {

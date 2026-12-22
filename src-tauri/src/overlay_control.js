@@ -14,24 +14,18 @@
       call ? call.catch(() => invokeRaw(`plugin:window|${raw}`, rawArgs)) : invokeRaw(`plugin:window|${raw}`, rawArgs),
     );
   };
-  const setWinPos = (x, y) => {
-    const rx = Math.round(x), ry = Math.round(y), api = winApi();
-    const Ctor = window.__TAURI__?.window?.PhysicalPosition || window.__TAURI__?.dpi?.PhysicalPosition;
-    const raw = () => invokeRaw('plugin:window|set_position', { value: { Physical: { x: rx, y: ry } } });
-    return Promise.resolve(api?.setPosition && Ctor ? api.setPosition(new Ctor(rx, ry)).catch(raw) : raw());
-  };
   const closeWin = () => {
     const api = winApi();
     if (api?.close) return api.close().catch(() => (api.destroy ? api.destroy() : invokeRaw('plugin:window|close')));
     return Promise.resolve(invokeRaw('plugin:window|close')).catch(() => invokeRaw('plugin:window|destroy'));
   };
   const withInteract = (promise, onDone) => {
-    ov('set_interacting', { active: true, touch: false }).catch(() => {});
+    ov('set_interacting', { active: true }).catch(() => {});
     promise
       .catch((err) => console.error('[dambo overlay] window action failed:', err))
       .finally(() => {
         if (onDone) onDone();
-        ov('set_interacting', { active: false, touch: false }).catch(() => {});
+        ov('set_interacting', { active: false }).catch(() => {});
       });
   };
   const svg = (cls, body) =>
@@ -63,6 +57,7 @@
 .dambo-root.visible .dambo-topbar{opacity:1;pointer-events:auto}
 .dambo-root.visible .dambo-topbar:hover,.dambo-root.topbar-hot .dambo-topbar{background:rgba(255,255,255,.08)}
 .dambo-root.visible .dambo-topbar.dragging,.dambo-root.visible .dambo-topbar:active{background:rgba(255,255,255,.14);cursor:move}
+.dambo-topbar.dragging .dambo-btn{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(18,20,26,.86)}
 .dambo-meta{display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;pointer-events:none;overflow:hidden}
 .dambo-title{font-size:11.5px;font-weight:600;color:rgba(248,250,252,.9);text-shadow:0 1px 3px rgba(0,0,0,.85);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dambo-preset-tag{flex-shrink:0;display:inline-flex;align-items:center;font-size:10px;font-weight:600;line-height:1;padding:3px 7px;border-radius:9999px;background:rgba(15,23,42,.76);border:1px solid rgba(255,255,255,.18);color:rgba(248,250,252,.94);white-space:nowrap}
@@ -170,7 +165,7 @@
     });
 
     let touchDrag = null;
-    const stopTouchDrag = (keepVisible) => {
+    const stopTouchDrag = (keepVisible, finalDelta) => {
       if (!touchDrag) return;
       const d = touchDrag;
       touchDrag = null;
@@ -181,7 +176,7 @@
       window.removeEventListener('pointercancel', d.onEnd);
       topBarEl.removeEventListener('lostpointercapture', d.onEnd);
       try { if (topBarEl.hasPointerCapture?.(d.pointerId)) topBarEl.releasePointerCapture(d.pointerId); } catch (_) {}
-      ov('set_interacting', { active: false, touch: true }).catch(() => {});
+      ov('end_touch_drag', finalDelta || {}).catch(() => {});
       if (keepVisible && !isPassthrough) showControls(4000);
     };
 
@@ -189,32 +184,18 @@
       stopTouchDrag(false);
       showControls(0);
       topBarEl.classList.add('dragging');
-      ov('set_interacting', { active: true, touch: true }).catch(() => {});
+      ov('begin_touch_drag').catch((err) => console.error('[dambo overlay] begin_touch_drag failed:', err));
       const { pointerId, screenX: sx, screenY: sy } = e0;
-      let dx = 0, dy = 0, sentX = 0, sentY = 0, dirty = false, inFlight = false;
+      let dx = 0, dy = 0, sentX = 0, sentY = 0, dirty = false;
       try { topBarEl.setPointerCapture(pointerId); } catch (_) {}
 
-      const originP = Promise.all([winCmd('outerPosition', 'outer_position'), winCmd('scaleFactor', 'scale_factor')])
-        .catch((err) => (console.error('[dambo overlay] failed to read window origin:', err), null));
-
-      const pump = async () => {
-        if (inFlight || !dirty) return;
-        inFlight = true;
-        try {
-          const info = await originP;
-          if (!info?.[0]) return;
-          const scale = Number(info[1]) > 0 ? Number(info[1]) : (window.devicePixelRatio || 1);
-          while (dirty) {
-            dirty = false;
-            if (dx === sentX && dy === sentY) continue;
-            sentX = dx; sentY = dy;
-            await setWinPos(info[0].x + dx * scale, info[0].y + dy * scale)
-              .catch((err) => console.error('[dambo overlay] set_position failed:', err));
-          }
-        } finally {
-          inFlight = false;
-          if (dirty) pump();
-        }
+      const flush = () => {
+        if (touchDrag) touchDrag.rafId = null;
+        if (!dirty) return;
+        dirty = false;
+        if (dx === sentX && dy === sentY) return;
+        sentX = dx; sentY = dy;
+        ov('move_touch_drag', { dx, dy }).catch(() => {});
       };
 
       const onMove = (ev) => {
@@ -222,14 +203,14 @@
         const ndx = ev.screenX - sx, ndy = ev.screenY - sy;
         if (ndx === dx && ndy === dy) return;
         dx = ndx; dy = ndy; dirty = true;
-        if (touchDrag && touchDrag.rafId === null && !inFlight) {
-          touchDrag.rafId = requestAnimationFrame(() => { if (touchDrag) touchDrag.rafId = null; pump(); });
+        if (touchDrag && touchDrag.rafId === null) {
+          touchDrag.rafId = requestAnimationFrame(flush);
         }
       };
       const onEnd = (ev) => {
         if (ev?.pointerId !== undefined && ev.pointerId !== pointerId) return;
-        if (dirty) pump();
-        stopTouchDrag(true);
+        const finalDelta = dirty && (dx !== sentX || dy !== sentY) ? { dx, dy } : null;
+        stopTouchDrag(true, finalDelta);
       };
 
       touchDrag = { pointerId, onMove, onEnd, rafId: null };

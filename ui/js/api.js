@@ -1,6 +1,6 @@
 import { showToast, t, withLock } from './ui.js';
 
-export const invoke = window.__TAURI__?.core?.invoke || window.__TAURI__?.invoke;
+export const invoke = window.__TAURI__?.core?.invoke;
 export const listen = window.__TAURI__?.event?.listen;
 
 export async function safeInvoke(cmd, args, { lockKey = null, toastOk = '', errLabel = cmd, silent = false } = {}) {
@@ -32,12 +32,7 @@ export function bindBackendEvents(handlers) {
     }
 }
 
-const winAction = (method, pluginCmd, arg, fallbackArgs) => {
-    const cur = window.__TAURI__?.window?.getCurrentWindow?.();
-    const fallback = () => window.__TAURI_INTERNALS__?.invoke?.(pluginCmd, fallbackArgs);
-    return typeof cur?.[method] === 'function' ? cur[method](arg).catch(fallback) : fallback();
-};
+const currentWin = () => window.__TAURI__?.window?.getCurrentWindow?.();
 
-export const startPanelDragging = () => winAction('startDragging', 'plugin:window|start_dragging');
-export const startPanelEastResize = () =>
-    winAction('startResizeDragging', 'plugin:window|start_resize_dragging', 'East', { value: 'East' });
+export const startPanelDragging = () => currentWin()?.startDragging?.();
+export const startPanelEastResize = () => currentWin()?.startResizeDragging?.('East');

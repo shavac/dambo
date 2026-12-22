@@ -2301,10 +2301,22 @@
           "markdownDescription": "Denies the unminimize command without any pre-configured scope."
         },
         {
-          "description": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-get-overlay-state`\n- `allow-set-always-on-top`\n- `allow-set-passthrough`\n- `allow-open-manage`\n- `allow-set-interacting`\n- `allow-get-overlay-meta`",
+          "description": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-get-overlay-state`\n- `allow-set-always-on-top`\n- `allow-set-passthrough`\n- `allow-open-settings`\n- `allow-set-interacting`\n- `allow-get-overlay-meta`\n- `allow-begin-touch-drag`\n- `allow-move-touch-drag`\n- `allow-end-touch-drag`",
           "type": "string",
           "const": "dambo-overlay:default",
-          "markdownDescription": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-get-overlay-state`\n- `allow-set-always-on-top`\n- `allow-set-passthrough`\n- `allow-open-manage`\n- `allow-set-interacting`\n- `allow-get-overlay-meta`"
+          "markdownDescription": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-get-overlay-state`\n- `allow-set-always-on-top`\n- `allow-set-passthrough`\n- `allow-open-settings`\n- `allow-set-interacting`\n- `allow-get-overlay-meta`\n- `allow-begin-touch-drag`\n- `allow-move-touch-drag`\n- `allow-end-touch-drag`"
+        },
+        {
+          "description": "Enables the begin_touch_drag command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:allow-begin-touch-drag",
+          "markdownDescription": "Enables the begin_touch_drag command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the end_touch_drag command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:allow-end-touch-drag",
+          "markdownDescription": "Enables the end_touch_drag command without any pre-configured scope."
         },
         {
           "description": "Enables the get_overlay_meta command without any pre-configured scope.",
@@ -2319,10 +2331,16 @@
           "markdownDescription": "Enables the get_overlay_state command without any pre-configured scope."
         },
         {
-          "description": "Enables the open_manage command without any pre-configured scope.",
+          "description": "Enables the move_touch_drag command without any pre-configured scope.",
           "type": "string",
-          "const": "dambo-overlay:allow-open-manage",
-          "markdownDescription": "Enables the open_manage command without any pre-configured scope."
+          "const": "dambo-overlay:allow-move-touch-drag",
+          "markdownDescription": "Enables the move_touch_drag command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:allow-open-settings",
+          "markdownDescription": "Enables the open_settings command without any pre-configured scope."
         },
         {
           "description": "Enables the set_always_on_top command without any pre-configured scope.",
@@ -2343,6 +2361,18 @@
           "markdownDescription": "Enables the set_passthrough command without any pre-configured scope."
         },
         {
+          "description": "Denies the begin_touch_drag command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:deny-begin-touch-drag",
+          "markdownDescription": "Denies the begin_touch_drag command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the end_touch_drag command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:deny-end-touch-drag",
+          "markdownDescription": "Denies the end_touch_drag command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_overlay_meta command without any pre-configured scope.",
           "type": "string",
           "const": "dambo-overlay:deny-get-overlay-meta",
@@ -2355,10 +2385,16 @@
           "markdownDescription": "Denies the get_overlay_state command without any pre-configured scope."
         },
         {
-          "description": "Denies the open_manage command without any pre-configured scope.",
+          "description": "Denies the move_touch_drag command without any pre-configured scope.",
           "type": "string",
-          "const": "dambo-overlay:deny-open-manage",
-          "markdownDescription": "Denies the open_manage command without any pre-configured scope."
+          "const": "dambo-overlay:deny-move-touch-drag",
+          "markdownDescription": "Denies the move_touch_drag command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "dambo-overlay:deny-open-settings",
+          "markdownDescription": "Denies the open_settings command without any pre-configured scope."
         },
         {
           "description": "Denies the set_always_on_top command without any pre-configured scope.",

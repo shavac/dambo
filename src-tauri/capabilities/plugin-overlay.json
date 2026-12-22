@@ -16,9 +16,6 @@
     "core:window:allow-start-resize-dragging",
     "core:window:allow-close",
     "core:window:allow-destroy",
-    "core:window:allow-outer-position",
-    "core:window:allow-scale-factor",
-    "core:window:allow-set-position",
     "dambo-overlay:default"
   ]
 }

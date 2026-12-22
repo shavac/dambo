@@ -16,7 +16,8 @@ if (U.getQueryBool('safe_top', true) === false) {
 }
 
 let cfg = { ...FALLBACK_CONFIG };
-let t = createTranslator(resolveLocale(cfg.locale));
+let currentLocale = resolveLocale(cfg.locale);
+let t = createTranslator(currentLocale);
 let activeTab = 'flow';
 let hydrateSeq = 0;
 let session = null;
@@ -107,6 +108,8 @@ function updateLivePill() {
 
 function applyLocaleAndStyle() {
     const loc = resolveLocale(cfg.locale);
+    const localeChanged = loc !== currentLocale;
+    currentLocale = loc;
     document.documentElement.lang = loc;
     t = createTranslator(loc);
     document.title = t('plugin_title');
@@ -126,6 +129,14 @@ function applyLocaleAndStyle() {
     updateLivePill();
     renderTabs();
     renderSummary();
+    if (localeChanged) {
+        const flowTop = $('flow-list').scrollTop;
+        const scTop = $('sc-list').scrollTop;
+        renderFlowFull();
+        renderScFull();
+        $('flow-list').scrollTop = flowTop;
+        $('sc-list').scrollTop = scTop;
+    }
 }
 
 function renderTabs() {
@@ -735,6 +746,9 @@ async function loadConfig(rehydrateIfFilterChanged = false) {
 async function boot() {
     await loadConfig(false);
     Dambo.config.watch(() => loadConfig(true));
+    window.addEventListener('dambo-locale-changed', () => {
+        if (cfg.locale === 'auto') applyLocaleAndStyle();
+    });
 
     session = Dambo.sessions.getCurrent({ showEnter: true, showLike: false });
     session.on('room_state', updateLivePill);

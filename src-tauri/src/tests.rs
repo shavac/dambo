@@ -176,22 +176,17 @@ fn test_overlay_labels_control_script_and_hotzones() {
     for needle in [
         "__DAMBO_OVERLAY_INIT__",
         "dambo-overlay-host",
-        "attachShadow",
-        "dambo-topbar",
-        "dambo-pin-btn",
-        "dambo-close-btn",
+        "begin_touch_drag",
+        "move_touch_drag",
+        "end_touch_drag",
         "透明弹幕",
         "杂谈",
-        "拖动窗口",
-        "关闭窗口 (Esc)",
     ] {
         assert!(
             zh_script.contains(needle),
             "Missing '{needle}' in zh script"
         );
     }
-    let ja_script = overlay::build_overlay_control_script(i18n::LOCALE_JA, "透過弾幕", "雑談");
-    assert!(ja_script.contains("ウィンドウをドラッグ") && ja_script.contains("プラグイン設定"));
 
     let (w, h) = (420.0, 720.0);
     for (x, y, hot, top) in [

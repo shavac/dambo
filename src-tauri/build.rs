@@ -10,9 +10,12 @@ fn main() {
                     "get_overlay_state",
                     "set_always_on_top",
                     "set_passthrough",
-                    "open_manage",
+                    "open_settings",
                     "set_interacting",
                     "get_overlay_meta",
+                    "begin_touch_drag",
+                    "move_touch_drag",
+                    "end_touch_drag",
                 ])
                 .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
         ),
