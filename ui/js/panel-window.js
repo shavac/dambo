@@ -153,9 +153,23 @@ function createPointerSession() {
     return { start, stop };
 }
 
-const resizeSession = createPointerSession(), moveSession = createPointerSession();
+const resizeSession = createPointerSession();
 export const stopPointerEastResize = () => resizeSession.stop();
-export const stopPointerPanelMove = () => moveSession.stop();
+
+let panelMoveDrag = null;
+export function stopPointerPanelMove(finalDelta = null) {
+    if (!panelMoveDrag) return;
+    const d = panelMoveDrag;
+    panelMoveDrag = null;
+    if (d.timerId !== null) clearTimeout(d.timerId);
+    d.target.removeEventListener('pointerrawupdate', d.onMove);
+    window.removeEventListener('pointermove', d.onMove);
+    window.removeEventListener('pointerup', d.onEnd);
+    window.removeEventListener('pointercancel', d.onEnd);
+    d.target.removeEventListener('lostpointercapture', d.onEnd);
+    try { if (d.target.hasPointerCapture?.(d.pid)) d.target.releasePointerCapture(d.pid); } catch (_) {}
+    invoke?.('end_panel_move', finalDelta || {}).catch(() => {});
+}
 
 export function startPointerEastResize(handle, startEvent) {
     const startW = window.innerWidth;
@@ -172,14 +186,51 @@ export function startPointerEastResize(handle, startEvent) {
 }
 
 export function startPointerPanelMove(target, startEvent) {
-    let dx = 0, dy = 0, sentDx = 0, sentDy = 0, endSent = false, beginP = null;
-    const finalize = () => { if (!endSent) { endSent = true; invoke('end_panel_move').catch(() => {}); } };
-    moveSession.start(target, startEvent, {
-        onStart: () => { beginP = Promise.resolve(invoke('begin_panel_move')).catch(console.error); return finalize; },
-        onDelta: (nx, ny) => (nx !== dx || ny !== dy) && ((dx = nx), (dy = ny), true),
-        onFlush: async () => { await beginP; if (dx !== sentDx || dy !== sentDy) await invoke('move_panel_by', { dx: (sentDx = dx), dy: (sentDy = dy) }).catch(console.error); },
-        onCleanup: (isIdle) => { if (isIdle) finalize(); },
-    });
+    if (!target || !invoke) return;
+    stopPointerPanelMove();
+    invoke('begin_panel_move').catch(console.error);
+    const { pointerId: pid, screenX: sx, screenY: sy } = startEvent;
+    const MIN_INTERVAL_MS = 4;
+    let dx = 0, dy = 0, sentDx = 0, sentDy = 0, dirty = false, lastSend = 0;
+    try { target.setPointerCapture(pid); } catch (_) {}
+
+    const sendNow = () => {
+        if (panelMoveDrag && panelMoveDrag.timerId !== null) {
+            clearTimeout(panelMoveDrag.timerId);
+            panelMoveDrag.timerId = null;
+        }
+        if (!dirty) return;
+        dirty = false;
+        if (dx === sentDx && dy === sentDy) return;
+        sentDx = dx; sentDy = dy;
+        lastSend = performance.now();
+        invoke('move_panel_by', { dx, dy }).catch(() => {});
+    };
+
+    const onMove = (e) => {
+        if (e.pointerId !== pid) return;
+        const ndx = e.screenX - sx, ndy = e.screenY - sy;
+        if (ndx === dx && ndy === dy) return;
+        dx = ndx; dy = ndy; dirty = true;
+        const elapsed = performance.now() - lastSend;
+        if (elapsed >= MIN_INTERVAL_MS) {
+            sendNow();
+        } else if (panelMoveDrag && panelMoveDrag.timerId === null) {
+            panelMoveDrag.timerId = setTimeout(sendNow, MIN_INTERVAL_MS - elapsed);
+        }
+    };
+    const onEnd = (e) => {
+        if (e?.pointerId !== undefined && e.pointerId !== pid) return;
+        const finalDelta = dirty && (dx !== sentDx || dy !== sentDy) ? { dx, dy } : null;
+        stopPointerPanelMove(finalDelta);
+    };
+
+    panelMoveDrag = { target, pid, onMove, onEnd, timerId: null };
+    target.addEventListener('pointerrawupdate', onMove);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    target.addEventListener('lostpointercapture', onEnd);
 }
 
 const NO_DRAG = 'button, input, textarea, select, a, .room-pill, .resize-handle-right, .dropdown-menu, .plugin-dropdown-menu, .more-dropdown-menu';

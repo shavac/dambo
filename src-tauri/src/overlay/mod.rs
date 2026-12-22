@@ -598,21 +598,21 @@ async fn set_interacting(window: WebviewWindow, active: bool) -> CmdResult<()> {
 }
 
 #[tauri::command]
-async fn begin_touch_drag(window: WebviewWindow) -> CmdResult<()> {
+fn begin_touch_drag(window: WebviewWindow) -> CmdResult<()> {
     require_overlay_target(window.label())?;
     window.ctx().overlays.begin_touch_drag(&window);
     Ok(())
 }
 
 #[tauri::command]
-async fn move_touch_drag(window: WebviewWindow, dx: f64, dy: f64) -> CmdResult<()> {
+fn move_touch_drag(window: WebviewWindow, dx: f64, dy: f64) -> CmdResult<()> {
     require_overlay_target(window.label())?;
     window.ctx().overlays.move_touch_drag(&window, dx, dy);
     Ok(())
 }
 
 #[tauri::command]
-async fn end_touch_drag(window: WebviewWindow, dx: Option<f64>, dy: Option<f64>) -> CmdResult<()> {
+fn end_touch_drag(window: WebviewWindow, dx: Option<f64>, dy: Option<f64>) -> CmdResult<()> {
     require_overlay_target(window.label())?;
     window.ctx().overlays.end_touch_drag(&window, dx, dy);
     Ok(())

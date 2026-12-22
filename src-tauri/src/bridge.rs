@@ -117,6 +117,7 @@ pub(crate) fn handle_window_event(
                 && !window.is_minimized().unwrap_or(false)
                 && let Some(ctx) = window.try_ctx()
                 && let Ok(guard) = ctx.panel.lock()
+                && !guard.is_dragging()
                 && let Some(bounds) = guard.expanded_bounds_for_window(window)
             {
                 ctx.bounds.schedule_save(
