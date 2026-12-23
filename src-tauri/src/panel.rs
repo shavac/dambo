@@ -419,7 +419,7 @@ fn compute_drag_pos(
 }
 
 #[tauri::command]
-pub(crate) fn begin_panel_move(window: WebviewWindow) -> CmdResult<()> {
+pub(crate) async fn begin_panel_move(window: WebviewWindow) -> CmdResult<()> {
     let panel = window.ctx().panel.clone();
     if let Ok(mut g) = panel.lock() {
         g.dragging = true;
@@ -444,7 +444,7 @@ pub(crate) fn begin_panel_move(window: WebviewWindow) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub(crate) fn move_panel_by(window: WebviewWindow, dx: f64, dy: f64) -> CmdResult<()> {
+pub(crate) async fn move_panel_by(window: WebviewWindow, dx: f64, dy: f64) -> CmdResult<()> {
     if !dx.is_finite() || !dy.is_finite() {
         return Ok(());
     }
@@ -468,39 +468,31 @@ pub(crate) fn move_panel_by(window: WebviewWindow, dx: f64, dy: f64) -> CmdResul
     let win_c = window.clone();
     if window
         .run_on_main_thread(move || {
-            loop {
-                let next = {
-                    let Ok(mut g) = panel.lock() else {
+            let next = {
+                let Ok(mut g) = panel.lock() else {
+                    return;
+                };
+                g.drag_dispatch_scheduled = false;
+                match g.pending_drag_delta.take() {
+                    Some(delta) => (delta, g.drag_origin),
+                    None => return,
+                }
+            };
+            let ((dx, dy), origin_opt) = next;
+            let (origin, scale) = match origin_opt {
+                Some(v) => v,
+                None => {
+                    let Ok(pos) = win_c.outer_position() else {
                         return;
                     };
-                    match g.pending_drag_delta.take() {
-                        Some(delta) => (delta, g.drag_origin),
-                        None => {
-                            g.drag_dispatch_scheduled = false;
-                            return;
-                        }
+                    let s = valid_scale(win_c.scale_factor().unwrap_or(1.0));
+                    if let Ok(mut g) = panel.lock() {
+                        g.drag_origin = Some((pos, s));
                     }
-                };
-                let ((dx, dy), origin_opt) = next;
-                let (origin, scale) = match origin_opt {
-                    Some(v) => v,
-                    None => {
-                        let Ok(pos) = win_c.outer_position() else {
-                            if let Ok(mut g) = panel.lock() {
-                                g.drag_dispatch_scheduled = false;
-                            }
-                            return;
-                        };
-                        let s = valid_scale(win_c.scale_factor().unwrap_or(1.0));
-                        if let Ok(mut g) = panel.lock() {
-                            g.drag_origin = Some((pos, s));
-                        }
-                        (pos, s)
-                    }
-                };
-                let _ =
-                    win_c.set_position(Position::Physical(compute_drag_pos(origin, scale, dx, dy)));
-            }
+                    (pos, s)
+                }
+            };
+            let _ = win_c.set_position(Position::Physical(compute_drag_pos(origin, scale, dx, dy)));
         })
         .is_err()
         && let Ok(mut g) = panel_err.lock()
@@ -511,7 +503,7 @@ pub(crate) fn move_panel_by(window: WebviewWindow, dx: f64, dy: f64) -> CmdResul
 }
 
 #[tauri::command]
-pub(crate) fn end_panel_move(
+pub(crate) async fn end_panel_move(
     window: WebviewWindow,
     dx: Option<f64>,
     dy: Option<f64>,

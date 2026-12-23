@@ -170,8 +170,6 @@
       const d = touchDrag;
       touchDrag = null;
       topBarEl.classList.remove('dragging');
-      if (d.timerId !== null) clearTimeout(d.timerId);
-      topBarEl.removeEventListener('pointerrawupdate', d.onMove);
       window.removeEventListener('pointermove', d.onMove);
       window.removeEventListener('pointerup', d.onEnd);
       window.removeEventListener('pointercancel', d.onEnd);
@@ -187,21 +185,21 @@
       topBarEl.classList.add('dragging');
       ov('begin_touch_drag').catch((err) => console.error('[dambo overlay] begin_touch_drag failed:', err));
       const { pointerId, screenX: sx, screenY: sy } = e0;
-      const MIN_INTERVAL_MS = 4;
-      let dx = 0, dy = 0, sentX = 0, sentY = 0, dirty = false, lastSend = 0;
+      let dx = 0, dy = 0, sentX = 0, sentY = 0, dirty = false, inFlight = false;
       try { topBarEl.setPointerCapture(pointerId); } catch (_) {}
 
-      const sendNow = () => {
-        if (touchDrag && touchDrag.timerId !== null) {
-          clearTimeout(touchDrag.timerId);
-          touchDrag.timerId = null;
-        }
-        if (!dirty) return;
+      const flush = () => {
+        if (!touchDrag || inFlight || !dirty) return;
         dirty = false;
         if (dx === sentX && dy === sentY) return;
         sentX = dx; sentY = dy;
-        lastSend = performance.now();
-        ov('move_touch_drag', { dx, dy }).catch(() => {});
+        inFlight = true;
+        ov('move_touch_drag', { dx, dy })
+          .catch(() => {})
+          .finally(() => {
+            inFlight = false;
+            if (touchDrag && dirty) flush();
+          });
       };
 
       const onMove = (ev) => {
@@ -209,12 +207,7 @@
         const ndx = ev.screenX - sx, ndy = ev.screenY - sy;
         if (ndx === dx && ndy === dy) return;
         dx = ndx; dy = ndy; dirty = true;
-        const elapsed = performance.now() - lastSend;
-        if (elapsed >= MIN_INTERVAL_MS) {
-          sendNow();
-        } else if (touchDrag && touchDrag.timerId === null) {
-          touchDrag.timerId = setTimeout(sendNow, MIN_INTERVAL_MS - elapsed);
-        }
+        if (!inFlight) flush();
       };
       const onEnd = (ev) => {
         if (ev?.pointerId !== undefined && ev.pointerId !== pointerId) return;
@@ -222,8 +215,7 @@
         stopTouchDrag(true, finalDelta);
       };
 
-      touchDrag = { pointerId, onMove, onEnd, timerId: null };
-      topBarEl.addEventListener('pointerrawupdate', onMove);
+      touchDrag = { pointerId, onMove, onEnd };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onEnd);
       window.addEventListener('pointercancel', onEnd);

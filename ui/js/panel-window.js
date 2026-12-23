@@ -161,8 +161,6 @@ export function stopPointerPanelMove(finalDelta = null) {
     if (!panelMoveDrag) return;
     const d = panelMoveDrag;
     panelMoveDrag = null;
-    if (d.timerId !== null) clearTimeout(d.timerId);
-    d.target.removeEventListener('pointerrawupdate', d.onMove);
     window.removeEventListener('pointermove', d.onMove);
     window.removeEventListener('pointerup', d.onEnd);
     window.removeEventListener('pointercancel', d.onEnd);
@@ -190,21 +188,21 @@ export function startPointerPanelMove(target, startEvent) {
     stopPointerPanelMove();
     invoke('begin_panel_move').catch(console.error);
     const { pointerId: pid, screenX: sx, screenY: sy } = startEvent;
-    const MIN_INTERVAL_MS = 4;
-    let dx = 0, dy = 0, sentDx = 0, sentDy = 0, dirty = false, lastSend = 0;
+    let dx = 0, dy = 0, sentDx = 0, sentDy = 0, dirty = false, inFlight = false;
     try { target.setPointerCapture(pid); } catch (_) {}
 
-    const sendNow = () => {
-        if (panelMoveDrag && panelMoveDrag.timerId !== null) {
-            clearTimeout(panelMoveDrag.timerId);
-            panelMoveDrag.timerId = null;
-        }
-        if (!dirty) return;
+    const flush = () => {
+        if (!panelMoveDrag || inFlight || !dirty) return;
         dirty = false;
         if (dx === sentDx && dy === sentDy) return;
         sentDx = dx; sentDy = dy;
-        lastSend = performance.now();
-        invoke('move_panel_by', { dx, dy }).catch(() => {});
+        inFlight = true;
+        invoke('move_panel_by', { dx, dy })
+            .catch(() => {})
+            .finally(() => {
+                inFlight = false;
+                if (panelMoveDrag && dirty) flush();
+            });
     };
 
     const onMove = (e) => {
@@ -212,12 +210,7 @@ export function startPointerPanelMove(target, startEvent) {
         const ndx = e.screenX - sx, ndy = e.screenY - sy;
         if (ndx === dx && ndy === dy) return;
         dx = ndx; dy = ndy; dirty = true;
-        const elapsed = performance.now() - lastSend;
-        if (elapsed >= MIN_INTERVAL_MS) {
-            sendNow();
-        } else if (panelMoveDrag && panelMoveDrag.timerId === null) {
-            panelMoveDrag.timerId = setTimeout(sendNow, MIN_INTERVAL_MS - elapsed);
-        }
+        if (!inFlight) flush();
     };
     const onEnd = (e) => {
         if (e?.pointerId !== undefined && e.pointerId !== pid) return;
@@ -225,8 +218,7 @@ export function startPointerPanelMove(target, startEvent) {
         stopPointerPanelMove(finalDelta);
     };
 
-    panelMoveDrag = { target, pid, onMove, onEnd, timerId: null };
-    target.addEventListener('pointerrawupdate', onMove);
+    panelMoveDrag = { target, pid, onMove, onEnd };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onEnd);
     window.addEventListener('pointercancel', onEnd);

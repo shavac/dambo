@@ -289,46 +289,37 @@ impl OverlayRegistry {
         let win_c = win.clone();
         if win
             .run_on_main_thread(move || {
-                loop {
-                    let next = {
-                        let Ok(mut g) = reg.inner.lock() else {
+                let next = {
+                    let Ok(mut g) = reg.inner.lock() else {
+                        return;
+                    };
+                    let Some(st) = g.windows.get_mut(&label) else {
+                        return;
+                    };
+                    st.drag_dispatch_scheduled = false;
+                    match st.pending_drag_delta.take() {
+                        Some(delta) => (delta, st.drag_origin),
+                        None => return,
+                    }
+                };
+                let ((dx, dy), origin_opt) = next;
+                let (origin, scale) = match origin_opt {
+                    Some(v) => v,
+                    None => {
+                        let Ok(pos) = win_c.outer_position() else {
                             return;
                         };
-                        let Some(st) = g.windows.get_mut(&label) else {
-                            return;
-                        };
-                        match st.pending_drag_delta.take() {
-                            Some(delta) => (delta, st.drag_origin),
-                            None => {
-                                st.drag_dispatch_scheduled = false;
-                                return;
-                            }
+                        let s = valid_scale(win_c.scale_factor().unwrap_or(1.0));
+                        if let Ok(mut g) = reg.inner.lock()
+                            && let Some(st) = g.windows.get_mut(&label)
+                        {
+                            st.drag_origin = Some((pos, s));
                         }
-                    };
-                    let ((dx, dy), origin_opt) = next;
-                    let (origin, scale) = match origin_opt {
-                        Some(v) => v,
-                        None => {
-                            let Ok(pos) = win_c.outer_position() else {
-                                if let Ok(mut g) = reg.inner.lock()
-                                    && let Some(st) = g.windows.get_mut(&label)
-                                {
-                                    st.drag_dispatch_scheduled = false;
-                                }
-                                return;
-                            };
-                            let s = valid_scale(win_c.scale_factor().unwrap_or(1.0));
-                            if let Ok(mut g) = reg.inner.lock()
-                                && let Some(st) = g.windows.get_mut(&label)
-                            {
-                                st.drag_origin = Some((pos, s));
-                            }
-                            (pos, s)
-                        }
-                    };
-                    let pos = compute_drag_pos(origin, scale, dx, dy);
-                    let _ = win_c.set_position(Position::Physical(pos));
-                }
+                        (pos, s)
+                    }
+                };
+                let pos = compute_drag_pos(origin, scale, dx, dy);
+                let _ = win_c.set_position(Position::Physical(pos));
             })
             .is_err()
             && let Ok(mut g) = reg_err.inner.lock()
@@ -598,21 +589,21 @@ async fn set_interacting(window: WebviewWindow, active: bool) -> CmdResult<()> {
 }
 
 #[tauri::command]
-fn begin_touch_drag(window: WebviewWindow) -> CmdResult<()> {
+async fn begin_touch_drag(window: WebviewWindow) -> CmdResult<()> {
     require_overlay_target(window.label())?;
     window.ctx().overlays.begin_touch_drag(&window);
     Ok(())
 }
 
 #[tauri::command]
-fn move_touch_drag(window: WebviewWindow, dx: f64, dy: f64) -> CmdResult<()> {
+async fn move_touch_drag(window: WebviewWindow, dx: f64, dy: f64) -> CmdResult<()> {
     require_overlay_target(window.label())?;
     window.ctx().overlays.move_touch_drag(&window, dx, dy);
     Ok(())
 }
 
 #[tauri::command]
-fn end_touch_drag(window: WebviewWindow, dx: Option<f64>, dy: Option<f64>) -> CmdResult<()> {
+async fn end_touch_drag(window: WebviewWindow, dx: Option<f64>, dy: Option<f64>) -> CmdResult<()> {
     require_overlay_target(window.label())?;
     window.ctx().overlays.end_touch_drag(&window, dx, dy);
     Ok(())
