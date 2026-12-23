@@ -23,6 +23,8 @@ use tokio_util::sync::CancellationToken;
 
 pub const DEFAULT_FETCH_LIMIT: usize = pekv::DEFAULT_STREAM_FETCH_LIMIT;
 const LIVE_START_DEDUP_SECS: u64 = 60;
+/// Going offline and back online within this window continues the same live session.
+pub const LIVE_RECONNECT_GRACE_SECS: u64 = 30 * 60;
 const SPARKLINE_BUCKET_COUNT: usize = 24;
 const INDEX_GIFTS: &str = "gifts";
 const INDEX_ENTERS: &str = "enters";
@@ -315,9 +317,18 @@ fn build_session_rel_path(
         .join(format!("{hhmm}_{safe_name}.redb"))
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct RoomLiveState {
+    session_id: u64,
+    accepted_start_sec: Option<u64>,
+    ended_at_sec: Option<u64>,
+    last_live_seen_sec: Option<u64>,
+}
+
 pub struct SessionEventStore {
     inner: Arc<StreamStore>,
     room_meta: Arc<RwLock<HashMap<u64, RoomPathMeta>>>,
+    live_state: Arc<RwLock<HashMap<u64, RoomLiveState>>>,
 }
 
 pub fn normalize_gift_kind(raw: &str) -> Option<&'static str> {
@@ -451,6 +462,7 @@ impl SessionEventStore {
         Ok(Self {
             inner: Arc::new(inner),
             room_meta,
+            live_state: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
@@ -491,42 +503,154 @@ impl SessionEventStore {
         let info = self
             .inner
             .new_session(&room_partition(room_id), "new", None)?;
+        if let Ok(mut g) = self.live_state.write() {
+            g.remove(&room_id);
+        }
         Ok(RoomSessionInfo::from_partition(room_id, info))
     }
 
     pub fn clear_session(&self, room_id: u64) -> Result<RoomSessionInfo> {
         let info = self.inner.clear_session(&room_partition(room_id))?;
+        if let Ok(mut g) = self.live_state.write() {
+            g.remove(&room_id);
+        }
         Ok(RoomSessionInfo::from_partition(room_id, info))
+    }
+
+    pub fn on_live_ended(&self, room_id: u64, ended_at_sec: u64) {
+        if room_id == 0 || ended_at_sec == 0 {
+            return;
+        }
+        let Ok(cur) = self.current_session(room_id) else {
+            return;
+        };
+        if cur.live_start_time.is_none() {
+            return;
+        }
+        if let Ok(mut g) = self.live_state.write() {
+            let st = g.entry(room_id).or_default();
+            if st.session_id != cur.session_id {
+                *st = RoomLiveState {
+                    session_id: cur.session_id,
+                    accepted_start_sec: cur.live_start_time,
+                    ended_at_sec: Some(ended_at_sec),
+                    last_live_seen_sec: Some(ended_at_sec),
+                };
+            } else {
+                st.ended_at_sec = Some(ended_at_sec);
+                st.last_live_seen_sec = Some(
+                    st.last_live_seen_sec
+                        .map_or(ended_at_sec, |prev| prev.max(ended_at_sec)),
+                );
+            }
+        }
+    }
+
+    fn try_continue_live_session(&self, room_id: u64, live_start_sec: u64) -> bool {
+        let Ok(cur) = self.current_session(room_id) else {
+            return false;
+        };
+        let Some(marker) = cur.live_start_time else {
+            return false;
+        };
+        let Ok(mut g) = self.live_state.write() else {
+            return false;
+        };
+        let st = g.entry(room_id).or_insert(RoomLiveState {
+            session_id: cur.session_id,
+            accepted_start_sec: Some(marker),
+            ended_at_sec: None,
+            last_live_seen_sec: Some(marker),
+        });
+        if st.session_id != cur.session_id {
+            *st = RoomLiveState {
+                session_id: cur.session_id,
+                accepted_start_sec: Some(marker),
+                ended_at_sec: None,
+                last_live_seen_sec: Some(marker),
+            };
+        }
+
+        let now_sec = now_unix_ms() / 1000;
+        let same_accepted = st
+            .accepted_start_sec
+            .is_some_and(|prev| live_start_sec.abs_diff(prev) <= LIVE_START_DEDUP_SECS);
+        let within_offline_grace = st
+            .ended_at_sec
+            .is_some_and(|ended| live_start_sec.saturating_sub(ended) <= LIVE_RECONNECT_GRACE_SECS);
+        let within_recent_live = st.ended_at_sec.is_none()
+            && st.last_live_seen_sec.is_some_and(|seen| {
+                live_start_sec.saturating_sub(seen) <= LIVE_RECONNECT_GRACE_SECS
+            });
+
+        if same_accepted || within_offline_grace || within_recent_live {
+            if !same_accepted {
+                st.accepted_start_sec = Some(live_start_sec);
+            }
+            st.ended_at_sec = None;
+            st.last_live_seen_sec = Some(
+                st.last_live_seen_sec
+                    .map_or(live_start_sec.max(now_sec), |p| {
+                        p.max(live_start_sec).max(now_sec)
+                    }),
+            );
+            return true;
+        }
+        false
+    }
+
+    fn record_accepted_live_start(&self, room_id: u64, live_start_sec: u64) {
+        if let Ok(cur) = self.current_session(room_id)
+            && let Ok(mut g) = self.live_state.write()
+        {
+            g.insert(
+                room_id,
+                RoomLiveState {
+                    session_id: cur.session_id,
+                    accepted_start_sec: Some(live_start_sec),
+                    ended_at_sec: None,
+                    last_live_seen_sec: Some(live_start_sec),
+                },
+            );
+        }
     }
 
     pub fn on_live_started(&self, room_id: u64, live_start_sec: u64) -> Result<bool> {
         if room_id == 0 {
             return Ok(false);
         }
-        self.inner
-            .sync_session_marker(
-                &room_partition(room_id),
-                live_start_sec,
-                LIVE_START_DEDUP_SECS,
-                "live",
-                true,
-            )
-            .map_err(Into::into)
+        if live_start_sec > 0 && self.try_continue_live_session(room_id, live_start_sec) {
+            return Ok(false);
+        }
+        let rotated = self.inner.sync_session_marker(
+            &room_partition(room_id),
+            live_start_sec,
+            LIVE_START_DEDUP_SECS,
+            "live",
+            true,
+        )?;
+        if live_start_sec > 0 {
+            self.record_accepted_live_start(room_id, live_start_sec);
+        }
+        Ok(rotated)
     }
 
     pub fn sync_live_start(&self, room_id: u64, live_start_sec: u64) -> Result<bool> {
         if room_id == 0 || live_start_sec == 0 {
             return Ok(false);
         }
-        self.inner
-            .sync_session_marker(
-                &room_partition(room_id),
-                live_start_sec,
-                LIVE_START_DEDUP_SECS,
-                "live",
-                false,
-            )
-            .map_err(Into::into)
+        if self.try_continue_live_session(room_id, live_start_sec) {
+            return Ok(false);
+        }
+        let rotated = self.inner.sync_session_marker(
+            &room_partition(room_id),
+            live_start_sec,
+            LIVE_START_DEDUP_SECS,
+            "live",
+            false,
+        )?;
+        self.record_accepted_live_start(room_id, live_start_sec);
+        Ok(rotated)
     }
 
     pub fn record_event(&self, ev: &RawBiliEvent) -> Result<Option<GiftLogRecord>> {
@@ -1183,6 +1307,21 @@ mod tests {
         assert!(store.on_live_started(3003, t1).unwrap());
         assert!(!store.on_live_started(3003, t1 + 10).unwrap());
         assert!(!store.sync_live_start(3003, t1 + 15).unwrap());
+
+        // Short offline + back online within grace window stays in the same session.
+        let s1 = store.current_session(3003).unwrap().session_id;
+        store.on_live_ended(3003, t1 + 3600);
+        let t_reconnect = t1 + 3600 + 600;
+        assert!(!store.on_live_started(3003, t_reconnect).unwrap());
+        assert!(!store.sync_live_start(3003, t_reconnect).unwrap());
+        assert_eq!(store.current_session(3003).unwrap().session_id, s1);
+
+        // Long offline beyond grace window rolls over to a new session.
+        let t_end_long = t_reconnect + 3600;
+        store.on_live_ended(3003, t_end_long);
+        let t_next_stream = t_end_long + LIVE_RECONNECT_GRACE_SECS + 1;
+        assert!(store.on_live_started(3003, t_next_stream).unwrap());
+        assert_ne!(store.current_session(3003).unwrap().session_id, s1);
 
         let fresh = store
             .fetch_enters_before(FetchEntersBeforeQuery {

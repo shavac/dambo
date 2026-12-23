@@ -285,6 +285,7 @@ html, body {
 
 /* Tab 1: High-Density Single-Line Flow Row */
 .flow-row {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -412,6 +413,7 @@ html, body {
 
 /* Tab 2: SC Cards (Active Pinned + Original-Color Dimmed Expired) */
 .sc-card {
+  flex: 0 0 auto;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -550,6 +552,7 @@ html, body {
 .stat-val.gift { color: var(--accent-gift); }
 
 .rank-row {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 5px;

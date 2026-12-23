@@ -329,11 +329,14 @@ impl DamboRuntime {
                                     snap.uname.as_str()
                                 };
                                 sess.update_room_meta(snap.room_id, snap.uid, room_name);
+                                let prev_live = hub.room_state().is_live;
                                 if snap.live_status == 1
                                     && let Some(start_sec) = snap.start_time.filter(|&t| t > 0)
                                     && let Err(e) = sess.sync_live_start(snap.room_id, start_sec)
                                 {
                                     log::warn!("SessionEventStore sync_live_start failed: {e}");
+                                } else if snap.live_status != 1 && prev_live {
+                                    sess.on_live_ended(snap.room_id, now_unix_ms() / 1000);
                                 }
                                 if let Err(e) = ss.record_room_info(&snap) {
                                     log::warn!("Persist room_info failed: {e}");
@@ -351,6 +354,14 @@ impl DamboRuntime {
                                 if let Err(e) = sess.on_live_started(ev.room_id, start_sec) {
                                     log::warn!("SessionEventStore on_live_started failed: {e}");
                                 }
+                            }
+                            if ev.kind == "preparing" && ev.room_id > 0 {
+                                let end_sec = if ev.timestamp > 0 {
+                                    ev.timestamp / 1000
+                                } else {
+                                    now_unix_ms() / 1000
+                                };
+                                sess.on_live_ended(ev.room_id, end_sec);
                             }
                             if ev.kind == "room_change" && ev.room_id > 0
                                 && let Some(ref title) = ev.title

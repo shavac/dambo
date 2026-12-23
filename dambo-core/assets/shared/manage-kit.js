@@ -300,9 +300,10 @@ export async function mountSchemaManagePage({
     extraActions = [], extraMount = null, translate = (s) => s, onSaved = null,
 }) {
     const D = window.Dambo, el = D.utils.el;
-    if (new URLSearchParams(location.search).get('embed') === '1') document.body.classList.add('is-embedded');
+    const isEmbedded = new URLSearchParams(location.search).get('embed') === '1';
+    if (isEmbedded) document.body.classList.add('is-embedded');
     const lbl = (k, fb) => (translate(k) === k ? fb : translate(k));
-    const presetSel = el('select', { className: 'tb-select tb-select-sm', id: 'preset-select' });
+    const presetSel = el('select', { className: 'tb-select tb-select-sm', id: 'preset-select', disabled: isEmbedded });
     const addPresetBtn = el('button', { className: 'tb-btn tb-btn-sm embed-hide', id: 'btn-add-preset', title: lbl('add_preset', '新建预设') }, '+');
     const delPresetBtn = el('button', { className: 'tb-btn tb-btn-sm tb-btn-danger embed-hide', id: 'btn-del-preset', title: lbl('del_preset', '删除预设') }, '×');
     const dirtyDot = el('span', { className: 'dirty-dot', id: 'dirty-dot' });

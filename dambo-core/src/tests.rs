@@ -27,7 +27,10 @@ async fn test_runtime_pipeline_persistence_and_combo_end() {
     let toml = "[bilibili]\nroom_id = 0\n[server]\nport = 0\nhtml_dir = \"static/html\"\n[event]\nwindow_ms = 60\n[record]\nrecord_raw = false\ndir = \"var/records\"\n";
     let (_dir, cfg) = setup_env("rt_pipe", &["transparent-danmu", "list"], toml);
     let rt = DamboRuntime::from_config_path(&cfg).unwrap();
-    assert_eq!(rt.preset_store.list("canvas@1").len(), 4);
+    assert_eq!(
+        rt.preset_store.list("canvas@1").len(),
+        crate::preset::CANVAS_INITIAL_PRESETS.len()
+    );
     rt.start().await.unwrap();
 
     rt.hub

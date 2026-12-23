@@ -29,21 +29,32 @@ function isRoleOverlayOpen(pluginName, role, preset) {
     return Boolean(p.open_overlay_roles?.includes(role));
 }
 
-function buildUnifiedRow({ pluginName, preset = 'default', displayName, displayCount = 0, openOverlayRoles = [], tooltip = '' }) {
+function buildUnifiedRow({ pluginName, preset = 'default', displayName, displayCount = 0, openOverlayRoles = [], tooltip = '', isScene = false, layerCount = null }) {
     const openSet = new Set(openOverlayRoles || []);
     const activeRole = state.popoverOpen && state.popoverCtx?.pluginName === pluginName && state.popoverCtx?.preset === preset
         ? state.popoverCtx.role : '';
+    const layerTag = isScene && typeof layerCount === 'number' && layerCount > 0
+        ? el('span', {
+            className: 'scene-layer-tag',
+            text: t('hub.scene_layers_count', { count: layerCount }),
+            title: t('hub.section_canvas_hint'),
+        })
+        : null;
     const countNode = displayCount > 0
         ? el('span', { className: 'plugin-display-badge', text: String(displayCount), title: t('hub.display_count_title', { count: displayCount }) })
         : null;
     const roleBtns = ROLES.map(({ key, labelKey }) => {
         const isOpen = key !== 'settings' && openSet.has(key);
         const isPop = activeRole === key;
+        const text = isScene && key === 'settings' ? t('role.arrange') : t(labelKey);
+        const title = key === 'settings'
+            ? t(isScene ? 'role.arrange_name' : 'role.settings_name')
+            : `${t(`role.${key}_name`)} · ${t('popover.shortcut_hint')}`;
         return el('button', {
             type: 'button',
             className: `role-btn${isOpen ? ' is-open' : ''}${isPop ? ' active' : ''}`,
-            text: t(labelKey),
-            title: key === 'settings' ? t('role.settings_name') : `${t(`role.${key}_name`)} · ${t('popover.shortcut_hint')}`,
+            text,
+            title,
             attrs: {
                 'data-role-btn': key,
                 'data-plugin-name': pluginName,
@@ -58,6 +69,7 @@ function buildUnifiedRow({ pluginName, preset = 'default', displayName, displayC
         el('div', { className: 'plugin-row-top' }, [
             el('div', { className: 'plugin-row-main' }, [
                 el('span', { className: 'plugin-row-title', text: displayName, title: tooltip || displayName }),
+                layerTag,
                 countNode,
             ]),
             el('div', { className: 'plugin-role-group' }, roleBtns),
@@ -77,6 +89,7 @@ export function renderPlugins(plugins) {
     if (canvasPlugin && canvasPresets.length > 0) {
         listEl.appendChild(el('div', { className: 'hub-section-header' }, [
             el('span', { className: 'hub-section-title', text: t('hub.section_canvas_presets', { count: canvasPresets.length }) }),
+            el('span', { className: 'hub-section-hint', text: t('hub.section_canvas_hint') }),
         ]));
         for (const pr of canvasPresets) {
             const label = formatPresetDisplayName(pr);
@@ -86,7 +99,9 @@ export function renderPlugins(plugins) {
                 displayName: label,
                 displayCount: Number(pr.display_count || 0),
                 openOverlayRoles: pr.open_overlay_roles || [],
-                tooltip: `/canvas/?preset=${pr.name}`,
+                tooltip: `${t('hub.section_canvas_hint')}\n/canvas/?preset=${pr.name}`,
+                isScene: true,
+                layerCount: typeof pr.layer_count === 'number' ? pr.layer_count : 0,
             }));
         }
     }

@@ -12,7 +12,31 @@ const setText = (id, text) => { const n = $(id); if (n) n.textContent = text; };
 
 const LOCALE_KEY = 'dambo_admin_locale';
 const GRID_STEP = 10, CENTER_SNAP_THRESHOLD = 8, MAX_LAYERS = 64;
-const RESOLUTIONS = { landscape: { width: 1920, height: 1080 }, portrait: { width: 1080, height: 1920 } };
+const RESOLUTION_GROUPS = [
+    {
+        groupKey: 'res_group_live',
+        items: [
+            { id: 'live_1080p', width: 1920, height: 1080, labelKey: 'res_live_1080p' },
+            { id: 'live_720p', width: 1280, height: 720, labelKey: 'res_live_720p' },
+            { id: 'live_1080p_v', width: 1080, height: 1920, labelKey: 'res_live_1080p_v' },
+            { id: 'live_720p_v', width: 720, height: 1280, labelKey: 'res_live_720p_v' },
+            { id: 'live_2k_v', width: 1440, height: 2560, labelKey: 'res_live_2k_v' },
+        ],
+    },
+    {
+        groupKey: 'res_group_desktop',
+        items: [
+            { id: 'desk_4k', width: 3840, height: 2160, labelKey: 'res_desk_4k' },
+            { id: 'desk_2k', width: 2560, height: 1440, labelKey: 'res_desk_2k' },
+            { id: 'desk_uw_2k', width: 3440, height: 1440, labelKey: 'res_desk_uw_2k' },
+            { id: 'desk_uw_1080', width: 2560, height: 1080, labelKey: 'res_desk_uw_1080' },
+            { id: 'desk_16_10_2k', width: 2560, height: 1600, labelKey: 'res_desk_16_10_2k' },
+            { id: 'desk_16_10_1200', width: 1920, height: 1200, labelKey: 'res_desk_16_10_1200' },
+            { id: 'desk_5k', width: 5120, height: 2880, labelKey: 'res_desk_5k' },
+        ],
+    },
+];
+const ALL_RESOLUTIONS = RESOLUTION_GROUPS.flatMap((g) => g.items);
 
 const I18N = {
     page_title: ['画布编排器 · Canvas Preset 编辑器', 'Canvas Editor · Preset Layout Manager', 'キャンバスエディタ · プリセット配置'],
@@ -30,8 +54,21 @@ const I18N = {
     preset_modal_key_hint: ['小写字母或数字开头，仅限 a-z、0-9、-、_（1–32 字符，不可为 default）', 'Start with a-z or 0-9; lowercase letters, digits, -, _ only (1–32 chars, not default)', '英小文字・数字で始まり、a-z / 0-9 / - / _ のみ（1〜32文字・default不可）'],
     create_preset_submit: ['确认创建', 'Create Preset', '作成する'], edit_preset_submit: ['保存修改', 'Save Changes', '変更を保存'],
     res_label: ['分辨率', 'Resolution', '解像度'],
-    res_landscape: ['16:9 (1920×1080)', '16:9 (1920×1080)', '16:9 (1920×1080)'],
-    res_portrait: ['9:16 (1080×1920)', '9:16 (1080×1920)', '9:16 (1080×1920)'],
+    res_group_live: ['直播常用', 'Live Streaming', '配信向け'],
+    res_group_desktop: ['桌面常用', 'Desktop', 'デスクトップ'],
+    res_live_1080p: ['1080p 横屏 16:9 (1920×1080)', '1080p Landscape 16:9 (1920×1080)', '1080p 横 16:9 (1920×1080)'],
+    res_live_720p: ['720p 横屏 16:9 (1280×720)', '720p Landscape 16:9 (1280×720)', '720p 横 16:9 (1280×720)'],
+    res_live_1080p_v: ['1080p 竖屏 9:16 (1080×1920)', '1080p Portrait 9:16 (1080×1920)', '1080p 縦 9:16 (1080×1920)'],
+    res_live_720p_v: ['720p 竖屏 9:16 (720×1280)', '720p Portrait 9:16 (720×1280)', '720p 縦 9:16 (720×1280)'],
+    res_live_2k_v: ['2K 竖屏 9:16 (1440×2560)', '2K Portrait 9:16 (1440×2560)', '2K 縦 9:16 (1440×2560)'],
+    res_desk_4k: ['4K UHD 16:9 (3840×2160)', '4K UHD 16:9 (3840×2160)', '4K UHD 16:9 (3840×2160)'],
+    res_desk_2k: ['2K QHD 16:9 (2560×1440)', '2K QHD 16:9 (2560×1440)', '2K QHD 16:9 (2560×1440)'],
+    res_desk_uw_2k: ['2K 带鱼屏 21:9 (3440×1440)', '2K Ultrawide 21:9 (3440×1440)', '2K ウルトラワイド 21:9 (3440×1440)'],
+    res_desk_uw_1080: ['1080p 带鱼屏 21:9 (2560×1080)', '1080p Ultrawide 21:9 (2560×1080)', '1080p ウルトラワイド 21:9 (2560×1080)'],
+    res_desk_16_10_2k: ['2.5K 16:10 (2560×1600)', '2.5K 16:10 (2560×1600)', '2.5K 16:10 (2560×1600)'],
+    res_desk_16_10_1200: ['WUXGA 16:10 (1920×1200)', 'WUXGA 16:10 (1920×1200)', 'WUXGA 16:10 (1920×1200)'],
+    res_desk_5k: ['5K 16:9 (5120×2880)', '5K 16:9 (5120×2880)', '5K 16:9 (5120×2880)'],
+    res_custom: ['自定义分辨率…', 'Custom…', 'カスタム…'],
     res_custom_w_tip: ['自定义画布宽度 (320–7680)', 'Custom width (320–7680)', 'カスタム幅 (320–7680)'],
     res_custom_h_tip: ['自定义画布高度 (320–7680)', 'Custom height (320–7680)', 'カスタム高さ (320–7680)'],
     snap_text: ['网格吸附 (10px)', 'Grid Snap (10px)', 'グリッド吸着 (10px)'],
@@ -149,7 +186,7 @@ const dom = {
     app: $('canvas-editor-app'), presetSelect: $('preset-select'),
     btnPresetEdit: $('btn-preset-edit'), btnPresetDelete: $('btn-preset-delete'),
     localeSelect: $('locale-select'), btnSaveSync: $('btn-save-sync'), saveDirtyDot: $('save-dirty-dot'),
-    btnResLandscape: $('btn-res-landscape'), btnResPortrait: $('btn-res-portrait'),
+    resPresetSelect: $('res-preset-select'),
     inputResW: $('input-res-w'), inputResH: $('input-res-h'), chkGridSnap: $('chk-grid-snap'),
     btnBgChecker: $('btn-bg-checker'), btnBgDark: $('btn-bg-dark'), btnBgLight: $('btn-bg-light'),
     btnCopyLocked: $('btn-copy-locked-url'),
@@ -226,6 +263,8 @@ function resolvePluginRouteName(pluginId) {
     return clean && !isSelfCanvasId(clean) ? clean : '';
 }
 
+const scenePresetName = () => normalizeLayerPreset(editingPreset);
+
 function buildEffectiveLayerUrl(layer, forPreview) {
     const route = resolvePluginRouteName(layer.plugin_id);
     if (!route) return '';
@@ -241,12 +280,18 @@ function buildEffectiveLayerUrl(layer, forPreview) {
 function buildLayerSettingsUrl(layer) {
     const route = layer ? resolvePluginRouteName(layer.plugin_id) : '';
     if (!route) return '';
-    const preset = normalizeLayerPreset(layer.preset);
+    const preset = scenePresetName();
     const base = `/${encodeURIComponent(route)}/s`;
     return preset !== 'default' ? `${base}?preset=${encodeURIComponent(preset)}` : base;
 }
 
 function openPluginSettingsDrawer(layer) {
+    if (!layer) return;
+    const targetPreset = scenePresetName();
+    if (normalizeLayerPreset(layer.preset) !== targetPreset) {
+        layer.preset = targetPreset;
+        markMutated();
+    }
     const fullUrl = buildLayerSettingsUrl(layer);
     if (!fullUrl || !dom.settingsDrawer || !dom.drawerIframe) return;
     drawerFullUrl = fullUrl;
@@ -255,7 +300,7 @@ function openPluginSettingsDrawer(layer) {
     const embedUrl = `${fullUrl}${fullUrl.includes('?') ? '&' : '?'}embed=1`;
     const meta = resolvePluginMeta(layer.plugin_id);
     dom.drawerTitle.textContent = meta ? formatPluginTitle(meta) : (layer.name || layer.plugin_id);
-    dom.drawerSceneBadge.textContent = `preset: ${normalizeLayerPreset(layer.preset)}`;
+    dom.drawerSceneBadge.textContent = `preset: ${targetPreset}`;
     if (dom.drawerIframe.getAttribute('src') !== embedUrl) dom.drawerIframe.setAttribute('src', embedUrl);
     dom.settingsDrawer.classList.add('open');
     dom.settingsDrawer.setAttribute('aria-hidden', 'false');
@@ -330,7 +375,7 @@ function applyLocale(nextLocale, persist) {
     setText('ui-save-btn-text', saving ? t('btn_saving') : t('btn_save'));
     dom.authInput.placeholder = t('auth_placeholder');
     syncPresetModalText();
-    renderPresetSelectors(); renderPluginLibrary(); renderLayerList(); renderInspector(); updateStageHeaderPills();
+    renderResolutionSelect(); renderPresetSelectors(); renderPluginLibrary(); renderLayerList(); renderInspector(); updateStageHeaderPills();
 }
 
 function renderPresetSelectors() {
@@ -362,10 +407,27 @@ function updateStageViewportScale() {
     dom.stageZoomPill.textContent = `${Math.round(stageScale * 100)}%`;
 }
 
+function findMatchingResolutionId(w, h) {
+    const hit = ALL_RESOLUTIONS.find((r) => r.width === w && r.height === h);
+    return hit ? hit.id : 'custom';
+}
+
+function renderResolutionSelect() {
+    if (!dom.resPresetSelect) return;
+    const currentId = findMatchingResolutionId(layout.resolution.width, layout.resolution.height);
+    const nodes = RESOLUTION_GROUPS.map((grp) =>
+        el('optgroup', { label: t(grp.groupKey) },
+            ...grp.items.map((item) => el('option', { value: item.id, selected: item.id === currentId }, t(item.labelKey))),
+        ),
+    );
+    nodes.push(el('option', { value: 'custom', selected: currentId === 'custom' }, t('res_custom')));
+    dom.resPresetSelect.replaceChildren(...nodes);
+    dom.resPresetSelect.value = currentId;
+}
+
 function updateResolutionControls() {
     const { width: w, height: h } = layout.resolution;
-    dom.btnResLandscape.classList.toggle('active', w === RESOLUTIONS.landscape.width && h === RESOLUTIONS.landscape.height);
-    dom.btnResPortrait.classList.toggle('active', w === RESOLUTIONS.portrait.width && h === RESOLUTIONS.portrait.height);
+    if (dom.resPresetSelect) dom.resPresetSelect.value = findMatchingResolutionId(w, h);
     if (document.activeElement !== dom.inputResW) dom.inputResW.value = String(w);
     if (document.activeElement !== dom.inputResH) dom.inputResH.value = String(h);
     updateStageHeaderPills();
@@ -524,7 +586,7 @@ function addLayerFromPlugin(plugin) {
     const off = (addOffsetStep++ % 6) * 30;
     const layer = {
         id: generateLayerId(), plugin_id: plugin.plugin_id || plugin.plugin_name, name: formatPluginTitle(plugin).slice(0, 64),
-        role: 'display', preset: 'default',
+        role: 'display', preset: scenePresetName(),
         x: snapValue(Math.max(0, Math.round((layout.resolution.width - w) / 2) + off - 60)),
         y: snapValue(Math.max(0, Math.round((layout.resolution.height - h) / 2) + off - 60)),
         width: w, height: h, z_index: maxZIndex() + 1, scale: 1, opacity: 1, visible: true,
@@ -764,15 +826,6 @@ function bindEvents() {
         'preset-edit': () => openPresetModal('edit'),
         'preset-delete': () => deleteCurrentPreset(),
         'save-sync': () => saveLayout(),
-        'set-res': (btn) => {
-            const preset = RESOLUTIONS[btn.dataset.res];
-            if (!preset) return;
-            layout.resolution = { ...preset };
-            dom.inputResW.value = String(preset.width);
-            dom.inputResH.value = String(preset.height);
-            setDirty(true);
-            updateResolutionControls();
-        },
         'set-bg': (btn) => {
             previewBg = btn.dataset.bg || 'checker';
             [dom.btnBgChecker, dom.btnBgDark, dom.btnBgLight].forEach((b) => b.classList.toggle('active', b === btn));
@@ -870,6 +923,21 @@ function bindEvents() {
         loadEditingPreset(next);
     });
     dom.chkGridSnap.addEventListener('change', () => { gridSnap = dom.chkGridSnap.checked; });
+    dom.resPresetSelect?.addEventListener('change', () => {
+        const val = dom.resPresetSelect.value;
+        if (val === 'custom') {
+            dom.inputResW.focus();
+            dom.inputResW.select();
+            return;
+        }
+        const preset = ALL_RESOLUTIONS.find((r) => r.id === val);
+        if (!preset) return;
+        layout.resolution = { width: preset.width, height: preset.height };
+        dom.inputResW.value = String(preset.width);
+        dom.inputResH.value = String(preset.height);
+        setDirty(true);
+        updateResolutionControls();
+    });
 
     [[dom.inputResW, 'width'], [dom.inputResH, 'height']].forEach(([inp, axis]) => {
         inp.addEventListener('input', () => {

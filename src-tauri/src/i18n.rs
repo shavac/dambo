@@ -18,6 +18,7 @@ const CANVAS_PRESET_I18N_KEYS: &[(&str, &str)] = &[
     ("game", "preset.game"),
     ("sing", "preset.sing"),
     ("watch", "preset.watch"),
+    ("desktop", "preset.desktop"),
 ];
 
 pub(crate) fn dicts() -> &'static [HashMap<String, String>; 3] {

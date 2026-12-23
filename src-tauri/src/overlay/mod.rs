@@ -36,6 +36,8 @@ pub(crate) struct PresetRowDto {
     pub(crate) label: String,
     pub(crate) display_count: usize,
     pub(crate) open_overlay_roles: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) layer_count: Option<usize>,
 }
 
 #[derive(Clone, Serialize)]
@@ -754,11 +756,25 @@ pub(crate) fn build_plugin_dtos(
                     let label = i18n::preset_display_name(locale, &pr.name, &pr.label);
                     let display_count = rt.instances.display_count_for(&p.name, Some(&pr.name));
                     let open_overlay_roles = open_roles_for(app, &p.name, &pr.name, excl);
+                    let layer_count = (p.name == "canvas").then(|| {
+                        rt.preset_store
+                            .get_overrides(&p.namedomain, &pr.name)
+                            .ok()
+                            .and_then(|ov| ov.get("layout").cloned())
+                            .and_then(|e| {
+                                e.value
+                                    .get("layers")
+                                    .and_then(|v| v.as_array())
+                                    .map(Vec::len)
+                            })
+                            .unwrap_or(0)
+                    });
                     PresetRowDto {
                         name: pr.name,
                         label,
                         display_count,
                         open_overlay_roles,
+                        layer_count,
                     }
                 })
                 .collect();

@@ -38,11 +38,8 @@
 
       <div class="toolbar-row toolbar-row-secondary">
         <div class="toolbar-group">
-          <span class="toolbar-label" data-i18n="res_label">分辨率</span>
-          <div class="segmented" role="group">
-            <button type="button" class="seg-btn active" id="btn-res-landscape" data-action="set-res" data-res="landscape" data-i18n="res_landscape">16:9 (1920×1080)</button>
-            <button type="button" class="seg-btn" id="btn-res-portrait" data-action="set-res" data-res="portrait" data-i18n="res_portrait">9:16 (1080×1920)</button>
-          </div>
+          <label class="toolbar-label" for="res-preset-select" data-i18n="res_label">分辨率</label>
+          <select id="res-preset-select" class="tb-select" aria-label="Resolution Preset"></select>
           <div class="res-custom-inputs">
             <input type="number" id="input-res-w" class="tb-num-input mono" min="320" max="7680" step="1" value="1920" aria-label="Width" />
             <span class="res-sep" aria-hidden="true">×</span>

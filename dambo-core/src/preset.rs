@@ -24,6 +24,7 @@ pub const CANVAS_INITIAL_PRESETS: &[(&str, &str)] = &[
     ("game", "游戏"),
     ("sing", "歌回"),
     ("watch", "鉴赏"),
+    ("desktop", "桌面"),
 ];
 
 type ApiResult<T> = Result<T, PluginApiError>;
@@ -661,7 +662,10 @@ mod tests {
         // Fresh DB seeds canvas@1 with chat/game/sing/watch (no dashboard/host).
         let canvas_presets: Vec<String> =
             store.list("canvas@1").into_iter().map(|p| p.name).collect();
-        assert_eq!(canvas_presets, vec!["chat", "game", "sing", "watch"]);
+        assert_eq!(
+            canvas_presets,
+            vec!["chat", "game", "sing", "watch", "desktop"]
+        );
 
         // Create, update, override, merge, delete.
         store.create("demo@1", "night", "夜间模式", "desc").unwrap();
