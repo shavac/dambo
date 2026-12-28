@@ -204,7 +204,7 @@ impl DisplayFilter {
         match self.mode {
             FilterMode::ChatOnly => k == "chat",
             FilterMode::PaidOnly => {
-                matches!(k, "superchat" | "super_chat" | "guard") || (k == "gift" && price > 0)
+                matches!(k, "superchat" | "guard") || (k == "gift" && price > 0)
             }
             FilterMode::All => match k {
                 "enter" | "guard_enter" => self.show_enter,
@@ -512,7 +512,7 @@ pub fn format_snapshot_item(it: &SnapshotItem) -> FeedEntry {
                 s.push(spb(format!(" ({p})"), LightYellow));
             }
         }
-        "superchat" | "super_chat" => {
+        "superchat" => {
             s.push(spb(
                 if p.is_empty() {
                     "[SC] ".into()

@@ -6,7 +6,7 @@ use crate::overlay::{
     close_plugin_desktop_window, is_overlay_open, open_plugin_desktop_window,
     open_plugin_settings_page, open_url,
 };
-use crate::qr::{self, QrPollSlot};
+use crate::qr;
 use dambo_core::DamboRuntime;
 use dambo_core::model::RoomStateSnapshot;
 use dambo_core::plugin::PluginInfo;
@@ -200,14 +200,10 @@ pub(crate) fn build_tray_menu_excluding(
         .build()
 }
 
-pub(crate) fn init_tray(
-    app: &tauri::App,
-    runtime: &Arc<DamboRuntime>,
-    qr_slot: &QrPollSlot,
-) -> tauri::Result<()> {
+pub(crate) fn init_tray(app: &tauri::App, runtime: &Arc<DamboRuntime>) -> tauri::Result<()> {
     let app_handle = app.handle();
     let menu = build_tray_menu_excluding(app_handle, runtime, None)?;
-    let (rt_menu, qr_menu) = (runtime.clone(), qr_slot.clone());
+    let rt_menu = runtime.clone();
     let mut tray_builder = TrayIconBuilder::with_id(MAIN_TRAY)
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -223,7 +219,7 @@ pub(crate) fn init_tray(
             }
         })
         .on_menu_event(move |app, event| {
-            handle_tray_menu_event(app, event.id().as_ref(), &rt_menu, &qr_menu);
+            handle_tray_menu_event(app, event.id().as_ref(), &rt_menu);
         });
     if let Some(icon) = app.default_window_icon().cloned() {
         tray_builder = tray_builder.icon(icon);
@@ -390,12 +386,7 @@ fn warn_err<T, E: Into<CmdError>>(res: Result<T, E>, ctx: &str) {
     }
 }
 
-pub(crate) fn handle_tray_menu_event(
-    app: &AppHandle,
-    menu_id: &str,
-    runtime: &Arc<DamboRuntime>,
-    qr_slot: &QrPollSlot,
-) {
+pub(crate) fn handle_tray_menu_event(app: &AppHandle, menu_id: &str, runtime: &Arc<DamboRuntime>) {
     let mut parts = menu_id.splitn(3, ':');
     match (parts.next().unwrap_or(""), parts.next(), parts.next()) {
         ("room", Some(room_str), None) => {
@@ -458,14 +449,9 @@ pub(crate) fn handle_tray_menu_event(
             open_url(runtime.admin_url(None));
         }
         ("relogin", None, None) => {
-            let (app_c, rt_c, qr_c) = (app.clone(), runtime.clone(), qr_slot.clone());
+            let app_c = app.clone();
             tauri::async_runtime::spawn(async move {
-                if rt_c.auth.current_state().is_login {
-                    let _ = rt_c.auth.logout();
-                }
-                if let Ok(false) = qr::ensure_qr_window(&app_c, active_locale(&rt_c)) {
-                    let _ = qr::start_qr_poll_flow(app_c, rt_c, qr_c).await;
-                }
+                let _ = qr::open_qr_login(app_c).await;
             });
         }
         ("open_config_file", None, None) => open_config_file_in_os(runtime),

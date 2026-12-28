@@ -104,20 +104,10 @@ export function stripGiftCountSuffix(content) {
     return s;
 }
 
-export function guardNameForLevel(level) {
-    const n = Number(level || 3);
-    if (n === 1) return '总督';
-    if (n === 2) return '提督';
-    return '舰长';
-}
+export const guardNameForLevel = (level) => Dambo.utils.guardLevelName(level) || '舰长';
 
 /** Format timestamp as HH:MM (no seconds, zero-padded). */
-export function formatHHMM(ts) {
-    const d = new Date(Number(ts || Date.now()));
-    const h = String(d.getHours()).padStart(2, '0');
-    const m = String(d.getMinutes()).padStart(2, '0');
-    return `${h}:${m}`;
-}
+export const formatHHMM = (ts) => Dambo.utils.formatClockTime(ts || Date.now()).slice(0, 5);
 
 export function formatCountdown(ms) {
     const secs = Math.max(0, Math.ceil(Number(ms || 0) / 1000));
@@ -185,13 +175,10 @@ export function shouldHighlightRecord(rec, cfg) {
 export function buildTextShadow(strength, hexColor = '#000000') {
     const s = String(strength || 'medium');
     if (s === 'none') return 'none';
-    const clean = /^#[0-9a-fA-F]{6}$/.test(String(hexColor || '')) ? hexColor : '#000000';
-    const r = parseInt(clean.slice(1, 3), 16);
-    const g = parseInt(clean.slice(3, 5), 16);
-    const b = parseInt(clean.slice(5, 7), 16);
-    if (s === 'soft') return `0 1px 2px rgba(${r}, ${g}, ${b}, 0.65)`;
-    if (s === 'strong') return `0 1px 2px rgba(${r}, ${g}, ${b}, 0.96), 0 0 6px rgba(${r}, ${g}, ${b}, 0.85)`;
-    return `0 1px 2px rgba(${r}, ${g}, ${b}, 0.88), 0 0 4px rgba(${r}, ${g}, ${b}, 0.55)`;
+    const { hexToRgba } = Dambo.utils;
+    if (s === 'soft') return `0 1px 2px ${hexToRgba(hexColor, 0.65)}`;
+    if (s === 'strong') return `0 1px 2px ${hexToRgba(hexColor, 0.96)}, 0 0 6px ${hexToRgba(hexColor, 0.85)}`;
+    return `0 1px 2px ${hexToRgba(hexColor, 0.88)}, 0 0 4px ${hexToRgba(hexColor, 0.55)}`;
 }
 
 export function minPriceToMilli(cfg) {

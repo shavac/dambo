@@ -73,8 +73,7 @@ async function loadSessionData() {
 }
 
 async function inspectArchive(id, showToast) {
-    const raw = await Dambo.storage.get(STORAGE_NS, roomArchiveKey(activeRoomId, id)).catch(() => null)
-        || await Dambo.storage.get(STORAGE_NS, `archive_${id}`).catch(() => null);
+    const raw = await Dambo.storage.get(STORAGE_NS, roomArchiveKey(activeRoomId, id)).catch(() => null);
     if (!raw) return showToast('未找到该归档详情', 'danger');
     const sess = normalizeSession(raw), k = sess.kpi;
     archiveDetailEl.classList.remove('hidden');

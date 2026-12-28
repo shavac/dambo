@@ -10,6 +10,26 @@ use tauri::{AppHandle, Monitor, PhysicalPosition, PhysicalSize, Position, Size, 
 const BOUNDS_SAVE_DEBOUNCE_MS: u64 = 300;
 const MIN_OVERLAP: (i64, i64) = (80, 48);
 
+pub(crate) fn valid_scale(s: f64, fallback: f64) -> f64 {
+    if s > 0.0 && s.is_finite() {
+        s
+    } else {
+        fallback
+    }
+}
+
+pub(crate) fn compute_drag_pos(
+    origin: PhysicalPosition<i32>,
+    scale: f64,
+    dx: f64,
+    dy: f64,
+) -> PhysicalPosition<i32> {
+    PhysicalPosition::new(
+        origin.x.saturating_add((dx * scale).round() as i32),
+        origin.y.saturating_add((dy * scale).round() as i32),
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MonitorRect {
     pub(crate) x: i32,

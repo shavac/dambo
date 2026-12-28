@@ -402,22 +402,6 @@ pub(crate) async fn set_panel_width(window: WebviewWindow, width: f64) -> CmdRes
     apply_expanded_bounds(window, Some(width), false, |_| {}).await
 }
 
-fn valid_scale(s: f64) -> f64 {
-    if s > 0.0 && s.is_finite() { s } else { 1.0 }
-}
-
-fn compute_drag_pos(
-    origin: PhysicalPosition<i32>,
-    scale: f64,
-    dx: f64,
-    dy: f64,
-) -> PhysicalPosition<i32> {
-    PhysicalPosition::new(
-        origin.x.saturating_add((dx * scale).round() as i32),
-        origin.y.saturating_add((dy * scale).round() as i32),
-    )
-}
-
 #[tauri::command]
 pub(crate) async fn begin_panel_move(window: WebviewWindow) -> CmdResult<()> {
     let panel = window.ctx().panel.clone();
@@ -432,7 +416,7 @@ pub(crate) async fn begin_panel_move(window: WebviewWindow) -> CmdResult<()> {
         let Ok(pos) = win_c.outer_position() else {
             return;
         };
-        let scale = valid_scale(win_c.scale_factor().unwrap_or(1.0));
+        let scale = crate::window_bounds::valid_scale(win_c.scale_factor().unwrap_or(1.0), 1.0);
         if let Ok(mut g) = panel.lock()
             && g.dragging
             && g.drag_origin.is_none()
@@ -485,14 +469,17 @@ pub(crate) async fn move_panel_by(window: WebviewWindow, dx: f64, dy: f64) -> Cm
                     let Ok(pos) = win_c.outer_position() else {
                         return;
                     };
-                    let s = valid_scale(win_c.scale_factor().unwrap_or(1.0));
+                    let s =
+                        crate::window_bounds::valid_scale(win_c.scale_factor().unwrap_or(1.0), 1.0);
                     if let Ok(mut g) = panel.lock() {
                         g.drag_origin = Some((pos, s));
                     }
                     (pos, s)
                 }
             };
-            let _ = win_c.set_position(Position::Physical(compute_drag_pos(origin, scale, dx, dy)));
+            let _ = win_c.set_position(Position::Physical(crate::window_bounds::compute_drag_pos(
+                origin, scale, dx, dy,
+            )));
         })
         .is_err()
         && let Ok(mut g) = panel_err.lock()
@@ -525,7 +512,9 @@ pub(crate) async fn end_panel_move(
     let win_c = window.clone();
     let _ = window.run_on_main_thread(move || {
         if let (Some((origin, scale)), Some((dx, dy))) = (origin_opt, pending) {
-            let _ = win_c.set_position(Position::Physical(compute_drag_pos(origin, scale, dx, dy)));
+            let _ = win_c.set_position(Position::Physical(crate::window_bounds::compute_drag_pos(
+                origin, scale, dx, dy,
+            )));
         }
         if let Some(ctx) = win_c.app_handle().try_ctx()
             && let Ok(guard) = ctx.panel.lock()

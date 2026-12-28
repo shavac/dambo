@@ -35,6 +35,7 @@ export const state = {
     miniDurationTimer: null,
     lastSyncedMiniWidth: null,
     pendingAclCount: 0,
+    suppressBlurCloseUntil: 0,
     popoverOpen: false,
     popoverCtx: null, // { pluginName, preset, role, displayName, path, includeToken }
     popoverSelectedIp: '',

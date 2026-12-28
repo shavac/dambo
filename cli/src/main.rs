@@ -177,7 +177,7 @@ async fn run_headless(
         display_url_host(h),
     );
     let banner = format!(
-        "🚀 dambo-cli headless node started:\n   • Listen Address  : {listen}\n   • Control Panel   : http://{uh}:{p}/\n   • OBS Overlay     : http://{uh}:{p}/transparent-danmu/\n   • Danmaku Monitor : http://{uh}:{p}/list/\n   • Plugin Manage   : http://{uh}:{p}/<plugin>/m\n   • Channel A       : ws://{uh}:{p}/ws\n   • Channel B       : ws://{uh}:{p}/ws/ev"
+        "🚀 dambo-cli headless node started:\n   • Listen Address  : {listen}\n   • Control Panel   : http://{uh}:{p}/\n   • OBS Overlay     : http://{uh}:{p}/transparent-danmu/\n   • Danmaku Monitor : http://{uh}:{p}/list/\n   • Plugin Settings : http://{uh}:{p}/<plugin>/s\n   • Channel A       : ws://{uh}:{p}/ws\n   • Channel B       : ws://{uh}:{p}/ws/ev"
     );
     banner.lines().for_each(|l| log::info!("{l}"));
     format_lan_info_plain(&rt.lan_urls(None), 0)
@@ -245,7 +245,7 @@ async fn async_main(args: Args, mut rx: watch::Receiver<bool>) -> Result<()> {
         run_headless(&rt, room_rx, event_rx, &mut rx).await;
     }
     log::info!("🛑 Shutting down dambo-cli...");
-    rt.shutdown();
+    rt.shutdown_and_wait().await;
     ret
 }
 

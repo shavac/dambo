@@ -40,7 +40,7 @@ const PRESETS = {
 };
 
 let currentMeta = null, currentCfg = { ...Engine.DEFAULT_CONFIG }, runtimeTelemetry = null, runtimeFocus = null, recentFeed = [], cfgWatchBound = false;
-const accountsMap = new Map(), quotesMap = new Map(), guardOverridesMap = new Map();
+const accountsMap = new Map(), quotesMap = new Map();
 const toastRaw = createToast($('toast')), showToast = (msg, isErr) => toastRaw(msg, isErr ? 'danger' : 'ok', 3200);
 const makeBadge = (text, cls = '') => el('span', cls ? `badge ${cls}` : 'badge', text);
 const authModal = createAuthModalController({
@@ -176,7 +176,7 @@ $('adjust-cash-form').addEventListener('submit', async (e) => {
     const ex = accountsMap.get(key), acct = ex ? { ...JSON.parse(JSON.stringify(ex)), name } : Engine.createInitialAccount(player, 0, currentCfg, Date.now());
     acct.cash = Engine.roundMoney(Math.max(0, $('adj-op').value === 'set' ? val : Number(acct.cash || 0) + val)); acct.updated_at = Date.now();
     try {
-        if (guardOv !== '') { const pri = Number(guardOv); acct.guard_priority = pri; if (pri === 0) { await Dambo.storage.delete('guard_overrides', key); guardOverridesMap.delete(key); } else { await Dambo.storage.set('guard_overrides', key, pri); guardOverridesMap.set(key, pri); } }
+        if (guardOv !== '') { const pri = Number(guardOv); acct.guard_priority = pri; if (pri === 0) await Dambo.storage.delete('guard_overrides', key); else await Dambo.storage.set('guard_overrides', key, pri); }
         await Dambo.storage.set('accounts', key, acct); accountsMap.set(key, acct); renderAccounts(); showToast(`已更新玩家 ${name} 账户`);
     } catch (err) { handleApiError(err, '更新账户失败'); }
 });
@@ -186,8 +186,8 @@ async function loadAll() {
     try {
         await loadPresetSelector();
         if (!cfgWatchBound) { cfgWatchBound = true; Dambo.config.watch(() => Dambo.config.get().then(populateConfigForm).catch(() => {})); }
-        const [meta, cfg, accts, guards, quotes, rt] = await Promise.all([Dambo.plugin.meta({ force: true }), Dambo.config.get(), Dambo.storage.list('accounts').catch(() => ({})), Dambo.storage.list('guard_overrides').catch(() => ({})), Dambo.memory.list('quotes').catch(() => ({})), Dambo.memory.list('runtime').catch(() => ({}))]);
-        currentMeta = meta; populateConfigForm(cfg); fillMap(accountsMap, accts); fillMap(guardOverridesMap, guards, Number); fillMap(quotesMap, quotes);
+        const [meta, cfg, accts, quotes, rt] = await Promise.all([Dambo.plugin.meta({ force: true }), Dambo.config.get(), Dambo.storage.list('accounts').catch(() => ({})), Dambo.memory.list('quotes').catch(() => ({})), Dambo.memory.list('runtime').catch(() => ({}))]);
+        currentMeta = meta; populateConfigForm(cfg); fillMap(accountsMap, accts); fillMap(quotesMap, quotes);
         runtimeTelemetry = rt?.telemetry || null; runtimeFocus = rt?.focus || null; if (Array.isArray(rt?.recent_feed)) recentFeed = rt.recent_feed;
         renderMetaBadges(); renderAccounts(); renderTelemetry();
     } catch (err) { handleApiError(err, '加载控制台数据失败'); }

@@ -1,5 +1,4 @@
 export const STORAGE_NS = 'radar_rooms';
-export const roomStateKey = (roomId) => `room_${Math.max(0, Math.floor(Number(roomId || 0)))}_state`;
 export const roomVeteransKey = (roomId) => `room_${Math.max(0, Math.floor(Number(roomId || 0)))}_veterans`;
 export const ALL_CHART_WINDOWS = ['5m', '10m', '1h', 'session', 'custom'];
 export const HOT_HISTORY_LIMIT = 60;
@@ -17,8 +16,6 @@ export const GUEST_CATEGORIES = [
     { id: 'relation_tail', priority: 35, tier: 'A', pinKey: 'pin_relation_tail', durKey: 'dur_relation_tail', colorKey: 'color_relation_tail', defaultDur: 12, defaultColor: '#818cf8', labelKey: 'cat_relation_tail' },
     { id: 'high_value', priority: 30, tier: 'A', pinKey: 'pin_high_value', durKey: 'dur_high_value', colorKey: 'color_high_value', defaultDur: 15, defaultColor: '#10b981', labelKey: 'cat_high_value', thresholdKey: 'contribution_threshold', min: 10, max: 100000, step: 10 },
 ];
-
-export const CATEGORY_BY_ID = Object.fromEntries(GUEST_CATEGORIES.map((c) => [c.id, c]));
 
 export const FALLBACK_CONFIG = {
     bg_opacity: 0.3, font_family: '', chart_font_size: 9, pinned_font_size: 11, history_font_size: 10,
@@ -131,8 +128,6 @@ export function normalizeConfig(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const c = { ...FALLBACK_CONFIG, ...src };
     const enabled = parseEnabledWindows(c.enabled_chart_windows);
-    const legacyGuard = src.pin_guard;
-    const legacyDur = src.alert_duration_secs !== undefined ? ci(src.alert_duration_secs, 3, 180, 15) : null;
 
     const out = {
         bg_opacity: clamp(c.bg_opacity, 0, 1, 0.3),
@@ -159,19 +154,12 @@ export function normalizeConfig(raw) {
         locale: ['auto', 'zh-CN', 'en', 'ja'].includes(c.locale) ? c.locale : 'auto',
     };
     for (const cat of GUEST_CATEGORIES) {
-        const rawPin = src[cat.pinKey] !== undefined ? src[cat.pinKey]
-            : (cat.id.startsWith('guard_') && legacyGuard !== undefined ? legacyGuard : true);
-        const rawDur = src[cat.durKey] !== undefined ? src[cat.durKey] : (legacyDur ?? cat.defaultDur);
-        out[cat.pinKey] = rawPin !== false;
-        out[cat.durKey] = ci(rawDur, 3, 180, cat.defaultDur);
+        out[cat.pinKey] = src[cat.pinKey] !== false;
+        out[cat.durKey] = ci(src[cat.durKey] ?? cat.defaultDur, 3, 180, cat.defaultDur);
         out[cat.colorKey] = normalizeHexColor(src[cat.colorKey], cat.defaultColor);
     }
     return out;
 }
-
-export const createBlankRoomState = (roomId) => ({
-    room_id: Math.floor(Number(roomId || 0)), started_at: Date.now(), total_enters: 0, key_enters: 0, entry_timestamps: [], history: [],
-});
 
 export function relationTailTone(tailType, raw) {
     const s = String(raw || '').trim();

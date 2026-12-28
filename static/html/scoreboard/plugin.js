@@ -1,5 +1,5 @@
 import {
-    DEFAULT_CATEGORIES, buildEnabledDimensions, computeSceneContrastVars, createScoreboardEngine,
+    DEFAULT_CATEGORIES, buildEnabledDimensions, createScoreboardEngine,
     formatScoreValue, normalizeCategoryId, normalizeHexColorSafe, normalizeSceneKey, resolveCategoriesCatalog, roundClean,
 } from './shared.js';
 

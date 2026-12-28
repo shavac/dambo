@@ -29,7 +29,7 @@ function isRoleOverlayOpen(pluginName, role, preset) {
     return Boolean(p.open_overlay_roles?.includes(role));
 }
 
-function buildUnifiedRow({ pluginName, preset = 'default', displayName, displayCount = 0, openOverlayRoles = [], tooltip = '', isScene = false, layerCount = null }) {
+function buildUnifiedRow({ pluginName, preset = 'default', displayName, displayCount = 0, openOverlayRoles = [], tooltip = '', isScene = false, layerCount = null, hasInput = false, hasControl = false }) {
     const openSet = new Set(openOverlayRoles || []);
     const activeRole = state.popoverOpen && state.popoverCtx?.pluginName === pluginName && state.popoverCtx?.preset === preset
         ? state.popoverCtx.role : '';
@@ -43,7 +43,10 @@ function buildUnifiedRow({ pluginName, preset = 'default', displayName, displayC
     const countNode = displayCount > 0
         ? el('span', { className: 'plugin-display-badge', text: String(displayCount), title: t('hub.display_count_title', { count: displayCount }) })
         : null;
-    const roleBtns = ROLES.map(({ key, labelKey }) => {
+    const visibleRoles = ROLES.filter(({ key }) => (
+        key === 'display' || key === 'settings' || (key === 'input' && hasInput) || (key === 'control' && hasControl)
+    ));
+    const roleBtns = visibleRoles.map(({ key, labelKey }) => {
         const isOpen = key !== 'settings' && openSet.has(key);
         const isPop = activeRole === key;
         const text = isScene && key === 'settings' ? t('role.arrange') : t(labelKey);
@@ -102,6 +105,8 @@ export function renderPlugins(plugins) {
                 tooltip: `${t('hub.section_canvas_hint')}\n/canvas/?preset=${pr.name}`,
                 isScene: true,
                 layerCount: typeof pr.layer_count === 'number' ? pr.layer_count : 0,
+                hasInput: Boolean(canvasPlugin.has_input),
+                hasControl: Boolean(canvasPlugin.has_control),
             }));
         }
     }
@@ -122,6 +127,8 @@ export function renderPlugins(plugins) {
                 displayCount: Number(p.display_count || 0),
                 openOverlayRoles: p.open_overlay_roles || [],
                 tooltip: [p.description || '', p.route || ''].filter(Boolean).join('\n'),
+                hasInput: Boolean(p.has_input),
+                hasControl: Boolean(p.has_control),
             }));
         }
     }
@@ -419,5 +426,5 @@ export function bindPluginHubEvents() {
     };
     $id('hub-acl-review-btn')?.addEventListener('click', openConsole('acl', 'open_admin_console(acl)'));
     $id('console-open-btn')?.addEventListener('click', openConsole('plugins'));
-    $id('plugin-open-dir-btn')?.addEventListener('click', () => invoke?.('open_plugins_dir').catch(console.error));
+    $id('plugin-open-dir-btn')?.addEventListener('click', () => invoke?.('open_folder', { kind: 'plugins' }).catch(console.error));
 }

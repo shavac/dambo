@@ -8,7 +8,7 @@ use pekv_web::schema::{
 };
 use pekv_web::{ConfigEntryView, DataMeta, DataType, TypedEntry, WriteEntryInput, is_valid_key};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
@@ -110,13 +110,6 @@ pub struct PresetRecord {
     pub created_at: u64,
     #[serde(default)]
     pub updated_at: u64,
-}
-
-impl PresetRecord {
-    pub fn display_label(&self) -> &str {
-        let t = self.label.trim();
-        if t.is_empty() { &self.name } else { t }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -276,11 +269,17 @@ impl PresetStore {
         };
         let mut by_name: BTreeMap<String, PresetRecord> = BTreeMap::new();
         if let Ok(tbl) = txn.open_table(PLUGIN_PRESETS_TABLE) {
-            for item in tbl.iter().into_iter().flatten().flatten() {
+            for item in tbl
+                .range((namedomain, "")..)
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
                 let (dom, pname) = item.0.value();
-                if dom == namedomain
-                    && let Ok(mut rec) = serde_json::from_slice::<PresetRecord>(item.1.value())
-                {
+                if dom != namedomain {
+                    break;
+                }
+                if let Ok(mut rec) = serde_json::from_slice::<PresetRecord>(item.1.value()) {
                     rec.name = pname.to_string();
                     by_name.insert(pname.to_string(), rec);
                 }
@@ -288,9 +287,17 @@ impl PresetStore {
         }
         // Also surface any preset that has config overrides even if metadata wasn't explicitly inserted.
         if let Ok(tbl) = txn.open_table(PLUGIN_PRESET_CONFIGS_TABLE) {
-            for item in tbl.iter().into_iter().flatten().flatten() {
+            for item in tbl
+                .range((namedomain, "", "")..)
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
                 let (dom, pname, _) = item.0.value();
-                if dom == namedomain && !by_name.contains_key(pname) && !is_default_preset(pname) {
+                if dom != namedomain {
+                    break;
+                }
+                if !by_name.contains_key(pname) && !is_default_preset(pname) {
                     by_name.insert(
                         pname.to_string(),
                         PresetRecord {
@@ -429,27 +436,11 @@ impl PresetStore {
                 .remove((namedomain, clean_name.as_str()))
                 .map_err(db_err)?
                 .is_some();
-            let mut cfg_tbl = txn
-                .open_table(PLUGIN_PRESET_CONFIGS_TABLE)
-                .map_err(db_err)?;
-            let keys: Vec<String> = cfg_tbl
-                .iter()
-                .map_err(db_err)?
-                .filter_map(|item| {
-                    let (k, _) = item.ok()?;
-                    let (d, p, key) = k.value();
-                    (d == namedomain && p == clean_name).then(|| key.to_string())
-                })
-                .collect();
-            for key in &keys {
-                cfg_tbl
-                    .remove((namedomain, clean_name.as_str(), key.as_str()))
-                    .map_err(db_err)?;
-            }
-            if !had_meta && keys.is_empty() {
+            let removed = Self::clear_preset_config_in_txn(txn, namedomain, &clean_name)?;
+            if !had_meta && removed == 0 {
                 return Err(not_found(&clean_name));
             }
-            Ok(keys.len())
+            Ok(removed)
         })?;
         self.notify_changed();
         Ok(deleted_entries)
@@ -471,13 +462,16 @@ impl PresetStore {
             Err(TableError::TableDoesNotExist(_)) => return Ok(out),
             Err(e) => return Err(db_err(e)),
         };
-        for item in tbl.iter().map_err(db_err)? {
+        for item in tbl
+            .range((namedomain, clean.as_str(), "")..)
+            .map_err(db_err)?
+        {
             let (k, v) = item.map_err(db_err)?;
             let (d, p, key) = k.value();
-            if d == namedomain
-                && p == clean
-                && let Ok(e) = serde_json::from_slice::<TypedEntry>(v.value())
-            {
+            if d != namedomain || p != clean {
+                break;
+            }
+            if let Ok(e) = serde_json::from_slice::<TypedEntry>(v.value()) {
                 out.insert(key.into(), e);
             }
         }
@@ -568,28 +562,34 @@ impl PresetStore {
         Ok(ok)
     }
 
+    fn clear_preset_config_in_txn(
+        txn: &pekv::redb::WriteTransaction,
+        namedomain: &str,
+        preset_name: &str,
+    ) -> ApiResult<usize> {
+        let mut tbl = txn
+            .open_table(PLUGIN_PRESET_CONFIGS_TABLE)
+            .map_err(db_err)?;
+        let mut keys = Vec::new();
+        for item in tbl.range((namedomain, preset_name, "")..).map_err(db_err)? {
+            let (k, _) = item.map_err(db_err)?;
+            let (d, p, key) = k.value();
+            if d != namedomain || p != preset_name {
+                break;
+            }
+            keys.push(key.to_string());
+        }
+        for key in &keys {
+            tbl.remove((namedomain, preset_name, key.as_str()))
+                .map_err(db_err)?;
+        }
+        Ok(keys.len())
+    }
+
     pub fn clear_preset_config(&self, namedomain: &str, preset_name: &str) -> ApiResult<usize> {
         let clean = validate_custom_preset_name(preset_name)?;
         let _g = self.write_lock.lock().expect("PresetStore poisoned");
-        let n = self.with_txn(|txn| {
-            let mut tbl = txn
-                .open_table(PLUGIN_PRESET_CONFIGS_TABLE)
-                .map_err(db_err)?;
-            let keys: Vec<String> = tbl
-                .iter()
-                .map_err(db_err)?
-                .filter_map(|item| {
-                    let (k, _) = item.ok()?;
-                    let (d, p, key) = k.value();
-                    (d == namedomain && p == clean).then(|| key.to_string())
-                })
-                .collect();
-            for key in &keys {
-                tbl.remove((namedomain, clean.as_str(), key.as_str()))
-                    .map_err(db_err)?;
-            }
-            Ok(keys.len())
-        })?;
+        let n = self.with_txn(|txn| Self::clear_preset_config_in_txn(txn, namedomain, &clean))?;
         if n > 0 {
             self.notify_changed();
         }
@@ -604,27 +604,19 @@ impl PresetStore {
         let Ok(tbl) = txn.open_table(PLUGIN_PRESET_CONFIGS_TABLE) else {
             return counts;
         };
-        for item in tbl.iter().into_iter().flatten().flatten() {
+        for item in tbl
+            .range((namedomain, "", "")..)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             let (d, p, _) = item.0.value();
-            if d == namedomain {
-                *counts.entry(p.to_string()).or_insert(0) += 1;
+            if d != namedomain {
+                break;
             }
+            *counts.entry(p.to_string()).or_insert(0) += 1;
         }
         counts
-    }
-
-    pub fn list_all_plugin_preset_names(&self) -> BTreeMap<String, BTreeSet<String>> {
-        let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let Ok(txn) = self.db.begin_read() else {
-            return map;
-        };
-        if let Ok(tbl) = txn.open_table(PLUGIN_PRESETS_TABLE) {
-            for item in tbl.iter().into_iter().flatten().flatten() {
-                let (d, p) = item.0.value();
-                map.entry(d.to_string()).or_default().insert(p.to_string());
-            }
-        }
-        map
     }
 }
 

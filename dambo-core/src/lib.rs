@@ -35,7 +35,7 @@ use crate::{
     },
     plugin::{PluginInfo, PluginRegistry},
     presence::{InstanceRegistry, PageRole},
-    preset::{PresetRecord, PresetStore, append_preset_query},
+    preset::{PresetStore, append_preset_query},
     recorder::Recorder,
     server::AppState,
     session_store::SessionEventStore,
@@ -90,7 +90,6 @@ pub struct DamboRuntime {
     pub config_manager: ConfigManager,
     pub base_dir: PathBuf,
     pub html_dir: PathBuf,
-    pub assets_dir: PathBuf,
     pub rec_dir: PathBuf,
     pub log_dir: PathBuf,
     pub config: Arc<Config>,
@@ -111,7 +110,6 @@ pub struct DamboRuntime {
     pub started_at: Instant,
     pub started_at_ms: u64,
     startup_auto_connect: Arc<AtomicBool>,
-    loopback_accessible: Arc<AtomicBool>,
     last_danmaku_sent_at: Arc<Mutex<Option<Instant>>>,
     service_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     cancel: CancellationToken,
@@ -158,8 +156,6 @@ impl DamboRuntime {
             max_plugin_count: cfg.server.asset_max_plugin_count,
         };
         let cancel = CancellationToken::new();
-        let ip = resolve_bind_addr(&cfg.server.host, cfg.server.port).ip();
-        let lo = ip.is_loopback() || ip.is_unspecified();
         let rec = Recorder::new(
             rec_raw,
             rec_dir.clone(),
@@ -169,7 +165,6 @@ impl DamboRuntime {
             config_manager,
             base_dir,
             html_dir: html_dir.clone(),
-            assets_dir: assets_dir.clone(),
             rec_dir,
             log_dir,
             state_store,
@@ -190,7 +185,6 @@ impl DamboRuntime {
             started_at: Instant::now(),
             started_at_ms: now_unix_ms(),
             startup_auto_connect: Arc::new(AtomicBool::new(auto)),
-            loopback_accessible: Arc::new(AtomicBool::new(lo)),
             last_danmaku_sent_at: Arc::new(Mutex::new(None)),
             service_tasks: Mutex::new(Vec::new()),
             cancel,
@@ -222,9 +216,6 @@ impl DamboRuntime {
         })
     }
 
-    pub fn is_loopback_accessible(&self) -> bool {
-        self.loopback_accessible.load(Ordering::Acquire)
-    }
     pub fn local_http_origin(&self) -> String {
         format!("http://127.0.0.1:{}", self.config.server.port)
     }
@@ -261,13 +252,6 @@ impl DamboRuntime {
             _ => "/",
         };
         format!("{}{suf}", self.local_http_origin())
-    }
-
-    pub fn list_plugin_presets(&self, plugin_name: &str) -> Vec<PresetRecord> {
-        self.plugins
-            .get(plugin_name)
-            .map(|p| self.preset_store.list(&p.namedomain))
-            .unwrap_or_default()
     }
 
     pub fn presets_rx(&self) -> watch::Receiver<u64> {
@@ -397,16 +381,20 @@ impl DamboRuntime {
     pub async fn start_with_room_override(&self, room_override: Option<&str>) -> Result<()> {
         let host = &self.config.server.host;
         let addr = resolve_bind_addr(host, self.config.server.port);
-        let bound = server::bind_server(host, addr, Some(&self.loopback_accessible)).await?;
+        let bound = server::bind_server(host, addr).await?;
 
         let dispatch_h = self.spawn_event_dispatcher();
         let (ee, ec) = (self.event_engine.clone(), self.cancel.child_token());
         let engine_h = tokio::spawn(async move { ee.run(ec).await });
-        if let Err(e) = self.plugins.start_watching(self.cancel.child_token()) {
-            log::warn!("Plugin directory watcher disabled: {e}");
-        }
+        let watch_h = match self.plugins.start_watching(self.cancel.child_token()) {
+            Ok(h) => h,
+            Err(e) => {
+                log::warn!("Plugin directory watcher disabled: {e}");
+                None
+            }
+        };
         plugin::sync_declared_topics_for_plugins(&self.plugin_store, &self.plugins.list()).await;
-        plugin_hub::spawn_hub_watchers(
+        let hub_watch_h = plugin_hub::spawn_hub_watchers(
             self.plugin_hub.clone(),
             self.preset_store.clone(),
             self.plugins.clone(),
@@ -456,7 +444,11 @@ impl DamboRuntime {
                 lease_h,
                 session_cp_h,
                 stream_bridge_h,
+                hub_watch_h,
             ]);
+            if let Some(h) = watch_h {
+                tasks.push(h);
+            }
         }
 
         let res = if let Some(raw) = room_override {
@@ -653,15 +645,17 @@ pub(crate) async fn send_danmaku_with(
             max: DANMAKU_MAX_CHARS,
         });
     }
-    if last_sent
-        .lock()
-        .is_ok_and(|g| g.is_some_and(|p| p.elapsed() < Duration::from_secs(1)))
-    {
-        return Err(SendDanmakuError::RateLimited("cooldown".into()));
-    }
-    auth.send_danmaku(room.room_id, trimmed).await?;
-    if let Ok(mut g) = last_sent.lock() {
-        *g = Some(Instant::now());
+    let prev_sent = {
+        let mut g = last_sent.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_some_and(|p| p.elapsed() < Duration::from_secs(1)) {
+            return Err(SendDanmakuError::RateLimited("cooldown".into()));
+        }
+        g.replace(Instant::now())
+    };
+    if let Err(err) = auth.send_danmaku(room.room_id, trimmed).await {
+        let mut g = last_sent.lock().unwrap_or_else(|e| e.into_inner());
+        *g = prev_sent;
+        return Err(err);
     }
     Ok(())
 }

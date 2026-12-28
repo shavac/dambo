@@ -11,9 +11,6 @@
   "tray.plugin_open_settings": "Open Settings",
   "tray.plugin_open_dir": "Open Plugins Folder...",
   "tray.language_menu": "Language",
-  "tray.language_zh_cn": "简体中文",
-  "tray.language_ja": "日本語",
-  "tray.language_en": "English",
   "tray.relogin": "Re-login",
   "tray.open_config": "Open Config File",
   "tray.open_records": "Open Recordings Folder",
@@ -73,7 +70,6 @@
   "plugin.trigger_title": "Open Widgets & Multi-Widget Scenes",
   "plugin.empty": "No plugins found in static/html/",
   "plugin.open_dir": "Open Plugins Folder",
-  "plugin.copied": "Copied",
 
   "hub.trigger_label": "Widgets & Scenes",
   "hub.section_canvas_presets": "Multi-Widget Scenes ({count})",
@@ -88,13 +84,10 @@
   "hub.qr_close_title": "Close",
 
   "more.title": "More actions",
-  "more.always_on_top": "📌 Always on Top",
   "more.open_config": "📄 Open Config File",
   "more.open_records": "📼 Open Recordings Folder",
   "more.open_logs": "📝 Open Logs Folder",
   "more.language": "🌐 Language",
-  "more.relogin": "🔄 Re-login",
-  "more.logout": "🚪 Sign Out",
   "more.minimize_title": "Minimize to tray",
   "more.quit_title": "Quit Dambo",
 
@@ -111,7 +104,6 @@
   "qr.refresh_failed": "Failed to refresh QR code: {error}",
   "qr.poll_failed": "Failed to check login status: {error}",
 
-  "toast.copied_url": "Copied",
   "toast.opened_desktop": "Opened overlay: {name}",
   "toast.closed_desktop": "Closed overlay: {name}",
   "toast.opened_web": "Opened in browser: {name}",
@@ -130,8 +122,6 @@
 
   "danmaku.toggle_title": "Send danmaku",
   "danmaku.disabled_not_logged_in": "Sign in with Bilibili first to send danmaku",
-  "danmaku.disabled_not_connected": "Connect to a live room first to send danmaku",
-  "danmaku.disabled_both": "Sign in and connect to a live room to send danmaku",
   "danmaku.placeholder": "Send a danmaku (Enter to send, max 40 chars)...",
   "danmaku.send": "Send",
   "danmaku.sending": "Sending",
@@ -147,7 +137,6 @@
   "startup.port_in_use": "Port {addr} is already in use (another Dambo or dambo-cli instance may still be running).\n\nClose the existing instance or change [server].port in config before restarting.",
   "startup.server_failed": "Failed to start local server: {error}",
 
-  "console.trigger_label": "Console",
   "console.trigger_title": "Open Plugin Manager in browser",
 
   "lan.mode_open": "Open Mode",

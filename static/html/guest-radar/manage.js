@@ -37,8 +37,6 @@ const SCHEMA_FIELDS = [
     { key: 'chart_cycle_secs', type: 'number', widget: 'number', min: 0, max: 120, group: 'sec_chart', label: 'lbl_cycle_secs' },
 ];
 
-if (new URLSearchParams(location.search).get('embed') === '1') document.body.classList.add('is-embedded');
-
 const root = document.getElementById('dambo-manage-root') || document.body;
 const presetSel = el('select', { className: 'tb-select tb-select-sm', id: 'preset-select' });
 const addPresetBtn = el('button', { className: 'tb-btn tb-btn-sm embed-hide', id: 'btn-add-preset', title: '新建预设' }, '+');

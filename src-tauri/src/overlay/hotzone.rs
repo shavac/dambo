@@ -28,13 +28,7 @@ pub(super) fn is_linux_wayland_session() -> bool {
     false
 }
 
-fn valid_scale(s: f64, fallback: f64) -> f64 {
-    if s > 0.0 && s.is_finite() {
-        s
-    } else {
-        fallback
-    }
-}
+use crate::window_bounds::valid_scale;
 
 pub(crate) fn compute_overlay_local_logical_point(
     cursor_physical: (f64, f64),

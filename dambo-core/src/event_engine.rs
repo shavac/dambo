@@ -82,9 +82,9 @@ pub fn normalize_short_chat_key(content: &str) -> String {
 
 fn ingress_tier(ev: &RawBiliEvent, min_chars: usize) -> u8 {
     match ev.kind.as_str() {
-        "superchat" | "super_chat" | "guard" | "live" | "preparing" | "room_change"
-        | "room_silent" | "superchat_delete" | "room_block" | "warning" | "cut_off"
-        | "reconnected" | "combo_end" | "room_info" => 4,
+        "superchat" | "guard" | "live" | "preparing" | "room_change" | "room_silent"
+        | "superchat_delete" | "room_block" | "warning" | "cut_off" | "reconnected"
+        | "combo_end" | "room_info" => 4,
         "gift" | "guard_enter" => 3,
         "follow" | "share" | "special_follow" | "mutual_follow" => 2,
         "chat" => u8::from(is_passthrough_chat(ev, min_chars)) + 1,
@@ -194,7 +194,6 @@ fn item_from_raw(ev: RawBiliEvent, face: Option<String>, count: u32) -> EventIte
         guard_level: ev.guard_level,
         batch_combo_id: ev.batch_combo_id,
         ids: ev.ids,
-        ..Default::default()
     }
 }
 
@@ -281,15 +280,6 @@ fn combo_id(ev: &RawBiliEvent) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
-fn gift_base_name(content: &str) -> String {
-    if let Some((name, suf)) = content.rsplit_once(" x")
-        && suf.chars().all(|c| c.is_ascii_digit())
-    {
-        return name.trim().into();
-    }
-    content.trim().into()
-}
-
 pub struct EventEngine {
     pub window_ms: u64,
     pub dedup_enabled: bool,
@@ -321,9 +311,6 @@ impl EventEngine {
 
     pub fn subscribe(&self) -> broadcast::Receiver<ChannelBMessage> {
         self.tx.subscribe()
-    }
-    pub fn sender(&self) -> broadcast::Sender<ChannelBMessage> {
-        self.tx.clone()
     }
     pub fn enqueue(&self, ev: RawBiliEvent) -> bool {
         self.queue.push(ev)
@@ -398,7 +385,6 @@ impl EventEngine {
         combos: &mut HashMap<String, ComboBucket>,
     ) {
         match ev.kind.as_str() {
-            "room_info" => self.emit_room_info(ev),
             "combo_end" => {
                 if let Some(id) = combo_id(&ev)
                     && let Some((k, b)) = combos.remove_entry(id)
@@ -443,7 +429,10 @@ impl EventEngine {
                     {
                         self.emit_combo(k, b);
                     }
-                    let (cid, gift_name) = (cid.to_string(), gift_base_name(&ev.content));
+                    let (cid, gift_name) = (
+                        cid.to_string(),
+                        crate::session_store::strip_gift_count_suffix(&ev.content),
+                    );
                     let b = ComboBucket {
                         ev,
                         gift_name,

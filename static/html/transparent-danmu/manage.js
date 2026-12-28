@@ -50,7 +50,6 @@ const SAMPLES = [
 ];
 
 const $ = (id) => document.getElementById(id);
-if (Dambo.utils.getQueryParam('embed') === '1') document.body.classList.add('is-embedded');
 const showToast = createToast($('toast')), dirtyTracker = createDirtyTracker();
 dirtyTracker.onChange((d) => $('save-dirty-dot')?.classList.toggle('active', d));
 const authModal = createAuthModalController({ modalEl: $('auth-modal'), inputEl: $('auth-token-input'), submitBtn: $('btn-auth-submit'), cancelBtn: $('btn-auth-cancel'), errorEl: $('auth-error-text'), onUnlock: (tok) => Dambo.plugin.unlockManage(tok) });

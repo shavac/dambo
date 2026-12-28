@@ -77,6 +77,9 @@ export async function copyToClipboard(text) {
 }
 
 export function resolveLocale(raw, fallback = 'zh-CN') {
+    if (typeof window !== 'undefined' && window.Dambo?.utils?.resolveLocale) {
+        return window.Dambo.utils.resolveLocale(raw, fallback);
+    }
     const src = raw && raw !== 'auto' ? raw : (document.documentElement.dataset.damboLocale || localStorage.getItem('dambo.locale') || navigator.language || fallback);
     const s = String(src || '').trim().toLowerCase();
     return s.startsWith('en') ? 'en' : s.startsWith('ja') ? 'ja' : s.startsWith('zh') ? 'zh-CN' : fallback;
@@ -357,7 +360,7 @@ export async function mountSchemaManagePage({
             curPreset !== 'default' && D.config.getEntryForPreset ? D.config.getEntryForPreset(curPreset).catch(() => ({})) : Promise.resolve({}),
         ]);
         draft = normalize(cfg || {});
-        overrides = new Set(Object.entries(entryMap || {}).filter(([, v]) => v?.overridden).map(([k]) => k));
+        overrides = new Set(Object.entries(entryMap || {}).filter(([, v]) => Boolean(v?.overridden || v?.source === 'preset_override')).map(([k]) => k));
         formApi.sync(draft, overrides);
         tracker.setInitial(draft);
     }

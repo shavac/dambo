@@ -146,16 +146,6 @@ fn open_os_target(kind: &str, rt: &DamboRuntime) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub(crate) async fn open_plugins_dir(ctx: State<'_, AppContext>) -> CmdResult<()> {
-    open_os_target("plugins", &ctx.runtime)
-}
-
-#[tauri::command]
-pub(crate) async fn open_config_file(ctx: State<'_, AppContext>) -> CmdResult<()> {
-    open_os_target("config", &ctx.runtime)
-}
-
-#[tauri::command]
 pub(crate) async fn open_folder(kind: String, ctx: State<'_, AppContext>) -> CmdResult<()> {
     open_os_target(&kind, &ctx.runtime)
 }

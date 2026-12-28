@@ -1,5 +1,5 @@
 import {
-    DEFAULT_CATEGORIES, PERIOD_DEFINITIONS, computeSceneContrastVars, createScoreboardEngine, formatScoreValue,
+    DEFAULT_CATEGORIES, PERIOD_DEFINITIONS, createScoreboardEngine, formatScoreValue,
     normalizeCategoryId, normalizeHexColorSafe, normalizeSceneKey, parseCanonicalIdentity, periodLabelOf,
     pickFirstNumber, resolveCategoriesCatalog, resolveVisiblePeriods, roundClean, sanitizeKvKey,
 } from './shared.js';

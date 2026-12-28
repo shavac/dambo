@@ -44,7 +44,7 @@ const normalize = (c) => ({
     highlight_min_cny: Math.round(clamp(c?.highlight_min_cny, 0, 100000, 30)),
     highlight_stay_sec: Math.round(clamp(c?.highlight_stay_sec, 3, 120, 15)),
     text_shadow_strength: ['none', 'soft', 'medium', 'strong'].includes(c?.text_shadow_strength) ? c.text_shadow_strength : 'medium',
-    text_shadow_color: /^#[0-9a-fA-F]{6}$/.test(String(c?.text_shadow_color || '')) ? c.text_shadow_color : '#000000',
+    text_shadow_color: Dambo.utils.normalizeHexColor(c?.text_shadow_color, '#000000'),
     locale: c?.locale || 'auto',
 });
 

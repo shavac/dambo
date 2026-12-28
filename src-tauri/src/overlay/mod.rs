@@ -166,22 +166,6 @@ fn set_hotzone_ui(win: &WebviewWindow, active: bool, in_top_bar: bool) {
     );
 }
 
-fn valid_scale(s: f64) -> f64 {
-    if s > 0.0 && s.is_finite() { s } else { 1.0 }
-}
-
-fn compute_drag_pos(
-    origin: PhysicalPosition<i32>,
-    scale: f64,
-    dx: f64,
-    dy: f64,
-) -> PhysicalPosition<i32> {
-    PhysicalPosition::new(
-        origin.x.saturating_add((dx * scale).round() as i32),
-        origin.y.saturating_add((dy * scale).round() as i32),
-    )
-}
-
 fn default_overlay_size(plugin: Option<&PluginInfo>) -> (f64, f64) {
     let w = f64::from(plugin.and_then(|p| p.obs_width).unwrap_or(420)).max(OVERLAY_MIN_SIZE.0);
     let h = f64::from(plugin.and_then(|p| p.obs_height).unwrap_or(720)).max(OVERLAY_MIN_SIZE.1);
@@ -253,7 +237,7 @@ impl OverlayRegistry {
             let Ok(pos) = win_c.outer_position() else {
                 return;
             };
-            let scale = valid_scale(win_c.scale_factor().unwrap_or(1.0));
+            let scale = crate::window_bounds::valid_scale(win_c.scale_factor().unwrap_or(1.0), 1.0);
             if let Ok(mut g) = reg.inner.lock()
                 && let Some(st) = g.windows.get_mut(&label)
                 && st.touch_interacting
@@ -311,7 +295,10 @@ impl OverlayRegistry {
                         let Ok(pos) = win_c.outer_position() else {
                             return;
                         };
-                        let s = valid_scale(win_c.scale_factor().unwrap_or(1.0));
+                        let s = crate::window_bounds::valid_scale(
+                            win_c.scale_factor().unwrap_or(1.0),
+                            1.0,
+                        );
                         if let Ok(mut g) = reg.inner.lock()
                             && let Some(st) = g.windows.get_mut(&label)
                         {
@@ -320,7 +307,7 @@ impl OverlayRegistry {
                         (pos, s)
                     }
                 };
-                let pos = compute_drag_pos(origin, scale, dx, dy);
+                let pos = crate::window_bounds::compute_drag_pos(origin, scale, dx, dy);
                 let _ = win_c.set_position(Position::Physical(pos));
             })
             .is_err()
@@ -353,8 +340,9 @@ impl OverlayRegistry {
         let win_c = win.clone();
         let _ = win.run_on_main_thread(move || {
             if let (Some((origin, scale)), Some((dx, dy))) = (origin_opt, pending) {
-                let _ =
-                    win_c.set_position(Position::Physical(compute_drag_pos(origin, scale, dx, dy)));
+                let _ = win_c.set_position(Position::Physical(
+                    crate::window_bounds::compute_drag_pos(origin, scale, dx, dy),
+                ));
             }
             if let Some((plugin_name, role, preset)) = parse_overlay_label(&label)
                 && let Some(ctx) = win_c.app_handle().try_ctx()

@@ -3,11 +3,11 @@ import { DEFAULTS, CONFIG_KEYS, FIELD_SPECS, normalizeField, applyVisualStyles, 
 const U = Dambo.utils, $ = (id) => document.getElementById(id);
 const overlayLayout = document.querySelector('.overlay-layout'), scPinBar = $('sc-pin-bar'), container = $('danmaku-container'), enterDock = $('enter-dock');
 const params = new URLSearchParams(location.search);
-const hasQ = Object.fromEntries(CONFIG_KEYS.map((k) => [k, k === 'bg_opacity' ? (params.has('bg_opacity') || params.has('opacity')) : params.has(k)]));
+const hasQ = Object.fromEntries(CONFIG_KEYS.map((k) => [k, params.has(k)]));
 const cfg = { ...DEFAULTS };
-for (const k of CONFIG_KEYS) if (hasQ[k]) cfg[k] = FIELD_SPECS[k]?.type === 'bool' ? U.getQueryBool(k, DEFAULTS[k]) : normalizeField(k, k === 'bg_opacity' ? (params.get('bg_opacity') ?? params.get('opacity')) : U.getQueryParam(k, String(DEFAULTS[k])));
+for (const k of CONFIG_KEYS) if (hasQ[k]) cfg[k] = FIELD_SPECS[k]?.type === 'bool' ? U.getQueryBool(k, DEFAULTS[k]) : normalizeField(k, U.getQueryParam(k, String(DEFAULTS[k])));
 
-const FADE_MS = 280, IGNORED = new Set(['room_info', 'session_end', 'reconnected', 'superchat_delete', 'combo_end']);
+const FADE_MS = 280, IGNORED = new Set(['room_info', 'reconnected', 'superchat_delete', 'combo_end']);
 const INTERACT_ICONS = { guard_enter: '', follow: '❤️', special_follow: '⭐', mutual_follow: '🤝', share: '🔗', like: '👍' };
 const SYS_SPECS = {
     live: { icon: '🟢', fb: '直播开始' }, preparing: { icon: '🌙', fb: '主播下播' }, room_change: { icon: '📢', pre: '房间变更：', fb: '房间信息变更' },

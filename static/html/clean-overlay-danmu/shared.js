@@ -58,7 +58,7 @@ export function applyStyleVars(target, vp, cfg) {
 export function buildDanmuElement(item, cfg, renderContentFn = Dambo.utils.renderContent) {
     const { el, createAvatar, guardLevelName, isSuperChat, formatPrice } = Dambo.utils;
     const meta = [], lvl = Number(item.guard_level || 0), gName = guardLevelName(lvl);
-    const mRid = Number(item.medal_room_id || 0), iRid = Number(item.room_id || 0), mLvl = Number(item.medal_level || 0);
+    const mRid = Number(item.medal_room_id || 0), iRid = Number(item.room_id || 0);
     if (cfg.show_avatar) meta.push(createAvatar(item, 'cod-avatar'));
     if (cfg.show_guard && gName && GUARD_ICONS[lvl]) meta.push(el('span', `cod-guard guard-level-${lvl}`, `${GUARD_ICONS[lvl]} ${gName}`));
     if (cfg.show_medal && item.medal_name && !(mRid > 0 && iRid > 0 && mRid !== iRid)) {

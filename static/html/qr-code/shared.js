@@ -18,9 +18,6 @@ export const FALLBACK_CONFIG = {
 const I18N_ROWS = {
   plugin_title: ['二维码挂件', 'QR Code Overlay', 'QRコードウィジェット'],
   manage_title: ['二维码挂件 · 预设与样式编排台', 'QR Code Overlay · Presets & Style Studio', 'QRコードウィジェット · プリセット＆スタイル編集'],
-  scene_label: ['目标场景', 'Scene', '対象シーン'],
-  btn_copy_scene_url: ['复制本场景浏览器源', 'Copy Scene URL', 'シーンURLをコピー'],
-  btn_copy_follow_url: ['复制随动浏览器源', 'Copy Follow URL', '追従URLをコピー'],
   btn_reset: ['恢复默认', 'Reset', '初期化'],
   btn_save: ['保存并同步', 'Save & Sync', '保存して同期'],
   btn_saving: ['保存中…', 'Saving…', '保存中…'],
@@ -85,7 +82,6 @@ const I18N_ROWS = {
   auth_cancel: ['取消', 'Cancel', 'キャンセル'],
   auth_submit: ['解锁并重试', 'Unlock & Retry', '解除して再試行'],
   auth_failed: ['令牌验证失败：{{error}}', 'Unlock failed: {{error}}', '認証エラー：{{error}}'],
-  scene_unselected: ['暂无可用场景', 'No Scenes', 'シーンなし'],
   toast_saved: ['已保存并同步到「{{scene}}」', 'Saved & synced to "{{scene}}"', '「{{scene}}」に保存・同期しました'],
   toast_save_failed: ['保存失败：{{error}}', 'Save failed: {{error}}', '保存失敗：{{error}}'],
   toast_reset_ok: ['已恢复「{{scene}}」的默认配置', 'Reset "{{scene}}" to default', '「{{scene}}」を初期設定に戻しました'],

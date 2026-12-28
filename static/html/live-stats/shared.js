@@ -248,10 +248,6 @@ export async function loadRoomSession(roomId, rs = null) {
         const norm = normalizeSession(saved);
         if (id <= 0 || !norm.room_id || Number(norm.room_id) === id) { if (id > 0) norm.room_id = id; return norm; }
     }
-    if (id > 0) {
-        const leg = await Dambo.storage.get(STORAGE_NS, KEY_CURRENT).catch(() => null);
-        if (leg && Number(leg.room_id) === id) { const norm = normalizeSession(leg); await Dambo.storage.set(STORAGE_NS, key, norm).catch(() => {}); return norm; }
-    }
     return createEmptySession(rs || (id > 0 ? { room_id: id } : null));
 }
 
@@ -265,9 +261,7 @@ export async function loadRoomVeterans(roomId) {
 
 export async function loadRoomArchiveIndex(roomId) {
     const id = rid(roomId), idx = await Dambo.storage.get(STORAGE_NS, roomArchiveIndexKey(id)).catch(() => null);
-    if (Array.isArray(idx)) return idx;
-    if (id > 0) { const leg = await Dambo.storage.get(STORAGE_NS, KEY_ARCHIVE_INDEX).catch(() => null); if (Array.isArray(leg)) return leg.filter((x) => x && Number(x.room_id) === id); }
-    return [];
+    return Array.isArray(idx) ? idx : [];
 }
 
 export async function archiveAndStartNewSession(currentSession, roomState = null) {

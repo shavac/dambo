@@ -259,12 +259,8 @@ pub fn normalize_version_value(raw: Option<&serde_json::Value>, name: &str) -> (
 }
 
 pub fn compare_version_strs(a: &str, b: &str) -> Ordering {
-    let norm = |s| join_segs(&parse_version_str(s).unwrap_or_else(|| vec![0]));
-    match version_compare::compare(norm(a), norm(b)) {
-        Ok(version_compare::Cmp::Lt) => Ordering::Less,
-        Ok(version_compare::Cmp::Gt) => Ordering::Greater,
-        _ => Ordering::Equal,
-    }
+    let norm = |s| parse_version_str(s).unwrap_or_else(|| vec![0]);
+    norm(a).cmp(&norm(b))
 }
 
 fn is_valid_export_ident(raw: &str) -> bool {
@@ -542,7 +538,10 @@ impl PluginRegistry {
     }
 
     #[cfg(feature = "file-watcher")]
-    pub fn start_watching(self: &Arc<Self>, cancel: CancellationToken) -> Result<()> {
+    pub fn start_watching(
+        self: &Arc<Self>,
+        cancel: CancellationToken,
+    ) -> Result<Option<tokio::task::JoinHandle<()>>> {
         if !self.html_dir.exists() {
             fs::create_dir_all(&self.html_dir)
                 .with_context(|| format!("Create plugins dir {:?}", self.html_dir))?;
@@ -562,7 +561,7 @@ impl PluginRegistry {
             .with_context(|| format!("Watch plugins dir {:?}", self.html_dir))?;
 
         let reg = self.clone();
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             let _watcher = watcher;
             loop {
                 tokio::select! {
@@ -579,12 +578,15 @@ impl PluginRegistry {
                 }
             }
         });
-        Ok(())
+        Ok(Some(handle))
     }
 
     #[cfg(not(feature = "file-watcher"))]
-    pub fn start_watching(self: &Arc<Self>, _cancel: CancellationToken) -> Result<()> {
-        Ok(())
+    pub fn start_watching(
+        self: &Arc<Self>,
+        _cancel: CancellationToken,
+    ) -> Result<Option<tokio::task::JoinHandle<()>>> {
+        Ok(None)
     }
 }
 

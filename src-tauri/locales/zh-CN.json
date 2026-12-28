@@ -11,9 +11,6 @@
   "tray.plugin_open_settings": "打开设置",
   "tray.plugin_open_dir": "打开插件目录...",
   "tray.language_menu": "语言",
-  "tray.language_zh_cn": "简体中文",
-  "tray.language_ja": "日本語",
-  "tray.language_en": "English",
   "tray.relogin": "重新登录 B 站",
   "tray.open_config": "打开配置文件",
   "tray.open_records": "打开录制目录",
@@ -73,7 +70,6 @@
   "plugin.trigger_title": "展开组件与合屏场景面板",
   "plugin.empty": "未在 static/html/ 发现有效插件",
   "plugin.open_dir": "打开插件目录",
-  "plugin.copied": "已复制",
 
   "hub.trigger_label": "组件与场景",
   "hub.section_canvas_presets": "合屏场景 ({count})",
@@ -88,13 +84,10 @@
   "hub.qr_close_title": "关闭",
 
   "more.title": "更多操作",
-  "more.always_on_top": "📌 窗口置顶",
   "more.open_config": "📄 打开配置文件",
   "more.open_records": "📼 打开录制目录",
   "more.open_logs": "📝 打开日志目录",
   "more.language": "🌐 语言",
-  "more.relogin": "🔄 重新扫码登录",
-  "more.logout": "🚪 退出登录",
   "more.minimize_title": "最小化到托盘",
   "more.quit_title": "退出 Dambo",
 
@@ -111,7 +104,6 @@
   "qr.refresh_failed": "刷新二维码失败：{error}",
   "qr.poll_failed": "检查登录状态失败：{error}",
 
-  "toast.copied_url": "已复制",
   "toast.opened_desktop": "已打开悬浮窗：{name}",
   "toast.closed_desktop": "已关闭悬浮窗：{name}",
   "toast.opened_web": "已在浏览器打开：{name}",
@@ -130,8 +122,6 @@
 
   "danmaku.toggle_title": "发送弹幕",
   "danmaku.disabled_not_logged_in": "请先扫码登录 B 站账号后再发送弹幕",
-  "danmaku.disabled_not_connected": "请先连接进入直播间后再发送弹幕",
-  "danmaku.disabled_both": "请先登录 B 站账号并连接直播间后再发送弹幕",
   "danmaku.placeholder": "输入弹幕内容（回车发送，最多 40 字）...",
   "danmaku.send": "发送",
   "danmaku.sending": "发送中",
@@ -147,7 +137,6 @@
   "startup.port_in_use": "端口 {addr} 已被占用（可能后台仍在运行其他 Dambo / dambo-cli 进程）。\n\n请先彻底退出已有实例，或在配置 [server].port 中更换端口后再启动。",
   "startup.server_failed": "本地服务启动失败：{error}",
 
-  "console.trigger_label": "控制台",
   "console.trigger_title": "在浏览器中打开插件管理后台",
 
   "lan.mode_open": "Open 模式",

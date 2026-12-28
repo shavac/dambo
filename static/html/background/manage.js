@@ -55,7 +55,6 @@ const I18N_ROWS = {
     auth_placeholder: ['输入管理员令牌…', 'Enter admin token…', '管理トークンを入力…'],
     auth_cancel: ['取消', 'Cancel', 'キャンセル'], auth_submit: ['解锁并重试', 'Unlock & Retry', '解除して再試行'],
     auth_failed: ['令牌验证失败：{{error}}', 'Unlock failed: {{error}}', '認証エラー：{{error}}'],
-    scene_unselected: ['暂无可用场景', 'No Scenes', 'シーンなし'],
     toast_saved: ['已保存并同步到「{{preset}}」', 'Saved & synced to "{{preset}}"', '「{{preset}}」に保存・同期しました'],
     toast_save_failed: ['保存失败：{{error}}', 'Save failed: {{error}}', '保存失敗：{{error}}'],
     toast_reset_ok: ['已恢复「{{preset}}」的默认配置', 'Reset "{{preset}}" to default', '「{{preset}}」を初期設定に戻しました'],

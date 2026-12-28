@@ -166,15 +166,17 @@ struct SimulateBody {
     relation_tail: Option<crate::model::RelationTail>,
 }
 
-async fn sys_lan_urls(Query(q): Q, OptionalPeerIp(ip): OptionalPeerIp, h: H, State(st): St) -> J {
+async fn sys_lan_urls(Query(q): Q, OptionalPeerIp(ip): OptionalPeerIp, h: H, State(st): St) -> Res {
     let ck = security::extract_cookie(&h, ADMIN_COOKIE_NAME)
         .is_some_and(|t| st.admin_sessions.is_valid(&t));
     let inc = st.config.server.security_mode.is_strict() && (security::is_peer_loopback(ip) || ck);
-    Json(json!(crate::net::build_lan_urls(
-        &st.config.server,
-        q.path.as_deref(),
-        inc
-    )))
+    let srv = st.config.server.clone();
+    let path = q.path;
+    let payload =
+        tokio::task::spawn_blocking(move || crate::net::build_lan_urls(&srv, path.as_deref(), inc))
+            .await
+            .map_err(internal)?;
+    Ok(Json(json!(payload)))
 }
 
 async fn sys_skill(Path(kind): P<String>, Query(q): Q) -> Res {
@@ -599,6 +601,26 @@ async fn plugin_presets_list(Path(target): P<String>, h: H, State(st): St) -> Re
     })))
 }
 
+fn resolve_writable_target(
+    h: &H,
+    plugins: &crate::plugin::PluginRegistry,
+    target_ref: &str,
+    action: &str,
+) -> Result<(Option<PluginInfo>, PluginInfo), ApiError> {
+    let caller = optional_caller_plugin(h, plugins)?;
+    let info = resolve_target(plugins, caller.as_ref(), target_ref)?;
+    if caller
+        .as_ref()
+        .is_some_and(|c| c.namedomain != info.namedomain)
+    {
+        return Err(forbidden(format!(
+            "Cross-plugin {action} on '{}' is forbidden",
+            info.namedomain
+        )));
+    }
+    Ok((caller, info))
+}
+
 async fn plugin_presets_create(
     _: AdminGuard,
     Path(target): P<String>,
@@ -606,17 +628,7 @@ async fn plugin_presets_create(
     State(st): St,
     Json(b): J<PresetCreateBody>,
 ) -> Res<impl IntoResponse> {
-    let caller = optional_caller_plugin(&h, &st.plugins)?;
-    let info = resolve_target(&st.plugins, caller.as_ref(), &target)?;
-    if caller
-        .as_ref()
-        .is_some_and(|c| c.namedomain != info.namedomain)
-    {
-        return Err(forbidden(format!(
-            "Cross-plugin preset creation on '{}' is forbidden",
-            info.namedomain
-        )));
-    }
+    let (_, info) = resolve_writable_target(&h, &st.plugins, &target, "preset creation")?;
     let created = st
         .preset_store
         .create(&info.namedomain, &b.name, &b.label, &b.description)?;
@@ -637,17 +649,7 @@ async fn plugin_presets_update(
     State(st): St,
     Json(b): J<PresetUpdateBody>,
 ) -> Res {
-    let caller = optional_caller_plugin(&h, &st.plugins)?;
-    let info = resolve_target(&st.plugins, caller.as_ref(), &target)?;
-    if caller
-        .as_ref()
-        .is_some_and(|c| c.namedomain != info.namedomain)
-    {
-        return Err(forbidden(format!(
-            "Cross-plugin preset update on '{}' is forbidden",
-            info.namedomain
-        )));
-    }
+    let (_, info) = resolve_writable_target(&h, &st.plugins, &target, "preset update")?;
     let updated = st
         .preset_store
         .update(&info.namedomain, &pname, &b.label, &b.description)?;
@@ -667,17 +669,7 @@ async fn plugin_presets_delete(
     h: H,
     State(st): St,
 ) -> Res {
-    let caller = optional_caller_plugin(&h, &st.plugins)?;
-    let info = resolve_target(&st.plugins, caller.as_ref(), &target)?;
-    if caller
-        .as_ref()
-        .is_some_and(|c| c.namedomain != info.namedomain)
-    {
-        return Err(forbidden(format!(
-            "Cross-plugin preset deletion on '{}' is forbidden",
-            info.namedomain
-        )));
-    }
+    let (_, info) = resolve_writable_target(&h, &st.plugins, &target, "preset deletion")?;
     let clean = validate_custom_preset_name(&pname)?;
     let deleted_entries = st.preset_store.delete_cascade(&info.namedomain, &clean)?;
     publish_preset_config_changed(&st.plugin_hub, &info.namedomain, &clean, "delete", &[]);
@@ -722,17 +714,7 @@ async fn exec_cfg(st: &AppState, q: &ApiQuery, h: &H, target_ref: &str, op: CfgO
         Some(raw) if is_default_preset(raw) => DEFAULT_PRESET_NAME.to_string(),
         Some(raw) => validate_custom_preset_name(raw)?,
     };
-    let caller = optional_caller_plugin(h, &st.plugins)?;
-    let target = resolve_target(&st.plugins, caller.as_ref(), target_ref)?;
-    if caller
-        .as_ref()
-        .is_some_and(|c| c.namedomain != target.namedomain)
-    {
-        return Err(forbidden(format!(
-            "Cross-plugin writes to '{}' config are forbidden",
-            target.namedomain
-        )));
-    }
+    let (caller, target) = resolve_writable_target(h, &st.plugins, target_ref, "config write")?;
     let actor = caller.as_ref().map_or("admin@0", |c| c.namedomain.as_str());
     let (dom, defs, ps, ph) = (
         &target.namedomain,
@@ -946,13 +928,9 @@ async fn sys_current_session(State(st): St) -> Res {
             .collect();
         (s, evs)
     });
-    for it in snap
-        .items
-        .into_iter()
-        .filter(|it| matches!(it.kind.as_str(), "superchat" | "super_chat"))
-    {
+    for it in snap.items.into_iter().filter(|it| it.kind == "superchat") {
         let dup = events.iter().any(|ev| {
-            matches!(ev.kind.as_str(), "superchat" | "super_chat")
+            ev.kind == "superchat"
                 && ev.uid == it.uid
                 && ev.price == it.price
                 && ev.content == it.content
@@ -1009,11 +987,21 @@ struct RoomGiftsQuery {
 
 async fn room_gifts_upsert(
     Path(room_id): P<u64>,
+    h: H,
+    OptionalPeerIp(ip): OptionalPeerIp,
     State(st): St,
     Json(mut body): J<UpsertGiftInput>,
 ) -> Res {
     if room_id == 0 {
         return Err(bad_req("room_id must be > 0"));
+    }
+    if !body.is_read_only_toggle() {
+        super::auth::authorize_and_maybe_mint_manage_cookie(
+            &h,
+            ip,
+            &st.config.server,
+            &st.admin_sessions,
+        )?;
     }
     body.room_id = room_id;
     let store = st.session_store.clone();
@@ -1053,9 +1041,17 @@ async fn room_gifts_list(
 }
 
 pub fn api_router(state: Arc<AppState>) -> Router {
+    let max_file = if state.config.server.asset_max_file_bytes > 0 {
+        state.config.server.asset_max_file_bytes
+    } else {
+        crate::assets::AssetQuotaConfig::default().max_file_bytes
+    };
+    let max_upload_bytes = usize::try_from(max_file.saturating_add(1024))
+        .unwrap_or(usize::MAX)
+        .max(API_MAX_BODY_BYTES);
     let web_cfg = Arc::new(dambo_web_config(&state.config.server));
     let rs = DamboRouterState::new(state, web_cfg.clone());
-    let upload = asset_upload.layer(DefaultBodyLimit::disable());
+    let upload = asset_upload.layer(DefaultBodyLimit::max(max_upload_bytes));
     Router::new()
         .route("/system/status", get(sys_status))
         .route("/system/session/current", get(sys_current_session))

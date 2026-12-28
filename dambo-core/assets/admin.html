@@ -33,7 +33,7 @@
       .main-shell { padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
       .topbar { padding: 10px 14px; }
       .content { padding: 14px; }
-      .mobile-nav { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(10px); border-top: 1px solid var(--border); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); gap: 4px; }
+      .mobile-nav { display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(10px); border-top: 1px solid var(--border); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); gap: 4px; }
       .mobile-nav .nav-btn { flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 6px 4px; font-size: 12px; gap: 2px; }
       .mobile-nav .nav-btn.active::before { display: none; }
     }
@@ -104,27 +104,11 @@
     .toast-bar .toast.ok { border-left-color: var(--ok); }
     .toast-bar .toast.danger { border-left-color: var(--danger); }
     .empty-state { padding: 20px; text-align: center; color: var(--muted); border: 1px dashed var(--border); border-radius: 10px; }
-    .desktop-only, .desktop-only-block { display: none !important; }
-    body.is-tauri-desktop .desktop-only { display: inline-flex !important; }
-    body.is-tauri-desktop .desktop-only-block { display: flex !important; }
-    #btn-desktop-pin.active, #btn-desktop-pin.active:hover { background: rgba(148, 163, 184, 0.18); border-color: rgba(148, 163, 184, 0.5); color: #f8fafc; }
     .locale-select-top { padding: 4px 8px; font-size: 12px; min-width: 96px; }
     .module-index-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
     .module-index-card { text-align: left; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel-alt); color: var(--text); cursor: pointer; transition: border-color 0.15s, background 0.15s, transform 0.12s; }
     .module-index-card:hover { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.08); transform: translateY(-1px); }
     .module-index-card .module-path { font-size: 11px; color: var(--muted); font-family: var(--mono); }
-    .scene-color-dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; flex-shrink: 0; border: 1px solid rgba(255, 255, 255, 0.25); }
-    .scene-color-picker-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
-    .scene-color-swatches { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }
-    .scene-color-swatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 2px solid transparent; cursor: pointer; transition: transform 0.12s, border-color 0.12s; }
-    .scene-color-swatch:hover { transform: scale(1.12); }
-    .scene-color-swatch.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.65); }
-    .scene-color-input { width: 34px; height: 26px; padding: 1px; border-radius: 6px; border: 1px solid var(--border); background: transparent; cursor: pointer; }
-    #admin-scene-edge-bar { position: fixed; top: 0; left: 0; right: 0; height: 5px; z-index: 99999; pointer-events: none; background: var(--admin-scene-color, transparent); box-shadow: 0 1px 10px rgba(var(--admin-scene-rgb), 0.45); transition: background-color 0.25s, box-shadow 0.25s; }
-    #admin-scene-edge-bar.pulse { animation: admin-scene-edge-pulse 0.8s ease-out; }
-    @keyframes admin-scene-edge-pulse { 0% { box-shadow: 0 2px 18px 3px rgba(var(--admin-scene-rgb), 0.92); height: 6px; } 60% { box-shadow: 0 2px 16px 2px rgba(var(--admin-scene-rgb), 0.62); height: 5px; } 100% { box-shadow: 0 1px 10px rgba(var(--admin-scene-rgb), 0.45); height: 5px; } }
-    .badge.scene-edge-ring { background: rgba(15, 23, 42, 0.78); border: 1.5px solid var(--scene-ring-color); color: #f8fafc; box-shadow: 0 0 8px rgba(var(--scene-ring-rgb), 0.3); display: inline-flex; align-items: center; gap: 5px; }
-    .badge.scene-edge-ring::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--scene-ring-color); box-shadow: 0 0 5px rgba(var(--scene-ring-rgb), 0.75); flex-shrink: 0; }
     .metric-value { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; font-variant-numeric: tabular-nums; }
     .source-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--panel-alt); color: var(--text); white-space: nowrap; }
     .source-chip.source-desktop { border-color: rgba(56, 189, 248, 0.48); background: rgba(56, 189, 248, 0.13); color: #7dd3fc; }
@@ -165,11 +149,6 @@
       </nav>
       <div class="sidebar-foot">
         <div class="row"><span id="sse-badge-side" class="badge">SSE: 初始化</span></div>
-        <div class="row desktop-only-block" aria-label="桌面端快捷目录">
-          <button type="button" id="btn-folder-config" class="sm" style="flex:1;">配置</button>
-          <button type="button" id="btn-folder-record" class="sm" style="flex:1;">录制</button>
-          <button type="button" id="btn-folder-log" class="sm" style="flex:1;">日志</button>
-        </div>
       </div>
     </aside>
 
@@ -185,7 +164,6 @@
           <select id="topbar-locale-select" class="locale-select-top" aria-label="Language" title="Language / 语言 / 言語">
             <option value="zh-CN">简体中文</option><option value="en">English</option><option value="ja">日本語</option>
           </select>
-          <button type="button" id="btn-desktop-pin" class="sm desktop-only">窗口置顶</button>
           <button type="button" id="btn-open-auth" class="sm">解锁口令</button>
           <button type="button" id="btn-refresh-all" class="sm">刷新全部</button>
         </div>
@@ -274,7 +252,6 @@
                 <input id="plugin-search" type="search" placeholder="搜索插件 ID、名称或描述…" />
               </div>
               <div class="row">
-                <button type="button" id="btn-desktop-plugins-dir" class="sm desktop-only">打开插件目录</button>
                 <button type="button" id="btn-reload-plugins" class="sm">刷新插件</button>
               </div>
             </div>
@@ -359,7 +336,7 @@
       </main>
     </div>
 
-    <nav class="mobile-nav" id="mobile-nav" aria-label="移动端底部导航" style="grid-template-columns:repeat(4,1fr);">
+    <nav class="mobile-nav" id="mobile-nav" aria-label="移动端底部导航">
       <button type="button" class="nav-btn active" data-view="overview" data-path="/"><span id="mnav-label-overview">仪表盘</span></button>
       <button type="button" class="nav-btn" data-view="plugins" data-path="/admin/plugins"><span id="mnav-label-plugins">插件</span></button>
       <button type="button" class="nav-btn" data-view="acl" data-path="/admin/acl"><span id="mnav-label-acl">权限</span><span id="mobile-pending-pill" class="count-pill hidden">0</span></button>
@@ -397,7 +374,7 @@
   <div id="toast-bar" class="toast-bar" aria-live="polite"></div>
 
   <script type="module">
-    import { copyToClipboard, resolveLocale } from '/sdk/shared/manage-kit.js';
+    import { copyToClipboard, resolveLocale, consumeHashUnlockToken } from '/sdk/shared/manage-kit.js';
     import { createIcon, hydrateIcons } from '/sdk/shared/icons.js';
 
     hydrateIcons(document);
@@ -426,31 +403,20 @@
       return node;
     };
 
-    const isTauriDesktop = Boolean(window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function');
-    if (isTauriDesktop) document.body.classList.add('is-tauri-desktop');
-    const tauriInvoke = (cmd, args) => {
-      const fn = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
-      return typeof fn === 'function' ? Promise.resolve(fn(cmd, args || {})) : Promise.reject(new Error('Tauri IPC unavailable'));
-    };
-    const tauriListen = (ev, fn) => typeof window.__TAURI__?.event?.listen === 'function' ? window.__TAURI__.event.listen(ev, fn) : Promise.resolve();
-
     const LOCALE_KEY = 'dambo_admin_locale';
     const LOCALE_IDX = { 'zh-CN': 0, en: 1, ja: 2 };
     const I18N_ROWS = {
       brand_subtitle: ['实时状态与管理后台', 'Live Status & Admin Console', 'リアルタイム状態・管理コンソール'],
       nav_overview: ['状态仪表盘', 'Dashboard', 'ダッシュボード'],
       nav_plugins: ['插件管理', 'Plugins', 'プラグイン管理'],
-      nav_scenes: ['场景管理', 'Scenes', 'シーン管理'],
       nav_acl: ['权限中心', 'Permissions', '権限センター'],
       nav_data: ['数据检视器', 'Data Inspector', 'データ検証'],
       mnav_overview: ['仪表盘', 'Status', '状態'],
       mnav_plugins: ['插件', 'Plugins', 'プラグイン'],
-      mnav_scenes: ['场景', 'Scenes', 'シーン'],
       mnav_acl: ['权限', 'ACL', '権限'],
       mnav_data: ['数据', 'Data', 'データ'],
       view_overview: ['状态仪表盘', 'Status Dashboard', 'ステータスダッシュボード'],
       view_plugins: ['插件管理', 'Plugin Management', 'プラグイン管理'],
-      view_scenes: ['场景管理', 'Scene Management', 'シーン管理'],
       view_acl: ['权限中心', 'Permission Center', '権限センター'],
       view_data: ['数据检视器', 'Data Inspector', 'データ検証'],
       btn_unlock: ['解锁口令', 'Unlock', 'ロック解除'],
@@ -476,23 +442,11 @@
       auth_guest: ['B站未登录（只读监听模式）', 'Bilibili: Not signed in (read-only)', 'Bilibili未ログイン（読み取り専用）'],
       card_room_title: ['直播间状态', 'Live Room', '配信ルーム状態'],
       card_engine_title: ['引擎运行时长', 'Engine Uptime', 'エンジン稼働時間'],
-      card_scene_title: ['当前激活场景', 'Active Scene', '現在のシーン'],
       card_clients_title: ['实时活跃实例', 'Active Instances', 'アクティブ接続'],
       rec_active: ['录制中{raw}', 'Recording{raw}', '録画中{raw}'],
       rec_raw_tag: ['（含原始包）', ' (raw capture)', '（生パケット含む）'],
       rec_standby: ['录制待命', 'Recording standby', '録画待機中'],
       rec_disabled: ['录制未启用', 'Recording disabled', '録画無効'],
-      scene_general: ['未选场景', 'No Scene', 'シーン未選択'],
-      scene_chat: ['杂谈', 'Chat', '雑談'],
-      scene_game: ['游戏', 'Game', 'ゲーム'],
-      scene_sing: ['歌回', 'Sing', '歌枠'],
-      scene_watch: ['鉴赏', 'Watch', '同時視聴'],
-      scene_host: ['后台', 'Host', 'バックステージ'],
-      scene_fallback: ['场景 {id}', 'Scene {id}', 'シーン {id}'],
-      scene_active_plugins: ['{count} 个活跃外置插件', '{count} active external plugin(s)', 'アクティブ外部プラグイン {count} 件'],
-      scene_no_active_plugins: ['0 个活跃外置插件', '0 active external plugins', 'アクティブ外部プラグイン 0 件'],
-      btn_scene_detail: ['场景配置', 'Scene Config', 'シーン設定'],
-      btn_scene_list: ['全部场景', 'All Scenes', 'シーン一覧'],
       pending_title: ['共有 {count} 条跨插件权限请求等待审批', '{count} cross-plugin permission request(s) pending approval', '{count} 件のプラグイン間権限リクエストが承認待ちです'],
       pending_desc: ['跨插件变量读写与受控 Topic 订阅须经管理员明确批准后生效。', 'Cross-plugin variable access and private Topic subscriptions require explicit admin approval.', 'プラグイン間の変数アクセスと保護Topic購読には管理者の明示的な承認が必要です。'],
       pending_btn_plugins: ['前往插件管理审批', 'Review in Plugins', 'プラグイン管理で承認'],
@@ -521,9 +475,6 @@
       summary_settings: ['设置端 ×{count}', 'Settings ×{count}', '設定 ×{count}'],
       modules_heading: ['后台管理功能模块', 'Admin Console Modules', '管理機能モジュール'],
       modules_subtitle: ['所有配置与管理能力统一收拢至 /admin/ 路由，点击卡片直达对应功能模块。', 'All management and configuration workflows are organized under unified /admin/ routes.', '各種設定と管理機能は統一された /admin/ ルートに集約されています。'],
-      idx_scenes_title: ['场景管理与配置', 'Scene Management', 'シーン管理・設定'],
-      idx_scenes_badge: ['{count} 个场景', '{count} scene(s)', '{count} シーン'],
-      idx_scenes_desc: ['切换激活场景、为各场景独立覆盖插件参数、创建或清理自定义场景。', 'Switch active scenes, manage per-scene plugin overrides, and create or clean up custom scenes.', 'シーン切替、シーン別プラグイン設定の上書き、カスタムシーンの作成・削除を行います。'],
       idx_plugins_title: ['插件管理与契约', 'Plugins, Contracts & AI Skills', 'プラグイン管理・契約・AI Skill'],
       idx_plugins_badge: ['{count} 个插件', '{count} plugin(s)', '{count} プラグイン'],
       idx_plugins_desc: ['管理已安装插件、复制浏览器源、查看 ACL 变量/Topic 契约与 AI Skill 开发向导。', 'Manage installed plugins, copy overlay URLs, inspect ACL variable/Topic contracts, and copy AI Skill wizards.', 'プラグイン一覧、URLコピー、ACL変数/Topic契約の確認、AI Skillガイドのコピーができます。'],
@@ -543,7 +494,7 @@
       activeView: 'overview',
       status: null, uptimeAnchorMs: Date.now(), uptimeBaseSecs: 0,
       activeInstances: { total: 0, desktop_count: 0, display_count: 0, input_count: 0, control_count: 0, settings_count: 0, by_type: {}, display_by_type: {}, input_by_type: {}, control_by_type: {}, settings_by_type: {}, plugins: [] },
-      pendingAclCount: 0, plugins: [], desktopOpenMap: Object.create(null), alwaysOnTop: false,
+      pendingAclCount: 0, plugins: [],
       pluginOriginFilter: 'all', drawerPlugin: null, aclRecords: [], aclLoaded: false,
       securityMode: 'open', adminUnlocked: false, sse: null, sseConnected: false,
       dataNamespaces: [], dataEntries: {}, selectedOwner: '', selectedStore: 'persist', selectedNamespace: ''
@@ -616,17 +567,7 @@
       return refreshProtectedData().then(() => true);
     }).catch((err) => { if (!silent) $('auth-error-msg').textContent = err.message || '口令验证失败'; return false; });
 
-    const consumeHashToken = () => {
-      const hash = window.location.hash || '';
-      if (!hash.startsWith('#')) return Promise.resolve(false);
-      const params = new URLSearchParams(hash.slice(1));
-      const token = params.get('t');
-      if (!token) return Promise.resolve(false);
-      params.delete('t');
-      const next = params.toString();
-      try { window.history.replaceState(null, '', window.location.pathname + window.location.search + (next ? '#' + next : '')); } catch (_) {}
-      return unlockWithToken(token, true);
-    };
+    const consumeHashToken = () => consumeHashUnlockToken((tok) => unlockWithToken(tok, true)).then((r) => r === 'unlocked');
 
     const findPluginInfo = (name) => (state.plugins || []).find((p) => p && (p.plugin_name === name || p.name === name)) || null;
     const formatPluginTitle = (p, fb = '') => {
@@ -823,7 +764,6 @@
         const topicCount = Array.isArray(plugin.topics) ? plugin.topics.length : 0;
         const exportVarCount = Array.isArray(plugin.exports?.variables) ? plugin.exports.variables.length : 0;
         const isDisabled = Boolean(plugin.disabled);
-        const isDesktopOpen = isTauriDesktop && !isDisabled && Boolean(state.desktopOpenMap[routeName]);
         const enableSwitch = !plugin.is_builtin && el('label', { className: 'admin-switch', title: isDisabled ? '勾选以重新启用插件' : '取消勾选以禁用插件（保留全部数据）' },
           el('input', {
             type: 'checkbox', checked: !isDisabled,
@@ -852,8 +792,7 @@
               el('span', 'badge', 'v' + (plugin.version || '1.0.0')),
               el('span', 'badge' + (plugin.is_builtin ? '' : ' accent'), plugin.is_builtin ? '内置' : '扩展'),
               el('span', 'badge' + (plugin.has_settings ? ' ok' : ''), plugin.has_settings ? '自定义设置页' : '内置设置页'),
-              isDisabled && el('span', 'badge warn', '已禁用'),
-              isDesktopOpen && el('span', 'badge ok', '悬浮窗运行中'))
+              isDisabled && el('span', 'badge warn', '已禁用'))
           ),
           el('p', 'plugin-desc', plugin.description || '该插件未填写说明，可在 plugin.json 的 description 字段补充。'),
           el('div', 'obs-url-row', el('code', 'obs-url-code', obsUrl),
@@ -871,13 +810,7 @@
               const owner = plugin.namedomain || plugin.plugin_id;
               state.selectedOwner = owner; state.selectedNamespace = '';
               $('data-owner').value = owner; updateTopicSuggestions(); navigateToPath('/admin/data');
-            } }, '检视数据'),
-            isTauriDesktop && el('button', {
-              type: 'button', className: isDesktopOpen ? 'danger sm' : 'sm', disabled: isDisabled,
-              onClick: () => tauriInvoke(isDesktopOpen ? 'close_plugin_desktop' : 'open_plugin_desktop', { pluginName: routeName })
-                .then(() => { showToast(`${isDesktopOpen ? '已关闭' : '已打开'}悬浮窗: ${plugin.name || routeName}`, 'ok'); return syncDesktopPluginStates(); })
-                .catch((e) => showToast('悬浮窗操作失败: ' + (e?.message || e), 'danger'))
-            }, isDesktopOpen ? '关闭悬浮窗' : '打开悬浮窗')
+            } }, '检视数据')
           )
         );
       }));
@@ -1074,22 +1007,6 @@
       renderStatus(); renderOverviewIndex();
     }).catch((e) => showToast('读取系统状态失败: ' + e.message, 'danger'));
 
-    const syncDesktopPinButton = () => { const b = $('btn-desktop-pin'); if (b) { b.textContent = state.alwaysOnTop ? '取消置顶' : '窗口置顶'; b.classList.toggle('active', Boolean(state.alwaysOnTop)); } };
-    const applyDesktopPluginDtos = (list) => {
-      const map = Object.create(null);
-      (Array.isArray(list) ? list : []).forEach((i) => { if (i?.name) map[i.name] = Boolean(i.open_overlay_roles?.length); });
-      state.desktopOpenMap = map; renderPlugins();
-    };
-    const syncDesktopPluginStates = () => isTauriDesktop ? tauriInvoke('get_plugins').then(applyDesktopPluginDtos).catch(() => {}) : Promise.resolve();
-    const initDesktopBridge = () => {
-      if (!isTauriDesktop) return;
-      syncDesktopPluginStates();
-      tauriInvoke('plugin:window|is_always_on_top').then((v) => { if (typeof v === 'boolean') { state.alwaysOnTop = v; syncDesktopPinButton(); } }).catch(() => {});
-      tauriListen('plugins-updated', (ev) => applyDesktopPluginDtos(ev?.payload));
-      ['room_state_changed', 'auth_state_changed', 'app_state_changed'].forEach((ev) => tauriListen(ev, refreshStatus));
-      tauriListen('acl-updated', refreshAcl);
-    };
-
     const refreshPlugins = () => apiFetch('/api/v1/plugins').then((d) => {
       state.plugins = Array.isArray(d?.plugins) ? d.plugins : [];
       renderPlugins(); renderActiveInstances(); syncDataOwnerOptions();
@@ -1120,13 +1037,9 @@
 
     const bindUiEvents = () => {
       $('topbar-locale-select').addEventListener('change', (e) => applyLocale(e.target.value, true));
-      const openFolder = (kind, label) => tauriInvoke('open_folder', { kind }).catch((e) => showToast(`打开${label}失败: ${e?.message || e}`, 'danger'));
       Object.entries({
         'btn-jump-plugins-acl': () => navigateToPath('/admin/plugins'), 'btn-jump-acl': () => navigateToPath('/admin/acl'),
         'btn-refresh-all': refreshProtectedData, 'btn-open-auth': openAuthModal, 'btn-close-auth': closeAuthModal,
-        'btn-desktop-pin': () => tauriInvoke('set_always_on_top', { alwaysOnTop: !state.alwaysOnTop }).then((v) => { state.alwaysOnTop = Boolean(v); syncDesktopPinButton(); showToast(state.alwaysOnTop ? '主窗口已置顶' : '已取消主窗口置顶', 'ok'); }).catch((e) => showToast('窗口置顶切换失败: ' + (e?.message || e), 'danger')),
-        'btn-desktop-plugins-dir': () => tauriInvoke('open_plugins_dir').catch((e) => showToast('打开插件目录失败: ' + (e?.message || e), 'danger')),
-        'btn-folder-config': () => openFolder('config', '配置'), 'btn-folder-record': () => openFolder('record', '录制目录'), 'btn-folder-log': () => openFolder('log', '日志目录'),
         'btn-copy-skill-new': () => copySkillWizard('new'), 'btn-copy-skill-edit': () => copySkillWizard('edit'), 'btn-reload-plugins': refreshPlugins,
         'drawer-copy-contract': () => state.drawerPlugin && copyPluginAiContract(state.drawerPlugin),
         'drawer-copy-obs': () => state.drawerPlugin && copyObsUrl(buildObsPluginUrl(state.drawerPlugin)),
@@ -1150,10 +1063,6 @@
           state.pluginOriginFilter = segBtn.getAttribute('data-origin') || 'all';
           document.querySelectorAll('#plugin-origin-filter .seg-btn').forEach((b) => b.classList.toggle('active', b === segBtn));
           renderPlugins(); return;
-        }
-        if (isTauriDesktop) {
-          const a = e.target.closest?.('a[target="_blank"][href]');
-          if (a) { try { const u = new URL(a.getAttribute('href'), window.location.href); if (u.origin === window.location.origin) { e.preventDefault(); tauriInvoke('open_in_browser', { path: u.pathname + u.search + u.hash }).catch((err) => showToast('无法在默认浏览器打开: ' + (err?.message || err), 'warn')); } } catch (_) {} }
         }
       });
 
@@ -1205,7 +1114,6 @@
 
     bindUiEvents();
     applyLocale(state.locale, false);
-    initDesktopBridge();
     window.addEventListener('popstate', applyRouteFromLocation);
     consumeHashToken().then((ok) => { applyRouteFromLocation(); if (!ok) refreshProtectedData(); });
     setInterval(renderUptimeTick, 1000);

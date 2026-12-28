@@ -38,23 +38,9 @@ export const DEFAULTS = {
 
 export const CONFIG_KEYS = Object.keys(DEFAULTS);
 
-const clampNum = (v, min, max, fb) => {
-    const n = Number(v);
-    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fb;
-};
-
-const normHex = (raw, fb = '#ffffff') => {
-    if (typeof raw !== 'string') return fb;
-    const s = raw.trim();
-    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
-    if (/^#[0-9a-fA-F]{3}$/.test(s)) return ('#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toLowerCase();
-    return fb;
-};
-
-export const round4 = (v) => {
-    const n = Number(v);
-    return Number.isFinite(n) ? Math.round(n * 10000) / 10000 : 0;
-};
+const clampNum = (v, min, max, fb) => Dambo.utils.clamp(v, min, max, fb);
+const normHex = (raw, fb = '#ffffff') => Dambo.utils.normalizeHexColor(raw, fb);
+export const round4 = (v) => Dambo.utils.roundTo(v, 4);
 
 export function normalizeConfig(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
@@ -148,10 +134,9 @@ export const DEFAULT_VIEW = { scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 };
 
 export function normalizeView(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
-    const legacy = src.scale !== undefined ? src.scale : 1;
     return {
-        scaleX: round4(clampNum(src.scaleX ?? legacy, 0.15, 4, 1)),
-        scaleY: round4(clampNum(src.scaleY ?? legacy, 0.15, 4, 1)),
+        scaleX: round4(clampNum(src.scaleX, 0.15, 4, 1)),
+        scaleY: round4(clampNum(src.scaleY, 0.15, 4, 1)),
         offsetX: round4(clampNum(src.offsetX, -1.5, 1.5, 0)),
         offsetY: round4(clampNum(src.offsetY, -1.5, 1.5, 0)),
     };
@@ -674,7 +659,6 @@ export const I18N = [
     ['btn_qr', '扫码画板', 'Mobile QR', 'スマホQR'],
     ['btn_settings', '背景设置', 'Background', '背景設定'],
     ['btn_copy_locked', '复制本场景源', 'Copy Scene URL', 'シーンURL'],
-    ['btn_copy_follow', '复制随动源', 'Copy Follow URL', '連動URL'],
     ['btn_reset', '恢复默认', 'Reset', '既定に戻す'],
     ['btn_save_cfg', '保存配置', 'Save Config', '設定保存'],
     ['btn_saving', '保存中…', 'Saving…', '保存中…'],

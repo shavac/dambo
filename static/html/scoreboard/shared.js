@@ -28,19 +28,9 @@ export const pickFirstNumber = (list) => { for (const v of list) if (v !== undef
 export const pickFirstText = (list) => { for (const v of list) if (typeof v === 'string' && v.trim()) return v.trim(); return ''; };
 export const normalizeCategoryId = (raw, fb = 'default') => String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || fb;
 export const normalizeSceneKey = (raw) => String(raw || '').trim().toLowerCase().slice(0, 48);
-export const normalizeHexColorSafe = (hex, fb = '#38bdf8') => (typeof hex === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(hex.trim()) ? U().normalizeHexColor(hex, fb) : fb);
+export const normalizeHexColorSafe = (hex, fb = '#38bdf8') => U().normalizeHexColor(hex, fb);
 export const periodLabelOf = (id) => (PERIOD_DEFINITIONS.find((p) => p.id === id) || PERIOD_DEFINITIONS[0]).label;
 
-export function computeSceneContrastVars(hex) {
-    const norm = normalizeHexColorSafe(hex, ''); if (!norm) return null;
-    const c = U().computeContrastVars(norm), lt = c.isLight;
-    return {
-        bg: c.hex, rgb: c.rgb, isLight: lt, fg: lt ? '#0f172a' : '#ffffff',
-        fgMuted: lt ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.82)',
-        border: lt ? 'rgba(15, 23, 42, 0.24)' : 'rgba(255, 255, 255, 0.3)',
-        controlBg: lt ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.18)',
-    };
-}
 export function formatScoreValue(score, cfg) {
     const dec = Math.round(U().clamp(cfg?.score_decimals, 0, 4, 0)), fixed = Number(score || 0).toFixed(dec);
     return `${cfg?.score_prefix || ''}${dec === 0 ? fixed : fixed.replace(/\.?0+$/, '')}${cfg?.score_unit || ''}`;
@@ -225,7 +215,7 @@ export function createScoreboardEngine({ getConfig, getInstalledPlugins, getActi
                     while (topicEventsMap.size > 500) {
                         const oldK = topicEventsMap.keys().next().value;
                         topicEventsMap.delete(oldK); cancelPendingWrites((k) => k === oldK);
-                        st.del('topic_events', oldK).catch(() => {});
+                        st.delete('topic_events', oldK).catch(() => {});
                     }
                     pendingEventWrites.set(ek, setTimeout(() => { pendingEventWrites.delete(ek); if (activeStore === st) st.set('topic_events', ek, rec).catch(() => {}); }, eventWriteDelayMin + Math.floor(Math.random() * eventWriteDelaySpan)));
                 }

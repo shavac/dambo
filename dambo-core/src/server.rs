@@ -24,7 +24,7 @@ use pekv_web::{WebEventHub, WebStateStore};
 use std::ffi::OsStr;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, atomic::AtomicBool, atomic::Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::{net::TcpListener, sync::broadcast};
 use tokio_util::sync::CancellationToken;
@@ -436,6 +436,59 @@ enum WsKind {
     Hb,
 }
 
+fn validate_ws_origin(h: &HeaderMap, cfg: &crate::config::ServerConfig) -> Result<(), Response> {
+    let Some(origin_hdr) = h.get(header::ORIGIN) else {
+        return Ok(());
+    };
+    let Ok(origin_str) = origin_hdr.to_str() else {
+        return Err((StatusCode::FORBIDDEN, "Invalid Origin header").into_response());
+    };
+    let origin_str = origin_str.trim();
+    if origin_str.is_empty() || origin_str.eq_ignore_ascii_case("null") {
+        return if cfg.security_mode.is_strict() {
+            Err((
+                StatusCode::FORBIDDEN,
+                "Null Origin forbidden in strict mode",
+            )
+                .into_response())
+        } else {
+            Ok(())
+        };
+    }
+    let Ok(origin_uri) = origin_str.parse::<Uri>() else {
+        return Err((StatusCode::FORBIDDEN, "Malformed Origin header").into_response());
+    };
+    let Some(origin_auth) = origin_uri.authority().map(|a| a.as_str()) else {
+        return Err((StatusCode::FORBIDDEN, "Origin missing authority").into_response());
+    };
+    if let Some(host_str) = h
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        && origin_auth.eq_ignore_ascii_case(host_str)
+    {
+        return Ok(());
+    }
+    if !cfg.security_mode.is_strict() {
+        return Ok(());
+    }
+    let origin_host = origin_uri.host().unwrap_or("");
+    let allowed = cfg.allowed_hosts.iter().any(|allowed| {
+        let a = allowed.trim();
+        !a.is_empty()
+            && (a.eq_ignore_ascii_case(origin_auth) || a.eq_ignore_ascii_case(origin_host))
+    });
+    if allowed {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            "Cross-origin WebSocket upgrade rejected in strict mode",
+        )
+            .into_response())
+    }
+}
+
 fn ws_route(kind: WsKind) -> MethodRouter<Arc<AppState>> {
     type PQ = Query<PresenceQuery>;
     get(
@@ -444,6 +497,9 @@ fn ws_route(kind: WsKind) -> MethodRouter<Arc<AppState>> {
               h: HeaderMap,
               Query(q): PQ,
               State(st): St| async move {
+            if let Err(resp) = validate_ws_origin(&h, &st.config.server) {
+                return resp;
+            }
             ws.on_upgrade(move |mut sock| async move {
                 let _g = register_web_presence(&st, &q, &h, ip);
                 match kind {
@@ -657,7 +713,6 @@ async fn bind_companion(
 pub async fn bind_server(
     config_host: &str,
     addr: SocketAddr,
-    loopback_accessible: Option<&AtomicBool>,
 ) -> std::result::Result<BoundServer, ServerBindError> {
     let primary = TcpListener::bind(addr)
         .await
@@ -681,9 +736,6 @@ pub async fn bind_server(
     } else {
         None
     };
-    if let Some(flag) = loopback_accessible {
-        flag.store(primary_local || companion.is_some(), Ordering::Release);
-    }
     Ok(BoundServer { primary, companion })
 }
 
@@ -820,5 +872,62 @@ mod tests {
         ] {
             assert!(!b.trim().is_empty() && !b.contains("innerHTML"), "{n}");
         }
+    }
+
+    #[test]
+    fn test_validate_ws_origin() {
+        let mut strict = crate::config::ServerConfig {
+            security_mode: crate::config::SecurityMode::Strict,
+            ..Default::default()
+        };
+        let open = crate::config::ServerConfig {
+            security_mode: crate::config::SecurityMode::Open,
+            ..Default::default()
+        };
+        let mk = |host: Option<&str>, origin: Option<&str>| {
+            let mut h = HeaderMap::new();
+            if let Some(v) = host {
+                h.insert(header::HOST, HeaderValue::from_str(v).unwrap());
+            }
+            if let Some(v) = origin {
+                h.insert(header::ORIGIN, HeaderValue::from_str(v).unwrap());
+            }
+            h
+        };
+        // No Origin (CLI / native client) is allowed
+        assert!(validate_ws_origin(&mk(Some("127.0.0.1:3838"), None), &strict).is_ok());
+        // Same-origin browser upgrade is allowed in Strict mode
+        assert!(
+            validate_ws_origin(
+                &mk(Some("127.0.0.1:3838"), Some("http://127.0.0.1:3838")),
+                &strict
+            )
+            .is_ok()
+        );
+        // Cross-origin & null Origin rejected in Strict mode, allowed in Open mode
+        assert!(
+            validate_ws_origin(
+                &mk(Some("127.0.0.1:3838"), Some("https://evil.example")),
+                &strict
+            )
+            .is_err()
+        );
+        assert!(validate_ws_origin(&mk(Some("127.0.0.1:3838"), Some("null")), &strict).is_err());
+        assert!(
+            validate_ws_origin(
+                &mk(Some("127.0.0.1:3838"), Some("https://evil.example")),
+                &open
+            )
+            .is_ok()
+        );
+        // Explicit allowed_hosts permits cross-origin in Strict mode
+        strict.allowed_hosts.push("studio.local".into());
+        assert!(
+            validate_ws_origin(
+                &mk(Some("127.0.0.1:3838"), Some("http://studio.local:3838")),
+                &strict
+            )
+            .is_ok()
+        );
     }
 }

@@ -32,7 +32,6 @@ pub struct SessionSummary {
 pub struct RawBiliEvent {
     #[serde(default)]
     pub seq: u64,
-    pub offset_ms: u64,
     pub timestamp: u64,
     pub room_id: u64,
     pub room_uname: String,
@@ -85,8 +84,6 @@ pub struct RawBiliEvent {
     pub parent_area_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_status: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<SessionSummary>,
     pub raw_cmd: String,
 }
 
@@ -103,11 +100,10 @@ fn apply_user_brief(ev: &mut RawBiliEvent, user: UserBrief) {
 }
 
 impl RawBiliEvent {
-    /// Build the canonical `kind: "room_info"` event (`seq = 0`, `offset_ms = 0`).
+    /// Build the canonical `kind: "room_info"` event (`seq = 0`).
     pub fn from_room_info(info: &RoomInfoSnapshot, timestamp_ms: u64) -> Self {
         Self {
             seq: 0,
-            offset_ms: 0,
             timestamp: timestamp_ms,
             room_id: info.room_id,
             room_uname: info.uname.clone(),
@@ -330,7 +326,7 @@ impl RawBiliEvent {
     /// that retains its `face` avatar URL in `.jsonl` recordings and `/ws/event`.
     pub fn is_paid_event_for_face(&self) -> bool {
         match self.kind.as_str() {
-            "superchat" | "super_chat" | "guard" => true,
+            "superchat" | "guard" => true,
             "gift" => self.price > 0,
             _ => false,
         }
@@ -455,10 +451,6 @@ pub struct EventItem {
     pub price: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guard_level: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub contribution: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_tail: Option<RelationTail>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_combo_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

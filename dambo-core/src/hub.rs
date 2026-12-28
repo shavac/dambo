@@ -313,10 +313,7 @@ impl StateHub {
             }
             return;
         }
-        if matches!(
-            event.kind.as_str(),
-            "combo_end" | "room_info" | "session_end"
-        ) {
+        if matches!(event.kind.as_str(), "combo_end" | "room_info") {
             return;
         }
         let mut item_opt = (event.kind != "enter" || self.show_enter).then(|| {
@@ -329,10 +326,7 @@ impl StateHub {
             )
         });
         let keep = self.max_history > 0
-            && matches!(
-                event.kind.as_str(),
-                "chat" | "gift" | "superchat" | "super_chat" | "guard"
-            );
+            && matches!(event.kind.as_str(), "chat" | "gift" | "superchat" | "guard");
         let state_update = {
             let mut g = self.write();
             let mut changed = false;

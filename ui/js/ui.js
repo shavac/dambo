@@ -66,23 +66,16 @@ export function applyI18nAttributes(payload) {
     }
 }
 
-export function icon(name, size = 12) {
-    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), use = document.createElementNS(ns, 'use');
-    Object.entries({ class: 'icon', width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true' }).forEach(([k, v]) => svg.setAttribute(k, String(v)));
-    use.setAttribute('href', `./icons.svg#icon-${name}`);
-    svg.appendChild(use); return svg;
-}
-
 const copyTimers = new WeakMap();
-export async function copyWithFeedback(url, btn, { mode = 'icon', toastOk = '', errLabel = 'copy url' } = {}) {
+export async function copyWithFeedback(url, btn, { toastOk = '', errLabel = 'copy url' } = {}) {
     if (!url) return false;
     try {
         await navigator.clipboard.writeText(url);
         if (btn) {
-    const set = (c) => {
-        btn.classList.toggle('copied', c);
-        mode === 'text' ? (btn.textContent = t(c ? 'lan.copied' : 'lan.copy_url')) : btn.replaceChildren(icon(c ? 'check' : 'link', 12));
-    };
+            const set = (c) => {
+                btn.classList.toggle('copied', c);
+                btn.textContent = t(c ? 'lan.copied' : 'lan.copy_url');
+            };
             clearTimeout(copyTimers.get(btn));
             set(true);
             copyTimers.set(btn, setTimeout(() => { copyTimers.delete(btn); set(false); }, 1500));
@@ -99,7 +92,7 @@ export async function copyWithFeedback(url, btn, { mode = 'icon', toastOk = '', 
 export function formatPresetDisplayName(preset) {
     if (!preset) return '';
     const key = String(preset.name || '').trim().toLowerCase();
-    if (['chat', 'game', 'sing', 'watch'].includes(key)) return t(`preset.${key}`);
+    if (['chat', 'game', 'sing', 'watch', 'desktop'].includes(key)) return t(`preset.${key}`);
     return preset.label || preset.name || '';
 }
 

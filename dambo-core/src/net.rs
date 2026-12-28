@@ -95,16 +95,6 @@ fn lan_sort_key(ip: Ipv4Addr) -> (u8, [u8; 4]) {
     )
 }
 
-pub fn filter_and_sort_lan_ipv4s(ips: impl IntoIterator<Item = Ipv4Addr>) -> Vec<Ipv4Addr> {
-    let mut out: Vec<_> = ips
-        .into_iter()
-        .filter(|&ip| is_lan_private_ipv4(ip))
-        .collect();
-    out.sort_by_key(|&ip| lan_sort_key(ip));
-    out.dedup();
-    out
-}
-
 pub fn filter_and_sort_nic_ipv4s(
     entries: impl IntoIterator<Item = (String, Ipv4Addr)>,
 ) -> Vec<Ipv4Addr> {
@@ -174,24 +164,29 @@ pub fn format_mdns_hostname(raw: &str) -> Option<String> {
 }
 
 pub fn discover_mdns_host() -> Option<String> {
-    if let Ok(raw) = std::fs::read_to_string("/etc/hostname")
-        && let Some(h) = format_mdns_hostname(&raw)
-    {
-        return Some(h);
-    }
-    for env_key in ["HOSTNAME", "COMPUTERNAME"] {
-        if let Ok(raw) = std::env::var(env_key)
-            && let Some(h) = format_mdns_hostname(&raw)
-        {
-            return Some(h);
-        }
-    }
-    let out = std::process::Command::new("hostname").output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let raw = String::from_utf8_lossy(&out.stdout);
-    format_mdns_hostname(&raw)
+    static CACHED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            if let Ok(raw) = std::fs::read_to_string("/etc/hostname")
+                && let Some(h) = format_mdns_hostname(&raw)
+            {
+                return Some(h);
+            }
+            for env_key in ["HOSTNAME", "COMPUTERNAME"] {
+                if let Ok(raw) = std::env::var(env_key)
+                    && let Some(h) = format_mdns_hostname(&raw)
+                {
+                    return Some(h);
+                }
+            }
+            let out = std::process::Command::new("hostname").output().ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let raw = String::from_utf8_lossy(&out.stdout);
+            format_mdns_hostname(&raw)
+        })
+        .clone()
 }
 
 pub fn discover_lan_hosts(config_host: &str) -> (Vec<String>, bool) {

@@ -47,8 +47,6 @@ const U = Dambo.utils;
 const { el } = U;
 const $ = (id) => document.getElementById(id);
 
-if (U.getQueryParam('embed') === '1') document.body.classList.add('is-embedded');
-
 const clientId = `wb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 const showToast = createToast($('toast'));
 const dirtyTracker = createDirtyTracker();
@@ -1231,7 +1229,7 @@ async function saveConfig(keysToSave = null) {
         await runWithAuthRetry(() => Dambo.config.setForPreset(editingPreset, payload), authModal);
         keys.forEach((k) => { overridden.add(k); dirtyKeys.delete(k); });
         dirtyTracker.setInitial(draft);
-        formApi?.setOverrides?.(activeOverrides());
+        formApi?.sync({}, activeOverrides());
         showToast(t('toast_saved_cfg', { scene: getEditingPresetLabel() }), 'ok');
     } catch (err) {
         showToast(t('toast_save_failed', { error: err?.message || String(err) }), 'err');

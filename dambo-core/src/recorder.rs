@@ -51,8 +51,25 @@ impl Recorder {
             ..Default::default()
         }));
         let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
-        let (f_inner, f_stop) = (inner.clone(), stop_signal.clone());
-        let flusher = thread::Builder::new()
+        let rec = Self {
+            record_raw: Arc::new(AtomicBool::new(record_raw)),
+            inner,
+            stop_signal,
+            flusher: Mutex::new(None),
+        };
+        if record_raw {
+            rec.ensure_flusher();
+        }
+        rec
+    }
+
+    fn ensure_flusher(&self) {
+        let mut slot = self.flusher.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() {
+            return;
+        }
+        let (f_inner, f_stop) = (self.inner.clone(), self.stop_signal.clone());
+        *slot = thread::Builder::new()
             .name("dambo-recorder-flush".into())
             .spawn(move || {
                 let (lock, cv) = &*f_stop;
@@ -71,16 +88,10 @@ impl Recorder {
                 }
             })
             .ok();
-        Self {
-            record_raw: Arc::new(AtomicBool::new(record_raw)),
-            inner,
-            stop_signal,
-            flusher: Mutex::new(flusher),
-        }
     }
 
     fn lock(&self) -> MutexGuard<'_, RecorderInner> {
-        self.inner.lock().expect("Recorder poisoned")
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn is_record_raw_enabled(&self) -> bool {
@@ -94,6 +105,9 @@ impl Recorder {
             if !record_raw {
                 let _ = g.close_writers();
             }
+        }
+        if record_raw {
+            self.ensure_flusher();
         }
     }
 
@@ -136,10 +150,6 @@ impl Recorder {
     }
 
     pub fn finish_session(&self) -> Result<()> {
-        self.lock().close_writers()
-    }
-
-    pub fn close(&self) -> Result<()> {
         self.lock().close_writers()
     }
 
@@ -311,9 +321,7 @@ pub(crate) fn accumulate_session_summary(s: &mut SessionSummary, kind: &str, pri
         }
         "share" => s.share_count = s.share_count.saturating_add(1),
         "gift" => s.gift_total_coin = s.gift_total_coin.saturating_add(price),
-        "superchat" | "super_chat" => {
-            s.superchat_total_coin = s.superchat_total_coin.saturating_add(price)
-        }
+        "superchat" => s.superchat_total_coin = s.superchat_total_coin.saturating_add(price),
         _ => {}
     }
 }

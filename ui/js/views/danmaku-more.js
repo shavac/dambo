@@ -80,7 +80,7 @@ export function bindDanmakuAndMoreEvents({ applyTranslations }) {
         'min-btn': () => invoke?.('minimize_window').catch(console.error),
         'close-btn': closeWin,
         'more-btn': () => setMoreMenuOpen(Boolean($id('more-dropdown-menu')?.classList.contains('hidden'))),
-        'more-open-config-btn': () => { setMoreMenuOpen(false); invoke?.('open_config_file').catch(console.error); },
+        'more-open-config-btn': () => { setMoreMenuOpen(false); invoke?.('open_folder', { kind: 'config' }).catch(console.error); },
         'more-open-rec-btn': () => { setMoreMenuOpen(false); invoke?.('open_folder', { kind: 'record' }).catch(console.error); },
         'more-open-log-btn': () => { setMoreMenuOpen(false); invoke?.('open_folder', { kind: 'log' }).catch(console.error); },
     }).forEach(([id, fn]) => $id(id)?.addEventListener('click', fn));

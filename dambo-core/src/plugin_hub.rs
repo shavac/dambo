@@ -67,7 +67,7 @@ pub fn spawn_hub_watchers(
     plugin_store: Arc<WebStateStore>,
     instances: Arc<InstanceRegistry>,
     cancel: CancellationToken,
-) {
+) -> tokio::task::JoinHandle<()> {
     let (mut plugins_rx, mut inst_rx, mut preset_rx) = (
         plugins.subscribe(),
         instances.subscribe(),
@@ -125,7 +125,7 @@ pub fn spawn_hub_watchers(
                 publish_admin_event(&hub, "presets.changed");
             }
         }
-    });
+    })
 }
 
 #[must_use]

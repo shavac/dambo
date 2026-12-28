@@ -83,8 +83,7 @@
     function getNormPt(ev) {
       const r = canvas.getBoundingClientRect();
       const vr = computeViewRect(fitRect, view);
-      const pt = toNormPoint(ev.clientX - r.left, ev.clientY - r.top, vr);
-      return [pt.nx, pt.ny, ev.pressure > 0 ? Math.round(ev.pressure * 100) / 100 : 0.5];
+      return toNormPoint(ev.clientX, ev.clientY, r, vr, ev.pressure > 0 ? ev.pressure : 0.5);
     }
 
     canvas.addEventListener('pointerdown', (ev) => {
@@ -102,8 +101,8 @@
       }
       localLive = sanitizeItem({
         id: `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-        type: tool === 'highlighter' ? 'highlighter' : 'stroke',
-        color, size, points: [pt], createdAt: Date.now(),
+        kind: tool === 'highlighter' ? 'highlighter' : 'pen',
+        color, width: size, points: [pt], createdAt: Date.now(),
       });
       scheduleDraw();
     });

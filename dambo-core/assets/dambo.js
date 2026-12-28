@@ -544,8 +544,20 @@
     // Presence & WebSocket Client
     const INSTANCE_ID_KEY = 'dambo_instance_id_v1';
     let cachedInstanceId = '', presenceWsActive = false, presenceSocket = null, presenceReconnectTimer = null, presenceTimer = null, presenceManuallyStopped = false;
-    const activeSceneListeners = new Set();
     const isCanvasPreviewMode = () => getQueryBool('canvas_preview', false);
+
+    function getOrCreateInstanceId() {
+        if (cachedInstanceId) return cachedInstanceId;
+        try {
+            const saved = hasWin && window.sessionStorage?.getItem(INSTANCE_ID_KEY);
+            if (saved) return (cachedInstanceId = saved);
+        } catch (_) {}
+        cachedInstanceId = (typeof crypto !== 'undefined' && crypto.randomUUID)
+            ? crypto.randomUUID()
+            : `inst_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+        try { if (hasWin) window.sessionStorage?.setItem(INSTANCE_ID_KEY, cachedInstanceId); } catch (_) {}
+        return cachedInstanceId;
+    }
 
     function detectPresenceContext() {
         const ctx = parsePluginContext();
@@ -616,7 +628,7 @@
         window.addEventListener('pagehide', stopFallbackPresenceStream);
         window.addEventListener('beforeunload', stopFallbackPresenceStream);
         if (typeof WebSocket !== 'undefined') {
-            presenceTimer = setTimeout(() => { presenceTimer = null; if (!presenceWsActive && !presenceSocket) openPresenceWebSocket(false); }, 250);
+            presenceTimer = setTimeout(() => { presenceTimer = null; if (!presenceWsActive && !presenceSocket) openPresenceWebSocket(); }, 250);
         }
     }
 

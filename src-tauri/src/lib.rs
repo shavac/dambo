@@ -92,7 +92,6 @@ pub fn run(config_path: &str) {
             overlay::close_plugin_desktop,
             overlay::open_plugin_settings,
             overlay::open_plugin_web,
-            commands::open_plugins_dir,
             commands::open_admin_console,
             commands::get_pending_acl_count,
             commands::get_i18n,
@@ -109,7 +108,6 @@ pub fn run(config_path: &str) {
             panel::begin_panel_move,
             panel::move_panel_by,
             panel::end_panel_move,
-            commands::open_config_file,
             commands::open_folder,
             commands::set_always_on_top,
             commands::show_toast,
@@ -127,7 +125,7 @@ pub fn run(config_path: &str) {
             }
             window_bounds::restore_panel_bounds(&handle, &runtime);
             spawn_runtime_startup(handle.clone(), runtime.clone());
-            tray::init_tray(app, &runtime, &qr_poll_cancel)?;
+            tray::init_tray(app, &runtime)?;
             spawn_event_bridges(&handle, &runtime);
             Ok(())
         })

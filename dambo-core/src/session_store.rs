@@ -25,19 +25,11 @@ pub const DEFAULT_FETCH_LIMIT: usize = pekv::DEFAULT_STREAM_FETCH_LIMIT;
 const LIVE_START_DEDUP_SECS: u64 = 60;
 /// Going offline and back online within this window continues the same live session.
 pub const LIVE_RECONNECT_GRACE_SECS: u64 = 30 * 60;
-const SPARKLINE_BUCKET_COUNT: usize = 24;
 const INDEX_GIFTS: &str = "gifts";
 const INDEX_ENTERS: &str = "enters";
 
 pub fn room_partition(room_id: u64) -> String {
     format!("room_{room_id}")
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SessionEventRecord {
-    pub id: u64,
-    pub session_id: u64,
-    pub event: RawBiliEvent,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -93,6 +85,24 @@ pub struct UpsertGiftInput {
     pub batch_combo_id: Option<String>,
     pub is_read: Option<bool>,
     pub replace: Option<bool>,
+}
+
+impl UpsertGiftInput {
+    /// Returns `true` iff this input only toggles `is_read` on an existing record
+    /// without creating or mutating gift content/amount/identity fields.
+    pub fn is_read_only_toggle(&self) -> bool {
+        self.is_read.is_some()
+            && self.kind.is_none()
+            && self.uname.is_none()
+            && self.face.is_none()
+            && self.gift_name.is_none()
+            && self.content.is_none()
+            && self.num.is_none()
+            && self.total_price.is_none()
+            && self.guard_level.is_none()
+            && self.batch_combo_id.is_none()
+            && !self.replace.unwrap_or(false)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -178,61 +188,6 @@ pub struct EnterLogRecord {
     pub ts: u64,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct FetchEventsBeforeQuery {
-    pub room_id: u64,
-    pub session_id: Option<u64>,
-    pub kinds: Vec<String>,
-    pub uid: Option<u64>,
-    pub before_ts: Option<u64>,
-    pub before_id: Option<u64>,
-    pub limit: usize,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FetchEventsBeforeResponse {
-    pub room_id: u64,
-    pub session_id: u64,
-    pub started_at: u64,
-    pub items: Vec<SessionEventRecord>,
-    pub has_more: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_before_ts: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_before_id: Option<u64>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct FetchEntersBeforeQuery {
-    pub room_id: u64,
-    pub session_id: Option<u64>,
-    pub before_ts: Option<u64>,
-    pub before_id: Option<u64>,
-    pub limit: usize,
-    pub include_buckets: bool,
-    pub window_ms: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FetchEntersBeforeResponse {
-    pub room_id: u64,
-    pub session_id: u64,
-    pub started_at: u64,
-    pub total_enters: u64,
-    pub items: Vec<EnterLogRecord>,
-    pub has_more: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_before_ts: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_before_id: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub buckets: Option<Vec<u32>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bucket_total: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bucket_span_ms: Option<u64>,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RoomSessionInfo {
     pub room_id: u64,
@@ -262,16 +217,8 @@ struct RoomPathMeta {
 }
 
 fn sanitize_room_filename(raw: &str, fallback_room_id: u64) -> String {
-    let cleaned: String = raw
-        .trim()
+    let cleaned: String = crate::recorder::Recorder::sanitize_filename_part(raw)
         .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
         .take(48)
         .collect();
     let trimmed = cleaned.trim().trim_matches('.');
@@ -348,7 +295,7 @@ fn guard_name_for_level(level: Option<u8>) -> &'static str {
     }
 }
 
-fn strip_gift_count_suffix(content: &str) -> String {
+pub(crate) fn strip_gift_count_suffix(content: &str) -> String {
     if let Some((name, suf)) = content.rsplit_once(" x")
         && !suf.is_empty()
         && suf.chars().all(|c| c.is_ascii_digit())
@@ -377,14 +324,6 @@ pub fn gift_matches_filter(
 
 fn stream_event_to_gift(ev: StreamEvent) -> Option<GiftLogRecord> {
     let mut rec: GiftLogRecord = serde_json::from_value(ev.payload).ok()?;
-    rec.id = ev.id;
-    rec.session_id = ev.session_id;
-    rec.ts = ev.ts;
-    Some(rec)
-}
-
-fn stream_event_to_enter(ev: StreamEvent) -> Option<EnterLogRecord> {
-    let mut rec: EnterLogRecord = serde_json::from_value(ev.payload).ok()?;
     rec.id = ev.id;
     rec.session_id = ev.session_id;
     rec.ts = ev.ts;
@@ -496,24 +435,6 @@ impl SessionEventStore {
 
     pub fn current_session(&self, room_id: u64) -> Result<RoomSessionInfo> {
         let info = self.inner.current_session(&room_partition(room_id))?;
-        Ok(RoomSessionInfo::from_partition(room_id, info))
-    }
-
-    pub fn new_session(&self, room_id: u64) -> Result<RoomSessionInfo> {
-        let info = self
-            .inner
-            .new_session(&room_partition(room_id), "new", None)?;
-        if let Ok(mut g) = self.live_state.write() {
-            g.remove(&room_id);
-        }
-        Ok(RoomSessionInfo::from_partition(room_id, info))
-    }
-
-    pub fn clear_session(&self, room_id: u64) -> Result<RoomSessionInfo> {
-        let info = self.inner.clear_session(&room_partition(room_id))?;
-        if let Ok(mut g) = self.live_state.write() {
-            g.remove(&room_id);
-        }
         Ok(RoomSessionInfo::from_partition(room_id, info))
     }
 
@@ -980,54 +901,6 @@ impl SessionEventStore {
         })
     }
 
-    pub fn fetch_events_before(
-        &self,
-        q: FetchEventsBeforeQuery,
-    ) -> Result<FetchEventsBeforeResponse> {
-        if q.room_id == 0 {
-            return Ok(FetchEventsBeforeResponse {
-                room_id: 0,
-                session_id: 0,
-                started_at: 0,
-                items: Vec::new(),
-                has_more: false,
-                next_before_ts: None,
-                next_before_id: None,
-            });
-        }
-        let page = self.inner.fetch_before(StreamQuery {
-            partition: room_partition(q.room_id),
-            session_id: q.session_id.filter(|&v| v > 0),
-            index: None,
-            kinds: q.kinds,
-            actor_id: q.uid.filter(|&u| u > 0),
-            before_ts: q.before_ts,
-            before_id: q.before_id,
-            limit: q.limit,
-        })?;
-        let items = page
-            .items
-            .into_iter()
-            .filter_map(|ev| {
-                let raw: RawBiliEvent = serde_json::from_value(ev.payload).ok()?;
-                Some(SessionEventRecord {
-                    id: ev.id,
-                    session_id: ev.session_id,
-                    event: raw,
-                })
-            })
-            .collect();
-        Ok(FetchEventsBeforeResponse {
-            room_id: q.room_id,
-            session_id: page.session_id,
-            started_at: page.started_at,
-            items,
-            has_more: page.has_more,
-            next_before_ts: page.next_before_ts,
-            next_before_id: page.next_before_id,
-        })
-    }
-
     pub fn read_current_session_events(
         &self,
         room_id: u64,
@@ -1045,15 +918,12 @@ impl SessionEventStore {
                 let Ok(ev) = serde_json::from_value::<RawBiliEvent>(stream_ev.payload) else {
                     return;
                 };
-                if matches!(ev.kind.as_str(), "room_info" | "session_end") {
+                if ev.kind == "room_info" {
                     return;
                 }
                 any = true;
                 crate::recorder::accumulate_session_summary(&mut summary, &ev.kind, ev.price);
-                if matches!(
-                    ev.kind.as_str(),
-                    "superchat" | "super_chat" | "guard" | "gift"
-                ) {
+                if matches!(ev.kind.as_str(), "superchat" | "guard" | "gift") {
                     paid.push(ev);
                 } else if max_non_paid > 0 {
                     if tail.len() >= max_non_paid {
@@ -1069,65 +939,6 @@ impl SessionEventStore {
         paid.extend(tail);
         paid.sort_by_key(|ev| (ev.timestamp, ev.seq));
         Some((summary, paid))
-    }
-
-    pub fn fetch_enters_before(
-        &self,
-        q: FetchEntersBeforeQuery,
-    ) -> Result<FetchEntersBeforeResponse> {
-        if q.room_id == 0 {
-            return Ok(FetchEntersBeforeResponse {
-                room_id: 0,
-                session_id: 0,
-                started_at: 0,
-                total_enters: 0,
-                items: Vec::new(),
-                has_more: false,
-                next_before_ts: None,
-                next_before_id: None,
-                buckets: q
-                    .include_buckets
-                    .then(|| vec![0u32; SPARKLINE_BUCKET_COUNT]),
-                bucket_total: q.include_buckets.then_some(0),
-                bucket_span_ms: q.include_buckets.then_some(q.window_ms.max(60_000)),
-            });
-        }
-        let part = room_partition(q.room_id);
-        let page = self.inner.fetch_before(StreamQuery {
-            partition: part.clone(),
-            session_id: q.session_id.filter(|&v| v > 0),
-            index: Some(INDEX_ENTERS.into()),
-            kinds: Vec::new(),
-            actor_id: None,
-            before_ts: q.before_ts,
-            before_id: q.before_id,
-            limit: q.limit,
-        })?;
-        let items = page
-            .items
-            .into_iter()
-            .filter_map(stream_event_to_enter)
-            .collect();
-        let hist = self.inner.histogram_buckets(
-            &part,
-            Some(page.session_id),
-            Some(INDEX_ENTERS),
-            q.window_ms,
-            SPARKLINE_BUCKET_COUNT,
-        )?;
-        Ok(FetchEntersBeforeResponse {
-            room_id: q.room_id,
-            session_id: page.session_id,
-            started_at: page.started_at,
-            total_enters: hist.total_entries,
-            items,
-            has_more: page.has_more,
-            next_before_ts: page.next_before_ts,
-            next_before_id: page.next_before_id,
-            buckets: q.include_buckets.then_some(hist.buckets),
-            bucket_total: q.include_buckets.then_some(hist.window_total),
-            bucket_span_ms: q.include_buckets.then_some(hist.span_ms),
-        })
     }
 
     pub fn spawn_checkpoint_task(&self, cancel: CancellationToken) -> JoinHandle<()> {
@@ -1288,20 +1099,35 @@ mod tests {
         }
 
         let p1 = store
-            .fetch_enters_before(FetchEntersBeforeQuery {
-                room_id: 3003,
+            .stream_store()
+            .fetch_before(StreamQuery {
+                partition: room_partition(3003),
+                index: Some(INDEX_ENTERS.into()),
                 limit: 2,
-                include_buckets: true,
-                window_ms: 300_000,
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(p1.total_enters, 5);
+        let hist = store
+            .stream_store()
+            .histogram_buckets(
+                &room_partition(3003),
+                Some(p1.session_id),
+                Some(INDEX_ENTERS),
+                300_000,
+                24,
+            )
+            .unwrap();
+        assert_eq!(hist.total_entries, 5);
         assert_eq!(p1.items.len(), 2);
         assert!(p1.has_more);
-        assert_eq!(p1.items[0].uid, 104);
-        assert_eq!(p1.buckets.as_ref().unwrap().len(), SPARKLINE_BUCKET_COUNT);
-        assert_eq!(p1.bucket_total, Some(5));
+        assert_eq!(
+            serde_json::from_value::<EnterLogRecord>(p1.items[0].payload.clone())
+                .unwrap()
+                .uid,
+            104
+        );
+        assert_eq!(hist.buckets.len(), 24);
+        assert_eq!(hist.window_total, 5);
 
         let t1 = (now / 1000) + 120;
         assert!(store.on_live_started(3003, t1).unwrap());
@@ -1324,26 +1150,34 @@ mod tests {
         assert_ne!(store.current_session(3003).unwrap().session_id, s1);
 
         let fresh = store
-            .fetch_enters_before(FetchEntersBeforeQuery {
-                room_id: 3003,
+            .stream_store()
+            .fetch_before(StreamQuery {
+                partition: room_partition(3003),
+                index: Some(INDEX_ENTERS.into()),
                 limit: 50,
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(fresh.total_enters, 0);
+        assert_eq!(fresh.items.len(), 0);
 
         let evs = store
-            .fetch_events_before(FetchEventsBeforeQuery {
-                room_id: 3003,
+            .stream_store()
+            .fetch_before(StreamQuery {
+                partition: room_partition(3003),
                 session_id: Some(p1.session_id),
                 kinds: vec!["enter".into()],
-                uid: Some(102),
+                actor_id: Some(102),
                 limit: 10,
                 ..Default::default()
             })
             .unwrap();
         assert_eq!(evs.items.len(), 1);
-        assert_eq!(evs.items[0].event.uid, 102);
+        assert_eq!(
+            serde_json::from_value::<RawBiliEvent>(evs.items[0].payload.clone())
+                .unwrap()
+                .uid,
+            102
+        );
 
         // Verify <anchor_id>/<yymm>/<hhmm>_<room_name>.redb directory hierarchy
         store.update_room_meta(4004, 88888, "星光/歌回:夜班");
@@ -1357,5 +1191,30 @@ mod tests {
         assert_eq!(comps[n - 3], "88888");
         assert_eq!(comps[n - 2].len(), 4);
         assert!(comps[n - 1].ends_with("_星光_歌回_夜班.redb"));
+    }
+
+    #[test]
+    fn upsert_gift_input_read_only_toggle_classification() {
+        let toggle = UpsertGiftInput {
+            room_id: 1001,
+            id: Some(7),
+            ts: Some(1_700_000_000_000),
+            uid: Some(42),
+            is_read: Some(true),
+            ..Default::default()
+        };
+        assert!(toggle.is_read_only_toggle());
+
+        let mut with_price = toggle.clone();
+        with_price.total_price = Some(999_000);
+        assert!(!with_price.is_read_only_toggle());
+
+        let mut with_replace = toggle.clone();
+        with_replace.replace = Some(true);
+        assert!(!with_replace.is_read_only_toggle());
+
+        let mut with_kind = toggle;
+        with_kind.kind = Some("superchat".into());
+        assert!(!with_kind.is_read_only_toggle());
     }
 }
