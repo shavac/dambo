@@ -1,8 +1,8 @@
 import { FALLBACK_CONFIG, STORAGE_NS, createEmptyHubState, createTranslator, resolveLocale, roomHubKey } from './shared.js';
-import { copyToClipboard, mountSchemaManagePage } from '/sdk/shared/manage-kit.js';
+import { copyToClipboard, bindRoomBadge, mountSchemaManagePage } from '/sdk/shared/manage-kit.js';
 
-const { el, clamp } = Dambo.utils;
-let activeRoomId = 0, activeRoomName = '';
+const { clamp } = Dambo.utils;
+let activeRoomId = 0;
 const t = createTranslator(resolveLocale('auto'));
 
 const FIELDS = [
@@ -40,21 +40,12 @@ const normalize = (c) => ({
     locale: c?.locale || 'auto',
 });
 
-const roomBadge = el('span', 'badge mono', t('room_none'));
-const syncRoom = () => { roomBadge.textContent = activeRoomId > 0 ? (activeRoomName ? `${activeRoomName} (${activeRoomId})` : `#${activeRoomId}`) : t('room_none'); };
 
 await mountSchemaManagePage({
     title: t('manage_title'), fields: FIELDS, defaults: FALLBACK_CONFIG, normalize,
     extraActions: [
         { id: 'btn-copy-viewer', cls: 'embed-hide', label: t('btn_copy_viewer'), onClick: async ({ showToast }) => { await copyToClipboard(`${location.origin}/gift-guard-hub/?mode=viewer&safe_top=0`); showToast(t('toast_copied'), 'ok'); } },
-        { id: 'btn-clear-room', cls: 'tb-btn-danger', label: t('btn_clear_room'), armedText: '再次点击确认重置', onClick: async ({ showToast }) => { await Dambo.storage.set(STORAGE_NS, roomHubKey(activeRoomId), createEmptyHubState(activeRoomId)); showToast(t('toast_cleared'), 'ok'); } },
+        { id: 'btn-clear-room', cls: 'tb-btn-danger', label: t('btn_clear_room'), armedText: '再次点击确认重置', onClick: async ({ showToast }) => { if (!activeRoomId) return; await Dambo.storage.set(STORAGE_NS, roomHubKey(activeRoomId), createEmptyHubState(activeRoomId)); showToast(t('toast_cleared'), 'ok'); } },
     ],
-    extraMount: async (box) => {
-        box.appendChild(el('div', 'card between', el('span', 'muted', '当前监听房间'), roomBadge));
-        const srv = await Dambo.system?.currentSession?.().catch(() => null);
-        if (srv?.room_id > 0) { activeRoomId = Number(srv.room_id); activeRoomName = srv.room_uname || ''; syncRoom(); }
-        Dambo.connect({ channel: 'feed', replaySnapshot: false }).on('room_state', (rs) => {
-            activeRoomId = Math.floor(Number(rs?.room_id || 0)); activeRoomName = rs?.room_uname || ''; syncRoom();
-        });
-    },
+    extraMount: box => bindRoomBadge(box, t('room_none'), id => { activeRoomId = id; }),
 });

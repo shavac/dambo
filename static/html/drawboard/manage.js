@@ -34,6 +34,7 @@ import {
     normalizeConfig,
     normalizeView,
     renderBoard,
+    createBackgroundLoader,
     renderBoardBackground,
     renderThumbnailDataUrl,
     round4,
@@ -86,8 +87,7 @@ let gridStyle = 'dots';
 let refImage = null;
 let refImageUrl = '';
 let refOpacity = 0.45;
-let bgImage = null;
-let bgImageSrc = '';
+const background = createBackgroundLoader(scheduleDraw);
 let clearConfirmTimer = null;
 let importMode = 'replace';
 let currentQrUrl = '';
@@ -280,7 +280,7 @@ function drawControlBackdrop() {
 
     // Synced output background (transparent / color / uploaded image)
     const vr = getViewRect();
-    renderBoardBackground(ctx, vr, draft, bgImage);
+    renderBoardBackground(ctx, vr, draft, background.image);
 
     // Outer 16:9 safe frame reference (control-side only)
     ctx.save();
@@ -1100,32 +1100,7 @@ function syncBgControls() {
     const prev = $('bg-image-preview');
     prev.classList.toggle('hidden', !hasImg);
     if (hasImg && prev.getAttribute('src') !== draft.bg_image_url) prev.src = draft.bg_image_url;
-    syncBgImageLoader();
-}
-
-function syncBgImageLoader() {
-    const url = draft.bg_mode === 'image' ? draft.bg_image_url : '';
-    if (url === bgImageSrc) return;
-    bgImageSrc = url;
-    if (!url) {
-        bgImage = null;
-        scheduleDraw();
-        return;
-    }
-    const img = new Image();
-    img.onload = () => {
-        if (bgImageSrc === url) {
-            bgImage = img;
-            scheduleDraw();
-        }
-    };
-    img.onerror = () => {
-        if (bgImageSrc === url) {
-            bgImage = null;
-            scheduleDraw();
-        }
-    };
-    img.src = url;
+    background.sync(draft);
 }
 
 function updateBgDraft(patch) {

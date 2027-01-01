@@ -13,12 +13,29 @@ use blive_proto::{
     models::RoomMetaUpdate,
     websocket::{LiveWsPoll, LiveWsSession},
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 pub fn backoff_delay_secs(attempt: u32) -> u64 {
     1u64.checked_shl(attempt).unwrap_or(60).min(60)
+}
+
+async fn wait_for_retry(room_id: u64, attempt: &mut u32, cancel: &CancellationToken) {
+    let wait = backoff_delay_secs(*attempt);
+    *attempt = attempt.saturating_add(1);
+    log::info!("Retrying room {room_id} in {wait}s (attempt {attempt})");
+    // The collector loop checks cancellation before starting the next request.
+    tokio::select! {
+        _ = cancel.cancelled() => {},
+        _ = tokio::time::sleep(Duration::from_secs(wait)) => {},
+    }
 }
 
 #[derive(Clone)]
@@ -47,6 +64,35 @@ pub struct CollectorPacket {
     pub contribution: Option<u64>,
     pub relation_tail: Option<RelationTail>,
     pub medal_colors: Option<MedalColors>,
+}
+
+impl CollectorPacket {
+    // Both collected and simulated messages follow the same persistence and
+    // delivery order. SessionEventStore ignores events without a room.
+    pub(crate) fn publish(
+        self,
+        sessions: &crate::session_store::SessionEventStore,
+        hub: &StateHub,
+        engine: &EventEngine,
+    ) {
+        let Self {
+            event,
+            contribution,
+            relation_tail,
+            medal_colors,
+        } = self;
+        let standard = event.sanitized_for_standard_stream();
+        if let Err(e) = sessions.record_event_with_meta(
+            &standard,
+            contribution,
+            relation_tail.clone(),
+            medal_colors.clone(),
+        ) {
+            log::warn!("SessionEventStore record failed: {e}");
+        }
+        hub.push_event_with_meta(&event, contribution, relation_tail, medal_colors);
+        engine.enqueue(standard);
+    }
 }
 
 impl From<RawBiliEvent> for CollectorPacket {
@@ -259,6 +305,9 @@ impl From<CollectorPacket> for Dispatch {
 }
 
 pub struct CollectorManager {
+    ctx: CollectorContext,
+    state: Arc<crate::state::StateStore>,
+    startup_auto_connect: AtomicBool,
     raw_tx: std::sync::Mutex<Option<mpsc::Sender<Dispatch>>>,
     active: Mutex<Option<ActiveCollector>>,
     api: BiliApiClient,
@@ -266,8 +315,16 @@ pub struct CollectorManager {
 }
 
 impl CollectorManager {
-    pub fn with_cancel(root_cancel: CancellationToken) -> Self {
+    pub(crate) fn new(
+        root_cancel: CancellationToken,
+        ctx: CollectorContext,
+        state: Arc<crate::state::StateStore>,
+        auto: bool,
+    ) -> Self {
         Self {
+            ctx,
+            state,
+            startup_auto_connect: AtomicBool::new(auto),
             raw_tx: std::sync::Mutex::new(None),
             active: Mutex::new(None),
             api: BiliApiClient::new(),
@@ -321,16 +378,20 @@ impl CollectorManager {
         }
     }
 
+    pub(crate) fn startup_pending(&self) -> bool {
+        self.startup_auto_connect.load(Ordering::Acquire)
+    }
+
     // Serialize room changes through the reset, including persisted state. Wait for
     // direct hub writes and then all queued writes before installing the new room.
-    pub(crate) async fn change_room(
-        &self,
-        room_id: u64,
-        persist: bool,
-        state: &crate::state::StateStore,
-        ctx: CollectorContext,
-    ) -> anyhow::Result<()> {
+    pub(crate) async fn change_room(&self, room_id: u64, persist: bool) -> anyhow::Result<()> {
         let mut guard = self.active.lock().await;
+        // A manual change, including disconnect, supersedes a queued startup restore.
+        let pending = self.startup_auto_connect.swap(false, Ordering::AcqRel);
+        if !persist && !pending {
+            return Ok(());
+        }
+        let ctx = &self.ctx;
         let tx = self
             .sender()
             .ok_or_else(|| anyhow::anyhow!("Collector is not running"))?;
@@ -344,7 +405,11 @@ impl CollectorManager {
             return Ok(());
         }
         let finish = ctx.recorder.finish_session();
-        if persist && let Err(e) = state.set_current_room((room_id != 0).then_some(room_id)) {
+        if persist
+            && let Err(e) = self
+                .state
+                .set_current_room((room_id != 0).then_some(room_id))
+        {
             // The old task has already stopped, even if saving the new selection failed.
             ctx.event_engine.set_room(0, String::new());
             ctx.hub
@@ -362,7 +427,7 @@ impl CollectorManager {
         }
         let cancel = self.root_cancel.child_token();
         let handle = tokio::spawn(run_collector_loop(
-            ctx,
+            ctx.clone(),
             room_id,
             cancel.clone(),
             self.api.clone(),
@@ -414,13 +479,9 @@ async fn run_collector_loop(
             res = api.fetch_room_meta(input_room_id, opt_ck) => match res {
                 Ok(m) => m,
                 Err(e) => {
-                    let wait = backoff_delay_secs(attempt);
-                    log::warn!("Fetch room {input_room_id} metadata failed ({e}); retry in {wait}s");
-                    attempt = attempt.saturating_add(1);
-                    tokio::select! {
-                        _ = cancel.cancelled() => break,
-                        _ = tokio::time::sleep(Duration::from_secs(wait)) => continue,
-                    }
+                    log::warn!("Fetch room {input_room_id} metadata failed: {e}");
+                    wait_for_retry(input_room_id, &mut attempt, &cancel).await;
+                    continue;
                 }
             }
         };
@@ -517,17 +578,8 @@ async fn run_collector_loop(
                     log::warn!("Bilibili WS connect error for room {}: {e}", meta.room_id);
                     ctx.hub
                         .update_room_state(ctx.hub.room_state().is_live, false, None, None);
-                    let wait = backoff_delay_secs(attempt);
-                    log::info!(
-                        "Reconnecting to room {} in {wait}s (attempt {})",
-                        meta.room_id,
-                        attempt + 1
-                    );
-                    attempt = attempt.saturating_add(1);
-                    tokio::select! {
-                        _ = cancel.cancelled() => break,
-                        _ = tokio::time::sleep(Duration::from_secs(wait)) => continue,
-                    }
+                    wait_for_retry(meta.room_id, &mut attempt, &cancel).await;
+                    continue;
                 }
             }
         };
@@ -571,17 +623,7 @@ async fn run_collector_loop(
 
         ctx.hub
             .update_room_state(ctx.hub.room_state().is_live, false, None, None);
-        let wait = backoff_delay_secs(attempt);
-        log::info!(
-            "Reconnecting to room {} in {wait}s (attempt {})",
-            meta.room_id,
-            attempt + 1
-        );
-        attempt = attempt.saturating_add(1);
-        tokio::select! {
-            _ = cancel.cancelled() => break,
-            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
-        }
+        wait_for_retry(meta.room_id, &mut attempt, &cancel).await;
     }
     log::info!("🛑 Collector stopped for room {input_room_id}");
 }
@@ -703,6 +745,24 @@ fn run_ws_session(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn retry_delay_is_capped_and_cancellable() {
+        assert_eq!(
+            [0, 1, 5, 6, 32, u32::MAX].map(backoff_delay_secs),
+            [1, 2, 32, 60, 60, 60]
+        );
+        let cancel = CancellationToken::new();
+        let mut attempt = u32::MAX;
+        cancel.cancel();
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            wait_for_retry(1, &mut attempt, &cancel),
+        )
+        .await
+        .unwrap();
+        assert_eq!(attempt, u32::MAX);
+    }
 
     #[tokio::test]
     async fn disconnect_waits_for_last_batch_from_retiring_collector() {

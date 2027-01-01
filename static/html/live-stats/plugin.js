@@ -215,12 +215,13 @@ const isSameLive = (saved, srv) => {
     return !(Number(srv?.live_start_time || 0) > 0 && Number(saved.live_start_time || 0) > 0 && Number(srv.live_start_time) !== Number(saved.live_start_time));
 };
 
-async function hydrateFromServer(existing, expectedRoom = 0) {
-    const srv = await Dambo?.system?.currentSession?.().catch(() => null), srvRoom = Number(srv?.room_id || 0);
-    if (!srv || srvRoom <= 0 || (expectedRoom > 0 && srvRoom !== Number(expectedRoom))) return existing;
-    activeRoomId = srvRoom;
+async function hydrateFromServer(existing, seq, initial = null) {
+    const srv = initial ?? await Dambo.system.currentSession().catch(() => null);
+    const srvRoom = Number(srv?.room_id || 0);
+    if (seq !== roomSwitchSeq || !srvRoom || srvRoom !== activeRoomId) return existing;
     const same = isSameLive(existing, srv);
     const next = same ? createEmptySession(srv) : await archiveAndStartNewSession(existing, srv).catch(() => createEmptySession(srv));
+    if (seq !== roomSwitchSeq) return existing;
     if (same && existing) { next.id = existing.id; next.started_at = existing.started_at || next.started_at; next.thanked_sc_ids = [...(existing.thanked_sc_ids || [])]; }
     seenFp.clear();
     const ctx = getIngestCtx(), evs = Array.isArray(srv.events) ? srv.events : [], likes = Number(srv.room_like_count || 0);
@@ -243,8 +244,11 @@ async function switchRoom(nextRoomId, rs = null) {
     activeRoomId = Number(nextRoomId || 0); seenFp.clear();
     const [sess, vets] = await Promise.all([loadRoomSession(activeRoomId, rs), loadRoomVeterans(activeRoomId)]);
     if (seq !== roomSwitchSeq) return;
-    veteranUids = vets; session = await hydrateFromServer(sess, activeRoomId);
+    veteranUids = vets;
+    // Only the startup response contains events. Feed room_state messages need a fresh read.
+    const hydrated = await hydrateFromServer(sess, seq, Array.isArray(rs?.events) ? rs : null);
     if (seq !== roomSwitchSeq) return;
+    session = hydrated;
     if (rs?.room_like_count > 0) session.kpi.like_count = Math.max(Number(session.kpi.like_count || 0), Number(rs.room_like_count));
     renderAll(); schedulePersist(false);
 }
@@ -290,8 +294,18 @@ async function switchRoom(nextRoomId, rs = null) {
         if (nRid > 0) { session.room_id = nRid; if (rs.room_uname) session.room_uname = rs.room_uname; if (rs.room_title) session.room_title = rs.room_title; if (rs.live_start_time && !liveChg) session.live_start_time = Number(rs.live_start_time); }
         if (Number(rs?.room_like_count || 0) > Number(session.kpi.like_count || 0)) { session.kpi.like_count = Number(rs.room_like_count); renderKpisAndCounts(); schedulePersist(false); }
         if (cfg.auto_new_session_on_live && ((prevIsLive === false && isLive) || liveChg)) {
-            seenFp.clear(); session = await archiveAndStartNewSession(session, rs).catch(() => createEmptySession(rs));
-            veteranUids = await loadRoomVeterans(activeRoomId); session = await hydrateFromServer(session, activeRoomId); renderAll(); schedulePersist(true);
+            const seq = ++roomSwitchSeq;
+            prevIsLive = isLive;
+            const next = await archiveAndStartNewSession(session, rs).catch(() => createEmptySession(rs));
+            if (seq !== roomSwitchSeq) return;
+            const vets = await loadRoomVeterans(activeRoomId);
+            if (seq !== roomSwitchSeq) return;
+            veteranUids = vets;
+            seenFp.clear();
+            const hydrated = await hydrateFromServer(next, seq);
+            if (seq !== roomSwitchSeq) return;
+            session = hydrated;
+            renderAll(); schedulePersist(true);
         }
         prevIsLive = isLive;
     });

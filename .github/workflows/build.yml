@@ -63,6 +63,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node tests/presets.mjs
+          node tests/drawboard.mjs
           python3 - <<'PY'
           import glob
           import json

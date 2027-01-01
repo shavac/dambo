@@ -27,6 +27,26 @@ pub struct SessionSummary {
     pub share_count: u64,
 }
 
+impl SessionSummary {
+    pub(crate) fn accumulate(&mut self, kind: &str, price: u64) {
+        match kind {
+            "chat" => self.chat_count = self.chat_count.saturating_add(1),
+            "like" => self.like_count = self.like_count.saturating_add(1),
+            "guard" => self.guard_count = self.guard_count.saturating_add(1),
+            "enter" => self.enter_count = self.enter_count.saturating_add(1),
+            "follow" | "special_follow" | "mutual_follow" => {
+                self.follow_count = self.follow_count.saturating_add(1)
+            }
+            "share" => self.share_count = self.share_count.saturating_add(1),
+            "gift" => self.gift_total_coin = self.gift_total_coin.saturating_add(price),
+            "superchat" => {
+                self.superchat_total_coin = self.superchat_total_coin.saturating_add(price)
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Canonical normalized Bilibili live event shared across recorder and streams.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RawBiliEvent {

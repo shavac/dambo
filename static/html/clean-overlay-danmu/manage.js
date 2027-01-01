@@ -1,9 +1,9 @@
 import {
-    formatPresetLabel, updateUrlPresetParam, renderPresetOptions,
-    createToast, copyToClipboard, createI18n, createDirtyTracker, createAuthModalController, delegateActions,
-    runWithAuthRetry, renderSchemaFields,
+    bindPreviewPresets,
+    createToast, copyToClipboard, createI18n, createAuthModalController, delegateActions,
+    renderSchemaFields,
 } from '/sdk/shared/manage-kit.js';
-import { DEFAULTS, CONFIG_KEYS, FIELD_SPECS, normalizeField, applyStyleVars, buildDanmuElement } from './shared.js';
+import { DEFAULTS, FIELD_SPECS, normalizeField, applyStyleVars, buildDanmuElement } from './shared.js';
 
 const I18N = [
     ['page_title', '无框浮层弹幕 · 参数配置与实时预览', 'Clean Overlay Danmaku · Settings & Preview', 'フレームレス弾幕 · 設定とプレビュー'],
@@ -50,23 +50,21 @@ const SAMPLES = [
 ];
 
 const $ = (id) => document.getElementById(id);
-const showToast = createToast($('toast')), dirtyTracker = createDirtyTracker();
-dirtyTracker.onChange((d) => $('save-dirty-dot')?.classList.toggle('active', d));
+const showToast = createToast($('toast'));
 const authModal = createAuthModalController({
     modalEl: $('auth-modal'), inputEl: $('auth-token-input'), submitBtn: $('btn-auth-submit'),
     cancelBtn: $('btn-auth-cancel'), errorEl: $('auth-error-text'), onUnlock: (tok) => Dambo.plugin.unlockManage(tok),
 });
 
-let presets = [], editingPreset = Dambo.preset?.name || 'default', draft = { ...DEFAULTS }, overridden = new Set(), dirtyKeys = new Set();
-let saving = false, sampleIdx = 0, stickerIdx = 0, formApi = null;
+const draft = { ...DEFAULTS };
+let sampleIdx = 0, stickerIdx = 0, formApi = null;
 const previewItems = [];
 
 const i18n = createI18n({
     dict: I18N, storageKey: 'dambo_admin_locale', selectEl: $('locale-select'),
-    onChange: () => { document.documentElement.lang = i18n.getLocale(); document.title = t('page_title'); $('ui-save-btn-text').textContent = t(saving ? 'btn_saving' : 'btn_save'); renderPresetSelect(); mountFields(); },
+    onChange: () => { document.documentElement.lang = i18n.getLocale(); document.title = t('page_title'); editor.render(); mountFields(); },
 });
 const t = i18n.t;
-const activeOverrides = () => new Set([...overridden, ...dirtyKeys]);
 
 function mountFields() {
     const fields = [
@@ -77,27 +75,14 @@ function mountFields() {
         ...['show_avatar', 'show_medal', 'show_guard'].map((k) => ({ key: k, group: 'sec_identity', label: `lbl_${k}`, type: 'bool' })),
     ];
     formApi = renderSchemaFields($('controls-root'), fields, draft, {
-        overrides: activeOverrides(), translate: t,
+        overrides: editor.activeOverrides(), translate: t,
         onFieldChange: (k, raw) => {
-            draft[k] = normalizeField(k, raw); dirtyKeys.add(k); dirtyTracker.update(k, draft[k]);
-            formApi.sync({}, activeOverrides()); applyStyleVars($('preview-viewport'), $('preview-viewport'), draft);
+            editor.update(k, normalizeField(k, raw));
+            formApi.sync({}, editor.activeOverrides()); applyStyleVars($('preview-viewport'), $('preview-viewport'), draft);
             if (FIELD_SPECS[k]?.rerender) renderPreview();
         },
     });
     applyStyleVars($('preview-viewport'), $('preview-viewport'), draft);
-}
-
-function curPresetLabel() {
-    if (editingPreset === 'default') return t('preset_default');
-    const found = presets.find((p) => p.name === editingPreset);
-    return formatPresetLabel(found || editingPreset, i18n.getLocale(), editingPreset);
-}
-
-function renderPresetSelect() {
-    const sel = $('preset-select'), pill = $('preview-scene-pill'), delBtn = $('btn-del-preset');
-    renderPresetOptions(sel, presets, editingPreset, { defaultLabel: t('preset_default'), locale: i18n.getLocale() });
-    if (pill) pill.textContent = curPresetLabel();
-    if (delBtn) delBtn.style.display = editingPreset === 'default' ? 'none' : '';
 }
 
 function renderPreview() {
@@ -108,78 +93,25 @@ function renderPreview() {
     list.replaceChildren(frag); list.scrollTop = list.scrollHeight;
 }
 
-async function refreshPresets() {
-    try {
-        const r = await Dambo.preset.list();
-        presets = Array.isArray(r?.presets) ? r.presets : [];
-    } catch (_) { presets = []; }
-    renderPresetSelect();
-}
-
-async function loadPreset(name) {
-    editingPreset = String(name || 'default').trim().toLowerCase() || 'default';
-    updateUrlPresetParam(editingPreset);
-    renderPresetSelect();
-    try {
-        const map = (await Dambo.config.getEntryForPreset(editingPreset)) || {};
-        draft = { ...DEFAULTS }; overridden = new Set(); dirtyKeys = new Set();
-        for (const k of CONFIG_KEYS) if (map[k]?.value != null) { draft[k] = normalizeField(k, map[k].value); if (map[k].overridden) overridden.add(k); }
-        dirtyTracker.setInitial(draft); formApi.sync(draft, activeOverrides());
-        applyStyleVars($('preview-viewport'), $('preview-viewport'), draft); renderPreview();
-    } catch (e) { showToast(e?.message || String(e), 'danger'); }
-}
-
-async function saveConfig() {
-    if (saving) return;
-    const keys = [...activeOverrides()], payload = Object.fromEntries((keys.length && editingPreset !== 'default' ? keys : CONFIG_KEYS).map((k) => [k, draft[k]]));
-    saving = true; $('btn-save-sync').disabled = true; $('ui-save-btn-text').textContent = t('btn_saving');
-    try {
-        if (await runWithAuthRetry(() => Dambo.config.setForPreset(editingPreset, payload).then(() => true), authModal)) {
-            Object.keys(payload).forEach((k) => overridden.add(k)); dirtyKeys.clear(); dirtyTracker.setInitial(draft); formApi.sync(draft, activeOverrides());
-            showToast(t('toast_saved', { preset: curPresetLabel() }), 'ok');
-        }
-    } catch (e) { showToast(t('toast_save_failed', { error: e?.message || String(e) }), 'danger'); }
-    finally { saving = false; $('btn-save-sync').disabled = false; $('ui-save-btn-text').textContent = t('btn_save'); }
-}
-
-async function resetConfig() {
-    if (!window.confirm(t('confirm_reset'))) return;
-    try {
-        if (await runWithAuthRetry(() => Dambo.config.resetForPreset(editingPreset).then(() => true), authModal)) {
-            showToast(t('toast_reset_ok', { preset: curPresetLabel() }), 'ok'); await loadPreset(editingPreset);
-        }
-    } catch (e) { showToast(t('toast_save_failed', { error: e?.message || String(e) }), 'danger'); }
-}
+const editor = bindPreviewPresets({
+    draft, defaults: DEFAULTS, normalizeField, i18n, authModal, showToast,
+    sync(overrides, { keepEdits }) {
+        formApi.sync(keepEdits ? {} : draft, overrides);
+        applyStyleVars($('preview-viewport'), $('preview-viewport'), draft);
+        renderPreview();
+    },
+});
 
 async function copyUrl() {
-    const url = Dambo.preset.appendToUrl(`${location.origin}/clean-overlay-danmu/`, editingPreset);
+    const url = Dambo.preset.appendToUrl(`${location.origin}/clean-overlay-danmu/`, editor.getPreset());
     try { await copyToClipboard(url); showToast(t('toast_copied', { url }), 'ok'); } catch { showToast(t('toast_copy_failed'), 'danger'); }
 }
 
 delegateActions(document.body, {
     'copy-url': copyUrl,
-    'add-preset': () => runWithAuthRetry(async () => {
-        const raw = window.prompt('输入新预设名称 (小写字母/数字/-/_)：', '');
-        if (!raw) return;
-        const name = raw.trim().toLowerCase();
-        if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') return showToast('预设名不合法', 'danger');
-        await Dambo.preset.create({ name, label: name });
-        await refreshPresets(); await loadPreset(name);
-    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')),
-    'del-preset': () => runWithAuthRetry(async () => {
-        if (editingPreset === 'default' || !window.confirm(`删除预设 "${editingPreset}"？`)) return;
-        await Dambo.preset.remove(editingPreset);
-        await refreshPresets(); await loadPreset('default');
-    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')),
-    'reset-scene': resetConfig, 'save-sync': saveConfig, 'clear-preview': () => { previewItems.length = 0; renderPreview(); },
+    'clear-preview': () => { previewItems.length = 0; renderPreview(); },
     'set-bg': (btn) => { $('preview-frame').className = `preview-frame bg-${btn.dataset.pbg || 'checker'}`; document.querySelectorAll('[data-pbg]').forEach((b) => b.classList.toggle('active', b === btn)); },
     'send-sticker': () => { const i = stickerIdx++; previewItems.push({ kind: 'chat', uname: i % 2 ? 'Mikan_2048' : '星见小夜', face: AVS[i % AVS.length], medal_name: '星光团', medal_level: 24 + ((i + 1) % 10), guard_level: ((i + 1) % 3) + 1, content: '[表情包]', emoticon: STICKERS[i % STICKERS.length] }); renderPreview(); },
-});
-$('preset-select').addEventListener('change', (ev) => {
-    const next = ev.target.value || 'default';
-    if (next === editingPreset) return;
-    if (dirtyTracker.isDirty() && !window.confirm(t('confirm_unsaved'))) return renderPresetSelect();
-    loadPreset(next);
 });
 $('test-danmu-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -187,13 +119,9 @@ $('test-danmu-form').addEventListener('submit', (ev) => {
     if (txt) { it.content = txt; it.emots = txt.includes('[比心]') ? { '[比心]': EMOT } : undefined; $('test-danmu-input').value = ''; }
     previewItems.push(it); renderPreview();
 });
-window.addEventListener('keydown', (ev) => {
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveConfig(); }
-    else if (ev.key === 'Escape') authModal.close(false);
-});
 
 i18n.applyLocale(); document.documentElement.lang = i18n.getLocale(); document.title = t('page_title');
 mountFields();
 previewItems.push(...SAMPLES.map((m) => ({ ...m })), { kind: 'chat', uname: '星见小夜', face: AVS[1], medal_name: '星光团', medal_level: 24, guard_level: 3, content: '[打CALL!]', emoticon: STICKERS[0] });
 renderPreview();
-refreshPresets().then(() => loadPreset(editingPreset));
+await editor.start();

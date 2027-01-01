@@ -20,11 +20,11 @@ fn resolve_live_start(is_live: bool, info_start: Option<u64>, prev: Option<u64>)
         .flatten()
 }
 
-fn state_to_snapshot(s: &RoomStateSnapshot, items: Vec<SnapshotItem>) -> SnapshotData {
+fn state_to_snapshot(s: RoomStateSnapshot, items: Vec<SnapshotItem>) -> SnapshotData {
     SnapshotData {
         room_id: s.room_id,
-        room_uname: s.room_uname.clone(),
-        room_title: s.room_title.clone(),
+        room_uname: s.room_uname,
+        room_title: s.room_title,
         is_live: s.is_live,
         connected: s.connected,
         live_start_time: s.live_start_time,
@@ -146,8 +146,12 @@ impl StateHub {
     }
 
     pub fn snapshot(&self) -> SnapshotData {
+        let (room, items) = self.session_snapshot();
+        state_to_snapshot(room, items)
+    }
+    pub(crate) fn session_snapshot(&self) -> (RoomStateSnapshot, Vec<SnapshotItem>) {
         let g = self.read();
-        state_to_snapshot(&g.room_state, g.history.iter().cloned().collect())
+        (g.room_state.clone(), g.history.iter().cloned().collect())
     }
     pub fn room_state(&self) -> RoomStateSnapshot {
         self.read().room_state.clone()
@@ -218,7 +222,8 @@ impl StateHub {
             connected,
             ..Default::default()
         };
-        let snap = (self.ws_tx.receiver_count() > 0).then(|| state_to_snapshot(&state, Vec::new()));
+        let snap =
+            (self.ws_tx.receiver_count() > 0).then(|| state_to_snapshot(state.clone(), Vec::new()));
         {
             let mut g = self.write();
             g.history.clear();

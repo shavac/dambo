@@ -731,7 +731,7 @@
                 if (msg.type === 'Snapshot' && msg.data) {
                     const d = msg.data;
                     this._snapshot = d;
-                    this._roomState = { room_id: d.room_id, room_uname: d.room_uname, room_title: d.room_title || '', is_live: Boolean(d.is_live), connected: Boolean(d.connected), live_start_time: d.live_start_time || null };
+                    this._roomState = { room_id: d.room_id, room_uname: d.room_uname, room_title: d.room_title || '', is_live: Boolean(d.is_live), connected: Boolean(d.connected), room_like_count: d.room_like_count, live_start_time: d.live_start_time || null };
                     this._emit('reset', d); this._emit('snapshot', d); this._emit('room_state', this._roomState);
                     if (this._replaySnapshot && Array.isArray(d.items)) d.items.forEach((it) => this._dispatchEventItem(it, { isSnapshot: true }));
                 } else if (msg.type === 'Event' && msg.data) this._dispatchEventItem(msg.data, { isSnapshot: false });

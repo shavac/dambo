@@ -1,6 +1,7 @@
 mod app_util;
 mod bridge;
 mod commands;
+mod drag;
 mod i18n;
 mod os;
 mod overlay;

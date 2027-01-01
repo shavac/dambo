@@ -65,8 +65,11 @@ function renderArchives() {
     }));
 }
 
+let loadSeq = 0;
 async function loadSessionData() {
+    const seq = ++loadSeq;
     const [cur, idx] = await Promise.all([loadRoomSession(activeRoomId, activeRoomState), loadRoomArchiveIndex(activeRoomId)]);
+    if (seq !== loadSeq) return;
     curSession = cur; archiveIndex = Array.isArray(idx) ? idx : [];
     archiveDetailEl?.classList.add('hidden');
     renderKpi(); renderArchives();
@@ -124,7 +127,7 @@ mountSchemaManagePage({
             }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')),
         });
 
-        const srv = await Dambo?.system?.currentSession?.().catch(() => null);
+        const srv = await Dambo.system.status().then(s => s.room_state).catch(() => null);
         if (srv && Number(srv.room_id || 0) > 0) { activeRoomId = Number(srv.room_id); activeRoomState = srv; }
         await loadSessionData();
         Dambo.storage.watch(STORAGE_NS, () => loadSessionData());

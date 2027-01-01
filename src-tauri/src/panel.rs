@@ -1,5 +1,6 @@
 use crate::app_util::{AppExt, CmdResult, MAIN_WINDOW};
 use crate::bridge::AppContext;
+use crate::drag::WindowDrag;
 use dambo_core::state::WindowBounds;
 use std::sync::{Arc, Mutex};
 use tauri::{LogicalSize, Manager, PhysicalPosition, Position, Size, State, WebviewWindow};
@@ -17,10 +18,7 @@ pub(crate) struct PanelGeometry {
     min_width: f64,
     base_height: f64,
     target_height: f64,
-    dragging: bool,
-    drag_origin: Option<(PhysicalPosition<i32>, f64)>,
-    pending_drag_delta: Option<(f64, f64)>,
-    drag_dispatch_scheduled: bool,
+    drag: Option<WindowDrag>,
     mini_mode: bool,
     mini_width: f64,
     expanded_width: f64,
@@ -32,10 +30,7 @@ impl Default for PanelGeometry {
             min_width: PANEL_BASE_MIN_WIDTH,
             base_height: PANEL_COLLAPSED_HEIGHT,
             target_height: PANEL_COLLAPSED_HEIGHT,
-            dragging: false,
-            drag_origin: None,
-            pending_drag_delta: None,
-            drag_dispatch_scheduled: false,
+            drag: None,
             mini_mode: false,
             mini_width: PANEL_MINI_DEFAULT_WIDTH,
             expanded_width: PANEL_DEFAULT_WIDTH,
@@ -45,7 +40,7 @@ impl Default for PanelGeometry {
 
 impl PanelGeometry {
     pub(crate) fn is_dragging(&self) -> bool {
-        self.dragging
+        self.drag.is_some()
     }
 
     pub(crate) fn bounds_snapshot(&self) -> (f64, f64, f64, bool) {
@@ -404,87 +399,24 @@ pub(crate) async fn set_panel_width(window: WebviewWindow, width: f64) -> CmdRes
 
 #[tauri::command]
 pub(crate) async fn begin_panel_move(window: WebviewWindow) -> CmdResult<()> {
-    let panel = window.ctx().panel.clone();
-    if let Ok(mut g) = panel.lock() {
-        g.dragging = true;
-        g.drag_origin = None;
-        g.pending_drag_delta = None;
-        g.drag_dispatch_scheduled = false;
+    let drag = WindowDrag::default();
+    if let Ok(mut panel) = window.ctx().panel.lock() {
+        panel.drag = Some(drag.clone());
     }
-    let win_c = window.clone();
-    let _ = window.run_on_main_thread(move || {
-        let Ok(pos) = win_c.outer_position() else {
-            return;
-        };
-        let scale = crate::window_bounds::valid_scale(win_c.scale_factor().unwrap_or(1.0), 1.0);
-        if let Ok(mut g) = panel.lock()
-            && g.dragging
-            && g.drag_origin.is_none()
-        {
-            g.drag_origin = Some((pos, scale));
-        }
-    });
+    drag.capture(&window);
     Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn move_panel_by(window: WebviewWindow, dx: f64, dy: f64) -> CmdResult<()> {
-    if !dx.is_finite() || !dy.is_finite() {
-        return Ok(());
-    }
-    let panel = window.ctx().panel.clone();
-    let should_dispatch = if let Ok(mut g) = panel.lock() {
-        g.dragging = true;
-        g.pending_drag_delta = Some((dx, dy));
-        if g.drag_dispatch_scheduled {
-            false
-        } else {
-            g.drag_dispatch_scheduled = true;
-            true
-        }
-    } else {
-        return Ok(());
-    };
-    if !should_dispatch {
-        return Ok(());
-    }
-    let panel_err = panel.clone();
-    let win_c = window.clone();
-    if window
-        .run_on_main_thread(move || {
-            let next = {
-                let Ok(mut g) = panel.lock() else {
-                    return;
-                };
-                g.drag_dispatch_scheduled = false;
-                match g.pending_drag_delta.take() {
-                    Some(delta) => (delta, g.drag_origin),
-                    None => return,
-                }
-            };
-            let ((dx, dy), origin_opt) = next;
-            let (origin, scale) = match origin_opt {
-                Some(v) => v,
-                None => {
-                    let Ok(pos) = win_c.outer_position() else {
-                        return;
-                    };
-                    let s =
-                        crate::window_bounds::valid_scale(win_c.scale_factor().unwrap_or(1.0), 1.0);
-                    if let Ok(mut g) = panel.lock() {
-                        g.drag_origin = Some((pos, s));
-                    }
-                    (pos, s)
-                }
-            };
-            let _ = win_c.set_position(Position::Physical(crate::window_bounds::compute_drag_pos(
-                origin, scale, dx, dy,
-            )));
-        })
-        .is_err()
-        && let Ok(mut g) = panel_err.lock()
-    {
-        g.drag_dispatch_scheduled = false;
+    let drag = window
+        .ctx()
+        .panel
+        .lock()
+        .ok()
+        .and_then(|panel| panel.drag.clone());
+    if let Some(drag) = drag {
+        drag.move_by(&window, dx, dy);
     }
     Ok(())
 }
@@ -496,34 +428,23 @@ pub(crate) async fn end_panel_move(
     dy: Option<f64>,
     ctx: State<'_, AppContext>,
 ) -> CmdResult<()> {
-    let final_delta = match (dx, dy) {
-        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some((x, y)),
-        _ => None,
-    };
-    let (origin_opt, pending) = if let Ok(mut g) = ctx.panel.lock() {
-        let origin = g.drag_origin.take();
-        let pend = final_delta.or_else(|| g.pending_drag_delta.take());
-        g.dragging = false;
-        g.drag_dispatch_scheduled = false;
-        (origin, pend)
-    } else {
-        (None, None)
-    };
+    let drag = ctx
+        .panel
+        .lock()
+        .ok()
+        .and_then(|mut panel| panel.drag.take());
     let win_c = window.clone();
     let _ = window.run_on_main_thread(move || {
-        if let (Some((origin, scale)), Some((dx, dy))) = (origin_opt, pending) {
-            let _ = win_c.set_position(Position::Physical(crate::window_bounds::compute_drag_pos(
-                origin, scale, dx, dy,
-            )));
+        if let Some(drag) = drag {
+            drag.finish(&win_c, dx, dy);
         }
+        let minimized = win_c.is_minimized().unwrap_or(false);
+        let pos = win_c.outer_position().ok();
+        let scale = win_c.scale_factor().unwrap_or(1.0);
+        let width = win_c.inner_size().ok().map(|s| s.width);
         if let Some(ctx) = win_c.app_handle().try_ctx()
             && let Ok(guard) = ctx.panel.lock()
-            && let Some(bounds) = guard.expanded_bounds_from(
-                win_c.is_minimized().unwrap_or(false),
-                win_c.outer_position().ok(),
-                win_c.scale_factor().unwrap_or(1.0),
-                win_c.inner_size().ok().map(|s| s.width),
-            )
+            && let Some(bounds) = guard.expanded_bounds_from(minimized, pos, scale, width)
         {
             ctx.bounds.schedule_save(
                 ctx.runtime.clone(),

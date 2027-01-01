@@ -1,4 +1,4 @@
-use crate::model::{RoomInfoSnapshot, SessionSummary, now_unix_ms};
+use crate::model::{RoomInfoSnapshot, now_unix_ms};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, TimeZone};
 use serde_json::Value;
@@ -98,17 +98,40 @@ impl Recorder {
         self.record_raw.load(Ordering::Acquire)
     }
 
-    pub fn set_record_raw(&self, record_raw: bool) {
-        self.record_raw.store(record_raw, Ordering::Release);
-        if let Ok(mut g) = self.inner.lock() {
-            g.record_raw = record_raw;
-            if !record_raw {
-                let _ = g.close_writers();
-            }
+    pub(crate) fn set_persisted(
+        &self,
+        state: &crate::state::StateStore,
+        enabled: bool,
+    ) -> Result<()> {
+        self.update_recording(enabled, || state.set_record_raw(Some(enabled)).map(|_| ()))
+    }
+
+    /// Process-local override (e.g. CLI --record-raw).
+    pub fn set_record_raw(&self, enabled: bool) {
+        if let Err(e) = self.update_recording(enabled, || Ok(())) {
+            log::warn!("Set raw capture failed: {e}");
         }
-        if record_raw {
+    }
+
+    fn update_recording(&self, enabled: bool, persist: impl FnOnce() -> Result<()>) -> Result<()> {
+        // Serialize the commit and toggle with other writers. A failed flush or
+        // database write leaves both the active file and enabled flag intact.
+        let mut inner = self.lock();
+        if !enabled {
+            inner.flush_writers()?;
+        }
+        persist()?;
+        if !enabled {
+            inner.raw_file = None;
+            inner.raw_path = None;
+        }
+        inner.record_raw = enabled;
+        self.record_raw.store(enabled, Ordering::Release);
+        drop(inner);
+        if enabled {
             self.ensure_flusher();
         }
+        Ok(())
     }
 
     pub fn sanitize_filename_part(name: &str) -> String {
@@ -317,22 +340,6 @@ impl RecorderInner {
     }
 }
 
-pub(crate) fn accumulate_session_summary(s: &mut SessionSummary, kind: &str, price: u64) {
-    match kind {
-        "chat" => s.chat_count = s.chat_count.saturating_add(1),
-        "like" => s.like_count = s.like_count.saturating_add(1),
-        "guard" => s.guard_count = s.guard_count.saturating_add(1),
-        "enter" => s.enter_count = s.enter_count.saturating_add(1),
-        "follow" | "special_follow" | "mutual_follow" => {
-            s.follow_count = s.follow_count.saturating_add(1)
-        }
-        "share" => s.share_count = s.share_count.saturating_add(1),
-        "gift" => s.gift_total_coin = s.gift_total_coin.saturating_add(price),
-        "superchat" => s.superchat_total_coin = s.superchat_total_coin.saturating_add(price),
-        _ => {}
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,6 +365,23 @@ mod tests {
                 format!("dambo_123_{}.jsonl", dt.format("%Y%m%d_%H%M%S"))
             );
         }
+    }
+
+    #[test]
+    fn failed_persistence_keeps_raw_writer_and_flag() {
+        let dir = TempDirGuard::new("rec_fail");
+        let rec = Recorder::new(true, dir.to_path_buf(), "raw.jsonl".into());
+        rec.record_raw_json(&json!({"cmd":"before"})).unwrap();
+        let path = rec.current_path().unwrap();
+        assert!(
+            rec.update_recording(false, || anyhow::bail!("write failed"))
+                .is_err()
+        );
+        assert!(rec.is_record_raw_enabled());
+        assert_eq!(rec.current_path().as_ref(), Some(&path));
+        rec.record_raw_json(&json!({"cmd":"after"})).unwrap();
+        rec.finish_session().unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap().lines().count(), 2);
     }
 
     #[test]

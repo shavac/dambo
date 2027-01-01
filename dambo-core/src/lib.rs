@@ -25,7 +25,7 @@ use crate::{
     api::AdminSessionStore,
     assets::{AssetQuotaConfig, AssetStore},
     auth::{AuthManager, DANMAKU_MAX_CHARS, SendDanmakuError},
-    collector::{CollectorContext, CollectorManager, CollectorPacket, Dispatch, parse_room_input},
+    collector::{CollectorContext, CollectorManager, Dispatch, parse_room_input},
     config::{Config, ConfigManager},
     event_engine::EventEngine,
     hub::StateHub,
@@ -46,10 +46,7 @@ use pekv_web::{WebEventHub, WebStateStore};
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::{broadcast, watch};
@@ -109,7 +106,6 @@ pub struct DamboRuntime {
     pub event_engine: Arc<EventEngine>,
     pub started_at: Instant,
     pub started_at_ms: u64,
-    startup_auto_connect: Arc<AtomicBool>,
     last_danmaku_sent_at: Arc<Mutex<Option<Instant>>>,
     dispatcher: Mutex<Option<tokio::task::JoinHandle<()>>>,
     service_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -157,11 +153,23 @@ impl DamboRuntime {
             max_plugin_count: cfg.server.asset_max_plugin_count,
         };
         let cancel = CancellationToken::new();
-        let rec = Recorder::new(
-            rec_raw,
-            rec_dir.clone(),
-            cfg.record.filename_pattern.clone(),
-        );
+        let ctx = CollectorContext {
+            auth: Arc::new(AuthManager::from_db(db)),
+            recorder: Arc::new(Recorder::new(
+                rec_raw,
+                rec_dir.clone(),
+                cfg.record.filename_pattern.clone(),
+            )),
+            hub: Arc::new(StateHub::new(&cfg.feed)),
+            event_engine: Arc::new(EventEngine::new(&cfg.event)),
+            avatar_cache_size: cfg.bilibili.avatar_cache_size,
+        };
+        let collector = Arc::new(CollectorManager::new(
+            cancel.child_token(),
+            ctx.clone(),
+            state_store.clone(),
+            auto,
+        ));
         Ok(Self {
             config_manager,
             base_dir,
@@ -177,15 +185,14 @@ impl DamboRuntime {
             plugin_hub: Arc::new(WebEventHub::new()),
             instances: Arc::new(InstanceRegistry::new()),
             admin_sessions: Arc::new(AdminSessionStore::new()),
-            auth: Arc::new(AuthManager::from_db(db)),
-            collector: Arc::new(CollectorManager::with_cancel(cancel.child_token())),
-            recorder: Arc::new(rec),
-            hub: Arc::new(StateHub::new(&cfg.feed)),
-            event_engine: Arc::new(EventEngine::new(&cfg.event)),
+            auth: ctx.auth,
+            collector,
+            recorder: ctx.recorder,
+            hub: ctx.hub,
+            event_engine: ctx.event_engine,
             config: Arc::new(cfg),
             started_at: Instant::now(),
             started_at_ms: now_unix_ms(),
-            startup_auto_connect: Arc::new(AtomicBool::new(auto)),
             last_danmaku_sent_at: Arc::new(Mutex::new(None)),
             dispatcher: Mutex::new(None),
             service_tasks: Mutex::new(Vec::new()),
@@ -270,9 +277,7 @@ impl DamboRuntime {
         self.recorder.is_record_raw_enabled()
     }
     pub fn set_record_raw(&self, enabled: bool) -> Result<()> {
-        self.recorder.set_record_raw(enabled);
-        self.state_store.set_record_raw(Some(enabled))?;
-        Ok(())
+        self.recorder.set_persisted(&self.state_store, enabled)
     }
     pub fn set_record_raw_override(&self, enabled: bool) {
         self.recorder.set_record_raw(enabled);
@@ -304,19 +309,13 @@ impl DamboRuntime {
                     }
                     Dispatch::Packet(packet) => packet,
                 };
-                let CollectorPacket {
-                    event: ev,
-                    contribution,
-                    relation_tail,
-                    medal_colors,
-                } = *packet;
+                let ev = &packet.event;
                 if ev.kind == "combo_end" {
-                    ee.enqueue(ev);
+                    ee.enqueue(packet.event);
                     continue;
                 }
-                let std_ev = ev.sanitized_for_standard_stream();
                 if ev.kind == "room_info" {
-                    let conn = hub.room_state().connected;
+                    let previous = hub.room_state();
                     let snap = ev.to_room_info(ev.room_id, &ev.room_uname);
                     let room_name = if !snap.title.trim().is_empty() {
                         snap.title.as_str()
@@ -324,20 +323,19 @@ impl DamboRuntime {
                         snap.uname.as_str()
                     };
                     sess.update_room_meta(snap.room_id, snap.uid, room_name);
-                    let prev_live = hub.room_state().is_live;
                     if snap.live_status == 1
                         && let Some(start_sec) = snap.start_time.filter(|&t| t > 0)
                         && let Err(e) = sess.sync_live_start(snap.room_id, start_sec)
                     {
                         log::warn!("SessionEventStore sync_live_start failed: {e}");
-                    } else if snap.live_status != 1 && prev_live {
+                    } else if snap.live_status != 1 && previous.is_live {
                         sess.on_live_ended(snap.room_id, now_unix_ms() / 1000);
                     }
                     if let Err(e) = ss.record_room_info(&snap) {
                         log::warn!("Persist room_info failed: {e}");
                     }
-                    hub.set_room_info(snap, conn);
-                    ee.emit_room_info(std_ev);
+                    hub.set_room_info(snap, previous.connected);
+                    ee.emit_room_info(ev.sanitized_for_standard_stream());
                     continue;
                 }
                 if ev.kind == "live" && ev.room_id > 0 {
@@ -367,19 +365,10 @@ impl DamboRuntime {
                         log::warn!("Persist room_change failed: {e}");
                     }
                 }
-                if Self::is_self_enter_event(&ev, auth.current_state().mid) {
+                if Self::is_self_enter_event(ev, auth.current_state().mid) {
                     continue;
                 }
-                if let Err(e) = sess.record_event_with_meta(
-                    &std_ev,
-                    contribution,
-                    relation_tail.clone(),
-                    medal_colors.clone(),
-                ) {
-                    log::warn!("SessionEventStore record failed: {e}");
-                }
-                hub.push_event_with_meta(&ev, contribution, relation_tail, medal_colors);
-                ee.enqueue(std_ev);
+                packet.publish(&sess, &hub, &ee);
             }
             sess.flush_all();
         }));
@@ -458,44 +447,30 @@ impl DamboRuntime {
             }
         }
 
-        let res = if let Some(raw) = room_override {
+        if let Some(raw) = room_override {
             self.switch_room(raw)
                 .await
                 .inspect(|id| log::info!("🎯 CLI room override connected: {id}"))
                 .map(|_| ())
         } else if let Some(id) = self.state_store.current_room_id().filter(|&id| id > 0) {
-            self.connect_room_internal(id, false).await
+            self.collector.change_room(id, false).await
         } else if self.config.bilibili.room_id > 0 {
-            self.connect_room_internal(self.config.bilibili.room_id, false)
+            self.collector
+                .change_room(self.config.bilibili.room_id, false)
                 .await
         } else {
             Ok(())
-        };
-        self.startup_auto_connect.store(false, Ordering::Release);
-        res
+        }
     }
 
     pub async fn switch_room(&self, input: &str) -> Result<u64> {
         let id = parse_room_input(input)
             .ok_or_else(|| anyhow!("无法解析房间号或直播间链接: '{input}'"))?;
-        self.connect_room_internal(id, true).await?;
+        self.collector.change_room(id, true).await?;
         Ok(id)
     }
-    async fn connect_room_internal(&self, room_id: u64, persist: bool) -> Result<()> {
-        let ctx = CollectorContext {
-            auth: self.auth.clone(),
-            hub: self.hub.clone(),
-            recorder: self.recorder.clone(),
-            event_engine: self.event_engine.clone(),
-            avatar_cache_size: self.config.bilibili.avatar_cache_size,
-        };
-        self.collector
-            .change_room(room_id, persist, &self.state_store, ctx)
-            .await
-    }
     pub async fn disconnect_room(&self) -> Result<()> {
-        self.startup_auto_connect.store(false, Ordering::Release);
-        self.connect_room_internal(0, true).await
+        self.collector.change_room(0, true).await
     }
     pub async fn send_danmaku(&self, msg: &str) -> std::result::Result<(), SendDanmakuError> {
         send_danmaku_with(&self.hub, &self.auth, &self.last_danmaku_sent_at, msg).await
@@ -524,7 +499,7 @@ impl DamboRuntime {
     pub fn initial_ui_state(&self) -> InitialUiState {
         let persisted = self.state_store.snapshot();
         let rs = self.hub.room_state();
-        let auto = self.startup_auto_connect.load(Ordering::Acquire);
+        let auto = self.collector.startup_pending();
         InitialUiState {
             connecting: !rs.connected && (rs.room_id > 0 || auto),
             room_state: rs,

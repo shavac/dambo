@@ -172,3 +172,26 @@ async fn disconnect_drains_old_room_before_reset() {
     rt.shutdown_and_wait().await;
     assert_eq!(rt.hub.room_state().room_id, 0);
 }
+
+#[tokio::test]
+async fn manual_disconnect_supersedes_startup_and_cli_override_is_temporary() {
+    let (_dir, cfg) = setup_env(
+        "rt_manual",
+        &["list"],
+        "[bilibili]\nroom_id=21452505\n[record]\nrecord_raw=false\n",
+    );
+    let rt = DamboRuntime::from_config_path(&cfg).unwrap();
+    rt.spawn_event_dispatcher().unwrap();
+    assert!(rt.initial_ui_state().connecting);
+    let web = rt.build_app_state();
+    web.collector.change_room(0, true).await.unwrap();
+    assert!(!rt.initial_ui_state().connecting);
+    rt.collector.change_room(21452505, false).await.unwrap();
+    assert_eq!(rt.hub.room_state().room_id, 0);
+
+    rt.set_record_raw(false).unwrap();
+    rt.set_record_raw_override(true);
+    assert!(web.recorder.is_record_raw_enabled());
+    assert_eq!(web.state_store.record_raw(), Some(false));
+    rt.shutdown_and_wait().await;
+}

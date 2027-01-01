@@ -54,6 +54,20 @@ export function renderPresetOptions(selectEl, presets, currentPreset, opts = {})
     }
 }
 
+// Feed snapshots emit room_state even when individual event replay is disabled.
+export function bindRoomBadge(box, emptyLabel, onRoom) {
+    const { utils, connect } = window.Dambo;
+    const badge = utils.el('span', 'badge mono', emptyLabel);
+    box.appendChild(utils.el('div', 'card between', utils.el('span', 'muted', '当前监听房间'), badge));
+    const client = connect({ channel: 'feed', replaySnapshot: false });
+    client.on('room_state', state => {
+        const id = Math.floor(Number(state?.room_id || 0));
+        badge.textContent = id > 0 ? (state.room_uname ? `${state.room_uname} (${id})` : `#${id}`) : emptyLabel;
+        onRoom(id);
+    });
+    return client;
+}
+
 export function createToast(el) {
     let timer = null;
     return (message, tone = 'ok', durationMs = 2400) => {
@@ -113,17 +127,15 @@ export function createI18n({ dict, storageKey = 'dambo.locale', selectEl = null,
 export function createDirtyTracker() {
     let initSnap = {}, curVals = {};
     const listeners = new Set();
-    const isDirty = () => {
-        for (const k of new Set([...Object.keys(initSnap), ...Object.keys(curVals)])) {
-            if (JSON.stringify(initSnap[k]) !== JSON.stringify(curVals[k])) return true;
-        }
-        return false;
-    };
+    const changedKeys = () => [...new Set([...Object.keys(initSnap), ...Object.keys(curVals)])]
+        .filter(k => JSON.stringify(initSnap[k]) !== JSON.stringify(curVals[k]));
+    const isDirty = () => changedKeys().length > 0;
     const notify = () => { const d = isDirty(); listeners.forEach((fn) => fn(d)); };
     return {
         setInitial(snap) { initSnap = { ...(snap || {}) }; curVals = { ...(snap || {}) }; notify(); },
         update(k, v) { curVals[k] = v; notify(); },
-        isDirty,
+        commit(snap) { initSnap = { ...snap }; notify(); },
+        changedKeys, isDirty,
         onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     };
 }
@@ -297,10 +309,175 @@ export function renderSchemaFields(container, fields, draft, { overrides = new S
     };
 }
 
+// Keep one draft object for the lifetime of the form. Inputs and plugin-specific
+// controls retain references to it when the selected preset changes.
+function bindPresetEditor({
+    draft, normalize, read, sync, authModal, showToast, onSaved,
+    presetSel, addPresetBtn, delPresetBtn, saveBtn, resetBtn, dirtyDot,
+    translate = (key) => key, locale, pill, saveText, confirmChanges = false,
+}) {
+    const D = window.Dambo;
+    const text = (key, fallback, vars) => {
+        const value = translate(key, vars);
+        return value === key ? fallback : value;
+    };
+    const report = (err) => showToast(err?.message || String(err), 'danger');
+    const tracker = createDirtyTracker();
+    let revision = 0;
+    tracker.onChange(dirty => dirtyDot?.classList.toggle('active', dirty));
+    let current = D.preset.name || 'default', presets = [], overrides = new Set();
+    let sequence = 0, loading = false, writing = false, ready = false;
+    const activeOverrides = () => new Set([...overrides, ...tracker.changedKeys()]);
+    const label = () => current === 'default' ? text('preset_default', '默认 (default)')
+        : formatPresetLabel(presets.find(p => p.name === current) || current, locale?.(), current);
+
+    function render() {
+        // An unavailable or stale list must not label a loaded custom preset as default.
+        const listed = current === 'default' || presets.some(p => (p?.name ?? p) === current);
+        renderPresetOptions(presetSel, listed ? presets : [...presets, current], current, { locale: locale?.(), defaultLabel: text('preset_default', '默认 (default)') });
+        delPresetBtn.style.display = current === 'default' ? 'none' : '';
+        if (pill) pill.textContent = label();
+    }
+    function buttons() {
+        saveBtn.disabled = resetBtn.disabled = delPresetBtn.disabled = !ready || loading || writing;
+        addPresetBtn.disabled = loading || writing;
+    }
+    async function refresh() {
+        try {
+            const res = await D.preset.list();
+            const list = res?.presets ?? res;
+            presets = Array.isArray(list) ? list : [];
+        } catch (err) { report(err); }
+    }
+    async function load(name) {
+        const target = String(name || 'default').trim().toLowerCase() || 'default';
+        const id = ++sequence;
+        loading = true;
+        buttons();
+        try {
+            if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(target)) throw Error('Invalid preset name');
+            const entries = await D.config.getEntryForPreset(target) || {};
+            if (id !== sequence) return;
+            const values = Object.entries(entries);
+            const next = normalize(Object.fromEntries(values.map(([k, v]) => [k, v?.value])));
+            overrides = new Set(values.filter(([, v]) => v?.is_overridden || v?.overridden || v?.source === 'preset_override').map(([k]) => k));
+            current = target;
+            updateUrlPresetParam(current);
+            for (const key of Object.keys(draft)) delete draft[key];
+            Object.assign(draft, next);
+            tracker.setInitial(draft);
+            sync(overrides, { saved: false, keepEdits: false });
+            ready = true;
+            return true;
+        } catch (err) {
+            if (id === sequence) report(err);
+        } finally {
+            if (id === sequence) {
+                loading = false;
+                render();
+                buttons();
+            }
+        }
+    }
+
+    // Capture payload and target before an authorization dialog can suspend the write.
+    async function write(operation) {
+        if (writing || loading) return;
+        writing = true;
+        const disabled = presetSel.disabled;
+        presetSel.disabled = true;
+        buttons();
+        try { await operation(); }
+        catch (err) { report(err); }
+        finally { writing = false; presetSel.disabled = disabled; buttons(); }
+    }
+    const authorized = (operation) => runWithAuthRetry(async () => { await operation(); return true; }, authModal);
+    const discard = () => !confirmChanges || !tracker.isDirty() || window.confirm(translate('confirm_unsaved'));
+    const loadPreset = name => writing ? Promise.resolve() : load(name);
+    presetSel.addEventListener('change', () => {
+        if (writing || !discard()) return render();
+        return load(presetSel.value);
+    });
+    addPresetBtn.addEventListener('click', () => write(async () => {
+        if (!discard()) return;
+        const name = window.prompt(text('prompt_new_preset', '输入新预设名称 (小写字母/数字/-/_)：'), '')?.trim().toLowerCase();
+        if (!name) return;
+        if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') {
+            return showToast(text('invalid_preset_name', '预设名不合法'), 'danger');
+        }
+        if (!await authorized(() => D.preset.create({ name, label: name }))) return;
+        await refresh();
+        if (await load(name)) showToast(text('preset_created', '已创建预设'), 'ok');
+    }));
+    delPresetBtn.addEventListener('click', () => write(async () => {
+        const name = current;
+        if (!ready || name === 'default' || !window.confirm(`删除预设 "${name}"？`)) return;
+        if (!await authorized(() => D.preset.remove(name))) return;
+        ready = false;
+        await refresh();
+        if (await load('default')) showToast(text('preset_deleted', '已删除预设'), 'ok');
+    }));
+    saveBtn.addEventListener('click', () => write(async () => {
+        if (!ready) return;
+        const name = current;
+        const savedRevision = revision;
+        const next = normalize(read());
+        const keys = tracker.changedKeys();
+        if (!keys.length) return;
+        const payload = name === 'default' ? next : Object.fromEntries(keys.map(k => [k, next[k]]));
+        if (saveText) saveText.textContent = translate('btn_saving');
+        try {
+            if (!await authorized(() => D.config.setForPreset(name, payload))) return;
+            Object.keys(payload).forEach(k => overrides.add(k));
+            // Keep edits made while the request or authorization dialog was pending.
+            const edited = revision !== savedRevision;
+            if (edited) tracker.commit(next);
+            else {
+                Object.assign(draft, next);
+                tracker.setInitial(draft);
+            }
+            sync(activeOverrides(), { saved: true, keepEdits: edited });
+            showToast(text('toast_saved', '配置已保存', { preset: label() }), 'ok');
+            onSaved?.(next, name);
+        } finally { if (saveText) saveText.textContent = translate('btn_save'); }
+    }));
+    resetBtn.addEventListener('click', () => write(async () => {
+        const name = current;
+        if (!ready || (confirmChanges && !window.confirm(translate('confirm_reset')))) return;
+        if (!await authorized(() => D.config.resetForPreset(name))) return;
+        ready = false;
+        if (await load(name)) showToast(text('toast_reset_ok', '已恢复默认配置', { preset: label() }), 'ok');
+    }));
+    window.addEventListener('keydown', ev => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveBtn.click(); }
+        else if (ev.key === 'Escape') authModal.close(false);
+    });
+    buttons();
+    return {
+        activeOverrides, render, loadPreset, getPreset: () => current, getDraft: () => draft,
+        update(k, value) { revision++; draft[k] = value; tracker.update(k, value); },
+        async start() { await refresh(); await load(current); },
+    };
+}
+
+// The three preview editors use the same toolbar but own their field widgets.
+export function bindPreviewPresets({ draft, defaults, normalizeField, sync, i18n, authModal, showToast }) {
+    const byId = id => document.getElementById(id);
+    return bindPresetEditor({
+        draft, read: () => draft, sync, authModal, showToast,
+        normalize: values => Object.fromEntries(Object.entries(defaults).map(([k, fallback]) =>
+            [k, normalizeField(k, values[k] ?? fallback)])),
+        translate: i18n.t, locale: i18n.getLocale, confirmChanges: true,
+        presetSel: byId('preset-select'), addPresetBtn: byId('btn-add-preset'), delPresetBtn: byId('btn-del-preset'),
+        saveBtn: byId('btn-save-sync'), resetBtn: byId('btn-reset-scene'), dirtyDot: byId('save-dirty-dot'),
+        pill: byId('preview-scene-pill'), saveText: byId('ui-save-btn-text'),
+    });
+}
+
 export async function mountSchemaManagePage({
     root = document.getElementById('dambo-manage-root') || document.body,
     title = '', fields = [], defaults = {}, normalize = (c) => ({ ...defaults, ...c }),
-    extraActions = [], extraMount = null, translate = (s) => s, onSaved = null,
+    extraActions = [], extraMount = null, renderExtraFields = null, translate = (s) => s, onSaved = null,
 }) {
     const D = window.Dambo, el = D.utils.el;
     const isEmbedded = new URLSearchParams(location.search).get('embed') === '1';
@@ -322,10 +499,10 @@ export async function mountSchemaManagePage({
     );
     const authModal = createAuthModalController({ modalEl: authBackdrop, inputEl: authInput, submitBtn: authSubmit, cancelBtn: authCancel, errorEl: authErr, onUnlock: (tok) => D.plugin.unlockManage(tok) });
 
-    let presets = [], curPreset = D.preset?.name || 'default', draft = normalize({}), overrides = new Set();
+    const draft = normalize({});
     const extraBtns = extraActions.map((a) => {
         const b = el('button', { className: `tb-btn ${a.cls || ''}`.trim(), id: a.id }, translate(a.label));
-        const run = () => runWithAuthRetry(() => a.onClick({ showToast, authModal, getPreset: () => curPreset }), authModal);
+        const run = () => runWithAuthRetry(() => a.onClick({ showToast, authModal, getPreset: editor.getPreset }), authModal);
         if (a.armedText) createArmedConfirmButton(b, { armedText: () => translate(a.armedText), onConfirm: run });
         else b.addEventListener('click', run);
         return b;
@@ -336,83 +513,30 @@ export async function mountSchemaManagePage({
         el('div', 'tb-left', el('div', 'brand', el('span', 'brand-dot'), el('span', 'brand-title', translate(title || D.plugin.name || 'Plugin'))), presetSel, addPresetBtn, delPresetBtn, dirtyDot),
         el('div', 'tb-right', ...extraBtns, copyBtn, resetBtn, saveBtn)
     );
-    root.replaceChildren(topbar, el('main', 'manage-shell', formBox, extraBox), authBackdrop, toastEl);
+    const customBox = renderExtraFields ? el('div', 'cfg-section') : null;
+    root.replaceChildren(topbar, el('main', 'manage-shell', customBox, formBox, extraBox), authBackdrop, toastEl);
 
-    const tracker = createDirtyTracker();
-    tracker.onChange((d) => dirtyDot.classList.toggle('active', d));
-    const formApi = renderSchemaFields(formBox, fields, draft, { overrides, translate, onFieldChange: (k, v) => tracker.update(k, v) });
-
-    async function refreshPresets() {
-        try {
-            const res = await D.preset.list();
-            presets = Array.isArray(res?.presets) ? res.presets : (Array.isArray(res) ? res : []);
-        } catch (_) { presets = []; }
-        renderPresetOptions(presetSel, presets, curPreset);
-        delPresetBtn.style.display = curPreset === 'default' ? 'none' : '';
-    }
-
-    async function loadPreset(name) {
-        curPreset = String(name || 'default').trim().toLowerCase() || 'default';
-        updateUrlPresetParam(curPreset);
-        delPresetBtn.style.display = curPreset === 'default' ? 'none' : '';
-        const [cfg, entryMap] = await Promise.all([
-            D.config.getForPreset(curPreset),
-            curPreset !== 'default' && D.config.getEntryForPreset ? D.config.getEntryForPreset(curPreset).catch(() => ({})) : Promise.resolve({}),
-        ]);
-        draft = normalize(cfg || {});
-        overrides = new Set(Object.entries(entryMap || {}).filter(([, v]) => Boolean(v?.overridden || v?.source === 'preset_override')).map(([k]) => k));
-        formApi.sync(draft, overrides);
-        tracker.setInitial(draft);
-    }
-
-    await refreshPresets();
-    await loadPreset(curPreset);
-
-    presetSel.addEventListener('change', () => { loadPreset(presetSel.value); });
-    addPresetBtn.addEventListener('click', () => runWithAuthRetry(async () => {
-        const raw = window.prompt(lbl('prompt_new_preset', '输入新预设名称 (小写字母/数字/-/_)：'), '');
-        if (!raw) return;
-        const name = raw.trim().toLowerCase();
-        if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') {
-            showToast(lbl('invalid_preset_name', '预设名仅允许小写字母、数字、-、_，且不能为 default'), 'danger');
-            return;
-        }
-        await D.preset.create({ name, label: name });
-        curPreset = name;
-        await refreshPresets();
-        await loadPreset(curPreset);
-        showToast(lbl('preset_created', '已创建预设'), 'ok');
-    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
-    delPresetBtn.addEventListener('click', () => runWithAuthRetry(async () => {
-        if (curPreset === 'default') return;
-        if (!window.confirm(`删除预设 "${curPreset}"？`)) return;
-        await D.preset.remove(curPreset);
-        curPreset = 'default';
-        await refreshPresets();
-        await loadPreset('default');
-        showToast(lbl('preset_deleted', '已删除预设'), 'ok');
-    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
+    const formApi = renderSchemaFields(formBox, fields, draft, {
+        translate, onFieldChange: (k, v) => editor.update(k, v),
+    });
+    const editor = bindPresetEditor({
+        presetSel, addPresetBtn, delPresetBtn, saveBtn, resetBtn, dirtyDot, authModal, showToast,
+        draft, normalize, translate, onSaved, read: () => ({ ...draft, ...formApi.read() }),
+        sync(overrides, { keepEdits }) {
+            formApi.sync(keepEdits ? {} : draft, overrides);
+            if (!keepEdits && customBox) renderExtraFields(customBox, draft, editor.update);
+        },
+    });
     copyBtn.addEventListener('click', async () => {
         const base = `${location.origin}/${encodeURIComponent(D.plugin.name)}/`;
-        await copyToClipboard(D.preset.appendToUrl(base, curPreset));
+        await copyToClipboard(D.preset.appendToUrl(base, editor.getPreset()));
         showToast('已复制链接', 'ok');
     });
-    saveBtn.addEventListener('click', () => runWithAuthRetry(async () => {
-        const next = normalize(formApi.read());
-        await D.config.setForPreset(curPreset, next);
-        await loadPreset(curPreset);
-        showToast('配置已保存', 'ok');
-        onSaved?.(next, curPreset);
-    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
-    resetBtn.addEventListener('click', () => runWithAuthRetry(async () => {
-        await D.config.resetForPreset(curPreset);
-        await loadPreset(curPreset);
-        showToast('已恢复默认配置', 'ok');
-    }, authModal).catch((e) => showToast(e?.message || String(e), 'danger')));
-    window.addEventListener('keydown', (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveBtn.click(); } });
-
-    if (typeof extraMount === 'function') await extraMount(extraBox, { showToast, authModal, getPreset: () => curPreset, getDraft: () => draft, reload: () => loadPreset(curPreset) });
-    return { showToast, authModal, loadPreset, getPreset: () => curPreset, getDraft: () => draft };
+    await editor.start();
+    const { loadPreset, getPreset, getDraft } = editor;
+    const api = { showToast, authModal, loadPreset, getPreset, getDraft };
+    if (typeof extraMount === 'function') await extraMount(extraBox, { ...api, reload: () => loadPreset(getPreset()) });
+    return api;
 }
 
 export async function mountAclPanel(container, { authModal, showToast } = {}) {

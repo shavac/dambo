@@ -117,7 +117,7 @@ async function switchRoom(nextRoomId) {
 
 async function boot() {
     await loadConfig();
-    const srv = await Dambo.system?.currentSession?.().catch(() => null);
+    const srv = await Dambo.system.status().then(s => s.room_state).catch(() => null);
     await switchRoom(Number(srv?.room_id || 0));
     Dambo.config.watch(loadConfig);
     Dambo.storage.watch(STORAGE_NS, (ev) => {

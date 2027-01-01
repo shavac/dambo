@@ -4,10 +4,10 @@ use super::auth::{
 };
 use crate::{
     auth::{QrPollStatus, SendDanmakuError as DmErr},
-    collector::CollectorContext,
+    collector::CollectorPacket,
     contract::{merge_exported_topics, render_plugin_ai_contract_with_topics},
     db::PLUGIN_CONFIG_NAMESPACE,
-    model::{RawBiliEvent, RoomStateSnapshot, SnapshotItem},
+    model::RawBiliEvent,
     plugin::{PluginApiError, PluginInfo, PluginRegistry, plugin_not_found_error},
     plugin_hub::{publish_admin_event, publish_preset_config_changed},
     preset::{
@@ -394,20 +394,13 @@ async fn sys_simulate(_: AdminGuard, State(st): St, Json(b): J<SimulateBody>) ->
         raw_cmd: "DAMBO_SIMULATE".into(),
         ..Default::default()
     };
-    let std_ev = ev.sanitized_for_standard_stream();
-    if ev.room_id > 0
-        && let Err(e) = st.session_store.record_event_with_meta(
-            &std_ev,
-            b.contribution,
-            b.relation_tail.clone(),
-            None,
-        )
-    {
-        log::warn!("SessionEventStore record simulated event failed: {e}");
+    CollectorPacket {
+        event: ev,
+        contribution: b.contribution,
+        relation_tail: b.relation_tail,
+        medal_colors: None,
     }
-    st.hub
-        .push_event_with_meta(&ev, b.contribution, b.relation_tail, None);
-    st.event_engine.enqueue(std_ev);
+    .publish(&st.session_store, &st.hub, &st.event_engine);
     Ok(Json(json!({
         "ok": true,
         "event": {"seq": seq, "kind": kind, "uid": uid, "uname": uname, "content": eff_content, "timestamp": ts},
@@ -424,26 +417,12 @@ async fn room_connect(_: AdminGuard, State(st): St, Json(body): J) -> Res {
     let target = req_str(&body, "target")?;
     let id = crate::collector::parse_room_input(target)
         .ok_or_else(|| bad_req(format!("Cannot parse room ID or URL: '{}'", target.trim())))?;
-    change_room(&st, id).await?;
+    st.collector.change_room(id, true).await.map_err(internal)?;
     Ok(Json(json!({"ok": true, "room_id": id})))
 }
 
-async fn change_room(st: &AppState, id: u64) -> Result<(), ApiError> {
-    let ctx = CollectorContext {
-        auth: st.auth.clone(),
-        hub: st.hub.clone(),
-        recorder: st.recorder.clone(),
-        event_engine: st.event_engine.clone(),
-        avatar_cache_size: st.config.bilibili.avatar_cache_size,
-    };
-    st.collector
-        .change_room(id, true, &st.state_store, ctx)
-        .await
-        .map_err(internal)
-}
-
 async fn room_disconnect(_: AdminGuard, State(st): St) -> Res {
-    change_room(&st, 0).await?;
+    st.collector.change_room(0, true).await.map_err(internal)?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -458,8 +437,9 @@ async fn put_record_raw(_: AdminGuard, State(st): St, Json(body): J) -> Res {
         .get("enabled")
         .and_then(Value::as_bool)
         .ok_or_else(|| bad_req("Missing required 'enabled'"))?;
-    st.recorder.set_record_raw(on);
-    st.state_store.set_record_raw(Some(on)).map_err(internal)?;
+    st.recorder
+        .set_persisted(&st.state_store, on)
+        .map_err(internal)?;
     Ok(Json(json!({"ok": true, "record_raw": on})))
 }
 
@@ -871,77 +851,15 @@ async fn asset_del(
     Ok(Json(st.asset_store.delete_upload(&c.plugin_id, &id).await?))
 }
 
-fn snapshot_to_raw(it: SnapshotItem, rs: &RoomStateSnapshot) -> RawBiliEvent {
-    RawBiliEvent {
-        seq: it.seq,
-        timestamp: it.timestamp,
-        room_id: if it.room_id > 0 {
-            it.room_id
-        } else {
-            rs.room_id
-        },
-        room_uname: rs.room_uname.clone(),
-        kind: it.kind,
-        msg_type: it.msg_type,
-        uid: it.uid,
-        uname: it.uname,
-        face: it.face,
-        medal_name: it.medal_name,
-        medal_level: it.medal_level,
-        medal_room_id: it.medal_room_id,
-        is_admin: it.is_admin,
-        content: it.content,
-        emoticon: it.emoticon,
-        emots: it.emots,
-        price: it.price,
-        num: it.num,
-        guard_level: it.guard_level,
-        ids: it.ids,
-        batch_combo_id: it.batch_combo_id,
-        combo_stay_time: it.combo_stay_time,
-        ..Default::default()
-    }
-}
-
 async fn sys_current_session(State(st): St) -> Res {
-    let (rs, snap) = (st.hub.room_state(), st.hub.snapshot());
+    let (rs, items) = st.hub.session_snapshot();
     let sess = st.session_store.clone();
     let rid = rs.room_id;
-    let from_store =
-        tokio::task::spawn_blocking(move || sess.read_current_session_events(rid, 2000))
-            .await
-            .ok()
-            .flatten();
-    let (mut summary, mut events) = from_store.unwrap_or_else(|| {
-        let mut s = crate::model::SessionSummary::default();
-        let evs = snap
-            .items
-            .iter()
-            .cloned()
-            .map(|it| {
-                crate::recorder::accumulate_session_summary(&mut s, &it.kind, it.price);
-                snapshot_to_raw(it, &rs)
-            })
-            .collect();
-        (s, evs)
-    });
-    for it in snap.items.into_iter().filter(|it| it.kind == "superchat") {
-        let dup = events.iter().any(|ev| {
-            ev.kind == "superchat"
-                && ev.uid == it.uid
-                && ev.price == it.price
-                && ev.content == it.content
-                && ev.timestamp.abs_diff(it.timestamp) <= 5_000
-        });
-        if !dup {
-            crate::recorder::accumulate_session_summary(&mut summary, &it.kind, it.price);
-            events.push(snapshot_to_raw(it, &rs));
-        }
-    }
-    events.sort_by_key(|ev| (ev.timestamp, ev.seq));
-    if let Some(likes) = rs.room_like_count {
-        summary.like_count = summary.like_count.max(likes);
-    }
+    let stored = tokio::task::spawn_blocking(move || sess.read_current_session_events(rid, 2000))
+        .await
+        .ok()
+        .flatten();
+    let (summary, events) = crate::session_store::merge_session_events(&rs, items, stored);
     Ok(Json(json!({
         "room_id": rs.room_id, "room_uname": rs.room_uname, "room_title": rs.room_title,
         "is_live": rs.is_live, "connected": rs.connected, "live_start_time": rs.live_start_time,

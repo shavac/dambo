@@ -11,6 +11,7 @@ import {
     normalizeConfig,
     normalizeView,
     renderBoard,
+    createBackgroundLoader,
     renderBoardBackground,
     sanitizeItems,
 } from './shared.js';
@@ -30,33 +31,7 @@ let viewH = 720;
 let dpr = 1;
 let rafId = null;
 let loadSeq = 0;
-let bgImage = null;
-let bgImageSrc = '';
-
-function syncBackgroundImage() {
-    const url = cfg.bg_mode === 'image' ? cfg.bg_image_url : '';
-    if (url === bgImageSrc) return;
-    bgImageSrc = url;
-    if (!url) {
-        bgImage = null;
-        scheduleDraw();
-        return;
-    }
-    const img = new Image();
-    img.onload = () => {
-        if (bgImageSrc === url) {
-            bgImage = img;
-            scheduleDraw();
-        }
-    };
-    img.onerror = () => {
-        if (bgImageSrc === url) {
-            bgImage = null;
-            scheduleDraw();
-        }
-    };
-    img.src = url;
-}
+const background = createBackgroundLoader(scheduleDraw);
 
 function resizeCanvas() {
     const rect = rootEl.getBoundingClientRect();
@@ -86,7 +61,7 @@ function drawFrame() {
     ctx.clearRect(0, 0, viewW, viewH);
 
     const viewRect = computeViewRect(fitRect, view);
-    renderBoardBackground(ctx, viewRect, cfg, bgImage);
+    renderBoardBackground(ctx, viewRect, cfg, background.image);
 
     const activeLive = [];
     for (const entry of liveStrokes.values()) activeLive.push(entry.item);
@@ -152,7 +127,7 @@ Dambo.config.subscribe(
         if (prevRatio !== cfg.aspect_ratio) {
             fitRect = computeFitRect(viewW, viewH, cfg.aspect_ratio);
         }
-        syncBackgroundImage();
+        background.sync(cfg);
         if (!boardLoaded || nextPreset !== currentPreset) {
             boardLoaded = true;
             currentPreset = nextPreset;

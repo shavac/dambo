@@ -68,6 +68,35 @@ export function normalizeConfig(raw) {
     };
 }
 
+// Each view owns a loader. Compare image identity as the URL can change A → B → A.
+export function createBackgroundLoader(redraw) {
+    let source = '', pending = null, image = null;
+    return {
+        get image() { return image; },
+        sync(config) {
+            const url = config.bg_mode === 'image' ? config.bg_image_url : '';
+            if (url === source) return;
+            source = url;
+            if (!url) {
+                image = pending = null;
+                redraw();
+                return;
+            }
+            const next = new Image();
+            pending = next;
+            function finish(value) {
+                if (pending !== next) return;
+                pending = null;
+                image = value;
+                redraw();
+            }
+            next.onload = () => finish(next);
+            next.onerror = () => finish(null);
+            next.src = url;
+        },
+    };
+}
+
 export function renderBoardBackground(ctx, fitRect, cfg, bgImg) {
     if (!ctx || !fitRect || !cfg) return;
     const opacity = clampNum(cfg.bg_opacity, 0, 1, DEFAULTS.bg_opacity);

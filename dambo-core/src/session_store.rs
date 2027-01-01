@@ -5,7 +5,10 @@
 //! B-Tree key histograms, and ordered `StreamFrame` broadcasting are delegated to `pekv::stream`.
 
 use crate::db::KEY_SESSION_REGISTRY;
-use crate::model::{MedalColors, RawBiliEvent, RelationTail, SessionSummary, now_unix_ms};
+use crate::model::{
+    MedalColors, RawBiliEvent, RelationTail, RoomStateSnapshot, SessionSummary, SnapshotItem,
+    now_unix_ms,
+};
 use anyhow::{Result, anyhow};
 use chrono::{Local, TimeZone};
 use pekv::redb::Database;
@@ -922,7 +925,7 @@ impl SessionEventStore {
                     return;
                 }
                 any = true;
-                crate::recorder::accumulate_session_summary(&mut summary, &ev.kind, ev.price);
+                summary.accumulate(&ev.kind, ev.price);
                 if matches!(ev.kind.as_str(), "superchat" | "guard" | "gift") {
                     paid.push(ev);
                 } else if max_non_paid > 0 {
@@ -950,11 +953,115 @@ impl SessionEventStore {
     }
 }
 
+fn snapshot_to_raw(it: SnapshotItem, rs: &RoomStateSnapshot) -> RawBiliEvent {
+    RawBiliEvent {
+        seq: it.seq,
+        timestamp: it.timestamp,
+        room_id: if it.room_id > 0 {
+            it.room_id
+        } else {
+            rs.room_id
+        },
+        room_uname: rs.room_uname.clone(),
+        kind: it.kind,
+        msg_type: it.msg_type,
+        uid: it.uid,
+        uname: it.uname,
+        face: it.face,
+        medal_name: it.medal_name,
+        medal_level: it.medal_level,
+        medal_room_id: it.medal_room_id,
+        is_admin: it.is_admin,
+        content: it.content,
+        emoticon: it.emoticon,
+        emots: it.emots,
+        price: it.price,
+        num: it.num,
+        guard_level: it.guard_level,
+        ids: it.ids,
+        batch_combo_id: it.batch_combo_id,
+        combo_stay_time: it.combo_stay_time,
+        ..Default::default()
+    }
+}
+
+// A reconnect may populate the feed with active SuperChats absent from the store.
+// Without a stored session the entire snapshot is authoritative, including repeats.
+pub(crate) fn merge_session_events(
+    room: &RoomStateSnapshot,
+    items: Vec<SnapshotItem>,
+    stored: Option<(SessionSummary, Vec<RawBiliEvent>)>,
+) -> (SessionSummary, Vec<RawBiliEvent>) {
+    let has_store = stored.is_some();
+    let (mut summary, mut events) = stored.unwrap_or_default();
+    let mut appended = false;
+    for item in items {
+        if has_store
+            && (item.kind != "superchat"
+                || events.iter().any(|ev| {
+                    ev.kind == "superchat"
+                        && ev.uid == item.uid
+                        && ev.price == item.price
+                        && ev.content == item.content
+                        && ev.timestamp.abs_diff(item.timestamp) <= 5_000
+                }))
+        {
+            continue;
+        }
+        summary.accumulate(&item.kind, item.price);
+        events.push(snapshot_to_raw(item, room));
+        appended = true;
+    }
+    if appended {
+        events.sort_by_key(|ev| (ev.timestamp, ev.seq));
+    }
+    if let Some(likes) = room.room_like_count {
+        summary.like_count = summary.like_count.max(likes);
+    }
+    (summary, events)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::open_database;
     use crate::test_util::{TempDirGuard, sample_event};
+
+    #[test]
+    fn merge_session_uses_snapshot_once_and_only_supplements_missing_superchats() {
+        let room = RoomStateSnapshot {
+            room_id: 21452505,
+            room_like_count: Some(42),
+            ..Default::default()
+        };
+        let mut sc = crate::test_util::sample_event(2, "superchat", "SC");
+        sc.price = 30000;
+        let mut other = sc.clone();
+        other.seq = 3;
+        other.timestamp += 5001;
+        let chat = crate::test_util::sample_event(1, "chat", "hello");
+        let feed =
+            [&other, &chat, &sc].map(|ev| SnapshotItem::from_raw(ev, true, None, None, None));
+        let (summary, events) = merge_session_events(&room, feed.to_vec(), None);
+        assert_eq!(summary.chat_count, 1);
+        assert_eq!(summary.like_count, 42);
+        assert_eq!(summary.superchat_total_coin, 60000);
+        assert_eq!(
+            events.iter().map(|ev| ev.seq).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+
+        let stored = SessionSummary {
+            superchat_total_coin: 30000,
+            like_count: 51,
+            ..Default::default()
+        };
+        let (summary, events) = merge_session_events(&room, feed.into(), Some((stored, vec![sc])));
+        assert_eq!(summary.chat_count, 0);
+        assert_eq!(summary.like_count, 51);
+        assert_eq!(summary.superchat_total_coin, 60000);
+        assert_eq!(events.len(), 2);
+    }
 
     fn make_store() -> (TempDirGuard, SessionEventStore) {
         let dir = TempDirGuard::new("session_store");
