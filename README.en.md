@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-**dambo** is a lightweight, high-performance Bilibili live-room interaction & overlay toolkit combining **zero-code AI plugin customization**, **transparent OBS overlays & desktop floating widgets**, **desktop chat input**, **lossless session recording**, and **real-time event streams** out of the box.
+**dambo** is a lightweight, high-performance Bilibili live-room interaction & overlay toolkit combining **zero-code AI plugin customization**, **transparent OBS overlays & desktop floating widgets**, **desktop chat input**, **per-session recording**, and **real-time event streams** out of the box.
 
 **Turn chat into custom overlays:** No coding skills needed—send our plugin guide to any AI assistant (ChatGPT, Claude, Gemini, DeepSeek, etc.) and answer 2 quick rounds of multiple-choice questions to generate your plugin; **or, if you are confident in describing your requirements clearly**, upload the technical specification directly and ask the AI to build strictly to spec in one shot. Drop the folder into `static/html/` and Dambo hot-reloads it in ~**200ms with no restart**, complete with a browser management console.
 
@@ -30,8 +30,8 @@
   - **Plugins That Team Up**: Out-of-the-box live config sync (`Dambo.config`), persistent KV (`Dambo.storage`), fast in-memory state (`Dambo.memory`), pub/sub event topics (`Dambo.topics`), and centralized ACL permissions (`Dambo.acl`) over a unified host SSE bus—**build interactive mini-games, shared leaderboards, or complex mod panels with zero custom backend code**.
 - **Ready-to-Use Built-in Plugins**
   - Includes a transparent OBS danmaku overlay (with 4-second gift combo merging and auto-follow bottom scroll), an interactive moderator monitor feed, a SuperChat/Guard countdown ticker, and a live **24-Point Poker** danmaku game.
-- **Lossless JSONL Recording & Dual WebSocket Streams**
-  - Continuously records chat, gifts, SuperChats, guards, room interactions, and status transitions to `var/records/`, plus headless CLI mode (`dambo-cli`) and `/ws` + `/ws/ev` feeds.
+- **Session Recording & Dual WebSocket Streams**
+  - Continuously records chat, gifts, SuperChats, guards, room interactions, and status transitions to per-session `.redb` files under `var/sessions/` by default. Also supports headless CLI mode (`dambo-cli`) and `/ws` + `/ws/ev` feeds.
 
 ---
 
@@ -127,7 +127,7 @@ No coding required—turn an idea into a working plugin in two simple steps with
 ### Quick Actions (`...` Menu & System Tray)
 
 - **Always on Top**: Pin the floating control capsule above other windows.
-- **Record Raw Packets (`*_raw.jsonl`)**: Capture sidecar raw protocol packets alongside normalized `.jsonl` recordings.
+- **Record Raw Packets (`*_raw.jsonl`)**: Optionally capture raw protocol packets. This is off by default and independent of session recording.
 - **Open Config File / Recordings Folder / Logs Folder**: Jump straight to your files on disk.
 
 ### Configuration & Runtime Data
@@ -135,8 +135,8 @@ No coding required—turn an idea into a working plugin in two simple steps with
 - **`etc/config.toml`** (read-only; when running from source, copy [etc/config.sample.toml](etc/config.sample.toml) to `etc/config.toml` to customize):
   - `[server]`: defaults to `0.0.0.0:3838` with `security_mode = "open"`. **`open` / `strict` is strictly an IP-based network access boundary that prevents untrusted public IPs from entering management interfaces**: `open` allows loopback & private LAN IPs to access management pages directly while still blocking public IPs unless `admin_token` / `allow_remote_manage` is set; `strict` restricts management access to loopback with strict headers and token enforcement. **Cross-plugin data read/write and private (`public: false`) topic subscriptions ALWAYS require explicit user `approve` regardless of `security_mode`.**
   - `[feed]`: controls snapshot history depth (`max_history`), room-enter alerts (`show_enter`), and fan medals (`show_medal`).
-  - `[record]`: controls lossless JSONL recording and filename patterns (saved under `var/records/`).
-- **`var/`** (runtime data): stores the unified embedded database `dambo.redb` (login session, room history, language preference, recording toggle, and plugin storage/ACL/topics), logs (`logs/`), and recordings (`records/`).
+  - `[record]`: controls raw packet capture, output directory (default `var/records/`), and filename pattern.
+- **`var/`** (runtime data): stores the unified embedded database `dambo.redb` (login session, room history, language preference, recording toggle, and plugin storage/ACL/topics), logs (`logs/`), session databases (`sessions/`), and optional raw captures (`records/`). To back up session history, quit the app and copy the main database together with its sibling `sessions/` directory.
 
 ### HTTP & WebSocket Endpoints
 

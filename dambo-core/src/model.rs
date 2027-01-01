@@ -145,7 +145,7 @@ impl RawBiliEvent {
         }
     }
 
-    /// Convert a strongly-typed `blive-proto` v0.3 [`EventEnvelope`] into dambo's [`RawBiliEvent`].
+    /// Convert a strongly-typed `blive-proto` [`EventEnvelope`] into dambo's [`RawBiliEvent`].
     pub fn from_envelope(env: EventEnvelope) -> Option<Self> {
         let mut ev = Self {
             seq: env.seq,
@@ -323,7 +323,7 @@ impl RawBiliEvent {
     }
 
     /// Returns `true` iff this event is a paid event (`superchat`, `guard`, or paid `gift` with `price > 0`)
-    /// that retains its `face` avatar URL in `.jsonl` recordings and `/ws/event`.
+    /// that retains its `face` avatar URL in session recordings and `/ws/ev`.
     pub fn is_paid_event_for_face(&self) -> bool {
         match self.kind.as_str() {
             "superchat" | "guard" => true,

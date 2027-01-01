@@ -40,13 +40,14 @@ async fn test_runtime_pipeline_persistence_and_combo_end() {
 
     let info = sample_room_info(21452505, "主播A", 1, Some(1_763_280_000));
     rt.collector
-        .inject_event(RawBiliEvent::from_room_info(&info, 1_763_280_000_500));
+        .inject_event(RawBiliEvent::from_room_info(&info, 1_763_280_000_500))
+        .await;
     let mut like_ev = sample_event(1, "like", "点赞");
     like_ev.raw_cmd = "LIKE_INFO_V3_CLICK".into();
-    rt.collector.inject_event(like_ev);
+    rt.collector.inject_event(like_ev).await;
     let mut sc_ev = sample_event(2, "superchat", "支持一下");
     (sc_ev.price, sc_ev.raw_cmd) = (30_000, "SUPER_CHAT_MESSAGE".into());
-    rt.collector.inject_event(sc_ev);
+    rt.collector.inject_event(sc_ev).await;
 
     assert!(matches!(recv_b(&mut ev_rx).await, ChannelBMessage::RoomInfo(r) if r.seq == 0));
     assert!(
@@ -65,14 +66,14 @@ async fn test_runtime_pipeline_persistence_and_combo_end() {
         gift.batch_combo_id,
         gift.combo_stay_time,
     ) = (200, Some(2), Some("combo:1".into()), 5);
-    rt.collector.inject_event(gift);
+    rt.collector.inject_event(gift).await;
     let ce = RawBiliEvent {
         kind: "combo_end".into(),
         batch_combo_id: Some("combo:1".into()),
         raw_cmd: "COMBO_SEND".into(),
         ..Default::default()
     };
-    rt.collector.inject_event(ce);
+    rt.collector.inject_event(ce).await;
     assert!(
         matches!(recv_b(&mut ev_rx).await, ChannelBMessage::EventBatch(b) if b.events[0].count == 2)
     );
@@ -113,4 +114,61 @@ async fn test_runtime_lifecycle_and_port_in_use() {
     assert_eq!(DamboRuntime::is_port_in_use_error(&err), want);
     rt.shutdown_and_wait().await;
     assert!(rt.cancel.is_cancelled());
+}
+
+#[tokio::test]
+async fn burst_is_persisted_through_immediate_shutdown() {
+    let (_dir, cfg) = setup_env("rt_burst", &["list"], "[server]\nport=0\n");
+    let rt = DamboRuntime::from_config_path(&cfg).unwrap();
+    rt.spawn_event_dispatcher().unwrap();
+    for seq in 1..=1100 {
+        rt.collector
+            .inject_event(sample_event(seq, "chat", "msg"))
+            .await;
+    }
+    let mut sc = sample_event(1101, "superchat", "SC");
+    sc.price = 30_000;
+    rt.collector.inject_event(sc).await;
+    rt.shutdown_and_wait().await;
+    drop(rt);
+
+    let reopened = DamboRuntime::from_config_path(&cfg).unwrap();
+    let (summary, events) = reopened
+        .session_store
+        .read_current_session_events(21452505, 1100)
+        .unwrap();
+    assert_eq!(summary.chat_count, 1100);
+    assert_eq!(summary.superchat_total_coin, 30_000);
+    let mut ids: Vec<_> = events.into_iter().map(|ev| ev.seq).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, (1..=1101).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn disconnect_drains_old_room_before_reset() {
+    let (_dir, cfg) = setup_env("rt_disconnect", &["list"], "[server]\nport=0\n");
+    let rt = DamboRuntime::from_config_path(&cfg).unwrap();
+    rt.spawn_event_dispatcher().unwrap();
+    rt.hub
+        .reset_room(21452505, "A".into(), "X".into(), true, true);
+    let info = sample_room_info(21452505, "A", 1, Some(1_763_280_000));
+    rt.collector
+        .inject_event(RawBiliEvent::from_room_info(&info, 1_763_280_000_500))
+        .await;
+    rt.collector
+        .inject_event(sample_event(1, "chat", "msg"))
+        .await;
+    rt.disconnect_room().await.unwrap();
+    assert_eq!(rt.hub.room_state().room_id, 0);
+    assert_eq!(rt.state_store.current_room_id(), None);
+    assert_eq!(
+        rt.session_store
+            .read_current_session_events(21452505, 1)
+            .unwrap()
+            .0
+            .chat_count,
+        1
+    );
+    rt.shutdown_and_wait().await;
+    assert_eq!(rt.hub.room_state().room_id, 0);
 }

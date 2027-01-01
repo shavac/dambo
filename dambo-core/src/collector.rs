@@ -14,7 +14,7 @@ use blive_proto::{
     websocket::{LiveWsPoll, LiveWsSession},
 };
 use std::{sync::Arc, time::Duration};
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 pub fn backoff_delay_secs(attempt: u32) -> u64 {
@@ -247,97 +247,129 @@ pub fn extract_medal_colors(
     None
 }
 
+pub(crate) enum Dispatch {
+    Packet(Box<CollectorPacket>),
+    Drain(oneshot::Sender<()>),
+}
+
+impl From<CollectorPacket> for Dispatch {
+    fn from(packet: CollectorPacket) -> Self {
+        Self::Packet(Box::new(packet))
+    }
+}
+
 pub struct CollectorManager {
-    raw_tx: broadcast::Sender<CollectorPacket>,
+    raw_tx: std::sync::Mutex<Option<mpsc::Sender<Dispatch>>>,
     active: Mutex<Option<ActiveCollector>>,
-    retired_handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     api: BiliApiClient,
     root_cancel: CancellationToken,
 }
 
 impl CollectorManager {
     pub fn with_cancel(root_cancel: CancellationToken) -> Self {
-        let (raw_tx, _) = broadcast::channel(1024);
         Self {
-            raw_tx,
+            raw_tx: std::sync::Mutex::new(None),
             active: Mutex::new(None),
-            retired_handles: Mutex::new(Vec::new()),
             api: BiliApiClient::new(),
             root_cancel,
         }
     }
 
+    pub(crate) fn start_dispatch(&self) -> anyhow::Result<mpsc::Receiver<Dispatch>> {
+        let mut slot = self.raw_tx.lock().unwrap();
+        anyhow::ensure!(
+            slot.is_none() && !self.root_cancel.is_cancelled(),
+            "Collector already started or stopped"
+        );
+        let (tx, rx) = mpsc::channel(1024);
+        *slot = Some(tx);
+        Ok(rx)
+    }
+
+    fn sender(&self) -> Option<mpsc::Sender<Dispatch>> {
+        self.raw_tx.lock().unwrap().clone()
+    }
+
     pub fn shutdown(&self) {
         self.root_cancel.cancel();
+        // The receiver drains until the last producer has finished its current batch.
+        self.raw_tx.lock().unwrap().take();
     }
 
     pub async fn shutdown_and_wait(&self) {
         self.shutdown();
-        let mut handles = Vec::new();
-        if let Some(prev) = self.active.lock().await.take() {
-            prev.cancel.cancel();
-            handles.push(prev.handle);
-        }
-        handles.append(&mut *self.retired_handles.lock().await);
-        for h in handles {
-            let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
-        }
+        Self::stop_active(&mut *self.active.lock().await).await;
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<CollectorPacket> {
-        self.raw_tx.subscribe()
-    }
     #[cfg(test)]
-    pub fn inject_event(&self, event: RawBiliEvent) {
-        let _ = self.raw_tx.send(CollectorPacket::from(event));
+    pub async fn inject_event(&self, event: RawBiliEvent) {
+        self.sender()
+            .unwrap()
+            .send(CollectorPacket::from(event).into())
+            .await
+            .unwrap();
     }
 
-    async fn retire(&self, guard: &mut Option<ActiveCollector>) {
-        if let Some(prev) = guard.take() {
+    async fn stop_active(active: &mut Option<ActiveCollector>) {
+        // Keep the handle in place if the caller cancels a room change mid-wait.
+        if let Some(prev) = active.as_mut() {
             prev.cancel.cancel();
-            let mut retired = self.retired_handles.lock().await;
-            retired.retain(|h| !h.is_finished());
-            while retired.len() >= 4 {
-                if let Some(oldest) = retired.first() {
-                    oldest.abort();
-                }
-                retired.remove(0);
+            if let Err(e) = (&mut prev.handle).await {
+                log::error!("Collector task failed: {e}");
             }
-            retired.push(prev.handle);
+            *active = None;
         }
     }
 
-    pub async fn connect_room(&self, room_id: u64, ctx: CollectorContext) {
+    // Serialize room changes through the reset, including persisted state. Wait for
+    // direct hub writes and then all queued writes before installing the new room.
+    pub(crate) async fn change_room(
+        &self,
+        room_id: u64,
+        persist: bool,
+        state: &crate::state::StateStore,
+        ctx: CollectorContext,
+    ) -> anyhow::Result<()> {
         let mut guard = self.active.lock().await;
-        self.retire(&mut guard).await;
-        if let Err(e) = ctx.recorder.finish_session() {
-            log::warn!("Finish recorder before room switch failed: {e}");
+        let tx = self
+            .sender()
+            .ok_or_else(|| anyhow::anyhow!("Collector is not running"))?;
+        Self::stop_active(&mut guard).await;
+        let (done, drained) = oneshot::channel();
+        tx.send(Dispatch::Drain(done))
+            .await
+            .map_err(|_| anyhow::anyhow!("Dispatcher stopped"))?;
+        drained.await?;
+        if self.root_cancel.is_cancelled() {
+            return Ok(());
         }
-        if room_id == 0 {
+        let finish = ctx.recorder.finish_session();
+        if persist && let Err(e) = state.set_current_room((room_id != 0).then_some(room_id)) {
+            // The old task has already stopped, even if saving the new selection failed.
+            ctx.event_engine.set_room(0, String::new());
             ctx.hub
                 .reset_room(0, String::new(), String::new(), false, false);
-            return;
+            return Err(e);
         }
-        if self.root_cancel.is_cancelled() {
-            return;
-        }
-        let cancel = self.root_cancel.child_token();
+        ctx.event_engine.set_room(room_id, String::new());
         ctx.hub
             .reset_room(room_id, String::new(), String::new(), false, false);
+        if room_id == 0 {
+            return finish;
+        }
+        if let Err(e) = finish {
+            log::warn!("Finish recorder before room switch failed: {e}");
+        }
+        let cancel = self.root_cancel.child_token();
         let handle = tokio::spawn(run_collector_loop(
             ctx,
             room_id,
             cancel.clone(),
             self.api.clone(),
-            self.raw_tx.clone(),
+            tx,
         ));
         *guard = Some(ActiveCollector { cancel, handle });
-    }
-
-    pub async fn disconnect(&self, hub: Arc<StateHub>) {
-        let mut guard = self.active.lock().await;
-        self.retire(&mut guard).await;
-        hub.reset_room(0, String::new(), String::new(), false, false);
+        Ok(())
     }
 }
 
@@ -357,7 +389,7 @@ async fn run_collector_loop(
     input_room_id: u64,
     cancel: CancellationToken,
     api: BiliApiClient,
-    raw_tx: broadcast::Sender<CollectorPacket>,
+    raw_tx: mpsc::Sender<Dispatch>,
 ) {
     let (mut attempt, mut cached_b3, mut session) =
         (0u32, String::new(), None::<CollectorSessionState>);
@@ -401,9 +433,13 @@ async fn run_collector_loop(
                 }
                 ctx.event_engine.set_room(meta.room_id, meta.uname.clone());
                 ctx.hub.set_room_info(meta.clone(), false);
-                let _ = raw_tx.send(CollectorPacket::from(RawBiliEvent::from_room_info(
-                    &meta, now_ms,
-                )));
+                if raw_tx
+                    .send(CollectorPacket::from(RawBiliEvent::from_room_info(&meta, now_ms)).into())
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
                 session = Some(CollectorSessionState::new(
                     meta.clone(),
                     ctx.avatar_cache_size,
@@ -437,9 +473,16 @@ async fn run_collector_loop(
                 if !same && meta.live_status == 1 {
                     st.active_live_start_time = meta.start_time;
                     st.normalizer.reset_session();
-                    let _ = raw_tx.send(CollectorPacket::from(RawBiliEvent::from_room_info(
-                        &meta, now_ms,
-                    )));
+                    if raw_tx
+                        .send(
+                            CollectorPacket::from(RawBiliEvent::from_room_info(&meta, now_ms))
+                                .into(),
+                        )
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
                 } else {
                     if !same {
                         st.active_live_start_time = None;
@@ -454,7 +497,9 @@ async fn run_collector_loop(
                         raw_cmd: "RECONNECTED".into(),
                         ..Default::default()
                     };
-                    let _ = raw_tx.send(CollectorPacket::from(ev));
+                    if raw_tx.send(CollectorPacket::from(ev).into()).await.is_err() {
+                        return;
+                    }
                 }
             }
         }
@@ -547,7 +592,7 @@ fn run_ws_session(
     cancel: &CancellationToken,
     hub: &Arc<StateHub>,
     rec: &Arc<Recorder>,
-    raw_tx: &broadcast::Sender<CollectorPacket>,
+    raw_tx: &mpsc::Sender<Dispatch>,
 ) -> (std::result::Result<(), String>, CollectorSessionState) {
     hub.set_room_info(st.meta.clone(), true);
     log::info!(
@@ -561,71 +606,91 @@ fn run_ws_session(
 
     let mut jsons = Vec::new();
     while !cancel.is_cancelled() {
-        match sess.poll_next(&mut jsons) {
-            Ok(LiveWsPoll::Packets) => {
-                let record_raw = rec.is_record_raw_enabled();
-                for val in &jsons {
-                    let cmd = val.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
-                    let needs_pb = val.pointer("/data/pb").is_some();
-                    let enriched = (record_raw || needs_pb).then(|| {
-                        let e = enrich_raw_json_with_pb_decoded(val);
-                        if record_raw && let Err(err) = rec.record_raw_value(e.clone()) {
-                            log::error!("Raw packet capture write failed: {err}");
-                        }
-                        e
-                    });
-
-                    let now_ms = now_unix_ms();
-                    let upd = apply_room_meta_cmd(&mut st.meta, val, now_ms);
-                    if !matches!(upd, RoomMetaUpdate::None) {
-                        let started = matches!(upd, RoomMetaUpdate::LiveStarted { .. });
-                        match upd {
-                            RoomMetaUpdate::LiveStarted { start_time } => {
-                                st.active_live_start_time = Some(start_time);
-                                st.normalizer.reset_session();
-                            }
-                            RoomMetaUpdate::LiveStopped => st.active_live_start_time = None,
-                            RoomMetaUpdate::InfoChanged | RoomMetaUpdate::None => {}
-                        }
-                        hub.set_room_info(st.meta.clone(), true);
-                        if started {
-                            if let Err(e) = rec.open_or_continue_session(&st.meta, now_ms) {
-                                log::warn!("Rotate raw recorder on LIVE failed: {e}");
-                            }
-                            let _ = raw_tx.send(CollectorPacket::from(
-                                RawBiliEvent::from_room_info(&st.meta, now_ms),
-                            ));
-                        }
+        let poll = sess.poll_next(&mut jsons);
+        // 0.4 preserves successfully decoded messages before a frame error.
+        if !jsons.is_empty() {
+            let record_raw = rec.is_record_raw_enabled();
+            for val in &jsons {
+                let cmd = val.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
+                let needs_pb = val.pointer("/data/pb").is_some();
+                let enriched = (record_raw || needs_pb).then(|| {
+                    let e = enrich_raw_json_with_pb_decoded(val);
+                    if record_raw && let Err(err) = rec.record_raw_value(e.clone()) {
+                        log::error!("Raw packet capture write failed: {err}");
                     }
+                    e
+                });
 
-                    let room_ctx = RoomContext::new(st.meta.room_id, st.meta.uid, &st.meta.uname);
-                    let events = st.normalizer.process_payload(cmd, val, &room_ctx);
-                    let meta = extract_interact_meta(cmd, val, enriched.as_ref());
-                    let medal_colors = extract_medal_colors(cmd, val, enriched.as_ref());
-                    for env in events {
-                        let Some(mut ev) = RawBiliEvent::from_envelope(env) else {
-                            continue;
-                        };
-                        ev.timestamp = sanitize_live_timestamp(ev.timestamp, now_ms);
-                        if ev.kind == "live" && ev.start_time.is_none() {
-                            ev.start_time = st.meta.start_time;
+                let now_ms = now_unix_ms();
+                let upd = apply_room_meta_cmd(&mut st.meta, val, now_ms);
+                if !matches!(upd, RoomMetaUpdate::None) {
+                    let started = matches!(upd, RoomMetaUpdate::LiveStarted { .. });
+                    match upd {
+                        RoomMetaUpdate::LiveStarted { start_time } => {
+                            st.active_live_start_time = Some(start_time);
+                            st.normalizer.reset_session();
                         }
-                        let is_enter = matches!(ev.kind.as_str(), "enter" | "guard_enter");
-                        let has_medal = ev.medal_name.is_some();
-                        let _ = raw_tx.send(CollectorPacket {
-                            event: ev,
-                            contribution: is_enter.then_some(meta.contribution).flatten(),
-                            relation_tail: is_enter.then(|| meta.relation_tail.clone()).flatten(),
-                            medal_colors: has_medal.then(|| medal_colors.clone()).flatten(),
-                        });
+                        RoomMetaUpdate::LiveStopped => st.active_live_start_time = None,
+                        RoomMetaUpdate::InfoChanged | RoomMetaUpdate::None => {}
+                    }
+                    hub.set_room_info(st.meta.clone(), true);
+                    if started {
+                        if let Err(e) = rec.open_or_continue_session(&st.meta, now_ms) {
+                            log::warn!("Rotate raw recorder on LIVE failed: {e}");
+                        }
+                        if raw_tx
+                            .blocking_send(
+                                CollectorPacket::from(RawBiliEvent::from_room_info(
+                                    &st.meta, now_ms,
+                                ))
+                                .into(),
+                            )
+                            .is_err()
+                        {
+                            return (Err("Dispatcher stopped".into()), st);
+                        }
                     }
                 }
-                if jsons.capacity() > 64 {
-                    jsons.clear();
-                    jsons.shrink_to(64);
+
+                let room_ctx = RoomContext::new(st.meta.room_id, st.meta.uid, &st.meta.uname);
+                let events = st.normalizer.process_payload(cmd, val, &room_ctx);
+                let meta = extract_interact_meta(cmd, val, enriched.as_ref());
+                let medal_colors = extract_medal_colors(cmd, val, enriched.as_ref());
+                for env in events {
+                    let Some(mut ev) = RawBiliEvent::from_envelope(env) else {
+                        continue;
+                    };
+                    ev.timestamp = sanitize_live_timestamp(ev.timestamp, now_ms);
+                    if ev.kind == "live" && ev.start_time.is_none() {
+                        ev.start_time = st.meta.start_time;
+                    }
+                    let is_enter = matches!(ev.kind.as_str(), "enter" | "guard_enter");
+                    let has_medal = ev.medal_name.is_some();
+                    if raw_tx
+                        .blocking_send(
+                            CollectorPacket {
+                                event: ev,
+                                contribution: is_enter.then_some(meta.contribution).flatten(),
+                                relation_tail: is_enter
+                                    .then(|| meta.relation_tail.clone())
+                                    .flatten(),
+                                medal_colors: has_medal.then(|| medal_colors.clone()).flatten(),
+                            }
+                            .into(),
+                        )
+                        .is_err()
+                    {
+                        return (Err("Dispatcher stopped".into()), st);
+                    }
                 }
             }
-            Ok(LiveWsPoll::Timeout) => continue,
+            if jsons.capacity() > 64 {
+                jsons.clear();
+                jsons.shrink_to(64);
+            }
+        }
+        match poll {
+            Ok(LiveWsPoll::Packets | LiveWsPoll::Timeout) => continue,
             Ok(LiveWsPoll::Closed) => return (Ok(()), st),
             Err(e) => return (Err(e.to_string()), st),
         }
@@ -638,6 +703,41 @@ fn run_ws_session(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn disconnect_waits_for_last_batch_from_retiring_collector() {
+        use crate::test_util::{TempDirGuard, sample_event, sample_room_info};
+        let dir = TempDirGuard::new("retire");
+        let rt = crate::DamboRuntime::from_config_path(dir.join("etc/config.toml")).unwrap();
+        rt.spawn_event_dispatcher().unwrap();
+        let cancel = rt.collector.root_cancel.child_token();
+        let stop = cancel.clone();
+        let hub = rt.hub.clone();
+        let tx = rt.collector.sender().unwrap();
+        let handle = tokio::spawn(async move {
+            stop.cancelled().await;
+            tokio::task::spawn_blocking(move || {
+                hub.set_room_info(
+                    sample_room_info(21452505, "A", 1, Some(1_763_280_000)),
+                    true,
+                );
+                tx.blocking_send(CollectorPacket::from(sample_event(1, "chat", "last")).into())
+                    .unwrap();
+            })
+            .await
+            .unwrap();
+        });
+        *rt.collector.active.lock().await = Some(ActiveCollector { cancel, handle });
+        rt.disconnect_room().await.unwrap();
+        assert_eq!(rt.hub.room_state().room_id, 0);
+        assert!(rt.hub.snapshot().items.is_empty());
+        let (summary, _) = rt
+            .session_store
+            .read_current_session_events(21452505, 1)
+            .unwrap();
+        assert_eq!(summary.chat_count, 1);
+        rt.shutdown_and_wait().await;
+    }
 
     #[test]
     fn test_extract_interact_meta() {

@@ -28,8 +28,18 @@ pub(crate) fn quit_app(app: &AppHandle) {
             return;
         }
         cancel_qr_poll(&ctx.qr_poll_cancel);
-        ctx.runtime.shutdown();
+        let runtime = ctx.runtime.clone();
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            runtime.shutdown_and_wait().await;
+            finish_quit(&app);
+        });
+        return;
     }
+    finish_quit(app);
+}
+
+fn finish_quit(app: &AppHandle) {
     let app_main = app.clone();
     if app
         .run_on_main_thread(move || {
@@ -194,7 +204,7 @@ pub(crate) fn spawn_runtime_startup(app: AppHandle, runtime: Arc<DamboRuntime>) 
             let _ =
                 tokio::task::spawn_blocking(move || os::show_fatal_startup_dialog(title, &message))
                     .await;
-            runtime.shutdown();
+            runtime.shutdown_and_wait().await;
             app.exit(1);
             return;
         }

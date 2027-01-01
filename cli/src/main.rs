@@ -34,7 +34,7 @@ async fn or_shutdown<T>(rx: &mut watch::Receiver<bool>, fut: impl Future<Output 
     name = "dambo-cli",
     author = "kshava",
     version,
-    about = "Bilibili live danmaku collector, lossless recorder, and interactive CLI"
+    about = "Bilibili live danmaku collector, session recorder, and interactive CLI"
 )]
 struct Args {
     /// Path to the dambo TOML configuration file
@@ -225,7 +225,7 @@ async fn async_main(args: Args, mut rx: watch::Receiver<bool>) -> Result<()> {
             };
             log::error!("{msg}");
             eprintln!("{msg}");
-            rt.shutdown();
+            rt.shutdown_and_wait().await;
             return Err(err);
         }
         #[cfg(feature = "tui")]

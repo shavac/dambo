@@ -63,12 +63,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for f in dambo-core/assets/dambo.js static/html/*/*.js ui/*.js; do
-            node --check "$f"
-          done
           python3 - <<'PY'
           import glob
           import json
+          import subprocess
+
+          scripts = subprocess.check_output(["git", "ls-files", "-z", "*.js"]).decode().split("\0")[:-1]
+          for path in scripts:
+              subprocess.run(["node", "--check", "./" + path], check=True)
+          print(f"Checked {len(scripts)} JavaScript files")
 
           json.load(open("src-tauri/tauri.conf.json", encoding="utf-8"))
           for p in glob.glob("src-tauri/capabilities/*.json") + glob.glob("static/html/*/plugin.json"):
@@ -81,7 +84,7 @@ jobs:
           assert set(locales["zh-CN"]) == set(locales["ja"]) == set(locales["en"]), "Locale key mismatch"
           assert all(isinstance(v, str) and v.strip() for d in locales.values() for v in d.values()), "Empty translation value"
 
-          for path in glob.glob("ui/*.html") + glob.glob("ui/*.js") + glob.glob("static/html/*/*.js"):
+          for path in glob.glob("ui/*.html") + [p for p in scripts if p.startswith(("ui/", "static/html/", "dambo-core/assets/"))]:
               text = open(path, encoding="utf-8").read()
               assert "innerHTML" not in text, f"Unexpected innerHTML in {path}"
           print("Frontend JSON, i18n, and DOM hygiene checks passed.")

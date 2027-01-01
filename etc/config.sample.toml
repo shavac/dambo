@@ -35,6 +35,7 @@ allow_remote_manage = false        # Strict mode: allow non-loopback LAN clients
 level = "warn"                 # off | error | warn | info | debug | trace
 path = "var/logs"
 
+# Session databases are stored in sessions/ beside db_file. These settings only affect raw packets.
 [record]
 record_raw = false             # Optional raw packet capture (*_raw.jsonl) for protocol debugging
 dir = "var/records"

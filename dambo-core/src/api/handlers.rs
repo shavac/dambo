@@ -424,6 +424,11 @@ async fn room_connect(_: AdminGuard, State(st): St, Json(body): J) -> Res {
     let target = req_str(&body, "target")?;
     let id = crate::collector::parse_room_input(target)
         .ok_or_else(|| bad_req(format!("Cannot parse room ID or URL: '{}'", target.trim())))?;
+    change_room(&st, id).await?;
+    Ok(Json(json!({"ok": true, "room_id": id})))
+}
+
+async fn change_room(st: &AppState, id: u64) -> Result<(), ApiError> {
     let ctx = CollectorContext {
         auth: st.auth.clone(),
         hub: st.hub.clone(),
@@ -431,22 +436,14 @@ async fn room_connect(_: AdminGuard, State(st): St, Json(body): J) -> Res {
         event_engine: st.event_engine.clone(),
         avatar_cache_size: st.config.bilibili.avatar_cache_size,
     };
-    crate::connect_room_with(id, true, &st.collector, &st.state_store, ctx)
+    st.collector
+        .change_room(id, true, &st.state_store, ctx)
         .await
-        .map_err(internal)?;
-    Ok(Json(json!({"ok": true, "room_id": id})))
+        .map_err(internal)
 }
 
 async fn room_disconnect(_: AdminGuard, State(st): St) -> Res {
-    crate::disconnect_room_with(
-        &st.collector,
-        &st.hub,
-        &st.recorder,
-        &st.event_engine,
-        &st.state_store,
-    )
-    .await
-    .map_err(internal)?;
+    change_room(&st, 0).await?;
     Ok(Json(json!({"ok": true})))
 }
 

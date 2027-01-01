@@ -25,7 +25,7 @@ use crate::{
     api::AdminSessionStore,
     assets::{AssetQuotaConfig, AssetStore},
     auth::{AuthManager, DANMAKU_MAX_CHARS, SendDanmakuError},
-    collector::{CollectorContext, CollectorManager, CollectorPacket, parse_room_input},
+    collector::{CollectorContext, CollectorManager, CollectorPacket, Dispatch, parse_room_input},
     config::{Config, ConfigManager},
     event_engine::EventEngine,
     hub::StateHub,
@@ -41,7 +41,7 @@ use crate::{
     session_store::SessionEventStore,
     state::{AppPersistedState, RoomHistoryEntry, StateStore},
 };
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use pekv_web::{WebEventHub, WebStateStore};
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
@@ -111,6 +111,7 @@ pub struct DamboRuntime {
     pub started_at_ms: u64,
     startup_auto_connect: Arc<AtomicBool>,
     last_danmaku_sent_at: Arc<Mutex<Option<Instant>>>,
+    dispatcher: Mutex<Option<tokio::task::JoinHandle<()>>>,
     service_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     cancel: CancellationToken,
 }
@@ -186,6 +187,7 @@ impl DamboRuntime {
             started_at_ms: now_unix_ms(),
             startup_auto_connect: Arc::new(AtomicBool::new(auto)),
             last_danmaku_sent_at: Arc::new(Mutex::new(None)),
+            dispatcher: Mutex::new(None),
             service_tasks: Mutex::new(Vec::new()),
             cancel,
         })
@@ -283,99 +285,105 @@ impl DamboRuntime {
         self_mid > 0 && ev.uid == self_mid && matches!(ev.kind.as_str(), "enter" | "guard_enter")
     }
 
-    fn spawn_event_dispatcher(&self) -> tokio::task::JoinHandle<()> {
-        let mut rx = self.collector.subscribe();
-        let (hub, ee, ss, sess, auth, cancel) = (
+    fn spawn_event_dispatcher(&self) -> Result<()> {
+        let mut handle = self.dispatcher.lock().unwrap();
+        let mut rx = self.collector.start_dispatch()?;
+        let (hub, ee, ss, sess, auth) = (
             self.hub.clone(),
             self.event_engine.clone(),
             self.state_store.clone(),
             self.session_store.clone(),
             self.auth.clone(),
-            self.cancel.child_token(),
         );
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = cancel.cancelled() => break,
-                    recv = rx.recv() => match recv {
-                        Ok(CollectorPacket { event: ev, contribution, relation_tail, medal_colors }) => {
-                            if ev.kind == "combo_end" {
-                                ee.enqueue(ev);
-                                continue;
-                            }
-                            let std_ev = ev.sanitized_for_standard_stream();
-                            if ev.kind == "room_info" {
-                                let conn = hub.room_state().connected;
-                                let snap = ev.to_room_info(ev.room_id, &ev.room_uname);
-                                let room_name = if !snap.title.trim().is_empty() {
-                                    snap.title.as_str()
-                                } else {
-                                    snap.uname.as_str()
-                                };
-                                sess.update_room_meta(snap.room_id, snap.uid, room_name);
-                                let prev_live = hub.room_state().is_live;
-                                if snap.live_status == 1
-                                    && let Some(start_sec) = snap.start_time.filter(|&t| t > 0)
-                                    && let Err(e) = sess.sync_live_start(snap.room_id, start_sec)
-                                {
-                                    log::warn!("SessionEventStore sync_live_start failed: {e}");
-                                } else if snap.live_status != 1 && prev_live {
-                                    sess.on_live_ended(snap.room_id, now_unix_ms() / 1000);
-                                }
-                                if let Err(e) = ss.record_room_info(&snap) {
-                                    log::warn!("Persist room_info failed: {e}");
-                                }
-                                hub.set_room_info(snap, conn);
-                                ee.emit_room_info(std_ev);
-                                continue;
-                            }
-                            if ev.kind == "live" && ev.room_id > 0 {
-                                let start_sec = if ev.timestamp > 0 {
-                                    ev.timestamp / 1000
-                                } else {
-                                    now_unix_ms() / 1000
-                                };
-                                if let Err(e) = sess.on_live_started(ev.room_id, start_sec) {
-                                    log::warn!("SessionEventStore on_live_started failed: {e}");
-                                }
-                            }
-                            if ev.kind == "preparing" && ev.room_id > 0 {
-                                let end_sec = if ev.timestamp > 0 {
-                                    ev.timestamp / 1000
-                                } else {
-                                    now_unix_ms() / 1000
-                                };
-                                sess.on_live_ended(ev.room_id, end_sec);
-                            }
-                            if ev.kind == "room_change" && ev.room_id > 0
-                                && let Some(ref title) = ev.title
-                            {
-                                sess.update_room_meta(ev.room_id, 0, title);
-                                if let Err(e) = ss.record_room_visit(ev.room_id, &ev.room_uname, title) {
-                                    log::warn!("Persist room_change failed: {e}");
-                                }
-                            }
-                            if Self::is_self_enter_event(&ev, auth.current_state().mid) {
-                                continue;
-                            }
-                            if let Err(e) = sess.record_event_with_meta(
-                                &std_ev,
-                                contribution,
-                                relation_tail.clone(),
-                                medal_colors.clone(),
-                            ) {
-                                log::warn!("SessionEventStore record failed: {e}");
-                            }
-                            hub.push_event_with_meta(&ev, contribution, relation_tail, medal_colors);
-                            ee.enqueue(std_ev);
-                        }
-                        Err(broadcast::error::RecvError::Lagged(n)) => log::warn!("Dispatcher lagged {n}"),
-                        Err(broadcast::error::RecvError::Closed) => break,
-                    },
+        *handle = Some(tokio::spawn(async move {
+            while let Some(msg) = rx.recv().await {
+                let packet = match msg {
+                    Dispatch::Drain(done) => {
+                        let _ = done.send(());
+                        continue;
+                    }
+                    Dispatch::Packet(packet) => packet,
+                };
+                let CollectorPacket {
+                    event: ev,
+                    contribution,
+                    relation_tail,
+                    medal_colors,
+                } = *packet;
+                if ev.kind == "combo_end" {
+                    ee.enqueue(ev);
+                    continue;
                 }
+                let std_ev = ev.sanitized_for_standard_stream();
+                if ev.kind == "room_info" {
+                    let conn = hub.room_state().connected;
+                    let snap = ev.to_room_info(ev.room_id, &ev.room_uname);
+                    let room_name = if !snap.title.trim().is_empty() {
+                        snap.title.as_str()
+                    } else {
+                        snap.uname.as_str()
+                    };
+                    sess.update_room_meta(snap.room_id, snap.uid, room_name);
+                    let prev_live = hub.room_state().is_live;
+                    if snap.live_status == 1
+                        && let Some(start_sec) = snap.start_time.filter(|&t| t > 0)
+                        && let Err(e) = sess.sync_live_start(snap.room_id, start_sec)
+                    {
+                        log::warn!("SessionEventStore sync_live_start failed: {e}");
+                    } else if snap.live_status != 1 && prev_live {
+                        sess.on_live_ended(snap.room_id, now_unix_ms() / 1000);
+                    }
+                    if let Err(e) = ss.record_room_info(&snap) {
+                        log::warn!("Persist room_info failed: {e}");
+                    }
+                    hub.set_room_info(snap, conn);
+                    ee.emit_room_info(std_ev);
+                    continue;
+                }
+                if ev.kind == "live" && ev.room_id > 0 {
+                    let start_sec = if ev.timestamp > 0 {
+                        ev.timestamp / 1000
+                    } else {
+                        now_unix_ms() / 1000
+                    };
+                    if let Err(e) = sess.on_live_started(ev.room_id, start_sec) {
+                        log::warn!("SessionEventStore on_live_started failed: {e}");
+                    }
+                }
+                if ev.kind == "preparing" && ev.room_id > 0 {
+                    let end_sec = if ev.timestamp > 0 {
+                        ev.timestamp / 1000
+                    } else {
+                        now_unix_ms() / 1000
+                    };
+                    sess.on_live_ended(ev.room_id, end_sec);
+                }
+                if ev.kind == "room_change"
+                    && ev.room_id > 0
+                    && let Some(ref title) = ev.title
+                {
+                    sess.update_room_meta(ev.room_id, 0, title);
+                    if let Err(e) = ss.record_room_visit(ev.room_id, &ev.room_uname, title) {
+                        log::warn!("Persist room_change failed: {e}");
+                    }
+                }
+                if Self::is_self_enter_event(&ev, auth.current_state().mid) {
+                    continue;
+                }
+                if let Err(e) = sess.record_event_with_meta(
+                    &std_ev,
+                    contribution,
+                    relation_tail.clone(),
+                    medal_colors.clone(),
+                ) {
+                    log::warn!("SessionEventStore record failed: {e}");
+                }
+                hub.push_event_with_meta(&ev, contribution, relation_tail, medal_colors);
+                ee.enqueue(std_ev);
             }
             sess.flush_all();
-        })
+        }));
+        Ok(())
     }
 
     pub async fn start_with_room_override(&self, room_override: Option<&str>) -> Result<()> {
@@ -383,7 +391,7 @@ impl DamboRuntime {
         let addr = resolve_bind_addr(host, self.config.server.port);
         let bound = server::bind_server(host, addr).await?;
 
-        let dispatch_h = self.spawn_event_dispatcher();
+        self.spawn_event_dispatcher()?;
         let (ee, ec) = (self.event_engine.clone(), self.cancel.child_token());
         let engine_h = tokio::spawn(async move { ee.run(ec).await });
         let watch_h = match self.plugins.start_watching(self.cancel.child_token()) {
@@ -438,7 +446,6 @@ impl DamboRuntime {
         });
         if let Ok(mut tasks) = self.service_tasks.lock() {
             tasks.extend([
-                dispatch_h,
                 engine_h,
                 server_h,
                 lease_h,
@@ -482,18 +489,13 @@ impl DamboRuntime {
             event_engine: self.event_engine.clone(),
             avatar_cache_size: self.config.bilibili.avatar_cache_size,
         };
-        connect_room_with(room_id, persist, &self.collector, &self.state_store, ctx).await
+        self.collector
+            .change_room(room_id, persist, &self.state_store, ctx)
+            .await
     }
     pub async fn disconnect_room(&self) -> Result<()> {
         self.startup_auto_connect.store(false, Ordering::Release);
-        disconnect_room_with(
-            &self.collector,
-            &self.hub,
-            &self.recorder,
-            &self.event_engine,
-            &self.state_store,
-        )
-        .await
+        self.connect_room_internal(0, true).await
     }
     pub async fn send_danmaku(&self, msg: &str) -> std::result::Result<(), SendDanmakuError> {
         send_danmaku_with(&self.hub, &self.auth, &self.last_danmaku_sent_at, msg).await
@@ -548,6 +550,7 @@ impl DamboRuntime {
     pub fn subscribe_event(&self) -> broadcast::Receiver<ChannelBMessage> {
         self.event_engine.subscribe()
     }
+    /// Request shutdown. Use shutdown_and_wait before exiting to drain queued events.
     pub fn shutdown(&self) {
         self.cancel.cancel();
         self.collector.shutdown();
@@ -557,7 +560,19 @@ impl DamboRuntime {
         }
     }
     pub async fn shutdown_and_wait(&self) {
-        self.shutdown();
+        // Leave raw writers open until the blocking worker finishes its last batch.
+        self.cancel.cancel();
+        self.collector.shutdown_and_wait().await;
+        let dispatcher = self.dispatcher.lock().unwrap().take();
+        if let Some(task) = dispatcher
+            && let Err(e) = task.await
+        {
+            log::error!("Event dispatcher failed: {e}");
+        }
+        self.session_store.flush_all();
+        if let Err(e) = self.recorder.finish_session() {
+            log::warn!("Final raw recorder flush failed: {e}");
+        }
         let tasks = self
             .service_tasks
             .lock()
@@ -566,38 +581,7 @@ impl DamboRuntime {
         for h in tasks {
             let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
         }
-        self.collector.shutdown_and_wait().await;
     }
-}
-
-pub(crate) async fn connect_room_with(
-    room_id: u64,
-    persist: bool,
-    col: &CollectorManager,
-    ss: &StateStore,
-    ctx: CollectorContext,
-) -> Result<()> {
-    if persist {
-        ss.set_current_room(Some(room_id))
-            .context("Failed to persist room switch")?;
-    }
-    ctx.event_engine.set_room(room_id, String::new());
-    col.connect_room(room_id, ctx).await;
-    Ok(())
-}
-
-pub(crate) async fn disconnect_room_with(
-    col: &CollectorManager,
-    hub: &Arc<StateHub>,
-    rec: &Recorder,
-    ee: &EventEngine,
-    ss: &StateStore,
-) -> Result<()> {
-    col.disconnect(hub.clone()).await;
-    ee.set_room(0, String::new());
-    rec.finish_session()?;
-    ss.set_current_room(None)?;
-    Ok(())
 }
 
 pub(crate) async fn fetch_room_options_with(

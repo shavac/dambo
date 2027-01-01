@@ -130,10 +130,17 @@ impl Recorder {
         } else {
             clean
         };
-        let rep = pattern
-            .replace("{room_name}", &name_part)
-            .replace("{room_id}", &room_id.to_string());
-        let out = Self::sanitize_filename_part(&dt.format(&rep).to_string());
+        // Parse only the configured template. A room name may contain literal
+        // percent signs or even text that resembles another placeholder.
+        let mut formatted = String::new();
+        if std::fmt::write(&mut formatted, format_args!("{}", dt.format(pattern))).is_err() {
+            log::warn!("Invalid recording filename pattern, using default name");
+            return format!("dambo_{room_id}_{}.jsonl", dt.format("%Y%m%d_%H%M%S"));
+        }
+        let formatted = formatted
+            .replace("{room_id}", &room_id.to_string())
+            .replace("{room_name}", &name_part);
+        let out = Self::sanitize_filename_part(&formatted);
         if out.is_empty() {
             format!("dambo_{room_id}.jsonl")
         } else {
@@ -331,6 +338,27 @@ mod tests {
     use super::*;
     use crate::test_util::{TempDirGuard, sample_room_info};
     use serde_json::json;
+
+    #[test]
+    fn filename_treats_names_as_literals_and_handles_invalid_formats() {
+        let dt = Local::now();
+        let name = Recorder::build_filename(
+            "{room_name}_{room_id}_%Y.jsonl",
+            123,
+            "100%_%Y_{room_id}",
+            dt,
+        );
+        assert_eq!(
+            name,
+            format!("100%_%Y_{{room_id}}_123_{}.jsonl", dt.format("%Y"))
+        );
+        for pattern in ["bad%", "%#z"] {
+            assert_eq!(
+                Recorder::build_filename(pattern, 123, "A", dt),
+                format!("dambo_123_{}.jsonl", dt.format("%Y%m%d_%H%M%S"))
+            );
+        }
+    }
 
     #[test]
     fn test_raw_recorder_continuity_and_toggle() {
